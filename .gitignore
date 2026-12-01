@@ -1,0 +1,14 @@
+# Dependensi & hasil build
+node_modules/
+dist/
+
+# Artefak generate test (dibangun ulang oleh esbuild saat npm test)
+**/test/*.cjs
+
+# Artefak TypeScript incremental build
+*.tsbuildinfo
+
+# Lain-lain
+.DS_Store
+*.local
+.env*

@@ -1,0 +1,111 @@
+import { useRef, useState, type ChangeEvent } from 'react'
+import { ImagePlus, UserPlus, X } from 'lucide-react'
+import { useStore } from '../../store/store'
+import { Button, Card, Input, SectionTitle, Select } from '../../components/ui'
+import { useToast } from '../../components/ui'
+import { checkCooldown, classifyAge, normalizeHandle, readFileAsDataURL, rupiah, uid } from '../../lib/utils'
+import type { Registration, RegistrationPhoto } from '../../types'
+
+const PAYMENT_METHODS: Registration['paymentMethod'][] = ['QRIS', 'TRANSFER', 'EWALLET']
+
+export function Manual() {
+  const { state, addRegistration } = useStore()
+  const toast = useToast()
+  const event = state.events.find((e) => e.id === state.activeEventId)
+    ?? state.events.find((e) => e.status === 'OPEN')
+    ?? state.events[state.events.length - 1]
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [name, setName] = useState('')
+  const [birth, setBirth] = useState('')
+  const [domicile, setDomicile] = useState('')
+  const [handle, setHandle] = useState('')
+  const [whatsapp, setWhatsapp] = useState('081234567890')
+  const [packageId, setPackageId] = useState<number>(event?.packages[1]?.id ?? 0)
+  const [paymentMethod, setPaymentMethod] = useState<Registration['paymentMethod']>('QRIS')
+  const [photos, setPhotos] = useState<string[]>([])
+  const [proof, setProof] = useState('')
+  const proofRef = useRef<HTMLInputElement>(null)
+
+  if (!event) return <Card><p className="text-sm text-slate-500">Belum ada event aktif.</p></Card>
+  const pkg = event.packages.find((p) => p.id === packageId) ?? event.packages[0]
+  const age = birth ? classifyAge(birth) : null
+
+  const onFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? [])
+    const urls: string[] = []
+    for (const f of files) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(f.type)) { toast(`Format ${f.name} tidak didukung.`, 'error'); continue }
+      if (f.size > 10 * 1024 * 1024) { toast(`Ukuran ${f.name} melebihi 10 MB.`, 'error'); continue }
+      urls.push(await readFileAsDataURL(f))
+    }
+    setPhotos((prev) => [...prev, ...urls].slice(0, pkg.photoQuota))
+    e.target.value = ''
+  }
+
+  const submit = () => {
+    if (!name.trim() || !birth || !domicile.trim() || !normalizeHandle(handle) || !whatsapp.trim()) { toast('Lengkapi biodata wajib.', 'error'); return }
+    if (age && !age.eligible) { toast('Usia di luar rentang lomba (Baby 0–2,5 tahun / Kids 2,6–13 tahun).', 'error'); return }
+    const cooldown = checkCooldown(name, handle, event.eventNumber, state.winners, state.events, state.registrations)
+    if (cooldown.blocked) { toast(cooldown.message ?? 'Pendaftar sedang menjalani masa jeda.', 'error'); return }
+    if (photos.length === 0) { toast('Unggah minimal satu foto peserta.', 'error'); return }
+    const regPhotos: RegistrationPhoto[] = photos.map((url, i) => ({ id: uid('photo'), photoIndex: i + 1, rawPhotoUrl: url, isShortlisted: false }))
+    addRegistration({
+      id: uid('reg'), eventId: event.id, childFullName: name.trim(), birthDate: birth,
+      ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
+      domicile: domicile.trim(), instagramHandle: `@${normalizeHandle(handle)}`, whatsappNumber: whatsapp.trim(),
+      packageId, originalAmount: pkg.price, discountAmount: 0, finalAmount: pkg.price, paymentMethod,
+      paymentProofUrl: proof || undefined, intakeSource: 'ADMIN_MANUAL', status: 'PENDING_VERIFY', isPostedToIg: false,
+      createdAt: new Date().toISOString(), photos: regPhotos,
+    })
+    toast('Pendaftar manual ditambahkan ke antrean verifikasi.')
+    setName(''); setBirth(''); setDomicile(''); setHandle(''); setPhotos([]); setProof('')
+  }
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <Card>
+        <SectionTitle title="Input Manual (WA/DM)" subtitle="Daftarkan peserta yang mengirim berkas lewat WhatsApp atau DM Instagram" />
+        <div className="grid gap-4 md:grid-cols-2">
+          <Input label="Nama Lengkap Anak *" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input label="Tanggal Lahir *" type="date" value={birth} onChange={(e) => setBirth(e.target.value)} />
+          <Input label="Domisili *" value={domicile} onChange={(e) => setDomicile(e.target.value)} />
+          <Input label="Akun Instagram *" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@username" />
+          <Input label="Nomor WhatsApp *" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
+          <Select label="Paket" value={packageId} onChange={(e) => setPackageId(Number(e.target.value))}>
+            {event.packages.map((p) => <option key={p.id} value={p.id}>{p.packageName} · {rupiah(p.price)} ({p.photoQuota} foto)</option>)}
+          </Select>
+          <Select label="Metode Pembayaran" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as Registration['paymentMethod'])}>
+            {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+          </Select>
+        </div>
+        {age && <p className={`mt-3 text-sm ${age.eligible ? 'text-slate-500' : 'font-semibold text-rose-600'}`}>Kategori otomatis: <strong>{age.category}</strong> · {age.ageDisplay}{age.eligible ? '' : ' · Usia di luar rentang lomba'}</p>}
+      </Card>
+
+      <Card>
+        <SectionTitle title="Foto & Bukti" subtitle={`Maksimal ${pkg.photoQuota} foto · JPG/PNG/WEBP`} />
+        <div className="flex flex-wrap gap-3">
+          {photos.map((url, i) => (
+            <div key={i} className="relative h-28 w-24 overflow-hidden rounded-xl border border-slate-200">
+              <img src={url} alt={`Foto ${i + 1}`} className="h-full w-full object-cover" />
+              <button onClick={() => setPhotos((prev) => prev.filter((_, idx) => idx !== i))} className="absolute right-1 top-1 rounded bg-rose-600/80 p-0.5 text-white"><X size={12} /></button>
+            </div>
+          ))}
+          {photos.length < pkg.photoQuota && <button onClick={() => fileRef.current?.click()} className="flex h-28 w-24 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 text-slate-400 hover:border-brand-400 hover:text-brand-500"><ImagePlus size={22} /><span className="text-[11px]">Tambah</span></button>}
+        </div>
+        <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={onFiles} />
+        <div className="mt-5 flex flex-wrap items-end gap-4">
+          <Button variant="ghost" onClick={() => proofRef.current?.click()}>Unggah Bukti Transfer (opsional)</Button>
+          {proof && <img src={proof} alt="Bukti" className="h-20 rounded-lg border" />}
+          <input ref={proofRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={async (e) => {
+            const f = e.target.files?.[0]
+            if (!f) return
+            if (f.size > 10 * 1024 * 1024) { toast('Ukuran bukti maksimal 10 MB.', 'error'); return }
+            setProof(await readFileAsDataURL(f))
+          }} />
+        </div>
+      </Card>
+
+      <div className="flex justify-end"><Button onClick={submit} className="px-8"><UserPlus size={16} /> Tambah Pendaftar</Button></div>
+    </div>
+  )
+}

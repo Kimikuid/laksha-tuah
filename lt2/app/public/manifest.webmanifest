@@ -1,0 +1,19 @@
+{
+  "name": "Laksha Tuah Photo Contest Studio",
+  "short_name": "Laksha Tuah",
+  "description": "Pendaftaran lomba foto anak Laksha Tuah Photo Contest",
+  "start_url": "./#/public/daftar",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f7fb",
+  "theme_color": "#ee7d0c",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

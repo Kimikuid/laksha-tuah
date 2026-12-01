@@ -1,0 +1,80 @@
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { StoreProvider, useStore } from './store/store'
+import { ToastProvider } from './components/ui'
+import { Layout, roleHome } from './components/Layout'
+import { Login } from './features/Login'
+import { Beranda } from './features/public/Beranda'
+import { Daftar } from './features/public/Daftar'
+import { Status } from './features/public/Status'
+import { Galeri } from './features/public/Galeri'
+import { Pemenang } from './features/public/Pemenang'
+import { Testimoni } from './features/public/Testimoni'
+import { Dashboard as AdminDashboard } from './features/admin/Dashboard'
+import { Verifikasi } from './features/admin/Verifikasi'
+import { Manual } from './features/admin/Manual'
+import { AsetPeserta } from './features/admin/AsetPeserta'
+import { AsetPemenang } from './features/admin/AsetPemenang'
+import { AsetSemua } from './features/admin/AsetSemua'
+import { Publikasi } from './features/admin/Publikasi'
+import { Pengiriman } from './features/admin/Pengiriman'
+import { Dashboard as OwnerDashboard } from './features/owner/Dashboard'
+import { Event } from './features/owner/Event'
+import { Template } from './features/owner/Template'
+import { Penjurian } from './features/owner/Penjurian'
+import { Histori } from './features/owner/Histori'
+import { Keuangan } from './features/owner/Keuangan'
+import { Akun } from './features/owner/Akun'
+
+function RoleRoutes() {
+  const { state } = useStore()
+  const role = state.currentRole
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route path="/" element={<Navigate to={roleHome[role]} replace />} />
+      <Route path="/public/*" element={<Layout><Routes>
+        <Route path="beranda" element={<Beranda />} />
+        <Route path="daftar" element={<Daftar />} />
+        <Route path="status" element={<Status />} />
+        <Route path="galeri" element={<Galeri />} />
+        <Route path="pemenang" element={<Pemenang />} />
+        <Route path="testimoni" element={<Testimoni />} />
+        <Route path="*" element={<Navigate to="daftar" replace />} />
+      </Routes></Layout>} />
+      <Route path="/admin/*" element={<Layout><Routes>
+        <Route path="dashboard" element={<AdminDashboard />} />
+        <Route path="verifikasi" element={<Verifikasi />} />
+        <Route path="manual" element={<Manual />} />
+        <Route path="aset" element={<AsetPeserta />} />
+        <Route path="pemenang" element={<AsetPemenang />} />
+        <Route path="aset-semua" element={<AsetSemua />} />
+        <Route path="publikasi" element={<Publikasi />} />
+        <Route path="pengiriman" element={<Pengiriman />} />
+        <Route path="*" element={<Navigate to="dashboard" replace />} />
+      </Routes></Layout>} />
+      <Route path="/owner/*" element={<Layout><Routes>
+        <Route path="dashboard" element={<OwnerDashboard />} />
+        <Route path="event" element={<Event />} />
+        <Route path="template" element={<Template />} />
+        <Route path="penjurian" element={<Penjurian />} />
+        <Route path="histori" element={<Histori />} />
+        <Route path="keuangan" element={<Keuangan />} />
+        <Route path="akun" element={<Akun />} />
+        <Route path="*" element={<Navigate to="dashboard" replace />} />
+      </Routes></Layout>} />
+      <Route path="*" element={<Navigate to={roleHome[role]} replace />} />
+    </Routes>
+  )
+}
+
+export default function App() {
+  return (
+    <StoreProvider>
+      <ToastProvider>
+        <HashRouter>
+          <RoleRoutes />
+        </HashRouter>
+      </ToastProvider>
+    </StoreProvider>
+  )
+}

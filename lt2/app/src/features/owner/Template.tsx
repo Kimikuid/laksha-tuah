@@ -1,0 +1,359 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { ArrowUpFromLine, Eye, FileUp, Loader2, Save, Trash2 } from 'lucide-react'
+import { useStore } from '../../store/store'
+import { Badge, Button, Card, Input, SectionTitle, Select } from '../../components/ui'
+import { useToast } from '../../components/ui'
+import { resolveArtwork, saveArtwork } from '../../lib/assetStore'
+import { bytesToDataUrl, downloadDataUrl, isApprovedStatus, readFileAsDataURL, uid } from '../../lib/utils'
+import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
+import { readPsdLayers, type PsdLayer } from '../../lib/psdEngine'
+import { exportPng } from '../../lib/photopeaExport'
+import { generatePsd } from '../../lib/psdEngine'
+import type { EventTemplate, TextKey } from '../../types'
+
+const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
+  { id: 'PARTICIPANT_FRAME', label: 'Frame Peserta' },
+  { id: 'WINNER_SINGLE_FRAME', label: 'Frame Pemenang' },
+  { id: 'GRID_20_GOLDEN_TICKET', label: 'Grid 20 Golden Ticket' },
+  { id: 'GRID_20_VOUCHER', label: 'Grid 20 Voucher' },
+  { id: 'E_CERTIFICATE', label: 'E-Sertifikat' },
+  { id: 'TROPHY_STICKER_1_LEG', label: 'Stiker Piala 1 Kaki' },
+  { id: 'TROPHY_STICKER_2_LEGS', label: 'Stiker Piala 2 Kaki' },
+  { id: 'TROPHY_STICKER_4_LEGS', label: 'Stiker Piala 4 Kaki' },
+]
+
+const TOKENS: { key: TextKey | 'foto'; label: string }[] = [
+  { key: 'foto', label: 'Area Foto' },
+  { key: 'nama_anak', label: 'Nama Anak' },
+  { key: 'nomor_peserta', label: 'Nomor Peserta' },
+  { key: 'kategori', label: 'Kategori' },
+  { key: 'predikat_juara', label: 'Predikat Juara' },
+  { key: 'tema_event', label: 'Tema Event' },
+]
+
+const SAMPLE_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><rect width="400" height="500" fill="#334155"/><circle cx="200" cy="200" r="80" fill="#fb9a26"/><text x="200" y="400" font-family="Arial" font-size="28" fill="white" text-anchor="middle">SAMPLE</text></svg>')}`
+
+const dims: Record<EventTemplate['templateType'], [number, number]> = {
+  PARTICIPANT_FRAME: [1080, 1350], WINNER_SINGLE_FRAME: [1080, 1350],
+  GRID_20_GOLDEN_TICKET: [1080, 1350], GRID_20_VOUCHER: [1080, 1350],
+  E_CERTIFICATE: [2480, 3508], TROPHY_STICKER_1_LEG: [1200, 1600],
+  TROPHY_STICKER_2_LEGS: [2400, 1200], TROPHY_STICKER_4_LEGS: [3600, 1200],
+}
+
+const newDraft = (eventId: number, type: EventTemplate['templateType']): EventTemplate => ({
+  id: uid('tpl'), eventId, templateType: type,
+  canvasWidth: dims[type][0], canvasHeight: dims[type][1],
+  layoutConfig: {
+    photoBox: { x: 14, y: 12, width: 72, height: 66, shape: 'ARCH' },
+    texts: [],
+  },
+  updatedAt: new Date().toISOString(),
+})
+
+const dataUrlBytes = async (dataUrl: string) => (await fetch(dataUrl)).arrayBuffer()
+
+const autoMap = (layers: PsdLayer[]): Record<string, string> => {
+  const key = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const find = (...aliases: string[]) => {
+    const wanted = aliases.map(key)
+    return layers.find((layer) => wanted.includes(key(layer.name)))?.name ?? ''
+  }
+  const result: Record<string, string> = {}
+  const pairs: [string, string[]][] = [
+    ['foto', ['foto', 'photo', 'foto peserta', 'sample photo']],
+    ['nama_anak', ['nama_anak', 'nama', 'name', 'child name']],
+    ['nomor_peserta', ['nomor_peserta', 'nomor', 'no peserta', 'number', 'no']],
+    ['kategori', ['kategori', 'category']],
+    ['predikat_juara', ['predikat_juara', 'predikat', 'juara', 'award']],
+    ['tema_event', ['tema_event', 'tema', 'theme']],
+  ]
+  for (const [token, aliases] of pairs) {
+    const layer = find(...aliases)
+    if (layer) result[token] = layer
+  }
+  for (const layer of layers) {
+    if (/^foto_\d+$/i.test(layer.name)) result[layer.name] = layer.name
+  }
+  return result
+}
+
+export function Template() {
+  const { state, saveTemplate } = useStore()
+  const toast = useToast()
+  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
+  const [type, setType] = useState<EventTemplate['templateType']>('PARTICIPANT_FRAME')
+  const [draft, setDraft] = useState<EventTemplate>(() => newDraft(eventId, 'PARTICIPANT_FRAME'))
+  const [layers, setLayers] = useState<PsdLayer[]>([])
+  const [mapping, setMapping] = useState<Record<string, string>>({})
+  const [preview, setPreview] = useState('')
+  const [previewError, setPreviewError] = useState('')
+  const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+  const masterRef = useRef<HTMLInputElement>(null)
+  const previewSeq = useRef(0)
+  const photoSlots = useMemo(
+    () => layers.filter((l) => /^foto_\d+$/i.test(l.name)).map((l) => l.name).sort((a, b) => Number(a.split('_')[1]) - Number(b.split('_')[1])),
+    [layers],
+  )
+
+  useEffect(() => {
+    const existing = state.events.find((e) => e.id === eventId)?.templates.find((t) => t.templateType === type)
+    const next = existing ? JSON.parse(JSON.stringify(existing)) as EventTemplate : newDraft(eventId, type)
+    setDraft(next)
+    setMapping(next.photopea?.layers ?? {})
+    setLayers([])
+  }, [eventId, type, state.events])
+
+  useEffect(() => {
+    let alive = true
+    const requestId = ++previewSeq.current
+    const timer = setTimeout(async () => {
+      const samplePhotos = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status)).flatMap((r) => r.photos.map((p) => p.rawPhotoUrl))
+      const photoUrl = samplePhotos[0] ?? SAMPLE_PHOTO
+      const data: Record<string, string> = {
+        nama_anak: 'Cinta Aulia', nomor_peserta: '#001', kategori: 'BABY',
+        predikat_juara: 'Best of the Best', tema_event: state.events.find((e) => e.id === eventId)?.theme ?? 'Bebas',
+      }
+      try {
+        let url: string
+        const masterKey = draft.photopea?.assetKey
+        if (masterKey) {
+          const masterUrl = await resolveArtwork(masterKey)
+          if (!masterUrl) throw new Error('Master tidak ditemukan.')
+          const values: Record<string, string> = {}
+          for (const [token, layer] of Object.entries(mapping)) {
+            if (token !== 'foto' && layer && data[token]) values[layer] = data[token]
+          }
+          const photoList = photoSlots.length
+            ? photoSlots.map((slot, i) => ({ layerName: mapping[slot] ?? slot, dataUrl: samplePhotos[i] ?? photoUrl }))
+            : mapping.foto ? [{ layerName: mapping.foto, dataUrl: photoUrl }] : []
+          const psd = await generatePsd(await dataUrlBytes(masterUrl), values, photoList)
+          const png = await exportPng(bytesToDataUrl(psd, 'image/vnd.adobe.photoshop'))
+          url = bytesToDataUrl(png, 'image/png')
+        } else {
+          url = draft.templateType.startsWith('GRID_20')
+            ? await renderGrid20(draft, samplePhotos.length ? samplePhotos : Array(20).fill(SAMPLE_PHOTO), '20 GOLDEN TICKET', data.tema_event, 0.22)
+            : await renderTemplate({ template: draft, photoUrl, data, previewScale: 0.25 })
+        }
+        if (alive && requestId === previewSeq.current) {
+          setPreview(url)
+          setPreviewError('')
+        }
+      } catch (error) {
+        if (alive && requestId === previewSeq.current) {
+          setPreviewError(error instanceof Error ? error.message : 'Gagal membuat preview.')
+        }
+      }
+    }, 400)
+    return () => { alive = false; clearTimeout(timer) }
+  }, [draft, mapping, photoSlots, state.registrations, state.events, eventId])
+
+  const setMaster = async (file: Blob, name: string) => {
+    const dataUrl = await readFileAsDataURL(file as File)
+    const key = await saveArtwork(file, dataUrl)
+    setDraft((d) => ({ ...d, artworkKey: key, customBackground: true, photopea: { assetKey: key, layers: mapping, fileName: name } }))
+    setStatus(`${name} siap. Klik Baca Layer.`)
+  }
+
+  const onMaster = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!/\.psd$/i.test(file.name)) { toast('Gunakan file PSD.'); return }
+    if (file.size > 40 * 1024 * 1024) { toast('Ukuran desain maksimal 40 MB.'); return }
+    try { await setMaster(file, file.name); toast('Master PSD tersimpan.') }
+    catch { toast('Gagal memuat PSD.', 'error') }
+  }
+
+  const useSample = async () => {
+    try {
+      const response = await fetch(`${import.meta.env.BASE_URL}templates/master-peserta.psd`)
+      if (!response.ok) throw new Error('Contoh tidak ditemukan.')
+      await setMaster(await response.blob(), 'master-peserta.psd')
+      toast('Master contoh dimuat.')
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Gagal memuat contoh.', 'error')
+    }
+  }
+
+  const readLayers = async () => {
+    const key = draft.photopea?.assetKey ?? draft.artworkKey
+    if (!key) { toast('Upload master PSD dulu.', 'error'); return }
+    setBusy(true)
+    try {
+      const url = await resolveArtwork(key)
+      if (!url) throw new Error('Master tidak ditemukan.')
+      const result = readPsdLayers(await dataUrlBytes(url))
+      const mapped = autoMap(result.layers)
+      setLayers(result.layers)
+      setMapping((prev) => ({ ...mapped, ...prev }))
+      setDraft((d) => ({ ...d, canvasWidth: result.width, canvasHeight: result.height }))
+      setStatus(result.layers.length
+        ? `${Object.keys(mapped).length} token otomatis terpetakan dari ${result.layers.length} layer.`
+        : 'Tidak ada layer terbaca.')
+      toast(result.layers.length ? `${Object.keys(mapped).length} token terpetakan otomatis.` : 'Layer tidak ditemukan.', result.layers.length ? 'success' : 'error')
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Gagal membaca PSD.')
+      toast('Gagal membaca PSD.', 'error')
+    } finally { setBusy(false) }
+  }
+
+  const changeMap = (token: string, layerName: string) => {
+    setMapping((prev) => {
+      const next = { ...prev }
+      if (layerName) next[token] = layerName
+      else delete next[token]
+      return next
+    })
+  }
+
+  const save = () => {
+    const photoLayer = mapping.foto
+    const photoBox = layers.find((l) => l.name === photoLayer)?.bounds
+    const box = photoBox
+      ? {
+        x: Math.round(photoBox.x), y: Math.round(photoBox.y),
+        width: Math.round(photoBox.width), height: Math.round(photoBox.height),
+        shape: draft.layoutConfig.photoBox.shape,
+      }
+      : draft.layoutConfig.photoBox
+    const next: EventTemplate = {
+      ...draft,
+      artworkKey: draft.photopea?.assetKey ?? draft.artworkKey,
+      customBackground: true,
+      photopea: { ...(draft.photopea ?? { assetKey: draft.artworkKey ?? '' }), layers: mapping, photoBounds: box },
+      layoutConfig: { ...draft.layoutConfig, photoBox: box },
+      updatedAt: new Date().toISOString(),
+    }
+    setDraft(next)
+    saveTemplate(next)
+    toast('Template disimpan dan dipublikasikan ke ruang Admin.')
+  }
+
+  const testOne = async () => {
+    const registration = state.registrations.find((r) => r.eventId === eventId && isApprovedStatus(r.status) && r.photos.length)
+    const key = draft.photopea?.assetKey ?? draft.artworkKey
+    if (!key || !registration) { toast('Butuh master + 1 peserta approved.', 'error'); return }
+    save()
+    setBusy(true); setStatus('Menguji generate 1 peserta...')
+    try {
+      const masterUrl = await resolveArtwork(key)
+      if (!masterUrl) throw new Error('Master tidak ditemukan.')
+      const values: Record<string, string> = {}
+      for (const [token, layer] of Object.entries(mapping)) {
+        if (token === 'foto' || !layer) continue
+        if (token === 'nama_anak') values[layer] = registration.childFullName
+        else if (token === 'nomor_peserta') values[layer] = `#${String(registration.participantNumber ?? 0).padStart(3, '0')}`
+        else if (token === 'kategori') values[layer] = registration.category
+        else if (token === 'predikat_juara') values[layer] = 'Peserta'
+        else if (token === 'tema_event') values[layer] = state.events.find((e) => e.id === eventId)?.theme ?? ''
+      }
+      const photoList = photoSlots.length
+        ? photoSlots.map((slot, i) => ({ layerName: mapping[slot] ?? slot, dataUrl: registration.photos[i]?.rawPhotoUrl ?? registration.photos[0].rawPhotoUrl }))
+        : mapping.foto && registration.photos[0]
+          ? [{ layerName: mapping.foto, dataUrl: registration.photos[0].rawPhotoUrl }]
+          : []
+      const psdBytes = await generatePsd(await dataUrlBytes(masterUrl), values, photoList)
+      const psdUrl = bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop')
+      const pngBytes = await exportPng(psdUrl)
+      setPreview(bytesToDataUrl(pngBytes, 'image/png'))
+      setStatus('Uji berhasil.')
+      toast('Uji generate berhasil.')
+      downloadDataUrl(psdUrl, `uji-${registration.childFullName}.psd`)
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Gagal menguji generate.')
+      toast('Gagal menguji generate.', 'error')
+    } finally { setBusy(false) }
+  }
+
+  if (typeof window === 'undefined') {
+    return (
+      <Card>
+        <SectionTitle title="Visual Template Builder" subtitle="Master PSD asli → petakan layer → generate otomatis" />
+        <p className="text-sm text-slate-500">Token teks dinamis: {TOKENS.filter((t) => t.key !== 'foto').map((t) => `{{${t.key}}}`).join(', ')}. Live Preview tersedia di browser.</p>
+      </Card>
+    )
+  }
+
+  return (
+    <div className="space-y-5">
+      <Card className="!p-4">
+        <SectionTitle title="Visual Template Builder" subtitle="Upload master PSD, petakan layer, lalu generate semua peserta otomatis" action={
+          <div className="flex flex-wrap gap-2">
+            <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-36">
+              {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
+            </Select>
+            <Select value={type} onChange={(e) => setType(e.target.value as EventTemplate['templateType'])} className="w-52">
+              {TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </Select>
+          </div>
+        } />
+      </Card>
+
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <Card className="!p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-slate-700">Master Desain</p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()}><FileUp size={14} /> Upload PSD</Button>
+              <Button size="sm" variant="ghost" onClick={useSample}><FileUp size={14} /> Master Contoh</Button>
+              <Button size="sm" onClick={readLayers} disabled={busy || !draft.photopea?.assetKey}>{busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpFromLine size={14} />} Baca Layer</Button>
+            </div>
+          </div>
+          <input ref={masterRef} type="file" accept=".psd" hidden onChange={onMaster} />
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+            {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload atau pakai master contoh.'}
+            <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
+          </div>
+          {status && <p className="mt-3 rounded-lg bg-brand-50 px-3 py-2 text-[11px] text-brand-800">{status}</p>}
+          <p className="mt-3 text-[11px] leading-relaxed text-slate-500">Layer dibaca langsung dari file PSD di browser. Photopea hanya dipakai diam-diam untuk export PNG, jadi tidak ada iklan di aplikasi.</p>
+        </Card>
+
+        <div className="space-y-4">
+          <Card className="!p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="label">Petakan Token → Layer</p>
+              <button className="text-[11px] font-semibold text-brand-600 underline" onClick={() => setMapping(autoMap(layers))}>petakan otomatis</button>
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1">
+              {[...TOKENS, ...photoSlots.map((name) => ({ key: name, label: name }))].map((token) => (
+                <span key={token.key} className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${mapping[token.key] ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>
+                  {mapping[token.key] ? `✓ ${token.label}` : `○ ${token.label}`}
+                </span>
+              ))}
+            </div>
+            <div className="mt-3 space-y-2">
+              {[...TOKENS, ...photoSlots.map((name) => ({ key: name, label: `Slot ${name}` }))].map((token) => (
+                <label key={token.key} className="block">
+                  <span className="text-[11px] font-semibold text-slate-600">{token.label}</span>
+                  <Select className="mt-1 w-full" value={mapping[token.key] ?? ''} onChange={(e) => changeMap(token.key, e.target.value)}>
+                    <option value="">— tidak dipakai —</option>
+                    {layers.map((layer) => <option key={layer.name} value={layer.name}>{layer.name} · {layer.kind}{layer.text ? ` "${layer.text.slice(0, 14)}"` : ''}</option>)}
+                  </Select>
+                </label>
+              ))}
+            </div>
+          </Card>
+
+          <Card className="!p-4">
+            <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Live Preview</p>
+            <p className="mb-2 text-[10px] text-slate-400">{draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
+            {preview
+              ? <img src={preview} alt="Preview template" className="mx-auto max-h-56 rounded-lg border border-slate-200" />
+              : <div className="flex h-32 items-center justify-center text-xs text-slate-400">Menyiapkan preview...</div>}
+            {previewError && <p className="mt-2 rounded-lg bg-rose-50 px-2 py-1.5 text-[11px] text-rose-700">{previewError}</p>}
+            <div className="mt-2"><Badge tone="slate">{draft.canvasWidth} × {draft.canvasHeight}</Badge></div>
+          </Card>
+
+          <Button className="w-full" onClick={save} disabled={!draft.photopea?.assetKey}><Save size={16} /> Simpan Template</Button>
+          <Button variant="ghost" className="w-full" onClick={testOne} disabled={busy || !draft.photopea?.assetKey}><Eye size={14} /> Simpan & Uji 1 Peserta</Button>
+          <Button variant="ghost" className="w-full" onClick={() => { setDraft(newDraft(eventId, type)); setMapping({}); setLayers([]) }}><Trash2 size={14} /> Kosongkan</Button>
+          <div className="grid grid-cols-2 gap-2">
+            <Input label="Lebar" type="number" value={draft.canvasWidth} onChange={(e) => setDraft({ ...draft, canvasWidth: Number(e.target.value) })} />
+            <Input label="Tinggi" type="number" value={draft.canvasHeight} onChange={(e) => setDraft({ ...draft, canvasHeight: Number(e.target.value) })} />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
