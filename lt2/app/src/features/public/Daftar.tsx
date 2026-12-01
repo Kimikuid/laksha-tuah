@@ -254,7 +254,7 @@ export function Daftar() {
                       <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${style.color}`}><Icon size={17} /></span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
-                          <span className="truncate text-xs font-bold text-slate-800">{p.packageName}</span>
+                          <span className="line-clamp-2 text-xs font-bold leading-snug text-slate-800">{p.packageName}</span>
                           {style.badge && <span className="shrink-0 rounded bg-brand-100 px-1.5 py-0.5 text-[8px] font-bold uppercase text-brand-700">{style.badge}</span>}
                         </span>
                         <span className="mt-0.5 block text-[10px] text-slate-500">{p.photoQuota} foto{p.includesTrophy ? ` · piala ${p.trophyType?.replace(/_/g, ' ')}` : ''}</span>

@@ -104,6 +104,12 @@ Setelah restore: tidak ada lagi file `.trashed-*` di luar `node_modules` (dicek 
 | `npm run test:smoke` | ✅ **27 tests passed** |
 | `vite build` | ✅ Lolos, 8,39 dtk, `dist/assets/index-C3Tmja3T.js` (880,8 kB — warning chunk > 500 kB tetap ada, non-blocking) |
 
+### Perbaikan 2026-12-01 — nama paket Anti Zonk terpotong di wizard daftar
+- **Masalah:** di langkah Pilih Paket wizard (`src/features/public/Daftar.tsx:257`), nama paket memakai `truncate` satu baris; nama panjang "Anti Zonk 10 Foto + Piala 1 Kaki" / "… 2 Kaki" terpotong jadi ellipsis di kartu mobile, apalagi badge "Dapat piala" ikut memakan lebar.
+- **Perbaikan:** `truncate` → `line-clamp-2 leading-snug`, nama kini membungkus sampai 2 baris. Satu file diubah, tanpa ubah teks/nama paket.
+- **Verifikasi 2026-12-01 (VM Linux):** `npm run typecheck` bersih, `npm test` 102/102, `npm run test:smoke` 27/27, `vite build` lolos 6,77 dtk (warning chunk > 500 kB tetap ada, tidak berubah).
+- **Catatan:** perbaikan ini di proyek lokal lt2. Artefak live 'Laksha Tuah Photo Contest Studio' adalah port lt2 — perlu di-port ulang (atau perbaikan satu baris yang sama diterapkan di sana) agar kartu di artefak ikut membaik.
+
 ### Sisa masalah
 - Warning chunk JS > 500 kB (non-blocking, sudah ada sebelumnya).
 - RBAC belum di-enforce (kondisi lama, bukan regresi).
