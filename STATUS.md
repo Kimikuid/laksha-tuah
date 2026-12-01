@@ -7,7 +7,6 @@
 - **Tanggal verifikasi:** 2026-12-01, di VM Linux ini (bukan Termux). Perintah Termux di AGENTS.md tidak dipakai.
 
 ## 1. Restore file `.trashed-*`
-
 ZIP berisi 601 file bernama `.trashed-<angka>-<namaasli>` — bukan hanya 14 file proyek, tapi juga ~587 file di dalam `node_modules/` (`.ts`/`.d.ts` library ikut ke-rename saat ZIP dibuat di HP).
 
 **Di-restore ke nama aslinya (13 file proyek):**
@@ -64,12 +63,55 @@ Setelah restore: tidak ada lagi file `.trashed-*` di luar `node_modules` (dicek 
 7. **RBAC belum di-enforce** (role hanya switcher demo, tanpa route guard) — sudah dicatat di AGENTS.md sebagai kondisi saat ini, bukan regresi.
 
 ## 4. Masalah yang masih tersisa
-1. `npm test` / `npm run test:smoke` gagal di Linux karena prefix `node` pada binary esbuild 0.28.2 (lihat §2). Perlu perbaikan skrip, bukan kode.
-2. Gap SOP §3 butir 1–6 (Publikasi, kontak resmi, teks SOP verbatim, caption baku, status 5 tahap, engagement).
+1. ~~`npm test` / `npm run test:smoke` gagal di Linux karena prefix `node` pada binary esbuild 0.28.2~~ — **SELESAI 2026-12-01**: skrip kini memanggil `esbuild` langsung (via `node_modules/.bin` yang disediakan npm); `npm test` dan `npm run test:smoke` lolos di Linux.
+2. ~~Gap SOP §3 butir 1–6 (Publikasi, kontak resmi, teks SOP verbatim, caption baku, status 5 tahap, engagement)~~ — **SELESAI 2026-12-01** (lihat §6).
 3. Warning chunk > 500 kB (non-blocking).
-4. Bukan repo git (tidak ada `.git`), jadi belum ada versioning/riwayat perubahan.
+4. ~~Bukan repo git (tidak ada `.git`)~~ — **SELESAI 2026-12-01**: git di-init di `~/workspace/lt2/`, commit awal `96bd42b`, tanpa remote (tidak di-push).
+5. RBAC belum di-enforce (role hanya switcher demo) — sudah dicatat di AGENTS.md sebagai kondisi saat ini, bukan regresi.
+
+## 6. Pengembangan 2026-12-01 — Publikasi SOP, status 5 tahap, engagement, git
+
+### Langkah 1 — Tab Publikasi SOP (Admin)
+- **Baru: `src/features/admin/Publikasi.tsx`, rute `/admin/publikasi`** (didaftarkan di `src/App.tsx`, nav Admin di `src/components/Layout.tsx` + tautan di Admin Dashboard).
+- **Baru: `src/lib/publication.ts`** — data + logika publikasi:
+  - `getSopPosters(event)`: 7 poster SOP — (1) Teaser Opening New Event, (2) Banner Utama Pendaftaran & Hadiah, (3) Slide Syarat Lomba, (4) Slide Kriteria Penilaian, (5) Poster Promo Anti Zonk, (6) Poster Giveaway Piala, (7) Banner Resmi Close. Pratinjau visual per poster (kanvas krim / putih / oranye brand, sesuai identitas proyek — bukan pink-marun) + **unduh PNG 1080×1350** via `renderPosterPng()` (canvas 2D, bukan placeholder).
+  - `getCaptionCatalog(event)`: katalog caption **10 jenis postingan** SOP Bagian III, siap salin.
+  - `buildParticipantCaption(reg, event)`: **format caption baku SOP** (Nomor Peserta, Nama, Kategori BABY/KIDS, Usia, Domisili, Akun IG, ajakan LIKE & KOMENTAR untuk Best Popular, larangan spam/beli like, hashtag `#LakshaTuahPhotoContest #LombaFotoAnak #LombaFotoAnakIndonesia #BabyAndKidsPhotoContest #LombaFotoBayi`). Dipakai otomatis di `AsetPeserta.tsx` (menggantikan format caption lama) dan ditampilkan sebagai contoh terisi data di halaman Publikasi.
+  - Kontak resmi `WA 085113742889` / `IG @lakshaphotocontest` (konstanta `OFFICIAL_WA`/`OFFICIAL_IG` di `src/lib/utils.ts`) tampil di header Publikasi, semua poster, dan footer halaman Status publik + Beranda.
+- **Teks SOP verbatim** di `src/lib/utils.ts`: `REQUIREMENTS` (7 syarat) dan `CRITERIA` (12 kriteria) kini kata-per-kata dari SOP Bagian I butir 3–4 (sebelumnya parafrase/kata kunci). Beranda menampilkan kriteria sebagai daftar bernomor (sebelumnya chips kata kunci).
+- **Hadiah utama** sudah sesuai SOP (`MAIN_AWARDS`: Best of the Best Rp 200rb + Piala + Piagam, Juara Umum Rp 100rb, Juara Harapan Rp 75rb, Juara Favorite Rp 50rb, Best Popular Piala + E-Piagam) — tidak diubah.
+
+### Langkah 2 — Skrip test Linux + status 5 tahap + like/komentar
+- **`package.json`**: skrip `test`/`test:smoke` kini memanggil `esbuild` langsung (npm menyediakan `node_modules/.bin` di PATH), bukan `node node_modules/esbuild/bin/esbuild` (binary ELF). Cara Termux di AGENTS.md tidak diubah (di sana tetap memakai binary esbuild yang disalin ke `/data/.../tools/`).
+- **Status peserta 5 tahap SOP** (`src/types.ts`): `RegistrationStatus` kini `PENDING_VERIFY | REGISTERED | PUBLISHED | JUDGED | FULFILLED | REJECTED` (dulu `PENDING_VERIFY | APPROVED | REJECTED`). Helper di `src/lib/utils.ts`: `REGISTRATION_STAGES`, `SOP_STATUS_LABELS`, `isApprovedStatus()` (REGISTERED ke atas = dulu APPROVED), `stageIndex()`, `migrateRegistrationStatus()`.
+  - **Migrasi aman** di `loadState` (`src/store/store.tsx`, `schemaVersion` 2 → 3): `APPROVED` lama → `REGISTERED`; `isPostedToIg=true` → `PUBLISHED`; ada pemenang → `JUDGED`; pemenang dengan fulfillment `COMPLETED` → `FULFILLED`. Data localStorage lama tetap terbaca.
+  - **Aksi store baru**: `setRegistrationStatus()` (hanya transisi sah: PENDING→REGISTERED, REGISTERED→PUBLISHED, PUBLISHED→JUDGED, JUDGED→FULFILLED), `updateEngagement()`. `approveRegistration()` kini memberi `REGISTERED` (+ nomor peserta) dan tidak memundurkan peserta yang sudah lebih jauh; `markPosted()` memajukan REGISTERED→PUBLISHED; `publishWinners()` memajukan pemenang ke JUDGED; `updateWinner()` dengan fulfillment `COMPLETED` memajukan ke FULFILLED.
+  - **Tampilan**: stepper 5 tahap di halaman Status publik (`src/features/public/Status.tsx`: Menunggu Verifikasi → Terdaftar → Sudah Diposting → Dinilai → Selesai / Hadiah Terkirim) + label tahap; Verifikasi Admin kini 6 tab (Menunggu/Terdaftar/Diposting/Dinilai/Selesai/Ditolak) + tombol maju tahap; Admin Dashboard menampilkan hitungan per tahap.
+  - **Alur lama tetap jalan**: approve → nomor peserta (max+1), tolak + kupon kembali ACTIVE, kupon, penjurian manual Owner, keuangan (pakai `isApprovedStatus`) — semua test lama yang relevan tetap lolos (disesuaikan ke status baru).
+- **Like & komentar / Best Popular**: field `likes`, `comments`, `engagementUpdatedAt` di `Registration`; helper `totalEngagement()` + `sortByPopularity()`; input di Admin (modal detail Verifikasi + kartu peserta di Aset Peserta, nilai negatif dibatasi 0); tampil di Status publik dan Penjurian — Penjurian punya sortir **Terpopuler** (default), peringkat Best Popular top-3, dan badge like/komentar per foto. Penetapan pemenang utama tetap manual Owner (tidak diubah).
+- **Seed** (`src/data/seed.ts`): memakai status baru + engagement awal (Alya FULFILLED 342/58, Bima JUDGED 187/31, Cinta REGISTERED 128/24, Daffa REGISTERED 96/18, Gita PUBLISHED 210/41, Elsa & Fajar PENDING_VERIFY).
+- **Test**: full **102/102** (dari 88; +14 test baru di bagian 7: migrasi status, transisi, engagement, poster/caption SOP, render Publikasi/Penjurian/Status), smoke **27/27** (dari 25; + halaman Publikasi + cek tahap SOP). Catatan: test stateful bagian 7 me-mount ulang `StoreProvider` karena bagian 3 meng-unmount renderer-nya.
+
+### Langkah 3 — Git
+- Repo di-init di `~/workspace/lt2/` (bukan di dalam `lt2/app`, supaya `STATUS.md` + `lt2/prd.md` ikut ter-versioning). `.gitignore`: `node_modules/`, `dist/`, `**/test/*.cjs`, `*.tsbuildinfo`, `.DS_Store`, `.env*` (terverifikasi dengan `git check-ignore`).
+- **Commit awal `96bd42b`** (62 file), pesan menjelaskan ketiga langkah. **Tidak ada remote, tidak di-push.** Identitas commit lokal: `Muse Spark <muse@localhost>` (config lokal repo saja).
+
+### Verifikasi akhir 2026-12-01 (VM Linux ini, Node v24)
+| Perintah | Hasil |
+|---|---|
+| `npm run typecheck` (`tsc -b`) | ✅ Bersih |
+| `npm test` | ✅ **102/102 passed, 0 failed** |
+| `npm run test:smoke` | ✅ **27 tests passed** |
+| `vite build` | ✅ Lolos, 8,39 dtk, `dist/assets/index-C3Tmja3T.js` (880,8 kB — warning chunk > 500 kB tetap ada, non-blocking) |
+
+### Sisa masalah
+- Warning chunk JS > 500 kB (non-blocking, sudah ada sebelumnya).
+- RBAC belum di-enforce (kondisi lama, bukan regresi).
+- Poster PNG diunduh dari render canvas 2D (bukan dari template PSD/Photopea) — disengaja: poster SOP adalah materi teks, bukan frame peserta; pratinjau + PNG-nya nyata, bukan placeholder.
+- Commit memakai identitas lokal `Muse Spark <muse@localhost>`; ganti dengan identitas user bila diinginkan (`git config user.name/email` di `~/workspace/lt2/`).
 
 ## 5. Langkah pengembangan berikutnya (untuk ditanyakan ke user)
-1. **Tambah tab Publikasi SOP** (7 poster + katalog caption 10 jenis, format caption baku, kontak WA/IG resmi, teks 7 syarat + 12 kriteria verbatim SOP) — atau cukup rapikan teks SOP dulu tanpa tab baru?
-2. **Perbaiki skrip test Linux + modelkan status 5 tahap SOP & pencatatan like/komentar** (Best Popular) — perlu persetujuan karena menyentuh `types.ts`/`store.tsx`.
-3. **Init git + `.gitignore`** (`node_modules/`, `dist/`, `test/*.cjs`) sebelum pengembangan lanjut, supaya restore seperti ini tidak terulang tanpa jejak?
+1. ~~Tambah tab Publikasi SOP …~~ — **selesai 2026-12-01 (lihat §6)**.
+2. ~~Perbaiki skrip test Linux + modelkan status 5 tahap SOP & pencatatan like/komentar~~ — **selesai 2026-12-01 (lihat §6)**.
+3. ~~Init git + `.gitignore`~~ — **selesai 2026-12-01 (lihat §6)**.
+4. Berikutnya (belum dikerjakan): RBAC di-enforce (route guard per peran), code-splitting untuk warning chunk > 500 kB, ekspor aset 300 DPI.
