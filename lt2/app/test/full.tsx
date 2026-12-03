@@ -22,8 +22,8 @@ import {
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto, participantWaLink,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
-import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError } from '../src/lib/gas'
-import { buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal } from '../src/lib/gasMap'
+import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
+import { buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork } from '../src/lib/assetStore'
@@ -3272,6 +3272,47 @@ test('gas: gasSetStaffPassword mengirim aksi setStaffPassword dengan userId', as
     assert.equal(body.session, 'SES-UJI')
     assert.equal(body.userId, 'usr_dina')
     assert.equal(body.password, 'sandi-baru-123')
+  } finally {
+    restore()
+  }
+})
+
+test('gas: uploadPhotoToGas mengirim draftId + childName untuk topik per peserta', async () => {
+  const { calls, restore } = withMockGasFetch({ ok: true, photoId: 'pho-1', url: 'https://example.invalid/f1.jpg', topicId: 5, messageId: 42, chatId: -100123 })
+  try {
+    const res = await uploadPhotoToGas('data:image/jpeg;base64,/9j/abc', { caption: 'Foto peserta Uji Anak', photoIndex: 0, draftId: 'reg_lokal_1', childName: 'Uji Anak' })
+    assert.equal(res.photoId, 'pho-1')
+    assert.equal(res.topicId, 5)
+    assert.equal(res.messageId, 42)
+    assert.equal(calls.length, 1)
+    const body = JSON.parse(calls[0].body) as Record<string, unknown>
+    assert.equal(body.action, 'uploadPhoto')
+    assert.equal(body.draftId, 'reg_lokal_1')
+    assert.equal(body.childName, 'Uji Anak')
+    assert.equal(body.base64, '/9j/abc')
+  } finally {
+    restore()
+  }
+})
+
+test('gasMap: resolveGasRegistrationId memetakan id lokal → id GAS, tanpa entri dikembalikan apa adanya', () => {
+  registerGasRegistrationId('reg_lokal_1', 'reg_gas_abc')
+  assert.equal(resolveGasRegistrationId('reg_lokal_1'), 'reg_gas_abc')
+  assert.equal(resolveGasRegistrationId('reg_tanpa_entri'), 'reg_tanpa_entri')
+  assert.equal(resolveGasRegistrationId('reg-1'), 'reg-1', 'id hasil hidrasi sudah id GAS — tidak berubah')
+})
+
+test('gas: aksi deleteRegistration dikirim dengan sesi staf (hapus pendaftaran + foto Telegram)', async () => {
+  const { calls, restore } = withMockGasFetch({ ok: true, message: 'Pendaftaran dihapus.', telegramDeleted: 3, telegramFailed: 0, telegramSkipped: 0 })
+  try {
+    const res = await gas<{ message: string; telegramDeleted: number }>('deleteRegistration', { registrationId: 'reg_gas_abc' }, { withSession: true })
+    assert.equal(res.message, 'Pendaftaran dihapus.')
+    assert.equal(res.telegramDeleted, 3)
+    assert.equal(calls.length, 1)
+    const body = JSON.parse(calls[0].body) as Record<string, unknown>
+    assert.equal(body.action, 'deleteRegistration')
+    assert.equal(body.registrationId, 'reg_gas_abc')
+    assert.equal(body.session, 'SES-UJI')
   } finally {
     restore()
   }

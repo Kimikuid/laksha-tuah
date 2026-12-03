@@ -117,6 +117,23 @@ export const resolveGasId = (table: string, id: number | string): number | strin
   return hit ?? id
 }
 
+/**
+ * Peta id pendaftaran GAS untuk pendaftaran yang dibuat di sesi ini
+ * (`localId` → id baris GAS dari balikan `submitRegistration`). Dipakai
+ * mirror hapus/verifikasi supaya menargetkan baris Sheet yang benar —
+ * pendaftaran baru lokal belum punya entri `gasIdByTable` (baru terisi
+ * saat hidrasi ulang). Bila tidak ada entri, id dikembalikan apa adanya:
+ * pendaftaran hasil hidrasi sudah memakai id GAS sebagai id lokal.
+ */
+const gasRegistrationIdByLocalId = new Map<string, string>()
+
+export const registerGasRegistrationId = (localId: string, gasId: string): void => {
+  if (localId && gasId) gasRegistrationIdByLocalId.set(localId, gasId)
+}
+
+export const resolveGasRegistrationId = (localId: string): string =>
+  gasRegistrationIdByLocalId.get(localId) ?? localId
+
 /** 'Piala' | 'Medali' | ... (kolom `kind` Sheet Prizes) → `PrizeType` live. */
 const prizeTypeFromGasKind = (kind: string): PrizeType => {
   switch (kind) {
@@ -996,6 +1013,10 @@ export const mirrorRegistrationToGas = async (
         const uploaded = await uploadPhotoToGas(resized, {
           caption: `Foto peserta ${reg.childFullName}`,
           photoIndex: photo.photoIndex,
+          // draftId yang sama untuk semua foto satu pendaftaran → GAS
+          // membuat/memakai SATU topik Telegram per peserta.
+          draftId: reg.id,
+          childName: reg.childFullName,
         })
         photoIds.push(uploaded.photoId)
       }
@@ -1003,10 +1024,14 @@ export const mirrorRegistrationToGas = async (
     let paymentProofPhotoId: string | undefined
     if (typeof reg.paymentProofUrl === 'string' && reg.paymentProofUrl.indexOf('data:') === 0) {
       const resized = await resizeImageToJpeg(reg.paymentProofUrl)
-      const uploaded = await uploadPhotoToGas(resized, { caption: `Bukti bayar ${reg.childFullName}` })
+      const uploaded = await uploadPhotoToGas(resized, {
+        caption: `Bukti bayar ${reg.childFullName}`,
+        draftId: reg.id,
+        childName: reg.childFullName,
+      })
       paymentProofPhotoId = uploaded.photoId
     }
-    await gas('submitRegistration', {
+    const submitted = await gas<{ registrationId: string }>('submitRegistration', {
       eventId: reg.eventId,
       packageId: opts.reversePkgMap.get(reg.packageId) ?? reg.packageId,
       childFullName: reg.childFullName,
@@ -1020,7 +1045,14 @@ export const mirrorRegistrationToGas = async (
       couponCode: opts.couponCode ?? '',
       paymentMethodId: reg.paymentMethodId ?? '',
       paymentProofPhotoId: paymentProofPhotoId ?? '',
+      // draftId yang sama dengan unggahan foto → GAS mengaitkan topik
+      // Telegram peserta ini ke baris pendaftaran GAS yang baru dibuat.
+      draftId: reg.id,
     })
+    // Catat pemetaan id lokal → id GAS supaya mirror verifikasi/hapus
+    // berikutnya menargetkan baris Sheet yang benar (tanpa menunggu
+    // hidrasi ulang).
+    if (submitted?.registrationId) registerGasRegistrationId(reg.id, submitted.registrationId)
   } catch (e) {
     opts.onError(e instanceof Error ? e.message : 'Gagal menyinkronkan pendaftaran ke Google Sheets.')
   }

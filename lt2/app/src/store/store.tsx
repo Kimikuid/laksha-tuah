@@ -13,7 +13,7 @@ import {
   announcementToGasRow, applyGasHydration, buildPackageIdMap, buildReversePackageIdMap,
   catalogPackageCode, catalogPackageToGasRow, costItemToGasRow, eventCouponToGasRow, eventToGasRow,
   faqItemToGasRow, homeSlideToGasRow, loadGasState, mapGasRegistrationToLocal,
-  mirrorRegistrationToGas, paymentMethodToGasRow, prizeToGasRow, resolveGasId, testimonialToGasRow, trophyTypeFromText,
+  mirrorRegistrationToGas, paymentMethodToGasRow, prizeToGasRow, resolveGasId, resolveGasRegistrationId, testimonialToGasRow, trophyTypeFromText,
 } from '../lib/gasMap'
 import { saveArtwork } from '../lib/assetStore'
 import {
@@ -1180,7 +1180,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       })
       // GAS menetapkan nomornya sendiri (max+1 di server) — samakan lewat refresh.
-      mirrorGas('verifyRegistration', { registrationId: id, decision: 'APPROVE' })
+      // resolveGasRegistrationId: pendaftaran yang dibuat di sesi ini memakai
+      // id GAS dari balikan submitRegistration, bukan id lokal.
+      mirrorGas('verifyRegistration', { registrationId: resolveGasRegistrationId(id), decision: 'APPROVE' })
     },
 
     rejectRegistration: (id, reason) => {
@@ -1206,7 +1208,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         auditLog: audit(s, 'Pendaftar ditolak', `${target.childFullName} · ${reason}`),
       }
       })
-      mirrorGas('verifyRegistration', { registrationId: id, decision: 'REJECT', rejectionReason: reason })
+      mirrorGas('verifyRegistration', { registrationId: resolveGasRegistrationId(id), decision: 'REJECT', rejectionReason: reason })
     },
 
     setRegistrationStatus: (id, status) => setState((s) => {
@@ -2901,6 +2903,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           auditLog: audit(s, 'Pendaftaran dihapus', `${target.childFullName} · Event #${target.eventId}`),
         }
       })
+      // Mode GAS: hapus juga baris Sheet + foto-foto Telegram peserta
+      // (aksi deleteRegistration GAS — best-effort, lokal tetap terhapus).
+      mirrorGas('deleteRegistration', { registrationId: resolveGasRegistrationId(id) })
       return { ok: true, message: 'Pendaftaran dihapus.' }
     },
 

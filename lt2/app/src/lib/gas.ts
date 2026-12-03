@@ -198,18 +198,26 @@ export const resizeImageToJpeg = async (source: Blob | string): Promise<string> 
   return canvas.toDataURL('image/jpeg', GAS_JPEG_QUALITY)
 }
 
-/** Unggah satu foto (data URL / base64) ke channel Telegram via GAS. */
+/**
+ * Unggah satu foto (data URL / base64) ke Telegram via GAS.
+ * `draftId` = id pendaftaran lokal (sama untuk semua foto + bukti bayar satu
+ * pendaftaran) → GAS membuat/memakai SATU topik Telegram per peserta;
+ * `childName` = judul topik sebelum approve. Tanpa keduanya, foto masuk
+ * channel lama seperti dulu (kompatibel mundur).
+ */
 export const uploadPhotoToGas = async (
   dataUrlOrBase64: string,
-  opts: { caption?: string; registrationId?: string; photoIndex?: number } = {},
-): Promise<{ photoId: string; url: string }> => {
+  opts: { caption?: string; registrationId?: string; photoIndex?: number; draftId?: string; childName?: string } = {},
+): Promise<{ photoId: string; url: string; topicId?: number | null; messageId?: number; chatId?: number | string }> => {
   const base64 = dataUrlToBase64(dataUrlOrBase64)
   if (!base64) throw new GasError('Data foto tidak ditemukan.')
-  return gas<{ photoId: string; url: string }>('uploadPhoto', {
+  return gas<{ photoId: string; url: string; topicId?: number | null; messageId?: number; chatId?: number | string }>('uploadPhoto', {
     base64,
     caption: opts.caption ?? 'Foto peserta Laksha',
     registrationId: opts.registrationId ?? '',
     photoIndex: opts.photoIndex ?? 0,
+    draftId: opts.draftId ?? '',
+    childName: opts.childName ?? '',
   })
 }
 
