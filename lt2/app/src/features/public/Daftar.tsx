@@ -5,6 +5,7 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Lightbox, Modal, SectionTitle, useToast } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { resolveArtwork } from '../../lib/assetStore'
+import { handleImgError } from './imgFallback'
 import { catalogPackageCode } from '../../lib/gasMap'
 import { packageIconFor } from '../../lib/packageIcons'
 import { checkCooldown, classifyAge, couponDiscount, eventCouponClaimError, eventCouponDiscount, mainPrizes, normalizeHandle, readFileAsDataURL, rupiah, uid } from '../../lib/utils'
@@ -60,6 +61,59 @@ export const hasValidPackageSelection = (
   wizardPackages: ContestEvent['packages'],
 ): boolean => packageId !== 0 && wizardPackages.some((p) => p.id === packageId)
 
+/* ===== Draft wizard (M18) =====
+   Isian form tersimpan ke localStorage (tanpa foto mentah; foto hanya
+   dicatat namanya) dan dipulihkan saat pendaftar kembali — refresh atau
+   pindah halaman tidak lagi menghapus semua isian. SATU kunci saja (bukan
+   per event): draft selalu milik wizard yang terakhir diisi, dan
+   `eventId` di dalam payload tetap mencegah draft event lain ikut pulih.
+   Satu kunci juga membuat penghapusan draft bisa dilakukan dengan satu
+   `removeItem` — tanpa enumerasi kunci (yang tidak tersedia di semua
+   lingkungan, mis. stub localStorage test). */
+const DRAFT_KEY = 'laksha-daftar-draft-v1'
+
+interface WizardDraft {
+  v: 1
+  eventId: number
+  step: number
+  childName: string
+  isTwin: boolean
+  twinName: string
+  birthDate: string
+  domicile: string
+  handle: string
+  whatsapp: string
+  packageId: number
+  couponQuery: string
+  eventCouponCode: string
+  paymentMethodId: number
+  photoNames: string[]
+}
+
+const readDraft = (eventId: number): WizardDraft | null => {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as WizardDraft
+    if (!parsed || parsed.v !== 1 || parsed.eventId !== eventId) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+/** Hapus draft wizard (dipakai tombol "Hapus draft", setelah sukses
+ *  terkirim, dan isolasi test — localStorage stub test dipakai bersama
+ *  semua test). */
+export const clearWizardDraft = () => {
+  try { localStorage.removeItem(DRAFT_KEY) } catch { /* abaikan */ }
+}
+
+/** Placeholder pembayaran yang TIDAK BOLEH tampil ke pendaftar (M4):
+ *  "Transfer BCA 1234567890…" adalah nomor contoh seed, bukan rekening
+ *  panitia. Instruksi pembayaran hanya ditampilkan bila bukan placeholder. */
+const PAYMENT_INFO_PLACEHOLDER = /1234567890/
+
 export function Daftar() {
   // ADAPTASI PORT (W3): claimEventCoupon/releaseEventCoupon + gasEnabled/
   // gasStatus/gasError/gasRefresh dipertahankan dari Daftar lt2 (ccab4ea)
@@ -109,6 +163,13 @@ export function Daftar() {
   const [submitting, setSubmitting] = useState(false)
   const [claiming, setClaiming] = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  // M7: guard double-submit yang berlaku seketika (ref, bukan hanya state
+  // `submitting` yang baru mematikan tombol setelah re-render).
+  const submittingRef = useRef(false)
+  // M18: draft wizard — ada tidaknya draft tersimpan + nama-nama foto draft
+  // (foto mentah tidak pernah disimpan; foto draft harus dipilih ulang).
+  const [hasDraft, setHasDraft] = useState(false)
+  const [draftPhotoNames, setDraftPhotoNames] = useState<string[]>([])
 
   const pkg = event?.packages.find((p) => p.id === packageId)
   // ADAPTASI PORT (W3): paket katalog aktif event ini + paket katalog
@@ -166,7 +227,9 @@ export function Daftar() {
   // Kupon yang diklaim tetapi tidak memberi potongan pada paket terpilih
   // (mis. paket diganti setelah klaim dan paket baru di luar cakupan
   // kupon) — ditandai jelas; server tetap penegak terakhir saat kirim.
-  const couponNotice = coupon && pkg && discount === 0
+  // m16: peringatan ini juga berlaku untuk kupon event, bukan hanya kupon
+  // legacy (sebelumnya kupon event yang jadi 0 diam-diam lolos).
+  const couponNotice = pkg && discount === 0 && (coupon || eventCoupon)
     ? 'Kupon ini tidak memberi potongan untuk paket yang dipilih — paket ini di luar cakupan kupon. Ganti paket atau lepas kuponnya.' : ''
   const finalAmount = Math.max(0, (pkg?.price ?? 0) - discount)
   const needProof = finalAmount > 0
@@ -179,6 +242,11 @@ export function Daftar() {
   const paymentSummary = ownerMethods.length
     ? ownerMethods.map((m) => m.label).join(' · ')
     : undefined
+  // M4: instruksi pembayaran dari panitia hanya ditampilkan bila bukan
+  // placeholder "Transfer BCA 1234567890…" (nomor contoh seed, bukan
+  // rekening panitia).
+  const paymentInfoText = event?.paymentInfo?.trim() ?? ''
+  const showPaymentInfo = paymentInfoText.length > 0 && !PAYMENT_INFO_PLACEHOLDER.test(paymentInfoText)
 
   useEffect(() => {
     let alive = true
@@ -202,6 +270,58 @@ export function Daftar() {
       setPackageId((visible.find((p) => p.isFeatured) ?? visible[0] as EventPackage).id)
     }
   }, [event, wizardPackages, packageId])
+
+  // M18: pulihkan draft wizard — sekali saja, setelah event final
+  // diketahui. Di mode GAS, pemulihan menunggu hidrasi selesai
+  // (gasStatus 'ready'): sebelum itu event yang tampil masih seed, dan
+  // draft event lain tidak boleh ikut pulih.
+  const restoredRef = useRef(false)
+  useEffect(() => {
+    if (restoredRef.current || !event) return
+    if (gasEnabled && gasStatus !== 'ready') return
+    restoredRef.current = true
+    const d = readDraft(event.id)
+    if (!d) { setHasDraft(false); return }
+    // Draft hanya dipulihkan bila paketnya masih tampil di wizard event ini
+    // — mencegah draft dari paket/event lain (id paket berbeda) ikut pulih.
+    if (d.packageId && !wizardPackages.some((p) => p.id === d.packageId)) { setHasDraft(false); return }
+    setHasDraft(true)
+    setStep(Math.min(Math.max(0, d.step), STEPS.length - 1))
+    setChildName(d.childName ?? '')
+    setIsTwin(!!d.isTwin)
+    setTwinName(d.twinName ?? '')
+    setBirthDate(d.birthDate ?? '')
+    setDomicile(d.domicile ?? '')
+    setHandle(d.handle ?? '')
+    setWhatsapp(d.whatsapp ?? '')
+    if (d.packageId) setPackageId(d.packageId)
+    setCouponQuery(d.couponQuery ?? '')
+    setEventCouponCode(d.eventCouponCode ?? '')
+    if (d.paymentMethodId) setPaymentMethodId(d.paymentMethodId)
+    setDraftPhotoNames(d.photoNames ?? [])
+  }, [event, gasEnabled, gasStatus, wizardPackages])
+
+  // M18: simpan draft setiap isian berubah (kecuali setelah terkirim).
+  // Foto mentah TIDAK disimpan — hanya nama file-nya (lihat M19 di
+  // FIX-SPEC-PUBLIK.md untuk penyimpanan foto lokal yang benar).
+  useEffect(() => {
+    if (!event || submitted) return
+    // Jangan timpa draft sebelum pemulihan sempat jalan.
+    if (!restoredRef.current) return
+    const anyFilled = childName.trim() || birthDate || domicile || handle || whatsapp || photos.length > 0 || step > 0
+    if (!anyFilled) {
+      clearWizardDraft()
+      setHasDraft(false)
+      return
+    }
+    const d: WizardDraft = {
+      v: 1, eventId: event.id, step, childName, isTwin, twinName, birthDate,
+      domicile, handle, whatsapp, packageId, couponQuery, eventCouponCode,
+      paymentMethodId, photoNames: photos.map((p) => p.name),
+    }
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)) } catch { /* kuota penuh — draft dilepas, pendaftaran tetap jalan */ }
+    setHasDraft(true)
+  }, [event, submitted, step, childName, isTwin, twinName, birthDate, domicile, handle, whatsapp, packageId, couponQuery, eventCouponCode, paymentMethodId, photos])
 
   // ADAPTASI PORT (W3): guard hidrasi GAS dari Daftar lt2 (ccab4ea) —
   // live tidak punya ini karena datanya selalu dari server. Selama
@@ -249,6 +369,16 @@ export function Daftar() {
       </Card>
     </div>
   )
+
+  /** m11: hapus pesan error field begitu pengguna memperbaiki isiannya —
+   *  jangan tunggu tombol Lanjut/Kirim ditekan lagi. */
+  const clearError = (key: string) =>
+    setErrors((prev) => {
+      if (!prev[key]) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
 
   const validate = (target: number) => {
     const errs: Record<string, string> = {}
@@ -299,7 +429,7 @@ export function Daftar() {
     let error = ''
     const accepted: PickedPhoto[] = []
     for (const file of files) {
-      if (!ACCEPTED.includes(file.type)) { error = 'Format harus JPG, PNG, atau WEBP.'; continue }
+      if (!ACCEPTED.includes(file.type)) { error = 'Format harus JPG, PNG, atau WEBP. Foto HEIC dari iPhone belum didukung — ubah ke JPG dulu (di iPhone: Pengaturan › Kamera › Format › Paling Kompatibel) atau konversi lewat aplikasi Foto.'; continue }
       if (file.size > 10 * 1024 * 1024) { error = `Ukuran ${file.name} melebihi 10 MB.`; continue }
       accepted.push({ id: uid('pick'), name: file.name, size: file.size, dataUrl: await readFileAsDataURL(file) })
     }
@@ -307,15 +437,18 @@ export function Daftar() {
     const merged = [...photos, ...accepted].slice(0, pkg.photoQuota)
     if (photos.length + accepted.length > pkg.photoQuota) toast(`Kuota paket ${pkg.photoQuota} foto, foto tambahan diabaikan.`, 'info')
     setPhotos(merged)
+    setDraftPhotoNames([])
+    clearError('photos')
     e.target.value = ''
   }
 
   const onProof = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    if (!ACCEPTED.includes(file.type)) { toast('Format bukti harus JPG, PNG, atau WEBP.', 'error'); return }
+    if (!ACCEPTED.includes(file.type)) { toast('Format bukti harus JPG, PNG, atau WEBP. Bukti HEIC dari iPhone belum didukung — ubah ke JPG dulu (Pengaturan › Kamera › Format › Paling Kompatibel).', 'error'); return }
     if (file.size > 10 * 1024 * 1024) { toast('Ukuran bukti maksimal 10 MB.', 'error'); return }
     setProofUrl(await readFileAsDataURL(file))
+    clearError('proof')
   }
 
   // ADAPTASI PORT (W3) — kolisi claimCoupon: live `await
@@ -342,61 +475,81 @@ export function Daftar() {
     toast('Kupon event valid — diskon akan diterapkan saat pendaftaran dikirim.')
   }
 
+  /** M18: hapus draft tersimpan (dipakai setelah sukses terkirim, tombol
+   *  "Hapus draft", dan "Daftar Lagi"). */
+  const clearDraft = () => {
+    clearWizardDraft()
+    setHasDraft(false)
+    setDraftPhotoNames([])
+  }
+
   const submit = () => {
-    for (let s = 0; s < STEPS.length; s++) if (!validate(s)) { setStep(s); return }
-    // ADAPTASI PORT (W3): klaim kupon event saat submit (bila ada yang
-    // sudah divalidasi) — dari Daftar lt2.
-    let claimedEventCouponId: string | undefined
-    if (eventCoupon) {
-      const claimed = claimEventCoupon(eventCoupon.code, catalogPkgId)
-      if (!claimed.ok) {
-        setEventCoupon(null)
-        setEventCouponError(claimed.message)
-        toast(claimed.message, 'error')
+    // M7: cegah double-submit — guard `submitted` + ref `submittingRef`
+    // yang berlaku seketika. `setSubmitting(true)` saja tidak cukup:
+    // React membatch sehingga `disabled={submitting}` baru berlaku setelah
+    // re-render, dan dua klik cepat sebelumnya sama-sama lolos.
+    if (submitted || submittingRef.current) return
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      for (let s = 0; s < STEPS.length; s++) if (!validate(s)) { setStep(s); return }
+      // ADAPTASI PORT (W3): klaim kupon event saat submit (bila ada yang
+      // sudah divalidasi) — dari Daftar lt2.
+      let claimedEventCouponId: string | undefined
+      if (eventCoupon) {
+        const claimed = claimEventCoupon(eventCoupon.code, catalogPkgId)
+        if (!claimed.ok) {
+          setEventCoupon(null)
+          setEventCouponError(claimed.message)
+          toast(claimed.message, 'error')
+          return
+        }
+        claimedEventCouponId = claimed.coupon?.id ?? eventCoupon.id
+      }
+      const regPhotos: RegistrationPhoto[] = photos.map((p, i) => ({
+        id: uid('photo'), photoIndex: i + 1, rawPhotoUrl: p.dataUrl, isShortlisted: false,
+      }))
+      // ADAPTASI PORT (W3) — kolisi addRegistration: live async mengembalikan
+      // { ok, message }; lt2 sinkron mengembalikan boolean (false bila kupon
+      // tidak ACTIVE). couponId hanya dikirim bila memberi diskon — bila
+      // tidak, addRegistration lt2 menolak pendaftaran karena kuponnya tidak
+      // ACTIVE. isTwin/twinName/eventCouponId/paymentMethodLabel adalah
+      // field opsional lt2 yang dipertahankan dari Daftar lt2.
+      const ok = addRegistration({
+        id: uid('reg'), eventId: event.id,
+        childFullName: displayChildName, birthDate,
+        ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
+        domicile: domicile.trim(), instagramHandle: `@${normalizeHandle(handle)}`,
+        whatsappNumber: whatsapp.trim(), packageId,
+        couponId: legacyDiscount > 0 ? coupon?.id : undefined,
+        eventCouponId: claimedEventCouponId ?? null,
+        originalAmount: pkg.price, discountAmount: discount, finalAmount,
+        paymentMethod: selectedMethod?.methodType,
+        paymentMethodId: selectedMethod?.id,
+        paymentMethodLabel: selectedMethod?.label,
+        paymentProofUrl: proofUrl || undefined,
+        intakeSource: 'SELF_SERVICE', status: 'PENDING_VERIFY', isPostedToIg: false,
+        isTwin: isTwin || undefined,
+        twinName: isTwin ? twinName.trim() : undefined,
+        createdAt: new Date().toISOString(), photos: regPhotos,
+      })
+      if (!ok) {
+        if (claimedEventCouponId) releaseEventCoupon(claimedEventCouponId)
+        setCoupon(null)
+        toast('Kupon sudah tidak aktif. Hapus kupon lalu kirim ulang pendaftaran.', 'error')
         return
       }
-      claimedEventCouponId = claimed.coupon?.id ?? eventCoupon.id
+      clearDraft()
+      setSubmitted(true)
+      toast('Pendaftaran terkirim! Status dapat dicek lewat tautan di bawah.')
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
     }
-    const regPhotos: RegistrationPhoto[] = photos.map((p, i) => ({
-      id: uid('photo'), photoIndex: i + 1, rawPhotoUrl: p.dataUrl, isShortlisted: false,
-    }))
-    setSubmitting(true)
-    // ADAPTASI PORT (W3) — kolisi addRegistration: live async mengembalikan
-    // { ok, message }; lt2 sinkron mengembalikan boolean (false bila kupon
-    // tidak ACTIVE). couponId hanya dikirim bila memberi diskon — bila
-    // tidak, addRegistration lt2 menolak pendaftaran karena kuponnya tidak
-    // ACTIVE. isTwin/twinName/eventCouponId/paymentMethodLabel adalah
-    // field opsional lt2 yang dipertahankan dari Daftar lt2.
-    const ok = addRegistration({
-      id: uid('reg'), eventId: event.id,
-      childFullName: displayChildName, birthDate,
-      ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
-      domicile: domicile.trim(), instagramHandle: `@${normalizeHandle(handle)}`,
-      whatsappNumber: whatsapp.trim(), packageId,
-      couponId: legacyDiscount > 0 ? coupon?.id : undefined,
-      eventCouponId: claimedEventCouponId ?? null,
-      originalAmount: pkg.price, discountAmount: discount, finalAmount,
-      paymentMethod: selectedMethod?.methodType,
-      paymentMethodId: selectedMethod?.id,
-      paymentMethodLabel: selectedMethod?.label,
-      paymentProofUrl: proofUrl || undefined,
-      intakeSource: 'SELF_SERVICE', status: 'PENDING_VERIFY', isPostedToIg: false,
-      isTwin: isTwin || undefined,
-      twinName: isTwin ? twinName.trim() : undefined,
-      createdAt: new Date().toISOString(), photos: regPhotos,
-    })
-    setSubmitting(false)
-    if (!ok) {
-      if (claimedEventCouponId) releaseEventCoupon(claimedEventCouponId)
-      setCoupon(null)
-      toast('Kupon sudah tidak aktif. Hapus kupon lalu kirim ulang pendaftaran.', 'error')
-      return
-    }
-    setSubmitted(true)
-    toast('Pendaftaran terkirim! Status dapat dicek lewat tautan di bawah.')
   }
 
   const resetForm = () => {
+    clearDraft()
     setSubmitted(false); setStep(0); setChildName(''); setIsTwin(false); setTwinName(''); setBirthDate(''); setDomicile(''); setHandle('')
     setWhatsapp(''); setPhotos([]); setProofUrl(''); setCoupon(null); setCouponQuery(''); setEventCoupon(null); setEventCouponCode(''); setEventCouponError(''); setAgreed(false)
   }
@@ -435,7 +588,18 @@ export function Daftar() {
               <h1 className="font-display text-base font-bold leading-tight text-slate-900 sm:text-lg">Daftar Photo Contest</h1>
             </div>
           </div>
-          <Badge tone={event.status === 'OPEN' ? 'green' : 'amber'}>{event.status === 'OPEN' ? 'Dibuka' : event.status.replace(/_/g, ' ')}</Badge>
+          <span className="flex shrink-0 items-center gap-1.5">
+            {hasDraft && (
+              <button
+                type="button"
+                onClick={() => { resetForm(); toast('Draft pendaftaran dihapus.') }}
+                className="app-press rounded-lg px-2 py-1 text-[10px] font-bold text-rose-600 ring-1 ring-rose-200 transition hover:bg-rose-50"
+              >
+                Hapus draft
+              </button>
+            )}
+            <Badge tone={event.status === 'OPEN' ? 'green' : 'amber'}>{event.status === 'OPEN' ? 'Dibuka' : event.status.replace(/_/g, ' ')}</Badge>
+          </span>
         </div>
         <div className="mt-2.5 flex items-center">
           {STEPS.map((label, i) => (
@@ -574,7 +738,7 @@ export function Daftar() {
                     type="checkbox"
                     className="mt-0.5 h-4 w-4 shrink-0 accent-[#7c1d3e]"
                     checked={isTwin}
-                    onChange={(e) => setIsTwin(e.target.checked)}
+                    onChange={(e) => { setIsTwin(e.target.checked); clearError('twinName'); clearError('cooldown') }}
                     aria-label="Anak kembar — daftarkan sebagai satu"
                     aria-describedby="twin-help"
                   />
@@ -587,14 +751,14 @@ export function Daftar() {
                 </label>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <Input className="col-span-2" label={isTwin ? 'Nama Anak Kembar Pertama *' : 'Nama Lengkap Anak *'} value={childName} onChange={(e) => setChildName(e.target.value)} placeholder="Contoh: Cinta Aulia" error={errors.childName} />
+                <Input className="col-span-2" label={isTwin ? 'Nama Anak Kembar Pertama *' : 'Nama Lengkap Anak *'} value={childName} onChange={(e) => { setChildName(e.target.value); clearError('childName') }} placeholder="Contoh: Cinta Aulia" error={errors.childName} />
                 {isTwin && (
-                  <Input className="col-span-2" label="Nama Anak Kembar Kedua *" value={twinName} onChange={(e) => setTwinName(e.target.value)} placeholder="Contoh: Cahaya Aulia" error={errors.twinName} />
+                  <Input className="col-span-2" label="Nama Anak Kembar Kedua *" value={twinName} onChange={(e) => { setTwinName(e.target.value); clearError('twinName') }} placeholder="Contoh: Cahaya Aulia" error={errors.twinName} />
                 )}
-                <Input label="Tanggal Lahir *" type="date" min={minBirth} max={maxBirth} value={birthDate} onChange={(e) => setBirthDate(e.target.value)} error={errors.birthDate} />
-                <Input label="Domisili *" value={domicile} onChange={(e) => setDomicile(e.target.value)} placeholder="Contoh: Surabaya" error={errors.domicile} />
-                <Input label="Instagram *" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@username" error={errors.handle} />
-                <Input label="WhatsApp *" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="08xxxxxxxxxx" inputMode="numeric" error={errors.whatsapp} />
+                <Input label="Tanggal Lahir *" type="date" min={minBirth} max={maxBirth} value={birthDate} onChange={(e) => { setBirthDate(e.target.value); clearError('birthDate') }} error={errors.birthDate} />
+                <Input label="Domisili *" value={domicile} onChange={(e) => { setDomicile(e.target.value); clearError('domicile') }} placeholder="Contoh: Surabaya" error={errors.domicile} />
+                <Input label="Instagram *" value={handle} onChange={(e) => { setHandle(e.target.value); clearError('handle') }} placeholder="@username" error={errors.handle} />
+                <Input label="WhatsApp *" value={whatsapp} onChange={(e) => { setWhatsapp(e.target.value); clearError('whatsapp') }} placeholder="08xxxxxxxxxx" inputMode="numeric" error={errors.whatsapp} />
               </div>
               {age && (
                 <div className={`mt-2.5 flex flex-wrap items-center gap-2 rounded-lg px-2.5 py-2 text-[11px] ${age.eligible ? 'bg-brand-50 text-brand-900' : 'bg-rose-50 text-rose-800'}`}>
@@ -627,14 +791,19 @@ export function Daftar() {
                 <span className="text-[11px] font-bold text-brand-600">{photos.length}/{pkg.photoQuota}</span>
               </div>
               <p className="mb-1.5 text-[10px] text-slate-400">Ketuk foto untuk pratinjau besar · urutan foto bisa digeser dengan panah</p>
+              {draftPhotoNames.length > 0 && photos.length === 0 && (
+                <p className="mb-2 break-words rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800 ring-1 ring-amber-200">
+                  Draft sebelumnya memuat {draftPhotoNames.length} foto ({draftPhotoNames.slice(0, 3).join(', ')}{draftPhotoNames.length > 3 ? '…' : ''}), tapi foto tidak tersimpan di draft — pilih ulang foto di bawah.
+                </p>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {photos.map((p, i) => (
                   <div key={p.id} className="group relative h-16 w-13 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 sm:h-20 sm:w-16">
                     <button onClick={() => setPhotoPreview(i)} aria-label={`Pratinjau foto ${i + 1}`} className="block h-full w-full">
-                      <img src={p.dataUrl} alt={p.name} className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
+                      <img src={p.dataUrl} alt={p.name} onError={handleImgError} className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
                     </button>
                     <span className="absolute left-1 top-1 rounded bg-slate-900/70 px-1 text-[9px] font-bold text-white">{i + 1}</span>
-                    <button onClick={() => setPhotos((prev) => prev.filter((x) => x.id !== p.id))} aria-label={`Hapus foto ${i + 1}`} className="app-press absolute right-1 top-1 rounded bg-rose-600/80 p-0.5 text-white transition hover:bg-rose-600"><X size={11} /></button>
+                    <button onClick={() => { setPhotos((prev) => prev.filter((x) => x.id !== p.id)); clearError('photos') }} aria-label={`Hapus foto ${i + 1}`} className="app-press absolute right-1 top-1 rounded bg-rose-600/80 p-0.5 text-white transition hover:bg-rose-600"><X size={11} /></button>
                     <span className="absolute inset-x-0 bottom-0 flex justify-between bg-slate-900/55 px-0.5 py-0.5">
                       <button onClick={() => setPhotos((prev) => { const next = [...prev]; const [it] = next.splice(i, 1); if (it) next.splice(i - 1, 0, it); return next })} disabled={i === 0} aria-label={`Geser foto ${i + 1} ke depan`} className="app-press rounded p-0.5 text-white transition hover:bg-white/25 disabled:opacity-30"><ChevronLeft size={11} /></button>
                       <button onClick={() => setPhotos((prev) => { const next = [...prev]; const [it] = next.splice(i, 1); if (it) next.splice(i + 1, 0, it); return next })} disabled={i === photos.length - 1} aria-label={`Geser foto ${i + 1} ke belakang`} className="app-press rounded p-0.5 text-white transition hover:bg-white/25 disabled:opacity-30"><ChevronRight size={11} /></button>
@@ -687,11 +856,11 @@ export function Daftar() {
                             type="button"
                             role="radio"
                             aria-checked={active}
-                            onClick={() => setPaymentMethodId(m.id)}
+                            onClick={() => { setPaymentMethodId(m.id); clearError('paymentMethod') }}
                             className={`app-press flex w-full items-center gap-2.5 rounded-lg border-2 px-2.5 py-2 text-left transition-colors duration-200 ${active ? 'border-brand-700 bg-brand-50 shadow-[0_6px_16px_-10px_rgba(94,20,46,0.5)]' : 'border-[var(--line)] hover:border-brand-200'}`}
                           >
                             {m.methodType === 'QRIS' && m.qrisUrl
-                              ? <img src={m.qrisUrl} alt={`QRIS ${m.label}`} className="h-9 w-9 shrink-0 rounded-md border border-slate-200 bg-white object-contain" />
+                              ? <img src={m.qrisUrl} alt={`QRIS ${m.label}`} onError={handleImgError} className="h-9 w-9 shrink-0 rounded-md border border-slate-200 bg-white object-contain" />
                               : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-700"><Icon size={15} /></span>}
                             <span className="min-w-0 flex-1">
                               <span className="block break-words text-xs font-bold leading-snug text-slate-800">{m.label}</span>
@@ -710,7 +879,7 @@ export function Daftar() {
                     {selectedMethod?.methodType === 'QRIS' && (
                       <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-slate-50 p-2">
                         {selectedMethod.qrisUrl
-                          ? <img src={selectedMethod.qrisUrl} alt={`QRIS ${selectedMethod.label}`} className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
+                          ? <img src={selectedMethod.qrisUrl} alt={`QRIS ${selectedMethod.label}`} onError={handleImgError} className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
                           : <span className="flex h-14 w-14 items-center justify-center rounded-lg border-2 border-dashed border-brand-300 text-brand-400"><QrCode size={22} /></span>}
                         <div className="min-w-0 flex-1">
                           <p className="break-words text-[11px] font-semibold text-slate-800">{selectedMethod.qrisUrl ? `${selectedMethod.label} siap dipakai` : selectedMethod.label}</p>
@@ -738,15 +907,18 @@ export function Daftar() {
                       <p className="font-bold">Metode pembayaran belum diatur Owner</p>
                       <p className="mt-0.5">Panitia belum menambahkan metode pembayaran (QRIS / transfer / e-wallet) untuk event ini, jadi belum ada nomor tujuan atau QRIS resmi yang bisa ditampilkan di sini. Pendaftaran tetap bisa dikirim — panitia akan menghubungimu lewat WhatsApp dengan instruksi pembayaran resmi. Jangan transfer ke nomor mana pun yang tidak dikonfirmasi panitia.</p>
                     </div>
-                    {event.paymentInfo && (
+                    {/* M4: instruksi placeholder "Transfer BCA 1234567890…"
+                        tidak pernah ditampilkan — hanya pesan jujur bahwa
+                        metode belum diatur + instruksi asli bila ada. */}
+                    {showPaymentInfo && (
                       <div className="mt-2">
                         <p className="label mb-1">Instruksi pembayaran dari panitia</p>
-                        <p className="whitespace-pre-line rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] leading-relaxed text-slate-700">{event.paymentInfo}</p>
+                        <p className="whitespace-pre-line rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] leading-relaxed text-slate-700">{paymentInfoText}</p>
                       </div>
                     )}
                     {qrisUrl && (
                       <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-slate-50 p-2">
-                        <img src={qrisUrl} alt="QRIS" className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
+                        <img src={qrisUrl} alt="QRIS" onError={handleImgError} className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
                         <div className="min-w-0 flex-1">
                           <p className="text-[11px] font-semibold text-slate-800">QRIS panitia</p>
                           <p className="text-[11px] leading-relaxed text-slate-500">Scan lalu simpan bukti transaksi untuk diunggah di bawah</p>
@@ -760,7 +932,7 @@ export function Daftar() {
 
               <Card className="p-3.5">
                 <div className="flex gap-2">
-                  <Input className="flex-1" value={couponQuery} onChange={(e) => setCouponQuery(e.target.value)} placeholder="Kode kupon / @IG (opsional)" />
+                  <Input className="flex-1" value={couponQuery} onChange={(e) => { setCouponQuery(e.target.value); clearError('coupon') }} placeholder="Kode kupon / @IG (opsional)" />
                   <Button size="sm" onClick={onClaim} disabled={claiming}><Ticket size={14} /> {claiming ? 'Cek...' : 'Pakai'}</Button>
                 </div>
                 {coupon && (
@@ -776,7 +948,7 @@ export function Daftar() {
                     dipakai di mode GAS. */}
                 <p className="label mb-1.5 mt-3">Kupon event (Golden Ticket / Voucher)</p>
                 <div className="flex gap-2">
-                  <Input className="flex-1" value={eventCouponCode} onChange={(e) => { setEventCouponCode(e.target.value); setEventCouponError('') }} placeholder="Kode kupon event (opsional)" />
+                  <Input className="flex-1" value={eventCouponCode} onChange={(e) => { setEventCouponCode(e.target.value); setEventCouponError(''); clearError('eventCoupon') }} placeholder="Kode kupon event (opsional)" />
                   <Button size="sm" variant="ghost" onClick={onCheckEventCoupon}><Ticket size={14} /> Cek kupon</Button>
                 </div>
                 {eventCoupon && (
@@ -791,7 +963,7 @@ export function Daftar() {
                   {needProof ? (
                     <>
                       <Button size="sm" variant="ghost" onClick={() => proofInput.current?.click()}><UploadCloud size={14} /> {proofUrl ? 'Ganti Bukti' : 'Unggah Bukti Bayar'}</Button>
-                      {proofUrl && <img src={proofUrl} alt="Bukti" className="h-10 w-10 rounded-lg border border-slate-200 object-cover" />}
+                      {proofUrl && <img src={proofUrl} alt="Bukti" onError={handleImgError} className="h-10 w-10 rounded-lg border border-slate-200 object-cover" />}
                     </>
                   ) : <p className="text-[10px] font-medium text-emerald-600">Tagihan tertutup kupon, bukti tidak diperlukan.</p>}
                 </div>
@@ -800,7 +972,7 @@ export function Daftar() {
               </Card>
 
               <label className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-slate-600">
-                <input type="checkbox" className="mt-0.5" checked={agreed} aria-invalid={!!errors.agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                <input type="checkbox" className="mt-0.5" checked={agreed} aria-invalid={!!errors.agreed} onChange={(e) => { setAgreed(e.target.checked); clearError('agreed') }} />
                 <span>Saya memastikan data dan foto sudah benar serta merupakan karya sendiri/original.</span>
               </label>
               {errors.agreed && <p className="px-1 text-[11px] font-medium text-rose-600" role="alert">{errors.agreed}</p>}
@@ -857,7 +1029,7 @@ export function Daftar() {
         <div className="text-center">
           {selectedMethod?.methodType === 'QRIS' && selectedMethod.qrisUrl ? (
             <>
-              <img src={selectedMethod.qrisUrl} alt={`QRIS ${selectedMethod.label}`} className="mx-auto max-h-80 rounded-xl border border-slate-200" />
+              <img src={selectedMethod.qrisUrl} alt={`QRIS ${selectedMethod.label}`} onError={handleImgError} className="mx-auto max-h-80 rounded-xl border border-slate-200" />
               <p className="mt-3 break-words text-xs font-semibold text-slate-800">{selectedMethod.label}</p>
               <p className="mt-0.5 break-words text-xs text-slate-600">
                 {selectedMethod.detail ?? 'Scan QRIS ini dengan aplikasi pembayaran apa pun.'}
@@ -866,8 +1038,9 @@ export function Daftar() {
             </>
           ) : (
             <>
-              {qrisUrl && <img src={qrisUrl} alt="QRIS panitia" className="mx-auto max-h-80 rounded-xl border border-slate-200" />}
-              <p className="mt-3 whitespace-pre-line text-xs text-slate-600">{event.paymentInfo}</p>
+              {qrisUrl && <img src={qrisUrl} alt="QRIS panitia" onError={handleImgError} className="mx-auto max-h-80 rounded-xl border border-slate-200" />}
+              {/* M4: jangan tampilkan instruksi placeholder di modal ini. */}
+              <p className="mt-3 whitespace-pre-line text-xs text-slate-600">{showPaymentInfo ? paymentInfoText : 'Belum ada instruksi pembayaran dari panitia — hubungi panitia lewat WhatsApp untuk detail pembayaran.'}</p>
             </>
           )}
           <Button className="mt-4 w-full" onClick={() => setQrisOpen(false)}>Tutup</Button>

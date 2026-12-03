@@ -392,15 +392,29 @@ export const EmptyState = ({ icon, title, description, action }: { icon?: ReactN
   </div>
 )
 
-/** Angka yang menghitung naik dari 0 saat pertama tampil — statistik terasa hidup. */
+/** Angka statistik: menghitung naik dari 0 hanya saat pertama tampil.
+ *  Bila nilainya berubah belakangan (mis. hidrasi GAS / refresh mengganti
+ *  statistik), langsung tampilkan nilai baru — tanpa menghitung ulang dari
+ *  0, supaya angka total hadiah tidak berkedip dan sempat terlihat salah
+ *  (m10; dulu total Rp 425.000 teramati menghitung naik dari 0 di tiap
+ *  kunjungan Beranda). */
 export function AnimatedNumber({ value, format }: { value: number; format?: (n: number) => string }) {
   const [display, setDisplay] = useState(0)
   const frame = useRef<number>(0)
+  const animatedOnceRef = useRef(false)
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setDisplay(value)
+      animatedOnceRef.current = true
       return
     }
+    // Nilai berubah setelah animasi pertama (hidrasi/refresh): tampilkan
+    // langsung, jangan animasikan ulang dari 0.
+    if (animatedOnceRef.current) {
+      setDisplay(value)
+      return
+    }
+    animatedOnceRef.current = true
     // Titik awal diambil dari cap waktu frame pertama (bukan performance.now
     // di luar rAF): kedua jam bisa berbeda di tab latar/perangkat lambat,
     // yang dulu membuat progres negatif dan angka tampil kacau. Progres

@@ -3,6 +3,7 @@ import { ArrowRight, Camera, Heart, MessageSquareQuote, PenLine, Quote, Search, 
 import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Select, Textarea, useToast } from '../../components/ui'
+import { OfflineBanner } from './OfflineBanner'
 
 export function Testimoni() {
   const { state, submitTestimonial } = useStore()
@@ -10,7 +11,11 @@ export function Testimoni() {
   const totalPendaftar = state.events.reduce((s, e) => s + (e.totalRegistrations ?? 0), 0)
   const totalEvent = state.events.length
   const totalPemenang = state.winners.length
-  const approved = state.testimonials
+  // M11: hanya testimoni yang sudah disetujui Owner yang tampil — testimoni
+  // PENDING yang baru dikirim tidak boleh tampil sebelum disetujui (server
+  // pun hanya mengembalikan APPROVED; sebelumnya halaman ini merender semua
+  // status apa adanya).
+  const approved = state.testimonials.filter((t) => t.status === 'APPROVED')
   // CTA mengikuti status event: "Daftar" hanya ditawarkan saat ada event
   // yang pendaftarannya benar-benar terbuka; selain itu arahkan ke
   // halaman pemenang / cek status yang relevan.
@@ -44,6 +49,7 @@ export function Testimoni() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-3">
+      <OfflineBanner />
       <div className="rounded-2xl border border-[var(--line)] bg-white px-4 py-3.5 sm:px-7 sm:py-5">
         <Badge tone="amber"><Sparkles size={12} /> Kata Mereka</Badge>
         <h1 className="mt-2 max-w-2xl font-display text-xl font-bold leading-tight text-slate-900 sm:mt-3 sm:text-3xl">

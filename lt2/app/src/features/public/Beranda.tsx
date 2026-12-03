@@ -4,10 +4,12 @@ import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, AnimatedNumber, Badge, Card, SectionTitle } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { categoryRangeLabel, certificateLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { categoryRangeLabel, certificateLabel, ctaForStatus, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
+import { handleImgError } from './imgFallback'
+import { OfflineBanner } from './OfflineBanner'
 import { packageIconFor } from '../../lib/packageIcons'
-import type { PrizeType } from '../../types'
+import type { Prize } from '../../types'
 import type { EventPackage } from '../../types'
 /**
  * ADAPTASI PORT (W3): lt2 tidak punya src/assets — 3 ilustrasi live disalin
@@ -18,9 +20,21 @@ const heroImg = 'slides/hero-lomba.webp'
 const carouselFotoImg = 'slides/carousel-foto.webp'
 const carouselPialaImg = 'slides/carousel-piala.webp'
 
-/** Ikon baris hadiah mengikuti jenisnya — medali/emas bukan ikon piala. */
-const prizeRowIcon = (t: PrizeType) =>
-  t === 'MEDALI' ? Medal : t === 'EMAS' ? Gem : t === 'UANG_TUNAI' ? Banknote : t === 'PIAGAM' ? Award : t === 'LAINNYA' ? Gift : Trophy
+/** Ikon baris hadiah mengikuti jenisnya — medali/emas bukan ikon piala.
+ *  Hadiah UANG_TUNAI yang membawa teks piala dari data ("Piala 4 Kaki")
+ *  memakai ikon piala, bukan uang (m1). */
+const prizeRowIcon = (p: Prize) =>
+  p.prizeType === 'MEDALI' ? Medal : p.prizeType === 'EMAS' ? Gem : p.prizeType === 'UANG_TUNAI' ? (p.trophyText?.trim() ? Trophy : Banknote) : p.prizeType === 'PIAGAM' ? Award : p.prizeType === 'LAINNYA' ? Gift : Trophy
+
+/** Baris detail hadiah (m1): teks piala dari data hadiah ("Piala 4 Kaki")
+ *  harus tampil juga untuk hadiah UANG_TUNAI — prizeGiftLabel mengembalikan
+ *  '' untuk jenis itu, jadi gabungkan trophyText bila belum tercakup. */
+const prizeDetail = (p: Prize) => {
+  const line = prizeDetailLine(p)
+  const trophy = p.trophyText?.trim() ?? ''
+  if (trophy && !line.includes(trophy)) return line ? `${trophy} · ${line}` : trophy
+  return line || 'Hadiah juara'
+}
 
 /** Ikon langkah Cara Ikut mengikuti urutan langkah (langkah dari Owner
  *  memakai ikon yang sama secara berurutan). */
@@ -46,6 +60,9 @@ function useCountdown(closeDate: string) {
   // "T23:59:59" ke sana menghasilkan Invalid Date (countdown NaN:NaN:NaN).
   // Hanya tempel bila berupa tanggal "YYYY-MM-DD" saja.
   const target = new Date(closeDate.includes('T') ? closeDate : `${closeDate}T23:59:59`).getTime()
+  // m4: closeDate kosong/rusak → target NaN; sembunyikan countdown
+  // (expired: true) daripada menampilkan "NaN:NaN:NaN".
+  if (Number.isNaN(target)) return { expired: true, days: 0, hours: 0, minutes: 0, seconds: 0 }
   const diff = Math.max(0, target - now)
   return {
     expired: diff <= 0,
@@ -146,6 +163,7 @@ function HeroCarousel({ slides }: { slides: { src: string; alt: string }[] }) {
           alt={s.alt}
           aria-hidden={i !== idx}
           draggable={false}
+          onError={handleImgError}
           className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${i === idx ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
         />
       ))}
@@ -218,13 +236,15 @@ export function Beranda() {
         : event.status === 'DRAFT'
           ? 'Segera Dibuka'
           : 'Event Berakhir'
+  // Label CTA selalu mengikuti helper ctaForStatus (m6) — DRAFT menampilkan
+  // "Segera Hadir", bukan "Cek Status" seperti pemetaan inline sebelumnya.
   const primaryCta = isOpen
     ? { to: '/public/daftar', label: home.ctaPrimaryLabel }
     : event.status === 'ANNOUNCED' || event.status === 'ARCHIVED'
-      ? { to: '/public/pemenang', label: 'Lihat Pemenang' }
+      ? { to: '/public/pemenang', label: ctaForStatus(event.status) }
       : event.status === 'CLOSED_JUDGING'
-        ? { to: '/public/galeri', label: 'Lihat Galeri Peserta' }
-        : { to: '/public/status', label: 'Cek Status' }
+        ? { to: '/public/galeri', label: ctaForStatus(event.status) }
+        : { to: '/public/status', label: ctaForStatus(event.status) }
   const prizes = mainPrizes(event.id, state.prizes)
   const giveawayPrize = eventPrizes(event.id, state.prizes).find((p) => p.awardGroup === 'GIVEAWAY_LUCKY')
   const terms = eventTerms(event)
@@ -249,6 +269,9 @@ export function Beranda() {
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col">
+      {/* M9: spanduk mode offline bila hidrasi GAS gagal — Beranda tidak
+          boleh diam-diam menampilkan data seed/cache tanpa peringatan. */}
+      <OfflineBanner />
       {/* ===== BANNER PENGUMUMAN — pengumuman aktif dari Owner (urgent
           didahulukan); hilang otomatis saat dihapus/kedaluwarsa ===== */}
       {bannerAnnouncement && (
@@ -596,11 +619,11 @@ export function Beranda() {
                 <div key={a.title} className={`flex items-center justify-between gap-2.5 px-2.5 py-1.5 md:px-4 md:py-3 ${i === 0 ? 'bg-gold-50' : 'bg-white'}`}>
                   <div className="flex min-w-0 items-center gap-2 md:gap-3">
                     <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full md:h-8 md:w-8 ${i === 0 ? 'bg-gold-500 text-white' : 'bg-brand-50 text-brand-600'}`}>
-                      {(() => { const RowIcon = prizeRowIcon(a.prizeType); return <RowIcon size={13} /> })()}
+                      {(() => { const RowIcon = prizeRowIcon(a); return <RowIcon size={13} /> })()}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-xs font-bold leading-snug text-slate-900 md:text-sm">{a.title}</p>
-                      <p className="break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">{prizeDetailLine(a) || 'Hadiah juara'}</p>
+                      <p className="break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">{prizeDetail(a)}</p>
                     </div>
                   </div>
                   <span className="font-display text-[13px] font-extrabold text-brand-700 md:text-base">{a.cashAmount > 0 ? rupiah(a.cashAmount) : (prizeGiftLabel(a) || certificateLabel(a.certificate))}</span>
@@ -637,7 +660,7 @@ export function Beranda() {
                 <ul className="space-y-1.5 md:space-y-3">
                   {terms.map((r, i) => (
                     <li key={i} className="flex gap-2 text-[11px] leading-relaxed text-slate-600 md:gap-2.5 md:text-sm md:leading-relaxed">
-                      <span className="mt-px flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-brand-700 text-[9px] font-bold text-white md:h-5 md:w-5 md:text-[11px]">{i + 1}</span>
+                      <span className="mt-px flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-brand-700 text-[9px] font-bold text-white md:h-5 md:w-5 md:text-[11px]">{i + 1}</span>
                       <span className="min-w-0 flex-1 break-words">{r}</span>
                     </li>
                   ))}
@@ -649,7 +672,7 @@ export function Beranda() {
                 <ol className="grid gap-x-5 gap-y-1.5 md:gap-y-3 lg:grid-cols-2">
                   {criteria.map((c, i) => (
                     <li key={i} className="flex gap-2 text-[11px] leading-relaxed text-slate-600 md:gap-2.5 md:text-sm md:leading-relaxed">
-                      <span className="mt-px flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-gold-500 text-[9px] font-bold text-white md:h-5 md:w-5 md:text-[11px]">{i + 1}</span>
+                      <span className="mt-px flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-gold-500 text-[9px] font-bold text-white md:h-5 md:w-5 md:text-[11px]">{i + 1}</span>
                       <span className="min-w-0 flex-1 break-words">{c}</span>
                     </li>
                   ))}

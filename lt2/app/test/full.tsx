@@ -36,7 +36,7 @@ import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, Registration, RegistrationPhoto, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
-import { Daftar, STEPS, PAYMENT_METHODS, wizardPackagesFor, hasValidPackageSelection } from '../src/features/public/Daftar'
+import { Daftar, STEPS, PAYMENT_METHODS, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
 import { Status } from '../src/features/public/Status'
 import { Galeri } from '../src/features/public/Galeri'
 import { Pemenang } from '../src/features/public/Pemenang'
@@ -2197,6 +2197,58 @@ test('Daftar: opsi kembar, kupon event tanpa hardcode, grup paket, tombol Detail
   assert.ok(text().includes('Metode pembayaran belum diatur Owner'), 'pemberitahuan metode belum diatur tidak ada')
   assert.equal(text().includes('REG_3'), false, 'kode paket hardcode tidak boleh ada di wizard')
   act(() => { r.unmount() })
+  // M18: draft yang tersimpan selama test ini tidak boleh bocor ke test
+  // Daftar berikutnya (localStorage stub dipakai bersama semua test).
+  clearWizardDraft()
+})
+
+test('Daftar: draft wizard tersimpan ke localStorage dan dipulihkan saat kembali (M18)', async () => {
+  // Isolasi: tidak ada draft tersisa dari test Daftar sebelumnya.
+  clearWizardDraft()
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  const mount = async () => {
+    let r: any
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/public/daftar']}>
+          <StoreProvider><ToastProvider><Daftar /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    mounted.push(r)
+    return r
+  }
+  const mounted: any[] = []
+  try {
+    const r1 = await mount()
+    const text1 = () => textOf(r1.toJSON())
+    const lanjut1 = r1.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Lanjut'))
+    assert.ok(lanjut1, 'tombol Lanjut tidak ada di langkah Paket')
+    act(() => { lanjut1.props.onClick() })
+    assert.ok(text1().includes('Anak kembar — daftarkan sebagai satu'), 'langkah Data Anak tidak tercapai')
+    const nameInput = r1.root.findAllByType('input').find((i: any) => i.props.placeholder === 'Contoh: Cinta Aulia')
+    assert.ok(nameInput, 'field nama anak tidak ada')
+    act(() => { nameInput.props.onChange({ target: { value: 'Zara Draft' } }) })
+    // Keluar (unmount) tanpa submit — draft harus tersimpan.
+    act(() => { r1.unmount() })
+    // Kembali (mount ulang) — isian harus pulih di langkah yang sama.
+    const r2 = await mount()
+    const text2 = () => textOf(r2.toJSON())
+    assert.ok(text2().includes('Anak kembar — daftarkan sebagai satu'), 'draft harus pulih di langkah Data Anak')
+    const restored = r2.root.findAllByType('input').find((i: any) => i.props.placeholder === 'Contoh: Cinta Aulia')
+    assert.ok(restored, 'field nama anak tidak ada setelah pulih')
+    assert.equal(restored.props.value, 'Zara Draft', 'nama anak dari draft tidak pulih')
+    act(() => { r2.unmount() })
+  } finally {
+    for (const r of mounted) { try { act(() => { r.unmount() }) } catch { /* sudah unmount */ } }
+    clearWizardDraft()
+  }
 })
 
 test('Daftar: wizardPackagesFor mencocokkan paket GAS (id pkg-*) dengan paket legacy lewat kode', () => {
@@ -2233,17 +2285,18 @@ test('Daftar: hasValidPackageSelection menolak packageId kosong / basi', () => {
 })
 
 test('Status: pencarian WA/IG/nomor peserta harus sama persis; nama anak tidak bisa dicari', () => {
-  // Live (Status.tsx:268): pencarian memakai nomor WhatsApp, akun Instagram,
-  // ATAU nomor peserta — harus sama persis dengan data saat mendaftar. Nama
-  // anak sengaja tidak bisa dicari demi privasi peserta.
+  // M3: pencarian IG / nomor peserta TIDAK didukung server (validateWa_
+  // menolak apa pun yang bukan nomor WA) — copy + placeholder halaman
+  // hanya menyebut nomor WhatsApp, jangan mengiklankan IG/nomor peserta.
+  // Nama anak sengaja tidak bisa dicari demi privasi peserta.
   const html = renderPublic('/public/status', Status)
   assert.ok(html.includes('Contoh: 081234567890'), 'contoh WA tidak ada')
-  assert.ok(html.includes('harus sama persis dengan data saat mendaftar'), 'penjelasan exact-match tidak ada')
+  assert.ok(html.includes('harus sama persis dengan data saat mendaftar') || html.includes('harus sama persis'), 'penjelasan exact-match tidak ada')
   assert.ok(html.includes('pencarian nama anak tidak tersedia demi privasi peserta'), 'penjelasan privasi nama anak tidak ada')
   assert.equal(html.includes('Cari berdasarkan nomor WhatsApp, akun Instagram, nama anak'), false, 'pencarian lama (nama anak) masih ada')
-  // Placeholder live memang menampilkan contoh IG (@cintaaulia) — itu contoh
-  // format, bukan kebocoran data: pencarian IG memang didukung live.
-  assert.ok(html.includes('@cintaaulia'), 'contoh IG di placeholder tidak ada')
+  assert.equal(html.includes('@cintaaulia'), false, 'contoh IG tidak boleh ada — pencarian IG belum didukung')
+  assert.equal(html.includes('akun Instagram'), false, 'copy pencarian tidak boleh menyebut akun Instagram')
+  assert.ok(html.includes('Cari berdasarkan nomor WhatsApp'), 'copy pencarian harus menyebut nomor WhatsApp')
 })
 
 test('Galeri: urutan sesuai state, tab kategori berhitung, cari nama/nomor', () => {
@@ -2904,16 +2957,19 @@ test('validasi Manual: duplikat, kuota foto, WA, usia dari tanggal buka event', 
   assert.ok(s.eventPackages.some((p) => p.eventId === 3 && p.name === 'Anti Zonk 10 Foto + Piala 1 Kaki'))
 })
 
-test('buildRows: frame & sertifikat 19 baris, stiker 1 kaki 10 baris, grid kosong di event 3', () => {
+test('buildRows: frame 19 baris, sertifikat 3 (satu per peserta), stiker 1 kaki 1, grid kosong di event 3', () => {
   const s = demoState()
   assert.equal(buildRows(s, 3, 'PARTICIPANT_FRAME').length, 19)
-  assert.equal(buildRows(s, 3, 'E_CERTIFICATE').length, 19)
-  assert.equal(buildRows(s, 3, 'TROPHY_STICKER_1_LEG').length, 10)
+  assert.equal(buildRows(s, 3, 'E_CERTIFICATE').length, 3)
+  assert.equal(buildRows(s, 3, 'TROPHY_STICKER_1_LEG').length, 1)
   assert.equal(buildRows(s, 3, 'TROPHY_STICKER_2_LEGS').length, 0)
   assert.equal(buildRows(s, 3, 'WINNER_SINGLE_FRAME').length, 0)
   assert.equal(buildRows(s, 3, 'GRID_20_GOLDEN_TICKET').length, 0)
-  // Poster pemenang = satu baris per foto (Alya 3 + Bima 3).
-  assert.equal(buildRows(s, 2, 'WINNER_SINGLE_FRAME').length, 6)
+  // A5: Poster pemenang = satu baris per pemenang (Alya + Bima), bukan per foto.
+  assert.equal(buildRows(s, 2, 'WINNER_SINGLE_FRAME').length, 2)
+  const poster = buildRows(s, 2, 'WINNER_SINGLE_FRAME')[0]
+  assert.equal(poster.photos.length, 1)
+  assert.ok(poster.title.includes('Alya Putri'))
 })
 
 test('updateFulfillment COMPLETED memindahkan pemenang JUDGED → FULFILLED + notifikasi', () => {
@@ -3548,6 +3604,8 @@ const GAS_GET_EVENT_REPLY = {
 
 test('Daftar (mode GAS): setelah hidrasi, wizard menampilkan 5 paket Event Ke-1 dan Lanjut lolos', async () => {
   const { restore } = withMockGasFetch(GAS_GET_EVENT_REPLY)
+  // M18: draft wizard dari test Daftar sebelumnya tidak boleh bocor ke sini.
+  clearWizardDraft()
   const textOf = (node: any): string => {
     if (typeof node === 'string') return node
     if (Array.isArray(node)) return node.map(textOf).join('')

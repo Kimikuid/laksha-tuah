@@ -8,7 +8,11 @@ export const rupiah = (value: number) =>
 export const formatDate = (value: string, withTime = false) => {
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return value
+  // m5: zona waktu eksplisit Asia/Jakarta — tanggal tutup event tidak boleh
+  // tampil beda hari hanya karena zona waktu perangkat (mis. closeDate
+  // 2027-01-01T17:00:00Z tampil "2 Jan 2027" di WIB tapi "1 Jan 2027" di UTC).
   return d.toLocaleDateString('id-ID', {
+    timeZone: 'Asia/Jakarta',
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -446,7 +450,11 @@ export const defaultHomeConfig = (eventId: number): HomeConfig => ({
   eventId,
   heroTitle: 'Laksha Tuah Photo Contest',
   heroText: 'Lomba foto anak Baby & Kids dengan hadiah piala, piagam, dan uang tunai.',
+  // m9: selaraskan dengan resolveHomeConfig yang membaca `ctaPrimaryLabel`
+  // — `ctaLabel` saja tidak pernah terpakai. Keduanya diisi agar config
+  // lama (yang hanya punya ctaLabel) tetap konsisten.
   ctaLabel: 'Daftar Sekarang',
+  ctaPrimaryLabel: 'Daftar Sekarang',
   sections: {
     hero: true, howTo: true, packages: true, requirements: true,
     criteria: true, prizes: true, gallery: true, testimonials: true,

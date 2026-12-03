@@ -4,7 +4,9 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
 import { certificateLabel, getEvent, rupiah, winnerTrophyLabel } from '../../lib/utils'
 import { downloadCertificate } from '../../lib/certificate'
-import type { Registration } from '../../types'
+import { handleImgError } from './imgFallback'
+import { OfflineBanner } from './OfflineBanner'
+import type { Registration, Winner } from '../../types'
 
 export function Pemenang() {
   const { state } = useStore()
@@ -12,9 +14,17 @@ export function Pemenang() {
   const [eventId, setEventId] = useState<number>(announced[0]?.id ?? 0)
   const event = getEvent(state.events, eventId)
   const winners = state.winners.filter((w) => w.eventId === eventId)
+  // m25: tombol E-Sertifikat hanya tampil bila sertifikat memang bisa
+  // dibuat — ada template E_CERTIFICATE di event, atau ada hasil generate
+  // E_CERTIFICATE untuk pemenang itu. Tanpa template, downloadCertificate
+  // mengembalikan false dan pengguna hanya mendapat toast error.
+  const hasCert = (w: Winner) =>
+    (event?.templates ?? []).some((t) => t.templateType === 'E_CERTIFICATE') ||
+    (state.generatedDesigns ?? []).some((d) => d.templateType === 'E_CERTIFICATE' && d.registrationId === w.registrationId)
 
   return (
     <div className="mx-auto max-w-5xl space-y-2.5">
+      <OfflineBanner />
       <Card dense>
         <SectionTitle dense title="Pengumuman Pemenang" subtitle="E-Sertifikat siap cetak 300 DPI — unduh sendiri, tanpa menunggu panitia" action={
           <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-40">
@@ -61,7 +71,17 @@ export function Pemenang() {
               return (
                 <Card key={w.id} className="border-gold-200 border-t-[3px] border-t-gold-400 p-2.5">
                   <div className="flex items-start gap-2.5">
-                    {photoUrl && <img src={photoUrl} alt={w.childFullName} className="photo-frame-sm h-16 w-14 shrink-0 object-cover sm:h-20 sm:w-16" />}
+                    {/* m26: foto lebih besar di HP (sebelumnya hanya 56 px);
+                        m35: pemenang tanpa foto mendapat placeholder
+                        berbingkai, bukan kartu tanpa foto. */}
+                    {photoUrl ? (
+                      <img src={photoUrl} alt={w.childFullName} onError={handleImgError} className="photo-frame-sm h-20 w-16 shrink-0 object-cover sm:h-24 sm:w-20" />
+                    ) : (
+                      <span className="flex h-20 w-16 shrink-0 flex-col items-center justify-center rounded-lg border-2 border-dashed border-gold-300 bg-gold-50 text-gold-500 sm:h-24 sm:w-20" aria-label="Foto pemenang belum tersedia">
+                        <Trophy size={18} />
+                        <span className="mt-1 px-1 text-center text-[8px] font-bold leading-tight">Foto belum tersedia</span>
+                      </span>
+                    )}
                     <div className="min-w-0 flex-1">
                       <Badge tone={w.awardGroup === 'MAIN_CATEGORY' ? 'amber' : w.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'blue'}>{w.awardGroup.replace(/_/g, ' ')}</Badge>
                       <h3 className="mt-1 break-words font-display text-sm font-bold leading-snug text-slate-900 sm:text-base">{w.awardTitle}</h3>
@@ -69,21 +89,26 @@ export function Pemenang() {
                       {w.instagramHandle && <p className="break-words text-[11px] leading-snug text-slate-400">{w.instagramHandle}</p>}
                       {/* Detail hadiah per segmen utuh: tiap frasa (nominal,
                           piala, sertifikat) membungkus sebagai satu kesatuan,
-                          tidak terpotong di tengah frasa. */}
-                      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-slate-500">
-                        {(prizeSegments.length ? prizeSegments : ['E-Piagam']).map((seg, i) => (
-                          <span key={seg} className="inline-flex items-center gap-1.5">
-                            {i > 0 && <span aria-hidden="true" className="text-slate-300">•</span>}
-                            <span className="whitespace-nowrap">{seg}</span>
-                          </span>
-                        ))}
-                      </p>
+                          tidak terpotong di tengah frasa. m2: label sertifikat
+                          dibaca dari data pemenang (certificateLabel) — bila
+                          tidak ada segmen hadiah sama sekali, jangan tampilkan
+                          "E-Piagam" hardcode. */}
+                      {prizeSegments.length > 0 && (
+                        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-slate-500">
+                          {prizeSegments.map((seg, i) => (
+                            <span key={seg} className="inline-flex items-center gap-1.5">
+                              {i > 0 && <span aria-hidden="true" className="text-slate-300">•</span>}
+                              <span className="whitespace-nowrap">{seg}</span>
+                            </span>
+                          ))}
+                        </p>
+                      )}
                       {w.notes && <p className="mt-0.5 break-words text-[11px] italic leading-snug text-slate-400">{w.notes}</p>}
                     </div>
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
                     <span className="flex min-w-0 items-center gap-1 text-[11px] text-slate-400"><Trophy size={12} className="shrink-0" /> <span className="truncate">Tema: {event?.theme}</span></span>
-                    <Button size="sm" variant="ghost" className="shrink-0" onClick={() => void downloadCertificate(state, reg, w.awardTitle, photoUrl)}><Download size={14} /> E-Sertifikat</Button>
+                    {hasCert(w) && <Button size="sm" variant="ghost" className="shrink-0" onClick={() => void downloadCertificate(state, reg, w.awardTitle, photoUrl)}><Download size={14} /> E-Sertifikat</Button>}
                   </div>
                 </Card>
               )

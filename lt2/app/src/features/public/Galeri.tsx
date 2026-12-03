@@ -3,6 +3,8 @@ import { GalleryVerticalEnd, Search } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Card, EmptyState, Input, Lightbox, SectionTitle, Select, Tabs } from '../../components/ui'
 import { isApprovedStatus, padNumber } from '../../lib/utils'
+import { handleImgError } from './imgFallback'
+import { OfflineBanner } from './OfflineBanner'
 
 /**
  * ADAPTASI PORT (W3): live memakai react-query + api.getPublicGallery
@@ -17,19 +19,24 @@ import { isApprovedStatus, padNumber } from '../../lib/utils'
  */
 export function Galeri() {
   const { state } = useStore()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN' || e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0)
+  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN' || e.status === 'ANNOUNCED')?.id ?? state.events.find((e) => e.status !== 'DRAFT')?.id ?? 0)
   const [category, setCategory] = useState('ALL')
   const [query, setQuery] = useState('')
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
 
+  // m28: galeri publik hanya menampilkan peserta yang sudah diposting
+  // (PUBLISHED ke atas) — peserta REGISTERED yang belum diposting tidak
+  // tampil, sama seperti filter server listGallery. Diurutkan berdasarkan
+  // nomor peserta lalu nomor foto (m20: sebelumnya urutan mentah state).
   const galleryRegs = useMemo(() => state.registrations
-    .filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
+    .filter((r) => r.eventId === eventId && isApprovedStatus(r.status) && r.status !== 'REGISTERED')
+    .sort((a, b) => (a.participantNumber ?? Number.MAX_SAFE_INTEGER) - (b.participantNumber ?? Number.MAX_SAFE_INTEGER))
     .map((r) => ({
       id: r.id,
       participantNumber: r.participantNumber,
       childFullName: r.childFullName,
       category: r.category,
-      photos: r.photos.map((p) => ({ id: p.id, photoIndex: p.photoIndex, url: p.rawPhotoUrl })),
+      photos: [...r.photos].sort((x, y) => x.photoIndex - y.photoIndex).map((p) => ({ id: p.id, photoIndex: p.photoIndex, url: p.rawPhotoUrl })),
     })), [state.registrations, eventId])
 
   const items = useMemo(() => {
@@ -48,10 +55,12 @@ export function Galeri() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-3">
+      <OfflineBanner />
       <Card dense>
         <SectionTitle dense title="Galeri Peserta" subtitle="Ketuk foto untuk melihat besar — geser untuk foto berikutnya" action={
           <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48" aria-label="Pilih event galeri">
-            {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
+            {/* m20: pemilih event tidak menampilkan event DRAFT. */}
+            {state.events.filter((e) => e.status !== 'DRAFT').map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
           </Select>
         } />
         <Tabs
@@ -67,14 +76,17 @@ export function Galeri() {
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <Input className="pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama anak atau nomor peserta…" aria-label="Cari foto peserta" />
         </div>
+        {/* m26: 2 kolom di HP (sebelumnya 3 — thumbnail terlalu kecil);
+            m19: foto tampil UTUH tanpa crop (object-contain dalam bingkai
+            persegi, bukan object-cover 4:5 yang memotong foto). */}
         {items.length === 0 ? (
           <EmptyState icon={<GalleryVerticalEnd size={28} />} title={query ? 'Tidak ditemukan' : 'Belum ada foto'} description={query ? `Tidak ada foto yang cocok dengan “${query}”.` : 'Foto akan tampil setelah peserta disetujui admin.'} />
         ) : (
-          <div key={`${category}-${query}`} className="grid grid-cols-3 gap-2 sm:gap-3 md:grid-cols-4 lg:grid-cols-5">
+          <div key={`${category}-${query}`} className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5">
             {items.map((item, i) => (
               <button key={item.photo.id} onClick={() => setLightboxIdx(i)} aria-label={`Lihat foto ${item.name} nomor ${padNumber(item.number ?? 0)}`} className="group overflow-hidden rounded-2xl border border-[var(--line)] bg-white text-left transition-colors duration-200 hover:border-brand-200">
-                <span className="block aspect-[4/5] overflow-hidden bg-[var(--surface-alt)]">
-                  <img src={item.photo.url} alt={item.name} loading="lazy" className="h-full w-full object-cover" />
+                <span className="block aspect-square overflow-hidden bg-[var(--surface-alt)]">
+                  <img src={item.photo.url} alt={item.name} loading="lazy" onError={handleImgError} className="h-full w-full object-contain" />
                 </span>
                 <span className="block px-2 py-1.5">
                   <span className="block truncate text-xs font-semibold text-slate-800">{item.name}</span>

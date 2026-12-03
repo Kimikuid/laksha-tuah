@@ -40,7 +40,7 @@ export function resolveHomeConfig(cfg: HomeConfig | null | undefined): ResolvedH
   return {
     heroTitle: c.heroTitle?.trim() || 'Lomba Foto Anak Laksha Tuah',
     heroText: c.heroText?.trim() ? c.heroText.trim() : null,
-    ctaPrimaryLabel: c.ctaPrimaryLabel?.trim() || 'Daftar Sekarang',
+    ctaPrimaryLabel: c.ctaPrimaryLabel?.trim() || c.ctaLabel?.trim() || 'Daftar Sekarang',
     ctaSecondaryLabel: c.ctaSecondaryLabel?.trim() || 'Cek Status',
     showCountdown: c.showCountdown !== false,
     showStats: c.showStats !== false,
