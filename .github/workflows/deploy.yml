@@ -1,0 +1,62 @@
+# Deploy lt2 ke GitHub Pages
+# Repo root: ~/workspace/lt2 (berisi folder lt2/app)
+# Cara kerja: setiap push ke branch main -> build Vite -> deploy folder dist ke GitHub Pages.
+# Syarat: di repo GitHub, Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
+# Variabel (opsional, untuk backend GAS): atur di repo Settings -> Secrets and variables -> Actions:
+#   VITE_GAS_API_URL    -> URL /exec Web App Apps Script
+#   VITE_GAS_API_TOKEN  -> API_TOKEN yang sama dengan Script Properties
+# Tanpa keduanya, aplikasi jalan dengan data localStorage (mode demo lokal).
+
+name: Deploy Laksha ke GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lt2/app
+    env:
+      VITE_GAS_API_URL: ${{ vars.VITE_GAS_API_URL }}
+      VITE_GAS_API_TOKEN: ${{ secrets.VITE_GAS_API_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: lt2/app/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: lt2/app/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy ke GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
