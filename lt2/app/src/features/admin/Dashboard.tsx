@@ -53,6 +53,7 @@ export function Dashboard() {
               { to: '/admin/manual', label: 'Input manual via WA/DM', desc: 'Daftarkan peserta langsung' },
               { to: '/admin/publikasi', label: 'Publikasi SOP', desc: '7 poster + katalog caption 10 jenis' },
               { to: '/admin/aset-semua', label: 'Generate semua aset', desc: 'ZIP per jenis template dari master PSD' },
+              { to: '/admin/pengiriman', label: 'Pengiriman hadiah', desc: 'Alamat, resi & status pemenang' },
               { to: '/admin/aset', label: 'Aset peserta', desc: 'Frame + caption Instagram' },
               { to: '/admin/pemenang', label: 'Aset & grid pemenang', desc: 'Poster, grid 20, stiker' },
             ].map((a) => (

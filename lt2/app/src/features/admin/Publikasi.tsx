@@ -10,8 +10,8 @@ import type { ContestEvent } from '../../types'
 const posterPreview = (poster: SopPoster, event: ContestEvent) => {
   const small = poster.lines.length > 7
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-[#fdf6ec]">
-      <div className="bg-brand-500 px-4 py-4 text-center text-white">
+    <div className="overflow-hidden rounded-xl border border-[var(--line)] bg-[#FAF6EF]">
+      <div className="bg-brand-500 px-4 py-3 text-center text-white">
         <p className="text-[10px] font-bold uppercase tracking-[0.18em]">Laksha Tuah Photo Contest</p>
         <p className="mt-1 text-xs font-semibold">Event Ke-{event.eventNumber} · Tema: {event.theme}</p>
         <p className="mt-0.5 text-[11px] opacity-90">{poster.waktuTayang}</p>
@@ -95,7 +95,7 @@ export function Publikasi() {
         {posters.length === 0 ? (
           <EmptyState title="Belum ada poster" description="Pilih event lain." />
         ) : (
-          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {posters.map((poster) => (
               <div key={poster.id} className="flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-2">
@@ -124,7 +124,7 @@ export function Publikasi() {
         <SectionTitle title="Katalog Caption" subtitle="10 jenis postingan SOP (Bagian III) — caption inti siap salin" />
         <div className="space-y-3">
           {catalog.map((item) => (
-            <div key={item.no} className="rounded-xl border border-slate-100 p-4">
+            <div key={item.no} className="rounded-xl border border-[var(--line)] bg-white p-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <p className="flex items-center gap-2 text-sm font-semibold text-slate-800">
@@ -157,7 +157,7 @@ export function Publikasi() {
         ) : (
           <div className="space-y-3">
             {sampleRegs.map((reg) => (
-              <div key={reg.id} className="rounded-xl border border-slate-100 p-4">
+              <div key={reg.id} className="rounded-xl border border-[var(--line)] bg-white p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-slate-800">
                     #{padNumber(reg.participantNumber ?? 0)} · {reg.childFullName}

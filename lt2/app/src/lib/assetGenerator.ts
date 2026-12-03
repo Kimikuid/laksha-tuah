@@ -1,8 +1,7 @@
 import type { AppState, EventTemplate, GeneratedDesign, Registration, TemplateType, TextKey, Winner } from '../types'
 import { resolveArtwork, saveArtwork } from './assetStore'
-import { downloadZip } from './canvasEngine'
-import { generatePsd } from './psdEngine'
-import { exportPng } from './photopeaExport'
+import { downloadZip, withDpi } from './canvasEngine'
+import { generatePsd, loadMasterPsd, renderPsdPngFromParsed } from './psdEngine'
 import { bytesToDataUrl, getEvent, isApprovedStatus, padNumber, uid } from './utils'
 
 export interface AssetRow {
@@ -114,17 +113,21 @@ export const generateType = async (
   rows: AssetRow[],
   onSave: (design: GeneratedDesign) => void,
   onProgress: (done: number, total: number, title: string) => void,
-): Promise<{ files: { name: string; dataUrl: string }[]; failed: string[] }> => {
+): Promise<{ files: { name: string; dataUrl: string }[]; failed: string[]; psdPending: boolean }> => {
   const masterKey = template.photopea?.assetKey
   if (!masterKey) throw new Error('Master PSD belum tersedia.')
   const masterUrl = await resolveArtwork(masterKey)
   if (!masterUrl) throw new Error('Master PSD tidak ditemukan.')
   const masterBytes = await (await fetch(masterUrl)).arrayBuffer()
+  // Master di-parse SEKALI (composite + layer teks); semua baris memakai hasil parse ini.
+  const master = loadMasterPsd(masterBytes)
   const mapping = template.photopea?.layers ?? {}
   const slots = photoSlots(template)
   const files: { name: string; dataUrl: string }[] = []
   const failed: string[] = []
+  const designByRow: Array<GeneratedDesign | undefined> = []
 
+  // Fase 1 (ditunggu): render PNG lokal per baris → langsung jadi ZIP.
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
     onProgress(i + 1, rows.length, row.title)
@@ -140,23 +143,58 @@ export const generateType = async (
         if (!url || !slot.layer) return []
         return [{ layerName: slot.layer, dataUrl: url }]
       })
-      const psdBytes = await generatePsd(masterBytes, values, photos)
-      const psdDataUrl = bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop')
-      const pngBytes = await exportPng(psdDataUrl)
-      const pngDataUrl = bytesToDataUrl(pngBytes, 'image/png')
+      let pngDataUrl = await renderPsdPngFromParsed(master, values, photos)
+      if (template.templateType.startsWith('TROPHY_STICKER')) pngDataUrl = withDpi(pngDataUrl, 300)
+      const pngBytes = Uint8Array.from(atob(pngDataUrl.split(',')[1]), (ch) => ch.charCodeAt(0))
       files.push({ name: `${String(i + 1).padStart(3, '0')}-${row.title.replace(/[^a-z0-9]+/gi, '-')}.png`, dataUrl: pngDataUrl })
-      onSave({
+      const design: GeneratedDesign = {
         id: uid('gen'), eventId: template.eventId, registrationId: row.registrationId,
         templateType: template.templateType, variant: row.variant, title: row.title,
         pngKey: await saveArtwork(new Blob([pngBytes], { type: 'image/png' }), pngDataUrl),
-        psdKey: await saveArtwork(new Blob([psdBytes], { type: 'image/vnd.adobe.photoshop' }), psdDataUrl),
         createdAt: new Date().toISOString(),
-      })
+      }
+      designByRow[i] = design
+      onSave(design)
     } catch {
+      designByRow[i] = undefined
       failed.push(row.title)
     }
   }
-  return { files, failed }
+
+  // Fase 2 (latar belakang, tidak menghambat ZIP): PSD editable per baris yang
+  // berhasil; begitu jadi, desain yang sama disimpan ulang dengan psdKey.
+  const psdPending = designByRow.some((d) => !!d)
+  if (psdPending) {
+    void (async () => {
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]
+        const design = designByRow[i]
+        if (!design) continue
+        try {
+          const values: Record<string, string> = {}
+          for (const [token, layer] of Object.entries(mapping)) {
+            if (/^foto(_\d+)?$/i.test(token) || !layer) continue
+            const value = row.values[token as TextKey]
+            if (value !== undefined) values[layer] = value
+          }
+          const photos = slots.flatMap((slot, index) => {
+            const url = row.photos[index]
+            if (!url || !slot.layer) return []
+            return [{ layerName: slot.layer, dataUrl: url }]
+          })
+          const psdBytes = await generatePsd(masterBytes, values, photos)
+          const psdDataUrl = bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop')
+          onSave({
+            ...design,
+            psdKey: await saveArtwork(new Blob([psdBytes], { type: 'image/vnd.adobe.photoshop' }), psdDataUrl),
+          })
+        } catch {
+          // PSD menyusul gagal untuk baris ini — PNG-nya sudah ada, jangan gagalkan ZIP.
+        }
+      }
+    })()
+  }
+  return { files, failed, psdPending }
 }
 
 export const downloadTypeZip = async (type: TemplateType, files: { name: string; dataUrl: string }[]) => {

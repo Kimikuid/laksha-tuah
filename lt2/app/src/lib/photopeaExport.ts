@@ -1,30 +1,14 @@
-import Photopea from 'photopea'
+/**
+ * DIPENSIUNKAN (2026-12-03) — Photopea sudah dihapus dari seluruh jalur
+ * preview dan generate. Render PNG kini 100% lokal di browser lewat
+ * `renderPsdPng()` di `src/lib/psdEngine.ts` (composite PSD + canvas),
+ * dan PSD editable tetap dihasilkan `generatePsd()` (ag-psd, lokal).
+ *
+ * File ini sengaja TIDAK dihapus agar import lama tidak diam-diam hilang;
+ * `exportPng` di bawah gagal keras dengan pesan yang jelas bila masih
+ * ada yang memanggilnya. Jangan mengembalikan pemakaian Photopea.
+ */
 
-let engine: Promise<Photopea> | null = null
-
-const getEngine = (): Promise<Photopea> => {
-  if (!engine) {
-    const host = document.createElement('div')
-    host.setAttribute('aria-hidden', 'true')
-    host.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;'
-    document.body.appendChild(host)
-    engine = Photopea.createEmbed(host, {
-      environment: {
-        vmode: 2,
-        showtools: [],
-        panels: [],
-        menus: [0, 0, 0, 0, 0, 0, 0, 0, 0],
-      },
-    })
-  }
-  return engine
-}
-
-export const exportPng = async (psdDataUrl: string): Promise<ArrayBuffer> => {
-  const pea = await getEngine()
-  const response = await fetch(psdDataUrl)
-  const bytes = await response.arrayBuffer()
-  await pea.loadAsset(bytes)
-  const blob = await pea.exportImage('png')
-  return blob.arrayBuffer()
+export const exportPng = async (_psdDataUrl: string): Promise<ArrayBuffer> => {
+  throw new Error('exportPng via Photopea sudah dipensiunkan — pakai renderPsdPng() lokal di src/lib/psdEngine.ts.')
 }

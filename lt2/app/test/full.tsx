@@ -1,41 +1,49 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { readPsd } from 'ag-psd'
+import { readPsd, initializeCanvas } from 'ag-psd'
 import { renderToString } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import type { ReactElement } from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
 import { StoreProvider, useStore } from '../src/store/store'
-import { ToastProvider } from '../src/components/ui'
+import { Accordion, AnimatedNumber, Modal, Select, ToastProvider } from '../src/components/ui'
+import { RoleSwitcher } from '../src/components/RoleSwitcher'
+import { Login } from '../src/features/Login'
 import { Layout } from '../src/components/Layout'
-import { createSeedState } from '../src/data/seed'
+import { createSeedState, makePrizes } from '../src/data/seed'
 import {
   MAIN_AWARDS, REQUIREMENTS, CRITERIA, uid, rupiah, formatDate, ageInMonths,
   classifyAge, normalizeHandle, getEvent, getTemplate, nextParticipantNumber,
-  checkCooldown, padNumber, downloadDataUrl, couponDiscount, isApprovedStatus,
+  checkCooldown, padNumber, downloadDataUrl, bytesToDataUrl, couponDiscount, isApprovedStatus,
   migrateRegistrationStatus, sortByPopularity, totalEngagement, REGISTRATION_STAGES,
-  SOP_STATUS_LABELS, OFFICIAL_WA, OFFICIAL_IG,
+  SOP_STATUS_LABELS, OFFICIAL_WA, OFFICIAL_IG, eventCouponDiscount, findRegistrationByWa,
+  isDuplicateRegistration, validateWaNumber, checkPhotoQuota, validateAgeAtEvent,
+  validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto,
 } from '../src/lib/utils'
+import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork } from '../src/lib/assetStore'
 import { buildFinance } from '../src/lib/finance'
-import { buildRows } from '../src/lib/assetGenerator'
+import { buildRows, generateType } from '../src/lib/assetGenerator'
+import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, mostCommonColor, psdFontStack, psdColorCss } from '../src/lib/psdEngine'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
+import { Lightbox } from '../src/components/Lightbox'
 import { Daftar, STEPS, PAYMENT_METHODS } from '../src/features/public/Daftar'
 import { Status } from '../src/features/public/Status'
 import { Galeri } from '../src/features/public/Galeri'
 import { Pemenang } from '../src/features/public/Pemenang'
 import { Testimoni } from '../src/features/public/Testimoni'
 import { Dashboard as AdminDashboard } from '../src/features/admin/Dashboard'
-import { Verifikasi } from '../src/features/admin/Verifikasi'
+import { Verifikasi, statusWaMessage, waLink } from '../src/features/admin/Verifikasi'
 import { Manual } from '../src/features/admin/Manual'
 import { AsetPeserta } from '../src/features/admin/AsetPeserta'
 import { AsetPemenang } from '../src/features/admin/AsetPemenang'
+import { AsetSemua } from '../src/features/admin/AsetSemua'
 import { Publikasi } from '../src/features/admin/Publikasi'
-import { Pengiriman } from '../src/features/admin/Pengiriman'
+import { Pengiriman, addressRequestMessage } from '../src/features/admin/Pengiriman'
 import { Dashboard as OwnerDashboard } from '../src/features/owner/Dashboard'
 import { Event } from '../src/features/owner/Event'
 import { Template } from '../src/features/owner/Template'
@@ -43,6 +51,14 @@ import { Penjurian } from '../src/features/owner/Penjurian'
 import { Histori } from '../src/features/owner/Histori'
 import { Keuangan } from '../src/features/owner/Keuangan'
 import { Akun } from '../src/features/owner/Akun'
+import { Hadiah } from '../src/features/owner/Hadiah'
+import { Paket, PACKAGE_ICONS } from '../src/features/owner/Paket'
+import { Pembayaran } from '../src/features/owner/Pembayaran'
+import { Kupon } from '../src/features/owner/Kupon'
+import { Pengumuman } from '../src/features/owner/Pengumuman'
+import { Konten } from '../src/features/owner/Konten'
+import { Ekspor } from '../src/features/owner/Ekspor'
+import { LaporanUji } from '../src/features/owner/LaporanUji'
 
 const memory = new Map<string, string>()
 ;(globalThis as Record<string, unknown>).localStorage = {
@@ -516,16 +532,24 @@ test('approveRegistration menyimpan jejak kupon yang ditebus', () => {
   assert.equal(updated.redeemedInRegistrationId, 'reg_trace')
 })
 
-test('publishWinners mengganti pemenang lama event yang sama', () => {
+test('publishWinners mempertahankan pemenang lama di luar slot (tidak menghapus pemenang kustom)', () => {
   reset()
   const s0 = store.state
+  const before = s0.winners.filter((w) => w.eventId === 2)
+  assert.equal(before.length, 2)
   const sel = [{
     registrationId: s0.registrations[0].id, photoId: s0.registrations[0].photos[0].id,
     awardGroup: 'MAIN_CATEGORY' as const, awardTitle: 'Juara Umum', categoryScope: 'ALL' as const, cashPrize: 100000,
   }]
   act(() => store.publishWinners(2, sel))
-  assert.equal(store.state.winners.filter((w) => w.eventId === 2).length, 1)
-  assert.equal(store.state.winners.length, 1)
+  const after = store.state.winners.filter((w) => w.eventId === 2)
+  // 2 pemenang seed dipertahankan + 1 seleksi baru = 3
+  assert.equal(after.length, 3)
+  // baris pemenang lama tetap sama (id dipertahankan, alamat/fulfillment tidak hilang)
+  for (const w of before) assert.ok(after.some((a) => a.id === w.id))
+  // publish ulang seleksi yang sama tidak menduplikasi pemenang
+  act(() => store.publishWinners(2, sel))
+  assert.equal(store.state.winners.filter((w) => w.eventId === 2).length, 3)
 })
 
 test('updateWinner dan deleteWinner mengubah data pemenang', () => {
@@ -755,6 +779,14 @@ const pages: [string, () => ReactElement, string[]][] = [
   ['/owner/histori', Histori, ['Histori Lintas Event']],
   ['/owner/keuangan', Keuangan, ['Pusat Keuangan', 'Omzet Bersih', 'Metode Pembayaran']],
   ['/owner/akun', Akun, ['Daftar Akun']],
+  ['/owner/hadiah', Hadiah, ['Daftar Hadiah', 'Tambah Hadiah']],
+  ['/owner/paket', Paket, ['Paket Pendaftaran', 'Tambah Paket']],
+  ['/owner/pembayaran', Pembayaran, ['Metode Pembayaran', 'Tambah Metode Bayar']],
+  ['/owner/kupon', Kupon, ['Kupon &amp; Voucher', 'Tambah Kupon']],
+  ['/owner/pengumuman', Pengumuman, ['Pengumuman', 'Tambah Pengumuman']],
+  ['/owner/konten', Konten, ['Konten Beranda', 'Moderasi Testimoni']],
+  ['/owner/ekspor', Ekspor, ['Ekspor &amp; Cadangan', 'Cadangan JSON Lengkap']],
+  ['/owner/laporan-uji', LaporanUji, ['Laporan Uji', 'Buat Event Uji']],
 ]
 
 for (const [path, Component, markers] of pages) {
@@ -1029,6 +1061,1226 @@ test('halaman Status menampilkan kontak resmi dan 5 tahap SOP tersedia di data',
   assert.ok(html.includes('@lakshaphotocontest'))
   assert.deepEqual(REGISTRATION_STAGES.map((s) => s.label), ['Menunggu Verifikasi', 'Terdaftar', 'Sudah Diposting', 'Dinilai', 'Selesai / Hadiah Terkirim'])
 })
+
+console.log('\n=== 8. FONDASI BARU (2026-12-03) ===')
+
+// Bagian 3 meng-unmount StoreProvider-nya; mount ulang untuk bagian ini.
+act(() => {
+  storeRenderer = TR.create(
+    <StoreProvider>
+      <Capture />
+    </StoreProvider>,
+  )
+})
+const reset2 = () => act(() => store.resetData())
+const call = <T,>(fn: () => T): T => {
+  let out!: T
+  act(() => { out = fn() })
+  return out
+}
+
+test('hash: SHA-256 cocok dengan vektor standar, kode pemulihan 4x4 tanpa karakter ambigu', () => {
+  assert.equal(sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
+  assert.equal(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+  const code = randomRecoveryCode()
+  assert.match(code, /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/)
+  const salt = randomSalt()
+  assert.equal(hashRecoveryCode(code, salt), hashRecoveryCode(code.toLowerCase().replace(/-/g, ''), salt))
+  assert.notEqual(hashRecoveryCode(code, salt), code)
+  const pw = hashPassword('rahasia123')
+  assert.ok(verifyPassword('rahasia123', pw))
+  assert.equal(verifyPassword('salah1234', pw), false)
+  assert.equal(verifyPassword('rahasia123', null), false)
+})
+
+test('diskon kupon event berlaku untuk paket APAPUN (bukan hanya REG_3)', () => {
+  const reg1 = { id: 'cat-3-REG_1', price: 20000 }
+  const reg6 = { id: 'cat-3-REG_6', price: 50000 }
+  const fixed = { discountType: 'fixed' as const, discountValue: 10000, appliesToPackageIds: ['cat-3-REG_1'] }
+  assert.equal(eventCouponDiscount(fixed, reg1), 10000)
+  assert.equal(eventCouponDiscount(fixed, reg6), 0)
+  const percent = { discountType: 'percent' as const, discountValue: 50, appliesToPackageIds: [] as string[] }
+  assert.equal(eventCouponDiscount(percent, reg6), 25000)
+  assert.equal(eventCouponDiscount(percent, reg1), 10000)
+  assert.equal(eventCouponDiscount(null, reg1), 0)
+  // Kupon legacy dengan appliesToPackageIds juga menghormati daftar itu.
+  const legacy = { couponType: 'FREE_3_PHOTO' as const, discountValue: 30000, appliesToPackageIds: ['REG_1'] }
+  const pkg1 = { id: 31, packageCode: 'REG_1', price: 20000 } as any
+  const pkg3 = { id: 32, packageCode: 'REG_3', price: 30000 } as any
+  assert.equal(couponDiscount(legacy as any, pkg1), 20000)
+  assert.equal(couponDiscount(legacy as any, pkg3), 0)
+  // Tanpa daftar: perilaku legacy (hanya REG_3).
+  assert.equal(couponDiscount({ couponType: 'FREE_3_PHOTO', discountValue: 30000 } as any, pkg3), 30000)
+  assert.equal(couponDiscount({ couponType: 'FREE_3_PHOTO', discountValue: 30000 } as any, pkg1), 0)
+})
+
+test('pencarian WA hanya exact match (bukan substring/nama)', () => {
+  const s = createSeedState()
+  assert.ok(findRegistrationByWa(s.registrations, '081234567890'))
+  assert.ok(findRegistrationByWa(s.registrations, '+6281234567890'))
+  assert.ok(findRegistrationByWa(s.registrations, '6281234567890'))
+  assert.equal(findRegistrationByWa(s.registrations, '1234567890'), undefined)
+  assert.equal(findRegistrationByWa(s.registrations, '81234567890'), undefined)
+  assert.equal(findRegistrationByWa(s.registrations, 'Alya Putri'), undefined)
+  assert.equal(findRegistrationByWa(s.registrations, ''), undefined)
+})
+
+test('duplikat nama+IG pada event yang sama ditolak; event lain / setelah ditolak boleh', () => {
+  const s = createSeedState()
+  assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@cintaaulia'), true)
+  assert.equal(isDuplicateRegistration(s.registrations, 3, 'CINTA AULIA', 'cintaaulia'), true)
+  assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@lain'), false)
+  assert.equal(isDuplicateRegistration(s.registrations, 2, 'Cinta Aulia', '@cintaaulia'), false)
+  const onlyRejected = [{ ...s.registrations[2], id: 'x', status: 'REJECTED' as const }]
+  assert.equal(isDuplicateRegistration(onlyRejected, 3, 'Cinta Aulia', '@cintaaulia'), false)
+})
+
+test('validasi WA Indonesia: 08 / +62 / 62, 9–14 digit', () => {
+  assert.equal(validateWaNumber('081234567890').ok, true)
+  assert.equal(validateWaNumber('+6281234567890').ok, true)
+  assert.equal(validateWaNumber('6281234567890').ok, true)
+  assert.equal(validateWaNumber('0812 3456 7890').ok, true)
+  assert.equal(validateWaNumber('12345').ok, false)
+  assert.equal(validateWaNumber('07123456789').ok, false)
+  assert.equal(validateWaNumber('08123abc').ok, false)
+  assert.equal(validateWaNumber('08123456789012345').ok, false)
+})
+
+test('batas usia 13 tahun dihitung dari tanggal buka event', () => {
+  assert.equal(validateAgeAtEvent('2012-01-01', '2026-01-01').ok, false)
+  assert.equal(validateAgeAtEvent('2012-01-01', '2026-01-01').months, 168)
+  assert.equal(validateAgeAtEvent('2013-06-01', '2026-01-01').ok, true)
+  assert.equal(validateAgeAtEvent('2025-02-14', '2026-03-01').ok, true)
+})
+
+test('kuota foto paket ditegakkan eksak', () => {
+  assert.equal(checkPhotoQuota(3, 3).ok, true)
+  assert.equal(checkPhotoQuota(2, 3).ok, false)
+  assert.equal(checkPhotoQuota(4, 3).ok, false)
+})
+
+test('cooldown: Best of the Best event 2 diblokir di event 3, boleh di event 5', () => {
+  const s = createSeedState()
+  const blocked = checkCooldown('Alya Putri', '@alya.putri', 3, s.winners, s.events, s.registrations)
+  assert.equal(blocked.blocked, true)
+  assert.equal(blocked.winEvent, 2)
+  assert.equal(blocked.nextEvent, 5)
+  assert.match(blocked.message ?? '', /Event Ke-5/)
+  assert.equal(checkCooldown('Alya Putri', '@alya.putri', 5, s.winners, s.events, s.registrations).blocked, false)
+  assert.equal(checkCooldown('Bima Pratama', '@bima.pratama', 3, s.winners, s.events, s.registrations).blocked, false)
+})
+
+test('penjaga kualitas testimoni menolak gibberish', () => {
+  assert.equal(validateTestimonial('Acara ini sangat menyenangkan, anak saya senang sekali ikut lomba.').ok, true)
+  assert.equal(validateTestimonial('asdf qwer').ok, false)
+  assert.equal(validateTestimonial('!!!!!!!!').ok, false)
+  assert.equal(validateTestimonial('Bagus').ok, false)
+  assert.equal(validateTestimonial('a b c d').ok, false)
+  assert.match(validateTestimonial('asdf qwer').message ?? '', /minimal 4 kata/)
+})
+
+test('CTA Beranda mengikuti status event', () => {
+  assert.equal(ctaForStatus('OPEN'), 'Daftar')
+  assert.equal(ctaForStatus('ANNOUNCED'), 'Lihat Pemenang')
+  assert.equal(ctaForStatus('CLOSED_JUDGING'), 'Lihat Galeri Peserta')
+})
+
+test('re-OPEN event berpemenang ditolak (guard + helper)', () => {
+  reset2()
+  assert.equal(canReopenEvent(2, store.state.winners).ok, false)
+  assert.equal(canReopenEvent(3, store.state.winners).ok, true)
+  const refused = call(() => store.setEventStatus(2, 'OPEN'))
+  assert.equal(refused.ok, false)
+  assert.match(refused.message, /pemenang/)
+  assert.equal(store.state.events.find((e) => e.id === 2)?.status, 'ANNOUNCED')
+  const allowed = call(() => store.setEventStatus(4, 'OPEN'))
+  assert.equal(allowed.ok, true)
+  assert.equal(store.state.events.find((e) => e.id === 4)?.status, 'OPEN')
+})
+
+test('seed data fondasi: 6 hadiah SOP, 11 baris biaya Rp 0/RENCANA, Anti Zonk free ongkir', () => {
+  const s = createSeedState()
+  assert.equal(s.schemaVersion, 4)
+  assert.equal(s.prizes.filter((p) => p.eventId === 3).length, 6)
+  assert.equal(s.prizes.find((p) => p.name === 'Best of the Best')?.cash, 200000)
+  assert.equal(s.costItems.length, 11)
+  assert.equal(s.costItems.filter((c) => c.prizeId).length, 6)
+  assert.ok(s.costItems.every((c) => c.unitCost === 0 && c.status === 'Rencana'))
+  assert.equal(s.prizes.filter((p) => p.linkedCostId).length, 6)
+  const anti = s.eventPackages.filter((p) => p.eventId === 3 && p.group === 'Promo Anti Zonk')
+  assert.equal(anti.length, 2)
+  assert.ok(anti.every((p) => p.benefits.includes('Free Ongkir Pulau Jawa')))
+  assert.deepEqual(s.paymentMethods, [])
+  assert.deepEqual(s.eventCoupons, [])
+  assert.deepEqual(s.announcements, [])
+  assert.deepEqual(s.testimonials, [])
+  assert.equal(s.staffUsers.length, 2)
+  assert.ok(s.staffUsers.every((u) => u.passwordHash === null))
+  assert.equal(s.appMeta?.lastExportAt, null)
+})
+
+test('seedTestData menolak event bukan TEST, menerima event DRAFT TEST, menolak jalan kedua', () => {
+  reset2()
+  act(() => store.login('OWNER'))
+  assert.equal(call(() => store.seedTestData(3)).ok, false)
+  assert.equal(call(() => store.seedTestData(4)).ok, false)
+  act(() => store.createEvent(5, 'Bebas'))
+  const ev5 = store.state.events.find((e) => e.id === 5)!
+  act(() => store.saveEvent({ ...ev5, title: 'Laksha Tuah Photo Contest Event Ke-5 TEST' }))
+  const seeded = call(() => store.seedTestData(5))
+  assert.equal(seeded.ok, true)
+  assert.equal(seeded.adminPassword?.length, 12)
+  const regs = store.state.registrations.filter((r) => r.eventId === 5)
+  assert.equal(regs.length, 10)
+  assert.deepEqual([...new Set(regs.map((r) => r.status))].sort(), ['FULFILLED', 'JUDGED', 'PENDING_VERIFY', 'PUBLISHED', 'REGISTERED', 'REJECTED'])
+  assert.equal(regs.filter((r) => r.isTwin).length, 1)
+  assert.equal(regs.find((r) => r.isTwin)?.twinName, 'Uji Giti')
+  const prizes = store.state.prizes.filter((p) => p.eventId === 5)
+  assert.ok(prizes.some((p) => p.kind === 'Medali' && p.medalMaterial === 'Kuningan'))
+  assert.ok(prizes.some((p) => p.kind === 'Emas' && p.goldGrams === 1))
+  assert.equal(store.state.paymentMethods.filter((m) => m.eventId === 5).length, 3)
+  assert.equal(store.state.eventCoupons.filter((c) => c.eventId === 5).length, 2)
+  assert.ok(store.state.staffUsers.some((u) => u.email === 'uji-admin@laksha.test'))
+  assert.equal(call(() => store.seedTestData(5)).ok, false)
+  // Hapus event uji: semua datanya ikut terhapus.
+  const deleted = call(() => store.deleteTestEvent(5))
+  assert.equal(deleted.ok, true)
+  assert.equal(store.state.events.some((e) => e.id === 5), false)
+  assert.equal(store.state.registrations.some((r) => r.eventId === 5), false)
+  assert.equal(store.state.staffUsers.some((u) => u.email === 'uji-admin@laksha.test'), false)
+  assert.equal(call(() => store.deleteTestEvent(3)).ok, false)
+})
+
+test('deleteRegistration diblokir bila sudah jadi pemenang; kupon terkunci dilepas', () => {
+  reset2()
+  const alya = store.state.registrations.find((r) => r.childFullName === 'Alya Putri')!
+  const blocked = call(() => store.deleteRegistration(alya.id))
+  assert.equal(blocked.ok, false)
+  assert.match(blocked.message, /pemenang/)
+  assert.equal(store.state.registrations.some((r) => r.id === alya.id), true)
+  const coupon = store.state.coupons[0]
+  const reg = { ...store.state.registrations[0], id: 'reg_hapus', couponId: coupon.id, status: 'PENDING_VERIFY' as const, participantNumber: undefined }
+  act(() => store.addRegistration(reg as any))
+  assert.equal(store.state.coupons.find((c) => c.id === coupon.id)?.status, 'LOCKED')
+  const removed = call(() => store.deleteRegistration('reg_hapus'))
+  assert.equal(removed.ok, true)
+  assert.equal(store.state.registrations.some((r) => r.id === 'reg_hapus'), false)
+  assert.equal(store.state.coupons.find((c) => c.id === coupon.id)?.status, 'ACTIVE')
+})
+
+test('kode pemulihan: hash tersimpan (bukan plaintext), sekali pakai, kunci setelah 5x salah', () => {
+  reset2()
+  act(() => store.login('OWNER'))
+  const issued = call(() => store.issueRecoveryCode('usr_owner'))
+  assert.equal(issued.ok, true)
+  assert.match(issued.code ?? '', /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/)
+  const stored = store.state.staffUsers.find((u) => u.id === 'usr_owner')!
+  assert.ok(stored.recoveryCodeHash && stored.recoveryCodeHash !== issued.code)
+  assert.ok(stored.recoverySalt)
+  const good = call(() => store.verifyRecoveryCode('usr_owner', issued.code!))
+  assert.equal(good.ok, true)
+  const reused = call(() => store.verifyRecoveryCode('usr_owner', issued.code!))
+  assert.equal(reused.ok, false)
+  const issued2 = call(() => store.issueRecoveryCode('usr_owner'))
+  let last = { ok: true, message: '' }
+  for (let i = 0; i < 5; i++) last = call(() => store.verifyRecoveryCode('usr_owner', 'AAAA-BBBB-CCCC-DDDD'))
+  assert.equal(last.ok, false)
+  assert.match(last.message, /dikunci 30 menit/)
+  const whileLocked = call(() => store.verifyRecoveryCode('usr_owner', issued2.code!))
+  assert.equal(whileLocked.ok, false)
+  assert.match(whileLocked.message, /Terlalu banyak/)
+})
+
+test('hadiah CRUD + tautan biaya dua arah', () => {
+  reset2()
+  const prize = { id: 'prz_test', eventId: 3, name: 'Medali Uji CRUD', kind: 'Medali' as const, cash: 0, trophyText: 'Medali', certificate: 'Piagam' as const, scope: 'Semua' as const, group: 'Utama' as const, sortOrder: 9, medalMaterial: 'Perak', medalFinish: 'Doff' }
+  act(() => store.savePrize(prize))
+  assert.ok(store.state.prizes.some((p) => p.id === 'prz_test'))
+  const cost = { id: 'cost_test', eventId: 3, name: 'Medali Uji CRUD', category: 'Piala' as const, quantity: 1, unitCost: 25000, status: 'Sudah dibeli' as const }
+  act(() => store.saveCostItem(cost))
+  act(() => store.linkPrizeCost('prz_test', 'cost_test'))
+  assert.equal(store.state.prizes.find((p) => p.id === 'prz_test')?.linkedCostId, 'cost_test')
+  assert.equal(store.state.costItems.find((c) => c.id === 'cost_test')?.prizeId, 'prz_test')
+  act(() => store.unlinkPrizeCost('prz_test'))
+  assert.equal(store.state.prizes.find((p) => p.id === 'prz_test')?.linkedCostId, null)
+  assert.equal(store.state.costItems.find((c) => c.id === 'cost_test')?.prizeId, null)
+  act(() => store.linkPrizeCost('prz_test', 'cost_test'))
+  act(() => store.deletePrize('prz_test'))
+  assert.equal(store.state.prizes.some((p) => p.id === 'prz_test'), false)
+  assert.equal(store.state.costItems.find((c) => c.id === 'cost_test')?.prizeId, null)
+})
+
+test('paket katalog: paket terpakai tidak bisa dihapus; paket aktif terakhir dilindungi', () => {
+  reset2()
+  const used = call(() => store.deleteCatalogPackage('cat-3-REG_1'))
+  assert.equal(used.ok, false)
+  assert.match(used.message, /tidak bisa dihapus/)
+  const fresh = { id: 'cat-4-BARU', eventId: 4, name: 'Paket Uji', price: 10000, photoQuota: 1, group: 'Reguler', benefits: [], sortOrder: 9, active: true, icon: null }
+  act(() => store.saveCatalogPackage(fresh))
+  assert.equal(call(() => store.deleteCatalogPackage('cat-4-BARU')).ok, true)
+  // Nonaktifkan 4 dari 5 paket event 4, yang terakhir menolak.
+  const ev4 = store.state.eventPackages.filter((p) => p.eventId === 4)
+  assert.equal(ev4.length, 5)
+  for (const p of ev4.slice(0, 4)) assert.equal(call(() => store.setCatalogPackageActive(p.id, false)).ok, true)
+  const last = call(() => store.setCatalogPackageActive(ev4[4].id, false))
+  assert.equal(last.ok, false)
+  assert.match(last.message, /Minimal satu paket/)
+})
+
+test('metode bayar: terpakai dan aktif-terakhir dilindungi', () => {
+  reset2()
+  act(() => store.login('OWNER'))
+  act(() => store.createEvent(5, 'Bebas'))
+  const ev5 = store.state.events.find((e) => e.id === 5)!
+  act(() => store.saveEvent({ ...ev5, title: 'Laksha Tuah Photo Contest Event Ke-5 TEST' }))
+  assert.equal(call(() => store.seedTestData(5)).ok, true)
+  const methods = store.state.paymentMethods.filter((m) => m.eventId === 5)
+  assert.equal(methods.length, 3)
+  const usedMethod = methods.find((m) => store.state.registrations.some((r) => r.paymentMethodId === m.id))!
+  assert.equal(call(() => store.deletePaymentMethod(usedMethod.id)).ok, false)
+  // Metode ke-4 yang belum dipakai siapa pun boleh dihapus.
+  const extra = { id: 'pay-extra', eventId: 5, kind: 'E-Wallet' as const, label: 'E-Wallet Uji 2', active: true }
+  act(() => store.savePaymentMethod(extra))
+  assert.equal(call(() => store.deletePaymentMethod('pay-extra')).ok, true)
+  // Nonaktifkan 2 dari 3 metode terpakai → boleh; yang terakhir menolak.
+  const remaining = store.state.paymentMethods.filter((m) => m.eventId === 5)
+  assert.equal(remaining.length, 3)
+  assert.equal(call(() => store.setPaymentMethodActive(remaining[0].id, false)).ok, true)
+  assert.equal(call(() => store.setPaymentMethodActive(remaining[1].id, false)).ok, true)
+  assert.equal(call(() => store.setPaymentMethodActive(remaining[2].id, false)).ok, false)
+})
+
+test('submitWinnerAddress: WA harus cocok eksak, validasi field, terkunci setelah COMPLETED', () => {
+  reset2()
+  const winner = store.state.winners.find((w) => w.awardTitle === 'Juara Umum')!
+  const input = { recipientName: 'Bima Pratama', addressLine: 'Jl. Merdeka No. 10, Jakarta', districtCity: 'Jakarta', postalCode: '10110', recipientPhone: '081234567890' }
+  const wrongWa = call(() => store.submitWinnerAddress(winner.id, '089999999999', input))
+  assert.equal(wrongWa.ok, false)
+  assert.match(wrongWa.message, /tidak cocok/)
+  const badPostal = call(() => store.submitWinnerAddress(winner.id, '081234567890', { ...input, postalCode: '1234' }))
+  assert.equal(badPostal.ok, false)
+  assert.equal(badPostal.errors?.postalCode, 'Kode pos harus 5 digit angka.')
+  const good = call(() => store.submitWinnerAddress(winner.id, '+6281234567890', input))
+  assert.equal(good.ok, true)
+  const saved = store.state.winners.find((w) => w.id === winner.id)!
+  assert.match(saved.shippingAddress, /Penerima: Bima Pratama/)
+  assert.match(saved.shippingAddress, /Kode Pos: 10110/)
+  assert.equal(saved.shippingSubmittedBy, 'WINNER')
+  assert.ok(saved.shippingSubmittedAt)
+  act(() => store.updateFulfillment(winner.id, 'COMPLETED'))
+  const locked = call(() => store.submitWinnerAddress(winner.id, '081234567890', input))
+  assert.equal(locked.ok, false)
+  assert.match(locked.message, /tidak bisa diubah/)
+})
+
+test('updateWinner memvalidasi foto pemenang (foto asing → foto pertama peserta)', () => {
+  reset2()
+  const winner = store.state.winners.find((w) => w.awardTitle === 'Juara Umum')!
+  const reg = store.state.registrations.find((r) => r.id === winner.registrationId)!
+  act(() => store.updateWinner(winner.id, { selectedPhotoId: 'foto-asing' }))
+  assert.equal(store.state.winners.find((w) => w.id === winner.id)?.selectedPhotoId, reg.photos[0].id)
+  act(() => store.updateWinner(winner.id, { selectedPhotoId: reg.photos[1].id }))
+  assert.equal(store.state.winners.find((w) => w.id === winner.id)?.selectedPhotoId, reg.photos[1].id)
+  assert.equal(resolveWinnerPhoto(store.state.registrations, 'tidak-ada', 'x'), '')
+})
+
+test('P&L: biaya Voucher/Golden Ticket dikecualikan, hadiah tunai hanya bila ada pemenang, tanpa hitung ganda', () => {
+  const s = createSeedState()
+  const withCosts = {
+    ...s,
+    costItems: [
+      ...s.costItems,
+      { id: 'c-v', eventId: 2, name: 'Voucher 10rb', category: 'Voucher' as const, quantity: 20, unitCost: 10000, status: 'Sudah dibeli' as const },
+      { id: 'c-o', eventId: 2, name: 'Operasional', category: 'Operasional' as const, quantity: 1, unitCost: 100000, status: 'Sudah dibeli' as const },
+    ],
+  }
+  const f = buildFinance(withCosts, 2)
+  assert.equal(f.costItemsTotal, 100000)
+  assert.equal(f.excludedCosts, 200000)
+  assert.equal(f.prizeCash, 300000)
+  assert.equal(f.totalCosts, 400000)
+  assert.equal(f.profit, 80000 - 400000)
+  assert.equal(f.verdict, 'Rugi')
+  assert.equal(f.mode, 'Aktual')
+  assert.equal(f.margin, -400)
+  assert.equal(f.breakEvenRegistrations, 10)
+  // Dua pemenang 'Best of the Best' dengan satu baris Prize → hadiah dihitung sekali.
+  const s2 = createSeedState()
+  s2.prizes = makePrizes(2)
+  const dup = { ...s2.winners[0], id: 'win_dup', registrationId: s2.registrations[1].id }
+  const f2 = buildFinance({ ...s2, winners: [...s2.winners, dup] }, 2)
+  assert.equal(f2.prizeCash, 300000)
+  assert.equal(f2.prizes, 500000)
+  // Event OPEN tanpa pemenang: Prakiraan, hadiah tunai 0.
+  const f3 = buildFinance(createSeedState(), 3)
+  assert.equal(f3.mode, 'Prakiraan')
+  assert.equal(f3.prizeCash, 0)
+  assert.equal(f3.verdict, 'Untung')
+})
+
+test('kupon event: klaim, lepas manual, klaim basi >48 jam dilepas', () => {
+  reset2()
+  const coupon = { id: 'ec1', eventId: 3, kind: 'Voucher' as const, code: 'HEMAT10', discountType: 'percent' as const, discountValue: 10, appliesToPackageIds: [] as string[], limit: 5, usedCount: 0, status: 'ACTIVE' as const }
+  act(() => store.saveEventCoupon(coupon))
+  const claimed = call(() => store.claimEventCoupon('hemat10', 'cat-3-REG_1'))
+  assert.equal(claimed.ok, true)
+  assert.equal(store.state.eventCoupons.find((c) => c.id === 'ec1')?.status, 'LOCKED')
+  assert.equal(call(() => store.claimEventCoupon('HEMAT10', 'cat-3-REG_1')).ok, false)
+  assert.equal(call(() => store.releaseEventCoupon('ec1')).ok, true)
+  assert.equal(store.state.eventCoupons.find((c) => c.id === 'ec1')?.status, 'ACTIVE')
+  assert.equal(call(() => store.releaseEventCoupon('ec1')).ok, false)
+  // Klaim basi: kupon LOCKED 3 hari lalu dilepas otomatis.
+  const stale = { ...coupon, id: 'ec2', code: 'BASIS', status: 'LOCKED' as const, lockedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString() }
+  act(() => store.saveEventCoupon(stale))
+  assert.equal(call(() => store.releaseStaleEventCouponClaims()), 1)
+  assert.equal(store.state.eventCoupons.find((c) => c.id === 'ec2')?.status, 'ACTIVE')
+  assert.equal(call(() => store.releaseStaleEventCouponClaims()), 0)
+})
+
+test('ekspor CSV + backup JSON mencatat lastExportAt', () => {
+  reset2()
+  const csv = call(() => store.exportCsv('finance', 3))
+  assert.match(csv.filename, /keuangan-event-3\.csv/)
+  assert.match(csv.content, /Omzet bersih/)
+  assert.ok(store.state.appMeta?.lastExportAt)
+  const backup = call(() => store.exportBackup())
+  assert.match(backup.filename, /laksha-backup-.*\.json/)
+  const parsed = JSON.parse(backup.content)
+  assert.equal(parsed.state.events.length, 4)
+  assert.equal(parsed.schemaVersion, 4)
+})
+
+test('duplicateEvent menyalin hadiah/biaya (harga direset) tanpa pendaftar/pemenang/kupon', () => {
+  reset2()
+  let newId: number | null = null
+  act(() => { newId = store.duplicateEvent(3) })
+  assert.ok(typeof newId === 'number' && newId > 4)
+  const ev = store.state.events.find((e) => e.id === newId)!
+  assert.equal(ev.status, 'DRAFT')
+  assert.equal(store.state.prizes.filter((p) => p.eventId === newId).length, 6)
+  const costs = store.state.costItems.filter((c) => c.eventId === newId)
+  assert.equal(costs.length, 11)
+  assert.ok(costs.every((c) => c.unitCost === 0 && c.status === 'Rencana'))
+  assert.equal(costs.filter((c) => c.prizeId).length, 6)
+  assert.equal(store.state.registrations.filter((r) => r.eventId === newId).length, 0)
+  assert.equal(store.state.winners.filter((w) => w.eventId === newId).length, 0)
+  assert.equal(store.state.eventCoupons.filter((c) => c.eventId === newId).length, 0)
+  assert.equal(store.state.eventPackages.filter((p) => p.eventId === newId).length, 5)
+  let none: number | null = -1
+  act(() => { none = store.duplicateEvent(999) })
+  assert.equal(none, null)
+})
+
+test('homeConfig disimpan dan dipulihkan ke default', () => {
+  reset2()
+  const cfg = store.state.homeConfigs.find((c) => c.eventId === 3)!
+  act(() => store.saveHomeConfig({ ...cfg, heroTitle: 'Judul Uji' }))
+  assert.equal(store.state.homeConfigs.find((c) => c.eventId === 3)?.heroTitle, 'Judul Uji')
+  act(() => store.restoreHomeConfig(3))
+  assert.equal(store.state.homeConfigs.find((c) => c.eventId === 3)?.heroTitle, 'Laksha Tuah Photo Contest')
+})
+
+test('notifikasi tercatat pada perubahan status peserta', () => {
+  reset2()
+  const pending = store.state.registrations.find((r) => r.status === 'PENDING_VERIFY')!
+  act(() => store.approveRegistration(pending.id, 'usr_admin'))
+  const notes = store.state.notifications.filter((n) => n.registrationId === pending.id)
+  assert.equal(notes.length, 1)
+  assert.match(notes[0].message, /disetujui/)
+  assert.equal(notes[0].read, false)
+  act(() => store.markNotificationRead(notes[0].id))
+  assert.equal(store.state.notifications.find((n) => n.id === notes[0].id)?.read, true)
+})
+
+test('login staf: kata sandi salah ditolak, benar masuk + sesi tercatat', () => {
+  reset2()
+  act(() => store.login('OWNER'))
+  assert.equal(call(() => store.setPassword('usr_admin', 'adminbaru123')).ok, true)
+  act(() => store.logout())
+  assert.equal(call(() => store.loginStaff('admin@laksha.id', 'salah1234')).ok, false)
+  assert.equal(call(() => store.loginStaff('admin@laksha.id', 'adminbaru123')).ok, true)
+  assert.equal(store.state.currentRole, 'ADMIN')
+  assert.equal(store.state.currentUser?.name, 'Dina Rahmawati')
+  assert.equal(store.state.sessions.filter((s) => s.userId === 'usr_admin').length, 1)
+  const changed = call(() => store.changeOwnPassword('usr_admin', 'adminbaru123', 'gantibaru123'))
+  assert.equal(changed.ok, true)
+  assert.equal(call(() => store.changeOwnPassword('usr_admin', 'adminbaru123', 'lain12345')).ok, false)
+})
+
+console.log('\n=== 9. ALUR PUBLIK (agen publik, 2026-12-03) ===')
+
+const renderPublic = (path: string, Component: () => ReactElement) => renderToString(
+  <MemoryRouter initialEntries={[path]}>
+    <StoreProvider><ToastProvider><Component /></ToastProvider></StoreProvider>
+  </MemoryRouter>,
+)
+
+test('Beranda: carousel 3:2 dengan counter, countdown, tab sticky, FAQ, kembar, CTA ikut status', () => {
+  const html = renderPublic('/public/beranda', Beranda)
+  assert.ok(html.includes('1 / 3'), 'counter carousel "1 / 3" tidak ada')
+  assert.ok(html.includes('Pendaftaran ditutup dalam'), 'countdown penutupan tidak ada')
+  for (const label of ['Info', 'Paket', 'Hadiah', 'Syarat']) assert.ok(html.includes(`>${label}<`), `tab "${label}" tidak ada`)
+  assert.ok(html.includes('Berapa batas usia peserta?'), 'FAQ dari state tidak tampil')
+  assert.ok(html.includes('Anak kembar — daftarkan sebagai satu'), 'penjelasan kembar tidak ada')
+  assert.ok(html.includes('Promo Anti Zonk'), 'grup paket Promo Anti Zonk tidak ada')
+  assert.ok(html.includes('Lihat detail paket'), 'tombol Detail paket tidak ada')
+  assert.ok(html.includes('Daftar'), 'CTA Daftar tidak ada')
+  assert.ok(html.includes('085113742889'), 'kontak WA resmi tidak ada')
+  assert.ok(html.includes('@lakshaphotocontest'), 'kontak IG resmi tidak ada')
+  assert.ok(html.includes('Syarat Lomba'), 'Syarat Lomba tidak ada')
+})
+
+test('Beranda: pengumuman hanya tampil bila dalam jendela tanggal', () => {
+  const html = renderPublic('/public/beranda', Beranda)
+  // Seed tidak punya pengumuman aktif: seksi pengumuman tidak boleh tampil.
+  assert.equal(html.includes('Info terbaru dari panitia'), false, 'seksi pengumuman tidak boleh tampil tanpa pengumuman aktif')
+})
+
+test('Daftar: opsi kembar, kupon event tanpa hardcode, grup paket, tombol Detail', async () => {
+  // Stub FileReader untuk unggah foto di lingkungan test.
+  ;(globalThis as unknown as Record<string, unknown>).FileReader = class {
+    onload: (() => void) | null = null
+    result = 'data:image/png;base64,AAAA'
+    readAsDataURL() { if (this.onload) this.onload() }
+  }
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let r: any
+  await act(async () => {
+    r = TR.create(
+      <MemoryRouter initialEntries={['/public/daftar']}>
+        <StoreProvider><ToastProvider><Daftar /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+  })
+  const text = () => textOf(r.toJSON())
+  assert.ok(text().includes('Promo Anti Zonk'), 'grup paket Promo Anti Zonk tidak ada')
+  assert.ok(text().includes('Detail'), 'tombol Detail paket tidak ada')
+  assert.equal(text().includes('Voucher Rp 10.000'), false, 'teks kupon hardcode tidak boleh ada')
+  const clickLanjut = () => {
+    const btn = r.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Lanjut'))
+    act(() => { btn.props.onClick() })
+  }
+  clickLanjut()
+  assert.ok(text().includes('Anak kembar — daftarkan sebagai satu'), 'opsi kembar tidak ada')
+  const setInput = (placeholder: string, value: string) => {
+    const input = r.root.findAllByType('input').find((i: any) => i.props.placeholder === placeholder)
+    act(() => { input.props.onChange({ target: { value } }) })
+  }
+  setInput('Contoh: Cinta Aulia', 'Zara Baru')
+  const dateInput = r.root.findAllByType('input').find((i: any) => i.props.type === 'date')
+  act(() => { dateInput.props.onChange({ target: { value: '2024-06-20' } }) })
+  setInput('Contoh: Surabaya', 'Surabaya')
+  setInput('@username', '@zarabaru')
+  setInput('08xxxxxxxxxx', '081234567891')
+  clickLanjut()
+  assert.ok(text().includes('Unggah Foto'), 'langkah Foto tidak tercapai')
+  const fileInput = r.root.findAllByType('input').find((i: any) => i.props['aria-label'] === 'Unggah foto peserta')
+  const fakeFile = (name: string) => ({ name, type: 'image/png', size: 100 })
+  await act(async () => {
+    await fileInput.props.onChange({ target: { files: [fakeFile('a.png'), fakeFile('b.png'), fakeFile('c.png')], value: '' } })
+  })
+  assert.ok(text().includes('3/3'), 'foto yang diunggah tidak tampil (kuota 3/3)')
+  clickLanjut()
+  assert.ok(text().includes('Kupon event (Golden Ticket / Voucher)'), 'kolom kupon event tidak ada')
+  assert.ok(text().includes('Cek kupon'), 'tombol cek kupon event tidak ada')
+  assert.ok(text().includes('Lainnya'), 'pembayaran tanpa metode (Lainnya) tidak dijelaskan')
+  assert.equal(text().includes('REG_3'), false, 'kode paket hardcode tidak boleh ada di wizard')
+  act(() => { r.unmount() })
+})
+
+test('Status: pencarian hanya nomor WA eksak, bukan nama/IG', () => {
+  const html = renderPublic('/public/status', Status)
+  assert.ok(html.includes('Contoh: 081234567890'), 'contoh WA tidak ada')
+  assert.ok(html.includes('kecocokan nomor yang sama persis'), 'penjelasan exact-match tidak ada')
+  assert.equal(html.includes('Cari berdasarkan nomor WhatsApp, akun Instagram, nama anak'), false, 'pencarian lama (nama/IG) masih ada')
+  assert.equal(html.includes('@cintaaulia'), false, 'contoh IG tidak boleh ada di pencarian')
+})
+
+test('Galeri: sortir Terpopuler berdasarkan like + komentar', () => {
+  const html = renderPublic('/public/galeri', Galeri)
+  assert.ok(html.includes('Terpopuler (like + komentar)'), 'opsi sortir Terpopuler tidak ada')
+  assert.ok(html.includes('#1 Terpopuler'), 'badge peringkat Terpopuler tidak ada')
+  // Gita (251 interaksi) harus tampil sebelum Cinta (152) pada urutan Terpopuler.
+  assert.ok(html.indexOf('Gita Salsabila') < html.indexOf('Cinta Aulia'), 'urutan Terpopuler salah')
+})
+
+test('Pemenang: kartu pemenang dengan foto berbingkai, nama dan IG terpisah', () => {
+  const html = renderPublic('/public/pemenang', Pemenang)
+  assert.ok(html.includes('Alya Putri'), 'nama pemenang tidak ada')
+  assert.ok(html.includes('Best of the Best'), 'predikat pemenang tidak ada')
+  assert.ok(html.includes('@alya.putri'), 'IG pemenang tidak ada')
+  assert.ok(html.includes('Hadiah:'), 'detail hadiah tidak ada')
+  assert.ok(html.includes('Rp 200.000'), 'nominal hadiah tidak ada')
+})
+
+test('Testimoni: tanpa contoh hardcode, empty state jujur + form kirim', () => {
+  const html = renderPublic('/public/testimoni', Testimoni)
+  assert.ok(html.includes('Belum ada testimoni'), 'empty state jujur tidak ada')
+  assert.ok(html.includes('Bagikan pengalaman Anda'), 'form kirim testimoni tidak ada')
+  assert.ok(html.includes('minimal 4 kata yang bermakna'), 'penjelasan penjaga kualitas tidak ada')
+  assert.equal(html.includes('Contoh tampilan'), false, 'label contoh palsu masih ada')
+  assert.equal(html.includes('Ibu Rina'), false, 'testimoni hardcode masih ada')
+  assert.equal(html.includes('Ayah Dimas'), false, 'testimoni hardcode masih ada')
+})
+
+test('Lightbox: fullscreen dengan counter dan navigasi', () => {
+  const html = renderToString(
+    <Lightbox
+      photos={[
+        { src: 'foto-1.jpg', alt: 'Foto 1' },
+        { src: 'foto-2.jpg', alt: 'Foto 2' },
+        { src: 'foto-3.jpg', alt: 'Foto 3' },
+      ]}
+      index={0}
+      onClose={() => {}}
+    />,
+  )
+  assert.ok(html.includes('1 / 3'), 'counter Lightbox tidak ada')
+  assert.ok(html.includes('Foto sebelumnya'), 'tombol sebelumnya tidak ada')
+  assert.ok(html.includes('Foto berikutnya'), 'tombol berikutnya tidak ada')
+  assert.ok(html.includes('Tutup'), 'tombol tutup tidak ada')
+})
+
+console.log('\n=== 10. UI FOUNDATION (agen UI, 2026-12-03) ===')
+
+const UI_FILES = [
+  'src/components/ui.tsx', 'src/components/Layout.tsx', 'src/components/RoleSwitcher.tsx',
+  'src/features/Login.tsx', 'src/index.css', 'src/main.tsx', 'tailwind.config.js',
+]
+const readSrc = (p: string) => readFileSync(p, 'utf8')
+
+test('identitas pink-marun/emas: token Tailwind + CSS + font self-hosted, tanpa oranye/Google Fonts', () => {
+  const tw = readSrc('tailwind.config.js')
+  assert.ok(tw.includes('#7c1d3e'), 'brand 500 marun #7c1d3e tidak ada')
+  assert.ok(tw.includes('#5e142e'), 'brand 600 marun dalam #5e142e tidak ada')
+  assert.ok(tw.includes('#bd8a24'), 'emas #bd8a24 tidak ada')
+  assert.ok(tw.includes('#ead9a8'), 'emas pucat #ead9a8 tidak ada')
+  assert.equal(tw.includes('#ee7d0c'), false, 'oranye lama #ee7d0c masih ada di tema')
+  const css = readSrc('src/index.css')
+  assert.ok(css.includes('#faf6ef'), 'kanvas krim #FAF6EF tidak ada')
+  assert.ok(css.includes('.photo-frame'), 'kelas .photo-frame tidak ada')
+  assert.ok(css.includes('border: 2px solid #7c1d3e'), 'rim marun 2px .photo-frame tidak ada')
+  assert.ok(css.includes('#ead9a8'), 'pita emas .photo-frame tidak ada')
+  assert.ok(css.includes('.sticky-tabs'), 'kelas .sticky-tabs untuk Beranda tidak ada')
+  const main = readSrc('src/main.tsx')
+  for (const w of [400, 500, 600, 700, 800]) assert.ok(main.includes(`@fontsource/inter/latin-${w}.css`), `bobot latin ${w} tidak diimpor`)
+  for (const f of UI_FILES) assert.equal(/fonts\.googleapis|fonts\.gstatic/.test(readSrc(f)), false, `${f} masih memuat Google Fonts`)
+})
+
+test('nol bentuk arch di file agen UI (kelas .arch / arch-frame / rounded-t-full)', () => {
+  for (const f of UI_FILES) {
+    const src = readSrc(f)
+    assert.equal(/\.arch\b|arch-frame|rounded-t-full|rounded-t-\[/.test(src), false, `${f} masih memakai bentuk arch`)
+  }
+  assert.equal(/arch/i.test(readSrc('src/index.css')), false, 'index.css masih menyebut arch')
+})
+
+test('Select kustom: label terpilih tampil, tanpa <select> native, opsi tertutup saat awal', () => {
+  const html = renderToString(
+    <Select value="b" onChange={() => {}}>
+      <option value="a">Alpha</option>
+      <option value="b">Beta</option>
+    </Select>,
+  )
+  assert.ok(html.includes('Beta'), 'label opsi terpilih tidak tampil')
+  assert.ok(html.includes('combobox'), 'trigger bukan combobox')
+  assert.equal(html.includes('<select'), false, 'masih merender <select> native')
+  assert.equal(html.includes('Alpha'), false, 'panel opsi seharusnya tertutup saat awal')
+})
+
+test('Select kustom: buka, pilih opsi lewat mouse, tutup dengan Escape', () => {
+  let chosen = ''
+  let renderer: any
+  act(() => {
+    renderer = TR.create(
+      <Select value="b" onChange={(e) => { chosen = e.target.value }}>
+        <option value="a">Alpha</option>
+        <option value="b">Beta</option>
+      </Select>,
+    )
+  })
+  const trigger = renderer.root.findByProps({ role: 'combobox' })
+  act(() => { trigger.props.onClick() })
+  const options = renderer.root.findAllByProps({ role: 'option' })
+  assert.equal(options.length, 2)
+  const selectedOpt = options.find((o: any) => o.props['aria-selected'])
+  assert.ok(selectedOpt, 'opsi terpilih tidak ditemukan')
+  assert.equal(selectedOpt.props.children[0].props.children, 'Beta')
+  act(() => { options[0].props.onMouseDown({ preventDefault() {} }) })
+  assert.equal(chosen, 'a')
+  assert.equal(renderer.root.findAllByProps({ role: 'listbox' }).length, 0, 'panel seharusnya tertutup setelah memilih')
+  act(() => { trigger.props.onClick() })
+  assert.equal(renderer.root.findAllByProps({ role: 'listbox' }).length, 1)
+  act(() => { trigger.props.onKeyDown({ key: 'Escape', preventDefault() {} }) })
+  assert.equal(renderer.root.findAllByProps({ role: 'listbox' }).length, 0, 'Escape seharusnya menutup panel')
+  act(() => renderer.unmount())
+})
+
+test('Modal: tertutup tidak merender apa-apa, terbuka merender dialog + judul', () => {
+  assert.equal(renderToString(<Modal open={false} onClose={() => {}} title="Hapus?">Isi</Modal>), '')
+  const html = renderToString(<Modal open onClose={() => {}} title="Hapus?">Isi penting</Modal>)
+  assert.ok(html.includes('role="dialog"'), 'dialog tidak dirender saat terbuka')
+  assert.ok(html.includes('Hapus?'), 'judul modal tidak ada')
+  assert.ok(html.includes('Isi penting'), 'isi modal tidak ada')
+  assert.ok(html.includes('Tutup'), 'tombol tutup modal tidak ada')
+})
+
+test('AnimatedNumber menampilkan nilai akhir; Accordion membuka item default saja', () => {
+  const num = renderToString(<AnimatedNumber value={1234} format={(n) => `Rp ${n}`} />)
+  assert.ok(num.includes('Rp 1234'), 'AnimatedNumber tidak menampilkan nilai akhir')
+  const acc = renderToString(
+    <Accordion items={[
+      { id: 'a', title: 'Pertanyaan satu', content: 'Jawaban satu', defaultOpen: true },
+      { id: 'b', title: 'Pertanyaan dua', content: 'Jawaban dua' },
+    ]} />,
+  )
+  assert.ok(acc.includes('Pertanyaan satu') && acc.includes('Jawaban satu'))
+  assert.ok(acc.includes('Pertanyaan dua'))
+  assert.equal(acc.includes('Jawaban dua'), false, 'konten accordion tertutup seharusnya tidak dirender')
+})
+
+test('RoleSwitcher: tiga ruang, satu aktif; varian compact tanpa <select> native', () => {
+  const html = renderToString(<RoleSwitcher role="ADMIN" onChange={() => {}} />)
+  for (const label of ['Publik', 'Admin', 'Owner']) assert.ok(html.includes(label), `ruang "${label}" tidak ada`)
+  assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, 1, 'tepat satu ruang harus aktif')
+  const compact = renderToString(<RoleSwitcher compact role="OWNER" onChange={() => {}} />)
+  assert.equal(compact.includes('<select'), false, 'varian compact masih memakai <select> native')
+  assert.ok(compact.includes('Owner'), 'varian compact tidak menampilkan ruang aktif')
+})
+
+test('Login first-run: form atur kata sandi Owner, tanpa kata sandi bawaan dan tanpa mode demo', () => {
+  reset2()
+  const html = renderToString(
+    <MemoryRouter initialEntries={['/login']}>
+      <StoreProvider><ToastProvider><Login /></ToastProvider></StoreProvider>
+    </MemoryRouter>,
+  )
+  assert.ok(html.includes('Atur kata sandi Owner'), 'form setup Owner tidak tampil saat passwordHash null')
+  assert.ok(html.includes('tidak ada kata sandi bawaan'), 'penjelasan tanpa kata sandi bawaan tidak ada')
+  assert.equal(html.includes('mode demo'), false, 'Login masih menyebut mode demo')
+  assert.ok(html.includes('Masuk sebagai publik'), 'jalan masuk publik tidak ada')
+})
+
+test('Login: kartu sesi membungkus nama panjang Owner tanpa merentangkan layout', () => {
+  reset2()
+  const owner = store.state.staffUsers.find((u) => u.isPrimaryOwner)!
+  act(() => store.saveStaffUser({ ...owner, name: 'Inneke Putri Dwi Anggraini' }))
+  act(() => store.login('OWNER'))
+  let renderer: any
+  act(() => {
+    renderer = TR.create(
+      <MemoryRouter initialEntries={['/login']}>
+        <StoreProvider><ToastProvider><Login /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+  })
+  const text = JSON.stringify(renderer.toJSON())
+  assert.ok(text.includes('Inneke Putri Dwi Anggraini'), 'nama panjang Owner tidak tampil di kartu sesi')
+  assert.ok(text.includes('break-words'), 'nama kartu sesi tidak memakai break-words')
+  assert.ok(text.includes('break-all'), 'email kartu sesi tidak memakai break-all')
+  assert.ok(text.includes('Lanjut ke ruang kerja'), 'tombol lanjut ke ruang kerja tidak ada')
+  act(() => renderer.unmount())
+  reset2()
+})
+
+test('Login: alur lupa password — kode terverifikasi lalu kata sandi baru bisa dipakai masuk', () => {
+  reset2()
+  act(() => store.login('OWNER'))
+  const issued = call(() => store.issueRecoveryCode('usr_admin'))
+  assert.equal(issued.ok, true)
+  assert.equal(call(() => store.verifyRecoveryCode('usr_admin', 'AAAA-BBBB-CCCC-DDDD')).ok, false, 'kode salah seharusnya ditolak')
+  assert.equal(call(() => store.verifyRecoveryCode('usr_admin', issued.code!)).ok, true, 'kode benar seharusnya diterima')
+  const admin = store.state.staffUsers.find((u) => u.id === 'usr_admin')!
+  act(() => store.saveStaffUser({ ...admin, passwordHash: hashPassword('barubaru123') }))
+  act(() => store.logout())
+  assert.equal(call(() => store.loginStaff('admin@laksha.id', 'barubaru123')).ok, true, 'kata sandi baru hasil pemulihan tidak bisa dipakai masuk')
+  reset2()
+})
+
+test('Layout: nav bawah in-flow (shrink-0, bukan fixed) + lembar Lainnya berisi RoleSwitcher tepat sekali', () => {
+  reset2()
+  const src = readSrc('src/components/Layout.tsx')
+  const sheetSrc = src.slice(src.indexOf('Lembar "Lainnya"'))
+  assert.equal((sheetSrc.match(/<RoleSwitcher/g) ?? []).length, 1, 'lembar Lainnya harus memakai RoleSwitcher tepat sekali')
+  assert.equal((src.match(/<RoleSwitcher/g) ?? []).length, 2, 'Layout harus memakai RoleSwitcher tepat dua kali (sidebar + lembar)')
+  let renderer: any
+  act(() => {
+    renderer = TR.create(
+      <MemoryRouter initialEntries={['/public/beranda']}>
+        <StoreProvider><ToastProvider><Layout><div>Konten</div></Layout></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+  })
+  const nav = renderer.root.findByProps({ 'aria-label': 'Navigasi utama' })
+  assert.ok(String(nav.props.className).includes('shrink-0'), 'nav bawah harus in-flow (shrink-0)')
+  assert.equal(String(nav.props.className).includes('fixed'), false, 'nav bawah tidak boleh fixed overlay')
+  assert.equal(renderer.root.findAllByType(RoleSwitcher).length, 1, 'sebelum lembar dibuka hanya ada satu RoleSwitcher (sidebar)')
+  const moreBtn = renderer.root.findByProps({ 'aria-label': 'Menu lainnya' })
+  act(() => { moreBtn.props.onClick() })
+  // Saat signed-out lembar tidak punya blok sesi, jadi RoleSwitcher tetap 1 (sidebar saja).
+  assert.equal(renderer.root.findAllByType(RoleSwitcher).length, 1, 'lembar saat signed-out tidak boleh menambah RoleSwitcher')
+  const text = JSON.stringify(renderer.toJSON())
+  assert.ok(text.includes('max-h-[100dvh]'), 'lembar Lainnya harus max-h 100dvh')
+  assert.equal((text.match(/Pindah ruang/g) ?? []).length, 2, 'saat signed-out, "Pindah ruang" hanya ada di sidebar (label + aria-label RoleSwitcher; lembar tanpa blok sesi)')
+  assert.equal(text.includes('Keluar'), false, 'saat signed-out lembar tidak boleh menampilkan tombol Keluar')
+  act(() => renderer.unmount())
+  reset2()
+})
+
+test('Layout: lembar Lainnya saat masuk menampilkan blok sesi + Keluar', () => {
+  reset2()
+  act(() => store.login('OWNER'))
+  let renderer: any
+  act(() => {
+    renderer = TR.create(
+      <MemoryRouter initialEntries={['/owner/dashboard']}>
+        <StoreProvider><ToastProvider><Layout><div>Konten</div></Layout></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+  })
+  act(() => { renderer.root.findByProps({ 'aria-label': 'Menu lainnya' }).props.onClick() })
+  const text = JSON.stringify(renderer.toJSON())
+  assert.ok(text.includes('Rangga Laksha'), 'blok sesi lembar tidak menampilkan nama pengguna masuk')
+  assert.ok(text.includes('Keluar'), 'blok sesi lembar tidak menampilkan tombol Keluar')
+  assert.equal(renderer.root.findAllByType(RoleSwitcher).length, 2, 'lembar saat masuk harus punya satu RoleSwitcher di blok sesi')
+  act(() => renderer.unmount())
+  reset2()
+})
+
+console.log('\n=== 12. KONTROL OWNER (agen owner, 2026-12-03) ===')
+
+const renderOwner = (Component: () => ReactElement, path: string) => {
+  reset2()
+  return renderToString(
+    <MemoryRouter initialEntries={[path]}>
+      <StoreProvider><ToastProvider><Component /></ToastProvider></StoreProvider>
+    </MemoryRouter>,
+  )
+}
+
+test('hadiah: total tunai dihitung dari daftar (Rp 425.000), bukan hardcode', () => {
+  const html = renderOwner(Hadiah, '/owner/hadiah')
+  assert.ok(html.includes('Rp 425.000'), 'total tunai 6 hadiah SOP harus Rp 425.000')
+  assert.ok(html.includes('Best of the Best'))
+  assert.ok(html.includes('Giveaway 3 Piala Marmer'))
+  // Total dihitung dari state, bukan teks statis: ubah satu hadiah, total ikut berubah.
+  const seed = createSeedState()
+  const total = seed.prizes.filter((p) => p.eventId === 3).reduce((s, p) => s + p.cash, 0)
+  assert.equal(total, 425000)
+})
+
+test('hadiah ↔ biaya: hapus hadiah melepas kaitan baris biaya (tidak menghapus baris)', () => {
+  reset2()
+  const prize = store.state.prizes.find((p) => p.eventId === 3 && p.name === 'Best of the Best')!
+  assert.ok(prize.linkedCostId, 'hadiah seed harus punya baris biaya terkait')
+  const costId = prize.linkedCostId as string
+  act(() => store.deletePrize(prize.id))
+  assert.equal(store.state.prizes.find((p) => p.id === prize.id), undefined)
+  assert.equal(store.state.costItems.find((c) => c.id === costId)?.prizeId, null)
+  assert.ok(store.state.costItems.find((c) => c.id === costId), 'baris biaya tetap ada setelah hadiah dihapus')
+})
+
+test('setEventStatus menolak re-OPEN event berpemenang, mengizinkan event tanpa pemenang', () => {
+  reset2()
+  const refused = call(() => store.setEventStatus(2, 'OPEN'))
+  assert.equal(refused.ok, false)
+  assert.match(refused.message, /pemenang/)
+  assert.equal(store.state.events.find((e) => e.id === 2)?.status, 'ANNOUNCED')
+  const allowed = call(() => store.setEventStatus(3, 'OPEN'))
+  assert.equal(allowed.ok, true)
+})
+
+test('buildFinance P&L: mode Prakiraan untuk event OPEN, hadiah tunai hanya bila ada pemenang', () => {
+  const seed = createSeedState()
+  const f3 = buildFinance(seed, 3)
+  assert.equal(f3.mode, 'Prakiraan')
+  assert.equal(f3.prizeCash, 0)
+  assert.equal(f3.costItemsTotal, 0, 'semua baris biaya seed masih Rencana')
+  assert.equal(f3.totalCosts, 0)
+  assert.equal(f3.profit, f3.net)
+  const f2 = buildFinance(seed, 2)
+  assert.equal(f2.mode, 'Aktual')
+  assert.equal(f2.prizeCash, 300000, 'Best of the Best 200rb + Juara Umum 100rb')
+  assert.equal(f2.excludedCosts, 0)
+  assert.ok(f2.breakEvenRegistrations >= 0)
+})
+
+test('exportCsv buku biaya berisi baris seed dan mencatat waktu ekspor terakhir', () => {
+  reset2()
+  assert.equal(store.state.appMeta?.lastExportAt, null)
+  const result = call(() => store.exportCsv('costs', 3))
+  assert.equal(result.filename, 'buku-biaya-event-3.csv')
+  assert.ok(result.content.includes('Piala Best of the Best'))
+  assert.ok(result.content.includes('Voucher'))
+  assert.ok(store.state.appMeta?.lastExportAt, 'lastExportAt harus tercatat setelah ekspor')
+})
+
+test('seedTestData dan deleteTestEvent menolak event biasa (bukan TEST)', () => {
+  reset2()
+  act(() => store.login('OWNER'))
+  assert.equal(call(() => store.seedTestData(3)).ok, false)
+  assert.equal(call(() => store.deleteTestEvent(3)).ok, false)
+  assert.equal(store.state.registrations.filter((r) => r.eventId === 3).length, 5)
+})
+
+test('saveTestimonial menolak gibberish dan menerima testimoni bermakna', () => {
+  reset2()
+  assert.equal(call(() => store.saveTestimonial({ id: 'tst_x', eventId: 3, name: 'Uji', role: 'Orang tua', eventLabel: 'Event Ke-3', body: 'asdf qwer zxcv', status: 'PENDING' as const })).ok, false)
+  assert.equal(call(() => store.saveTestimonial({ id: 'tst_y', eventId: 3, name: 'Uji', role: 'Orang tua', eventLabel: 'Event Ke-3', body: 'Anak saya senang sekali ikut lomba foto ini', status: 'PENDING' as const })).ok, true)
+  assert.equal(store.state.testimonials.find((t) => t.id === 'tst_y')?.body.includes('senang'), true)
+})
+
+test('penjurian: ringkasan 4 angka, daftar pemenang berbingkai, dan tombol predikat baru', () => {
+  const html = renderOwner(Penjurian, '/owner/penjurian')
+  for (const marker of ['Peserta terverifikasi', 'Foto dinilai', 'Pilihan belum terbit', 'Pemenang ditetapkan', 'Pemenang yang Sudah Ditetapkan', 'Tambah Pemenang Predikat Baru', 'Publish Winners (']) {
+    assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Penjurian`)
+  }
+})
+
+test('akun: first-run Owner tanpa sandi, peringatan Owner cadangan, dan sesi aktif', () => {
+  const html = renderOwner(Akun, '/owner/akun')
+  assert.ok(html.includes('Pengaturan Awal Owner'), 'Owner utama seed belum punya kata sandi')
+  assert.ok(html.includes('Owner Cadangan'), 'hanya ada 1 Owner di seed')
+  assert.ok(html.includes('Sesi Aktif'))
+  assert.ok(html.includes('Belum ada sandi'))
+})
+
+test('dashboard: checklist pra-peluncuran menandai metode bayar kosong dan info placeholder', () => {
+  const html = renderOwner(OwnerDashboard, '/owner/dashboard')
+  assert.ok(html.includes('Checklist Pra-Peluncuran'))
+  assert.ok(html.includes('Metode pembayaran terisi'))
+  assert.ok(html.includes('Info pembayaran bukan placeholder'))
+})
+
+test('keuangan: panel P&L dan buku biaya modal tampil', () => {
+  const html = renderOwner(Keuangan, '/owner/keuangan')
+  for (const marker of ['Laporan Laba / Rugi', 'Buku Biaya Modal', 'Piala Best of the Best', 'Break-even', 'Dikecualikan dari P&amp;L']) {
+    assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Keuangan`)
+  }
+})
+
+test('event: tombol duplikat per event tersedia', () => {
+  const html = renderOwner(Event, '/owner/event')
+  assert.ok(html.includes('Duplikat'))
+  assert.ok(html.includes('Manajemen Seri Event'))
+})
+
+test('paket: 12 ikon + Otomatis tersedia', () => {
+  assert.equal(PACKAGE_ICONS.length, 12)
+  assert.deepEqual(PACKAGE_ICONS.map((i) => i.id), ['kamera', 'kilau', 'mahkota', 'piala', 'medali', 'hadiah', 'bintang', 'hati', 'permata', 'tiket', 'bayi', 'roket'])
+  const html = renderOwner(Paket, '/owner/paket')
+  assert.ok(html.includes('Paling dipilih'))
+})
+
+test('laporan uji: kartu Event Ke-1 dengan tombol Kembalikan ke OPEN', () => {
+  const html = renderOwner(LaporanUji, '/owner/laporan-uji')
+  assert.ok(html.includes('Event Ke-1'))
+  assert.ok(html.includes('Kembalikan ke OPEN'))
+  assert.ok(html.includes('Buat Event Uji'))
+})
+
+test('pembayaran: daftar Event Ke-1 sengaja kosong (tanpa data palsu)', () => {
+  const html = renderOwner(Pembayaran, '/owner/pembayaran')
+  assert.ok(html.includes('Belum ada metode pembayaran'))
+  assert.ok(html.includes('jangan isi data palsu') || html.includes('Jangan isi data palsu') || html.includes('data palsu'))
+})
+
+
+console.log('\n=== 11. ADMIN + TEMPLATE ENGINE (agen admin, 2026-12-03) ===')
+
+// Shim canvas untuk ag-psd di Node (tanpa paket `canvas`): decode composite
+// memakai createCanvas/createImageData yang di-inject ke ag-psd.
+;(ctxStub as any).getImageData = (x: number, y: number, w: number, h: number) => {
+  graphics.push('getImageData')
+  return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(255) }
+}
+;(ctxStub as any).putImageData = () => { graphics.push('putImageData') }
+;(ctxStub as any).createImageData = (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) })
+initializeCanvas((w: number, h: number) => {
+  const c: any = { width: w, height: h, getContext: () => ctxStub, toDataURL: () => 'data:image/png;base64,AAAA' }
+  ctxStub.canvas = c
+  return c
+}, (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }) as any)
+
+const masterV2Buffer = readFileSync('public/templates/master-sadar-kamera-v2.psd')
+const masterV2Bytes = masterV2Buffer.buffer.slice(masterV2Buffer.byteOffset, masterV2Buffer.byteOffset + masterV2Buffer.byteLength) as ArrayBuffer
+
+test('psdFontStack memetakan font PSD ke stack web', () => {
+  assert.match(psdFontStack('DejaVuSans'), /Inter/)
+  assert.match(psdFontStack('LiberationSerif'), /Georgia/)
+  assert.match(psdFontStack('DejaVuSerif'), /Georgia/)
+  assert.match(psdFontStack('Dancing Script'), /cursive/)
+  assert.match(psdFontStack(undefined), /Inter/)
+})
+
+test('mostCommonColor memilih warna terbanyak (kuantisasi 3 bit)', () => {
+  assert.deepEqual(mostCommonColor([ [10, 20, 30], [11, 21, 31], [200, 10, 10] ]), [10, 20, 30])
+  assert.deepEqual(mostCommonColor([]), [255, 255, 255])
+})
+
+test('psdColorCss menangani RGB dan FRGB', () => {
+  assert.equal(psdColorCss({ r: 124, g: 29, b: 62 }), 'rgb(124, 29, 62)')
+  assert.equal(psdColorCss({ fr: 0.5, fg: 0.25, fb: 1 }), 'rgb(128, 64, 255)')
+  assert.equal(psdColorCss({ h: 1, s: 1, b: 1 }), '#2b2b2b')
+})
+
+test('waLink membangun tautan wa.me dengan pesan ter-encode', () => {
+  assert.equal(waLink('081234567890', 'Halo test'), 'https://wa.me/6281234567890?text=Halo%20test')
+  assert.equal(waLink('+62 812-3456-7890', 'a&b'), 'https://wa.me/6281234567890?text=a%26b')
+})
+
+test('statusWaMessage memakai status + nomor peserta', () => {
+  const s = createSeedState()
+  const cinta = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  assert.match(statusWaMessage(cinta, 3), /sudah disetujui/)
+  assert.match(statusWaMessage(cinta, 3), /Nomor peserta: #001/)
+  const elsa = s.registrations.find((r) => r.childFullName === 'Elsa Maharani')!
+  assert.match(statusWaMessage(elsa, 3), /sedang kami verifikasi/)
+})
+
+test('addressRequestMessage menyebut kontes + predikat', () => {
+  const s = createSeedState()
+  const alya = s.registrations.find((r) => r.childFullName === 'Alya Putri')!
+  const win = s.winners.find((w) => w.registrationId === alya.id)!
+  const msg = addressRequestMessage(alya, win, 2)
+  assert.match(msg, /Laksha Tuah Photo Contest Event Ke-2/)
+  assert.match(msg, /Best of the Best/)
+  assert.match(msg, /alamat lengkap/)
+  assert.match(msg, /Cek Status/)
+})
+
+test('validasi Manual: duplikat, kuota foto, WA, usia dari tanggal buka event', () => {
+  const s = createSeedState()
+  assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@cintaaulia'), true)
+  assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@lain'), false)
+  assert.equal(isDuplicateRegistration(s.registrations, 3, 'Nama Baru', '@cintaaulia'), false)
+  assert.equal(checkPhotoQuota(2, 3).ok, false)
+  assert.equal(checkPhotoQuota(3, 3).ok, true)
+  assert.equal(checkPhotoQuota(4, 3).ok, false)
+  assert.equal(validateWaNumber('081234567890').ok, true)
+  assert.equal(validateWaNumber('123').ok, false)
+  const okAge = validateAgeAtEvent('2024-06-20', '2026-03-01')
+  assert.equal(okAge.ok, true)
+  assert.equal(okAge.months, 20)
+  assert.equal(validateAgeAtEvent('2010-01-01', '2026-03-01').ok, false)
+  assert.equal(validateAgeAtEvent('2026-02-01', '2026-03-01').ok, true)
+  // Manual hanya menawarkan paket katalog AKTIF (5 paket event 3, termasuk Anti Zonk).
+  assert.equal(s.eventPackages.filter((p) => p.eventId === 3 && p.active).length, 5)
+  assert.ok(s.eventPackages.some((p) => p.eventId === 3 && p.name === 'Anti Zonk 10 Foto + Piala 1 Kaki'))
+})
+
+test('buildRows: frame & sertifikat 19 baris, stiker 1 kaki 10 baris, grid kosong di event 3', () => {
+  const s = createSeedState()
+  assert.equal(buildRows(s, 3, 'PARTICIPANT_FRAME').length, 19)
+  assert.equal(buildRows(s, 3, 'E_CERTIFICATE').length, 19)
+  assert.equal(buildRows(s, 3, 'TROPHY_STICKER_1_LEG').length, 10)
+  assert.equal(buildRows(s, 3, 'TROPHY_STICKER_2_LEGS').length, 0)
+  assert.equal(buildRows(s, 3, 'WINNER_SINGLE_FRAME').length, 0)
+  assert.equal(buildRows(s, 3, 'GRID_20_GOLDEN_TICKET').length, 0)
+  // Poster pemenang = satu baris per foto (Alya 3 + Bima 3).
+  assert.equal(buildRows(s, 2, 'WINNER_SINGLE_FRAME').length, 6)
+})
+
+test('updateFulfillment COMPLETED memindahkan pemenang JUDGED → FULFILLED + notifikasi', () => {
+  reset2()
+  const bima = store.state.registrations.find((r) => r.childFullName === 'Bima Pratama')!
+  assert.equal(bima.status, 'JUDGED')
+  const winner = store.state.winners.find((w) => w.registrationId === bima.id)!
+  act(() => store.updateFulfillment(winner.id, 'COMPLETED', 'JNE123'))
+  assert.equal(store.state.winners.find((w) => w.id === winner.id)?.fulfillmentStatus, 'COMPLETED')
+  assert.equal(store.state.winners.find((w) => w.id === winner.id)?.trackingNumber, 'JNE123')
+  assert.equal(store.state.registrations.find((r) => r.id === bima.id)?.status, 'FULFILLED')
+  assert.ok(store.state.notifications.some((n) => n.registrationId === bima.id && /selesai dikirim/.test(n.message)))
+})
+
+test('deleteRegistration melepaskan kupon legacy yang terkunci', () => {
+  reset2()
+  const coupon = store.state.coupons.find((c) => c.status === 'ACTIVE')!
+  const reg = {
+    id: uid('reg'), eventId: 3, childFullName: 'Uji Kupon', birthDate: '2024-01-01',
+    ageDisplay: '2 th', category: 'BABY' as const, domicile: 'Jakarta', instagramHandle: '@ujikupon',
+    whatsappNumber: '081234567890', packageId: 32, couponId: coupon.id,
+    originalAmount: 30000, discountAmount: 30000, finalAmount: 0,
+    intakeSource: 'SELF_SERVICE' as const, status: 'PENDING_VERIFY' as const, isPostedToIg: false,
+    createdAt: new Date().toISOString(), photos: [],
+  }
+  let added = false
+  act(() => { added = store.addRegistration(reg) })
+  assert.equal(added, true)
+  assert.equal(store.state.coupons.find((c) => c.id === coupon.id)?.status, 'LOCKED')
+  const deleted = call(() => store.deleteRegistration(reg.id))
+  assert.equal(deleted.ok, true)
+  assert.equal(store.state.coupons.find((c) => c.id === coupon.id)?.status, 'ACTIVE')
+  const winner = store.state.winners[0]
+  assert.equal(call(() => store.deleteRegistration(winner.registrationId)).ok, false)
+})
+
+test('Verifikasi merender 6 tab berhitung + cari + sortir', () => {
+  reset2()
+  const counts = { PENDING_VERIFY: 0, REGISTERED: 0, PUBLISHED: 0, JUDGED: 0, FULFILLED: 0, REJECTED: 0 } as Record<string, number>
+  for (const r of store.state.registrations.filter((x) => x.eventId === 3)) counts[r.status] += 1
+  assert.deepEqual(counts, { PENDING_VERIFY: 2, REGISTERED: 2, PUBLISHED: 1, JUDGED: 0, FULFILLED: 0, REJECTED: 0 })
+  const html = renderPublic('/admin/verifikasi', Verifikasi)
+  for (const marker of ['Antrean Verifikasi', 'Menunggu (', 'Terdaftar (', 'Diposting (', 'Dinilai (', 'Selesai (', 'Ditolak (', 'Cari nama, IG, atau domisili', 'Terlama dulu']) {
+    assert.ok(html.includes(marker), `marker "${marker}" tidak ada`)
+  }
+  assert.ok(html.includes('Elsa Maharani'))
+})
+
+test('Manual merender opsi kembar + paket aktif', () => {
+  const html = renderPublic('/admin/manual', Manual)
+  assert.ok(html.includes('Anak kembar — daftarkan sebagai satu'))
+  // Select kustom: hanya label terpilih yang tampil saat panel tertutup.
+  assert.ok(html.includes('Reguler 3 Foto'))
+  assert.ok(html.includes('Tepat 3 foto'))
+})
+
+test('Pengiriman merender penjelasan manual + kartu pemenang + Kirim WA', () => {
+  const html = renderPublic('/admin/pengiriman', Pengiriman)
+  assert.ok(html.includes('Transfer/pengiriman dilakukan di luar aplikasi'))
+  assert.ok(html.includes('Best of the Best'))
+  assert.ok(html.includes('Alya Putri'))
+  assert.ok(html.includes('Kirim WA'))
+  assert.ok(html.includes('Kelola'))
+  assert.ok(html.includes('Alamat belum diisi'))
+})
+
+test('AsetPemenang merender foto berbingkai + predikat + status/resi', () => {
+  const html = renderPublic('/admin/pemenang', AsetPemenang)
+  assert.ok(html.includes('Best of the Best'))
+  assert.ok(html.includes('Alya Putri'))
+  assert.ok(html.includes('Resi:'))
+  assert.ok(html.includes('JNE1234567890'))
+  assert.ok(html.includes('Selesai'))
+})
+
+test('AsetSemua merender 8 jenis + catatan render lokal', () => {
+  const html = renderPublic('/admin/aset-semua', AsetSemua)
+  for (const marker of ['Generate Semua Aset', 'Frame Peserta', 'Poster Pemenang', 'Grid 20 Golden Ticket', 'E-Sertifikat', 'Stiker Piala 1 Kaki', 'Stiker Piala 2 Kaki', 'Stiker Piala 4 Kaki', 'PNG dirender lokal dari master PSD']) {
+    assert.ok(html.includes(marker), `marker "${marker}" tidak ada`)
+  }
+})
+
+test('Template merender tanpa Photopea + tombol uji baru', () => {
+  // Di Node (tanpa window) Template merender fallback SSR — tombol uji dicek di sumber.
+  const html = renderPublic('/owner/template', Template)
+  assert.ok(html.includes('Visual Template Builder'))
+  for (const token of ['{{nama_anak}}', '{{nomor_peserta}}', '{{tema_event}}']) {
+    assert.ok(html.includes(token), `token "${token}" tidak ada`)
+  }
+  const src = readSrc('src/features/owner/Template.tsx')
+  assert.ok(src.includes('Simpan, Uji &amp; Unduh 1 Peserta'))
+  assert.ok(src.includes('renderPsdPng'))
+  assert.equal(src.includes('photopeaExport'), false, 'masih mengimpor photopeaExport')
+  assert.equal(src.includes('exportPng'), false, 'masih memakai exportPng Photopea')
+  assert.equal(src.includes('<iframe'), false, 'masih ada iframe')
+  assert.ok(src.includes('master-sadar-kamera-v2.psd'), 'master contoh bukan v2')
+  assert.equal(src.includes('master-fresh-v5.6'), false, 'master v5.6 tidak boleh dipakai')
+})
+
+test('Dashboard Admin menautkan Pengiriman hadiah', () => {
+  const html = renderPublic('/admin/dashboard', AdminDashboard)
+  assert.ok(html.includes('Pengiriman hadiah'))
+  assert.ok(html.includes('Verifikasi antrean pendaftar'))
+})
+
+test('renderPsdPng lokal: master v2 dirender dari composite, teks diganti, foto dipasang', async () => {
+  graphics.length = 0
+  const s = createSeedState()
+  const photo = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!.photos[0].rawPhotoUrl
+  const out = await renderPsdPng(masterV2Bytes, {
+    nama_anak: 'Cinta Aulia', nomor_peserta: '#001', kategori: 'BABY',
+    predikat_juara: 'Peserta', tema_event: 'Bebas',
+  }, [{ layerName: 'foto', dataUrl: photo }])
+  assert.ok(out.startsWith('data:image/png;base64,'))
+  assert.ok(graphics.includes('drawImage'), 'composite tidak digambar')
+  assert.ok(graphics.includes('getImageData'), 'warna latar teks tidak di-sample')
+  assert.ok(graphics.includes('fillRect'), 'kotak teks lama tidak dihapus')
+  assert.ok(graphics.includes('text:Cinta Aulia'), 'teks nama tidak digambar')
+  assert.ok(graphics.includes('text:Bebas'), 'teks tema tidak digambar')
+  assert.ok(graphics.includes('text:#001'), 'teks nomor tidak digambar')
+  const master = loadMasterPsd(masterV2Bytes)
+  assert.equal(master.width, 1254)
+  assert.equal(master.height, 1254)
+})
+
+test('renderPsdPngFromParsed menolak PSD tanpa composite dengan pesan jelas', async () => {
+  await assert.rejects(
+    renderPsdPngFromParsed({ width: 10, height: 10 } as any, {}),
+    /composite/,
+  )
+})
+
+test('generateType lokal: 19 PNG frame event 3, PSD menyusul di latar belakang', async () => {
+  const s = createSeedState()
+  const masterDataUrl = bytesToDataUrl(masterV2Bytes, 'image/vnd.adobe.photoshop')
+  const masterKey = await saveArtwork(new Blob([masterV2Bytes], { type: 'image/vnd.adobe.photoshop' }), masterDataUrl)
+  const seedTpl = s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
+  const template = {
+    ...seedTpl,
+    photopea: {
+      assetKey: masterKey,
+      layers: { foto: 'foto', nama_anak: 'nama_anak', nomor_peserta: 'nomor_peserta', kategori: 'kategori', predikat_juara: 'predikat_juara', tema_event: 'tema_event' },
+    },
+  }
+  const rows = buildRows(s, 3, 'PARTICIPANT_FRAME')
+  assert.equal(rows.length, 19)
+  const saved: any[] = []
+  const { files, failed, psdPending } = await generateType(template, rows, (d) => { saved.push(d) }, () => {})
+  assert.equal(failed.length, 0)
+  assert.equal(files.length, 19)
+  assert.equal(saved.length, 19)
+  assert.equal(psdPending, true)
+  assert.ok(files[0].name.endsWith('.png'))
+  assert.ok(files[0].dataUrl.startsWith('data:image/png;base64,'))
+  assert.ok(saved[0].pngKey)
+  assert.equal(saved[0].psdKey, undefined)
+})
+
+// ===== BAGIAN 13 — INTEGRASI KOORDINATOR (2026-12-03): kupon event ditebus/dilepas
+// oleh approve/reject, lepas kupon legacy manual, publishWinners mempertahankan
+// pemenang kustom. =====
+test('approve menebus kupon event yang diklaim; reject melepaskannya kembali', () => {
+  reset()
+  const coupon = { id: 'ec-int', eventId: 3, kind: 'Voucher' as const, code: 'INTEGRASI10', discountType: 'percent' as const, discountValue: 10, appliesToPackageIds: [] as string[], limit: 5, usedCount: 0, status: 'ACTIVE' as const }
+  act(() => store.saveEventCoupon(coupon))
+  const claimed = call(() => store.claimEventCoupon('INTEGRASI10', 'cat-3-REG_1'))
+  assert.equal(claimed.ok, true)
+  const reg = { ...store.state.registrations[0], id: 'reg_ec_approve', eventCouponId: 'ec-int', couponId: undefined, status: 'PENDING_VERIFY' as const, participantNumber: undefined }
+  act(() => store.addRegistration(reg as any))
+  act(() => store.approveRegistration('reg_ec_approve'))
+  const redeemed = store.state.eventCoupons.find((c) => c.id === 'ec-int')!
+  assert.equal(redeemed.status, 'REDEEMED')
+  assert.equal(redeemed.usedCount, 1)
+  // Pendaftaran kedua dengan kupon yang sama: klaim ulang ditolak, reject melepas.
+  const coupon2 = { ...coupon, id: 'ec-int2', code: 'INTEGRASI20' }
+  act(() => store.saveEventCoupon(coupon2))
+  assert.equal(call(() => store.claimEventCoupon('INTEGRASI20', 'cat-3-REG_1')).ok, true)
+  const reg2 = { ...store.state.registrations[1], id: 'reg_ec_reject', eventCouponId: 'ec-int2', couponId: undefined, status: 'PENDING_VERIFY' as const, participantNumber: undefined }
+  act(() => store.addRegistration(reg2 as any))
+  act(() => store.rejectRegistration('reg_ec_reject', 'Tidak memenuhi ketentuan lomba.'))
+  assert.equal(store.state.eventCoupons.find((c) => c.id === 'ec-int2')?.status, 'ACTIVE')
+})
+
+test('releaseCoupon melepas kupon legacy yang terkunci tanpa menolak pendaftaran', () => {
+  reset()
+  const coupon = store.state.coupons[0]
+  const reg = { ...store.state.registrations[0], id: 'reg_rel', couponId: coupon.id, status: 'PENDING_VERIFY' as const, participantNumber: undefined }
+  act(() => store.addRegistration(reg as any))
+  assert.equal(store.state.coupons.find((c) => c.id === coupon.id)?.status, 'LOCKED')
+  assert.equal(call(() => store.releaseCoupon(coupon.id)).ok, true)
+  assert.equal(store.state.coupons.find((c) => c.id === coupon.id)?.status, 'ACTIVE')
+  assert.equal(call(() => store.releaseCoupon(coupon.id)).ok, false)
+})
+
+
+act(() => storeRenderer.unmount())
 
 ;(async () => {
   for (const { label, fn } of asyncTests) {

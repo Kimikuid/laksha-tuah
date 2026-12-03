@@ -1,8 +1,8 @@
 import type {
-  AppState, ContestEvent, Coupon, EventPackage, EventTemplate, LayoutConfig,
-  Registration, RegistrationPhoto, TemplateType, TextKey, Winner,
+  AppState, CatalogPackage, ContestEvent, CostItem, Coupon, EventPackage, EventTemplate, FaqItem, LayoutConfig,
+  Prize, Registration, RegistrationPhoto, StaffUser, TemplateType, TextKey, Winner,
 } from '../types'
-import { classifyAge, uid } from '../lib/utils'
+import { classifyAge, defaultHomeConfig, uid } from '../lib/utils'
 
 const svgPhoto = (bg: string, label: string, accent = '#fb9a26') =>
   `data:image/svg+xml;utf8,${encodeURIComponent(
@@ -90,6 +90,57 @@ export const makePackages = (eventId: number, base: number): EventPackage[] => [
   { id: base + 3, eventId, packageCode: 'REG_6', packageName: 'Reguler 6 Foto', photoQuota: 6, price: 50000, includesTrophy: false },
   { id: base + 4, eventId, packageCode: 'ANTI_ZONK_1LEG', packageName: 'Anti Zonk 10 Foto + Piala 1 Kaki', photoQuota: 10, price: 100000, includesTrophy: true, trophyType: '1_LEG' },
   { id: base + 5, eventId, packageCode: 'ANTI_ZONK_2LEGS', packageName: 'Anti Zonk 10 Foto + Piala 2 Kaki', photoQuota: 10, price: 185000, includesTrophy: true, trophyType: '2_LEGS' },
+]
+
+/** Paket katalog kaya (CatalogPackage) — cermin makePackages dengan benefit/ikon/grup. */
+export const makeCatalogPackages = (eventId: number): CatalogPackage[] => [
+  { id: `cat-${eventId}-REG_1`, eventId, name: 'Reguler 1 Foto', price: 20000, photoQuota: 1, group: 'Reguler', benefits: ['1 foto peserta', 'Dinilai juri', 'E-sertifikat'], sortOrder: 1, active: true, icon: null },
+  { id: `cat-${eventId}-REG_3`, eventId, name: 'Reguler 3 Foto', price: 30000, photoQuota: 3, group: 'Reguler', benefits: ['3 foto peserta', 'Dinilai juri', 'E-sertifikat'], sortOrder: 2, featured: true, active: true, icon: null },
+  { id: `cat-${eventId}-REG_6`, eventId, name: 'Reguler 6 Foto', price: 50000, photoQuota: 6, group: 'Reguler', benefits: ['6 foto peserta', 'Dinilai juri', 'E-sertifikat'], sortOrder: 3, active: true, icon: null },
+  { id: `cat-${eventId}-ANTI_ZONK_1LEG`, eventId, name: 'Anti Zonk 10 Foto + Piala 1 Kaki', price: 100000, photoQuota: 10, group: 'Promo Anti Zonk', trophyText: 'Piala 1 Kaki', benefits: ['10 foto peserta', 'Piala 1 Kaki', 'Free Ongkir Pulau Jawa', 'E-sertifikat'], sortOrder: 4, active: true, icon: null },
+  { id: `cat-${eventId}-ANTI_ZONK_2LEGS`, eventId, name: 'Anti Zonk 10 Foto + Piala 2 Kaki', price: 185000, photoQuota: 10, group: 'Promo Anti Zonk', trophyText: 'Piala 2 Kaki', benefits: ['10 foto peserta', 'Piala 2 Kaki', 'Free Ongkir Pulau Jawa', 'E-sertifikat'], sortOrder: 5, active: true, icon: null },
+]
+
+/** 6 hadiah SOP (MAIN_AWARDS + Giveaway 3 Piala Marmer). */
+export const makePrizes = (eventId: number): Prize[] => [
+  { id: `prz-${eventId}-best`, eventId, name: 'Best of the Best', kind: 'Uang Tunai', cash: 200000, trophyText: 'Piala 4 Kaki', certificate: 'Piagam', scope: 'Semua', group: 'Utama', sortOrder: 1 },
+  { id: `prz-${eventId}-umum`, eventId, name: 'Juara Umum', kind: 'Uang Tunai', cash: 100000, trophyText: 'Piala 2 Kaki', certificate: 'Piagam', scope: 'Semua', group: 'Utama', sortOrder: 2 },
+  { id: `prz-${eventId}-harapan`, eventId, name: 'Juara Harapan', kind: 'Uang Tunai', cash: 75000, trophyText: 'Piala 1 Kaki', certificate: 'Piagam', scope: 'Semua', group: 'Utama', sortOrder: 3 },
+  { id: `prz-${eventId}-favorite`, eventId, name: 'Juara Favorite', kind: 'Uang Tunai', cash: 50000, trophyText: 'Piala 1 Kaki', certificate: 'Piagam', scope: 'Semua', group: 'Utama', sortOrder: 4 },
+  { id: `prz-${eventId}-popular`, eventId, name: 'Best Popular', kind: 'Piala', cash: 0, trophyText: 'Piala 1 Kaki', certificate: 'E-Piagam', scope: 'Semua', group: 'Utama', sortOrder: 5 },
+  { id: `prz-${eventId}-giveaway`, eventId, name: 'Giveaway 3 Piala Marmer', kind: 'Piala', cash: 0, trophyText: 'Piala Marmer', certificate: null, scope: 'Semua', group: 'Giveaway', sortOrder: 6 },
+]
+
+/**
+ * 11 baris buku biaya awal (semua Rp 0 / RENCANA): 6 terkait ke 6 hadiah SOP,
+ * sisanya tanpa kaitan — Piala Anti Zonk, E-Piagam, Voucher, Golden Ticket,
+ * Operasional. Harga diisi Owner saat belanja nyata.
+ */
+export const makeCostItems = (eventId: number, prizes: Prize[]): CostItem[] => {
+  const prizeId = (name: string) => prizes.find((p) => p.name === name)?.id ?? null
+  const row = (name: string, category: CostItem['category'], quantity: number, linkedPrize?: string): CostItem => ({
+    id: uid('cost'), eventId, name, category, quantity, unitCost: 0, status: 'Rencana',
+    prizeId: linkedPrize ? prizeId(linkedPrize) : null,
+  })
+  return [
+    row('Piala Best of the Best', 'Piala', 1, 'Best of the Best'),
+    row('Piala Juara Umum', 'Piala', 1, 'Juara Umum'),
+    row('Piala Juara Harapan', 'Piala', 1, 'Juara Harapan'),
+    row('Piala Juara Favorite', 'Piala', 1, 'Juara Favorite'),
+    row('Piala Best Popular', 'Piala', 1, 'Best Popular'),
+    row('Piala Marmer Giveaway', 'Piala', 3, 'Giveaway 3 Piala Marmer'),
+    row('Piala Anti Zonk 1 Kaki', 'Piala Anti Zonk', 1),
+    row('E-Piagam Best Popular', 'Sertifikat', 1),
+    row('Voucher 10rb', 'Voucher', 20),
+    row('Golden Ticket', 'Golden Ticket', 20),
+    row('Biaya operasional event', 'Operasional', 1),
+  ]
+}
+
+export const makeFaqItems = (eventId: number): FaqItem[] => [
+  { id: uid('faq'), eventId, question: 'Berapa batas usia peserta?', answer: 'Anak berusia 0–13 tahun, dihitung pada tanggal buka event. Kategori Baby sampai 30 bulan, Kids 31 bulan sampai 13 tahun.', sortOrder: 1 },
+  { id: uid('faq'), eventId, question: 'Bagaimana cara mendaftar?', answer: 'Pilih paket, isi data anak, unggah foto sesuai kuota paket, lalu lakukan pembayaran. Pendaftaran diverifikasi Admin sebelum nomor peserta diterbitkan.', sortOrder: 2 },
+  { id: uid('faq'), eventId, question: 'Apakah anak kembar bisa ikut?', answer: 'Bisa. Anak kembar didaftarkan sebagai satu entri: satu paket, satu nomor peserta, dan satu kuota foto.', sortOrder: 3 },
 ]
 
 const makeEvent = (
@@ -192,6 +243,14 @@ export const createSeedState = (): AppState => {
     },
   ]
 
+  // Hadiah SOP + buku biaya Event Ke-3 (OPEN). Hadiah ↔ biaya ditaut dua arah.
+  const seedPrizes = makePrizes(3)
+  const seedCostItems = makeCostItems(3, seedPrizes)
+  for (const p of seedPrizes) {
+    const linked = seedCostItems.find((c) => c.prizeId === p.id)
+    if (linked) p.linkedCostId = linked.id
+  }
+
   return {
     currentRole: 'PUBLIC',
     currentUser: null,
@@ -204,6 +263,25 @@ export const createSeedState = (): AppState => {
       { id: 'usr_admin', name: 'Dina Rahmawati', email: 'admin@laksha.id', role: 'ADMIN', isActive: true },
     ],
     auditLog: [],
-    schemaVersion: 3,
+    schemaVersion: 4,
+    // --- Slice fondasi baru (skema v4) ---
+    prizes: seedPrizes,
+    eventPackages: events.flatMap((e) => makeCatalogPackages(e.id)),
+    paymentMethods: [],
+    costItems: seedCostItems,
+    eventCoupons: [],
+    announcements: [],
+    notifications: [],
+    homeSlides: [],
+    faqItems: makeFaqItems(3),
+    testimonials: [],
+    homeConfigs: events.map((e) => defaultHomeConfig(e.id)),
+    staffUsers: [
+      { id: 'usr_owner', name: 'Rangga Laksha', email: 'owner@laksha.id', role: 'OWNER', passwordHash: null, active: true, isPrimaryOwner: true, recoveryCodeHash: null, recoverySalt: null, recoveryAttempts: 0, recoveryLockedUntil: null },
+      { id: 'usr_admin', name: 'Dina Rahmawati', email: 'admin@laksha.id', role: 'ADMIN', passwordHash: null, active: true, isPrimaryOwner: false, recoveryCodeHash: null, recoverySalt: null, recoveryAttempts: 0, recoveryLockedUntil: null },
+    ] as StaffUser[],
+    sessions: [],
+    testReports: [],
+    appMeta: { lastExportAt: null },
   }
 }

@@ -41,11 +41,11 @@ export function AsetSemua() {
     if (!rows.length) { toast(`${TEMPLATE_LABELS[type]}: tidak ada data yang digenerate.`, 'info'); return }
     setBusy(type); setDone(0); setTotal(rows.length); setLabel(TEMPLATE_LABELS[type]); setSummary('')
     try {
-      const { files, failed } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
+      const { files, failed, psdPending } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
         setDone(d); setTotal(t); setLabel(`${TEMPLATE_LABELS[type]} · ${title}`)
       })
       setZips((prev) => ({ ...prev, [type]: files }))
-      setSummary(`${TEMPLATE_LABELS[type]}: ${files.length}/${rows.length} berhasil${failed.length ? ` · gagal: ${failed.join(', ')}` : ''}`)
+      setSummary(`${TEMPLATE_LABELS[type]}: ${files.length}/${rows.length} berhasil${failed.length ? ` · gagal: ${failed.join(', ')}` : ''}${psdPending ? ' · PSD editable menyusul di latar belakang.' : ''}`)
       toast(`${files.length} aset ${TEMPLATE_LABELS[type]} siap.`, failed.length ? 'error' : 'success')
     } catch (error) {
       setSummary(error instanceof Error ? error.message : 'Gagal generate.')
@@ -105,6 +105,7 @@ export function AsetSemua() {
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-white"><div className="h-full rounded-full bg-brand-500" style={{ width: `${total ? (done / total) * 100 : 0}%` }} /></div>
           </div>
         )}
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">PNG dirender lokal dari master PSD dan langsung jadi ZIP; PSD editable disimpan menyusul di Hasil Generate.</p>
         {summary && <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{summary}</p>}
 
         <div className="mt-5 grid gap-2 md:grid-cols-2">

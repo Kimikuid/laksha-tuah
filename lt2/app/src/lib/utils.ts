@@ -1,4 +1,4 @@
-import type { Category, ContestEvent, Coupon, EventPackage, EventTemplate, Registration, TemplateType, Winner } from '../types'
+import type { Category, ContestEvent, Coupon, EventPackage, EventTemplate, HomeConfig, Registration, TemplateType, Winner } from '../types'
 
 export const uid = (prefix = 'id') => `${prefix}_${Math.random().toString(36).slice(2, 9)}${Date.now().toString(36).slice(-4)}`
 
@@ -47,8 +47,35 @@ export const nextParticipantNumber = (registrations: Registration[], eventId: nu
 
 export const couponDiscount = (coupon: Coupon | null | undefined, pkg: EventPackage | undefined): number => {
   if (!coupon || !pkg) return 0
-  if (coupon.couponType === 'FREE_3_PHOTO') return pkg.packageCode === 'REG_3' ? pkg.price : 0
+  if (coupon.couponType === 'FREE_3_PHOTO') {
+    // Bila kupon membawa appliesToPackageIds, berlaku untuk paket-paket itu
+    // (cocokkan kode paket ATAU id). Tanpa daftar itu → perilaku legacy: hanya REG_3.
+    if (coupon.appliesToPackageIds && coupon.appliesToPackageIds.length > 0) {
+      return coupon.appliesToPackageIds.includes(pkg.packageCode)
+        || coupon.appliesToPackageIds.includes(String(pkg.id))
+        ? pkg.price : 0
+    }
+    return pkg.packageCode === 'REG_3' ? pkg.price : 0
+  }
   return Math.min(coupon.discountValue, pkg.price)
+}
+
+/**
+ * Diskon kupon umum (EventCoupon) untuk paket APAPUN — tidak ada paket yang
+ * di-hardcode. `appliesToPackageIds` kosong = berlaku untuk semua paket.
+ * `pkg` boleh paket katalog (id string) atau paket legacy (id number).
+ */
+export const eventCouponDiscount = (
+  coupon: { discountType: 'fixed' | 'percent'; discountValue: number; appliesToPackageIds: string[] } | null | undefined,
+  pkg: { id: number | string; price: number } | undefined,
+): number => {
+  if (!coupon || !pkg) return 0
+  if (coupon.appliesToPackageIds.length > 0 && !coupon.appliesToPackageIds.includes(String(pkg.id))) return 0
+  if (coupon.discountType === 'percent') {
+    const pct = Math.max(0, Math.min(100, coupon.discountValue))
+    return Math.min(pkg.price, Math.round((pkg.price * pct) / 100))
+  }
+  return Math.max(0, Math.min(coupon.discountValue, pkg.price))
 }
 
 export interface CooldownResult {
@@ -213,3 +240,231 @@ export const totalEngagement = (reg: Pick<Registration, 'likes' | 'comments'>): 
 /** Urutan peserta dari yang terpopuler (like + komentar terbanyak). */
 export const sortByPopularity = <T extends Pick<Registration, 'likes' | 'comments'>>(regs: T[]): T[] =>
   [...regs].sort((a, b) => totalEngagement(b) - totalEngagement(a))
+
+/* ============================================================================
+ * ATURAN FONDASI BARU (2026-12-03)
+ * ========================================================================== */
+
+/** Normalisasi nomor WA Indonesia ke bentuk `62...` (08 → 62, +62 → 62, hapus spasi/strip). */
+export const normalizeWa = (wa: string): string => {
+  const digits = wa.trim().replace(/[^0-9+]/g, '')
+  if (digits.startsWith('+62')) return digits.slice(1)
+  if (digits.startsWith('62')) return digits
+  if (digits.startsWith('08')) return `62${digits.slice(1)}`
+  return digits
+}
+
+export interface WaValidation { ok: boolean; message?: string }
+
+/**
+ * Validasi nomor WA Indonesia: diawali 08 atau +62/62, total 9–14 digit.
+ * Contoh valid: 081234567890, +6281234567890, 6281234567890.
+ */
+export const validateWaNumber = (wa: string): WaValidation => {
+  const raw = wa.trim().replace(/[\s\-.]/g, '')
+  if (!/^(08\d+|\+62\d+|62\d+)$/.test(raw)) {
+    return { ok: false, message: 'Nomor WhatsApp harus diawali 08 atau +62/62 dan hanya berisi angka.' }
+  }
+  const digits = raw.replace(/^\+/, '')
+  if (digits.length < 9 || digits.length > 14) {
+    return { ok: false, message: 'Nomor WhatsApp harus 9–14 digit.' }
+  }
+  return { ok: true }
+}
+
+/**
+ * Pencarian peserta berdasarkan WA — EXACT MATCH saja (setelah normalisasi
+ * 08/+62/62). TIDAK PERNAH substring, TIDAK PERNAH berdasarkan nama.
+ * Dipakai untuk Cek Status pemenang & submitWinnerAddress.
+ */
+export const findRegistrationByWa = (
+  registrations: Registration[],
+  wa: string,
+): Registration | undefined => {
+  const target = normalizeWa(wa)
+  if (!target) return undefined
+  return registrations.find((r) => normalizeWa(r.whatsappNumber) === target)
+}
+
+/**
+ * Duplikat pendaftaran: nama anak + akun IG yang SAMA pada event yang SAMA.
+ * Perbandingan case-insensitive, spasi dirapikan, '@' di depan IG diabaikan.
+ * Pendaftaran REJECTED dikecualikan (boleh daftar ulang setelah ditolak).
+ */
+export const isDuplicateRegistration = (
+  registrations: Registration[],
+  eventId: number,
+  childFullName: string,
+  instagramHandle: string,
+  excludeId?: string,
+): boolean => {
+  const name = childFullName.trim().toLowerCase()
+  const handle = normalizeHandle(instagramHandle)
+  return registrations.some((r) =>
+    r.eventId === eventId
+    && r.id !== excludeId
+    && r.status !== 'REJECTED'
+    && r.childFullName.trim().toLowerCase() === name
+    && normalizeHandle(r.instagramHandle) === handle,
+  )
+}
+
+/** Kuota foto paket ditegakkan secara EKS AK: jumlah foto harus sama dengan kuota paket. */
+export const checkPhotoQuota = (photoCount: number, quota: number): { ok: boolean; message?: string } => {
+  if (photoCount !== quota) {
+    return { ok: false, message: `Paket ini mengharuskan tepat ${quota} foto (saat ini ${photoCount} foto).` }
+  }
+  return { ok: true }
+}
+
+/**
+ * Validasi usia 0–13 tahun dihitung dari tanggal BUKA event (bukan hari ini).
+ * Usia > 13 tahun (lebih dari 156 bulan) ditolak.
+ */
+export const validateAgeAtEvent = (birthDate: string, openDate: string): { ok: boolean; months: number; message?: string } => {
+  const months = ageInMonths(birthDate, new Date(openDate))
+  if (months > 156) {
+    return { ok: false, months, message: 'Usia anak melebihi 13 tahun pada tanggal buka event. Pendaftaran ditolak.' }
+  }
+  return { ok: true, months }
+}
+
+/** Kata bermakna = mengandung minimal 2 huruf. */
+const meaningfulWords = (body: string): string[] =>
+  body.split(/\s+/).filter((w) => /[a-zA-Z]{2,}/.test(w))
+
+/**
+ * Penjaga kualitas testimoni: tolak gibberish — kurang dari 4 kata bermakna,
+ * atau tidak ada spasi/kata bermakna sama sekali.
+ */
+export const validateTestimonial = (body: string): { ok: boolean; message?: string } => {
+  const text = body.trim()
+  if (!text) return { ok: false, message: 'Testimoni tidak boleh kosong.' }
+  if (!text.includes(' ')) {
+    return { ok: false, message: 'Testimoni terlalu pendek atau tidak jelas. Tulis minimal 4 kata yang bermakna tentang pengalaman Anda.' }
+  }
+  if (meaningfulWords(text).length < 4) {
+    return { ok: false, message: 'Testimoni terlalu pendek atau tidak jelas. Tulis minimal 4 kata yang bermakna tentang pengalaman Anda.' }
+  }
+  return { ok: true }
+}
+
+/** Label CTA Beranda mengikuti status event (SOP alur publik). */
+export const ctaForStatus = (status: ContestEvent['status']): string => {
+  switch (status) {
+    case 'OPEN': return 'Daftar'
+    case 'ANNOUNCED': return 'Lihat Pemenang'
+    case 'CLOSED_JUDGING': return 'Lihat Galeri Peserta'
+    case 'ARCHIVED': return 'Lihat Pemenang'
+    case 'DRAFT': default: return 'Segera Hadir'
+  }
+}
+
+/**
+ * Larangan membuka kembali (re-OPEN) event yang sudah memiliki pemenang.
+ * Kembalikan pemenang dulu (deleteWinner) sebelum event boleh OPEN lagi.
+ */
+export const canReopenEvent = (
+  eventId: number,
+  winners: Winner[],
+): { ok: boolean; message?: string } => {
+  if (winners.some((w) => w.eventId === eventId)) {
+    return { ok: false, message: 'Event ini sudah memiliki pemenang. Cabut pemenang terlebih dahulu sebelum membuka kembali pendaftaran.' }
+  }
+  return { ok: true }
+}
+
+/**
+ * Foto pemenang: pakai foto yang dipilih BILA foto itu milik peserta tersebut;
+ * bila tidak diset / tidak valid → foto pertama peserta; bila peserta tidak
+ * punya foto → string kosong.
+ */
+export const resolveWinnerPhoto = (
+  registrations: Registration[],
+  registrationId: string,
+  photoId?: string | null,
+): string => {
+  const reg = registrations.find((r) => r.id === registrationId)
+  if (!reg || reg.photos.length === 0) return ''
+  if (photoId && reg.photos.some((p) => p.id === photoId)) return photoId
+  return reg.photos[0].id
+}
+
+export interface WinnerAddressInput {
+  recipientName: string
+  addressLine: string
+  districtCity: string
+  postalCode: string
+  recipientPhone: string
+}
+
+/** Validasi alamat pengiriman pemenang: semua field wajib, kode pos 5 digit, HP format Indonesia. */
+export const validateWinnerAddress = (input: WinnerAddressInput): { ok: boolean; errors: Partial<Record<keyof WinnerAddressInput, string>> } => {
+  const errors: Partial<Record<keyof WinnerAddressInput, string>> = {}
+  if (!input.recipientName.trim()) errors.recipientName = 'Nama penerima wajib diisi.'
+  if (input.addressLine.trim().length < 10) errors.addressLine = 'Alamat lengkap wajib diisi (minimal 10 karakter).'
+  if (!input.districtCity.trim()) errors.districtCity = 'Kecamatan/kota wajib diisi.'
+  if (!/^\d{5}$/.test(input.postalCode.trim())) errors.postalCode = 'Kode pos harus 5 digit angka.'
+  const phone = validateWaNumber(input.recipientPhone)
+  if (!phone.ok) errors.recipientPhone = phone.message ?? 'Nomor HP tidak valid.'
+  return { ok: Object.keys(errors).length === 0, errors }
+}
+
+/** Alamat terkomposisi berlabel — disimpan ke `Winner.shippingAddress`. */
+export const formatWinnerAddress = (input: WinnerAddressInput): string =>
+  [
+    `Penerima: ${input.recipientName.trim()}`,
+    `Alamat: ${input.addressLine.trim()}`,
+    `Kecamatan/Kota: ${input.districtCity.trim()}`,
+    `Kode Pos: ${input.postalCode.trim()}`,
+    `No. HP: ${input.recipientPhone.trim()}`,
+  ].join('\n')
+
+/** Judul event TEST: mengandung kata utuh TEST (case-insensitive, batas kata). */
+export const isTestEventTitle = (title: string): boolean => /\bTEST\b/i.test(title)
+
+/** Batas klaim basi: 48 jam. */
+export const STALE_CLAIM_MS = 48 * 60 * 60 * 1000
+
+/** Id kupon yang klaimnya basi (LOCKED lebih dari 48 jam) — untuk dilepas otomatis. */
+export const staleLockedCouponIds = (
+  coupons: { id: string; status: string; lockedAt?: string | null }[],
+  nowMs = Date.now(),
+): string[] =>
+  coupons
+    .filter((c) => c.status === 'LOCKED' && c.lockedAt && nowMs - new Date(c.lockedAt).getTime() > STALE_CLAIM_MS)
+    .map((c) => c.id)
+
+/** HomeConfig default untuk satu event (semua 8 seksi aktif). */
+export const defaultHomeConfig = (eventId: number): HomeConfig => ({
+  eventId,
+  heroTitle: 'Laksha Tuah Photo Contest',
+  heroText: 'Lomba foto anak Baby & Kids dengan hadiah piala, piagam, dan uang tunai.',
+  ctaLabel: 'Daftar Sekarang',
+  sections: {
+    hero: true, howTo: true, packages: true, requirements: true,
+    criteria: true, prizes: true, gallery: true, testimonials: true,
+  },
+  howToSteps: [
+    'Pilih paket pendaftaran',
+    'Isi data anak',
+    'Unggah foto',
+    'Lakukan pembayaran',
+  ],
+})
+
+/** Cek apakah kupon event bisa diklaim untuk paket tertentu; kembalikan pesan bila tidak. */
+export const eventCouponClaimError = (
+  coupon: { status: string; limit: number; usedCount: number; expiresAt?: string; appliesToPackageIds: string[] } | undefined,
+  packageId: number | string,
+  nowMs = Date.now(),
+): string | null => {
+  if (!coupon) return 'Kupon tidak ditemukan.'
+  if (coupon.status !== 'ACTIVE') return 'Kupon tidak aktif atau sudah terpakai.'
+  if (coupon.limit > 0 && coupon.usedCount >= coupon.limit) return 'Kuota klaim kupon ini sudah habis.'
+  if (coupon.expiresAt && new Date(coupon.expiresAt).getTime() < nowMs) return 'Kupon sudah kedaluwarsa.'
+  if (coupon.appliesToPackageIds.length > 0 && !coupon.appliesToPackageIds.includes(String(packageId))) {
+    return 'Kupon ini tidak berlaku untuk paket yang dipilih.'
+  }
+  return null
+}

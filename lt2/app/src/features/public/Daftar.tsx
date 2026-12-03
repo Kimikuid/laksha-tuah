@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, Crown, Gift, ImagePlus, Landmark, Loader2, QrCode, ShieldCheck, Sparkles, Ticket, UploadCloud, Wallet, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, ChevronLeft, ChevronRight, Crown, Gift, ImagePlus, Landmark, Loader2, QrCode, ShieldCheck, Sparkles, Ticket, UploadCloud, Wallet, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, SectionTitle, useToast } from '../../components/ui'
+import { Lightbox } from '../../components/Lightbox'
 import { resolveArtwork } from '../../lib/assetStore'
-import { checkCooldown, classifyAge, couponDiscount, normalizeHandle, readFileAsDataURL, rupiah, uid } from '../../lib/utils'
-import type { Coupon, RegistrationPhoto } from '../../types'
+import { checkCooldown, checkPhotoQuota, classifyAge, couponDiscount, eventCouponDiscount, eventCouponClaimError, isDuplicateRegistration, normalizeHandle, readFileAsDataURL, rupiah, uid, validateAgeAtEvent, validateWaNumber } from '../../lib/utils'
+import type { CatalogPackage, Coupon, EventCoupon, RegistrationPhoto } from '../../types'
 
 interface PickedPhoto { id: string; name: string; size: number; dataUrl: string }
 
@@ -30,7 +31,7 @@ const PACKAGE_STYLE: Record<string, { icon: typeof Camera; color: string; badge?
 }
 
 export function Daftar() {
-  const { state, addRegistration, claimCoupon } = useStore()
+  const { state, addRegistration, claimCoupon, claimEventCoupon, releaseEventCoupon } = useStore()
   const toast = useToast()
   const event = state.events.find((e) => e.status === 'OPEN')
   const photoInput = useRef<HTMLInputElement>(null)
@@ -42,13 +43,20 @@ export function Daftar() {
   const [domicile, setDomicile] = useState('')
   const [handle, setHandle] = useState('')
   const [whatsapp, setWhatsapp] = useState('')
+  const [isTwin, setIsTwin] = useState(false)
+  const [twinName, setTwinName] = useState('')
   const [packageId, setPackageId] = useState<number>(event?.packages[1]?.id ?? 0)
+  const [detailPkg, setDetailPkg] = useState<CatalogPackage | null>(null)
   const [couponQuery, setCouponQuery] = useState('')
   const [coupon, setCoupon] = useState<Coupon | null>(null)
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('QRIS')
+  const [eventCouponCode, setEventCouponCode] = useState('')
+  const [eventCoupon, setEventCoupon] = useState<EventCoupon | null>(null)
+  const [eventCouponError, setEventCouponError] = useState('')
+  const [selectedMethodId, setSelectedMethodId] = useState<string>('')
   const [qrisUrl, setQrisUrl] = useState('')
   const [qrisOpen, setQrisOpen] = useState(false)
   const [photos, setPhotos] = useState<PickedPhoto[]>([])
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const [proofUrl, setProofUrl] = useState('')
   const [agreed, setAgreed] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -57,6 +65,45 @@ export function Daftar() {
   const [submitted, setSubmitted] = useState(false)
 
   const pkg = event?.packages.find((p) => p.id === packageId)
+  const catalogPackages = useMemo(() => event
+    ? state.eventPackages.filter((p) => p.eventId === event.id && p.active).sort((a, b) => a.sortOrder - b.sortOrder)
+    : [], [event, state.eventPackages])
+  const catalogForLegacy = (legacyCode: string) => catalogPackages.find((c) => c.id === `cat-${event?.id}-${legacyCode}` || c.name === event?.packages.find((p) => p.packageCode === legacyCode)?.packageName)
+  const catalogPkg = pkg ? catalogForLegacy(pkg.packageCode) : undefined
+  const catalogPkgId = catalogPkg?.id ?? (pkg ? String(pkg.id) : '')
+  const groupedPackages = useMemo(() => {
+    const order = ['Reguler', 'Promo Anti Zonk']
+    const map = new Map<string, CatalogPackage[]>()
+    for (const c of catalogPackages) {
+      const list = map.get(c.group) ?? []
+      list.push(c)
+      map.set(c.group, list)
+    }
+    return [...map.entries()].sort((a, b) => {
+      const ai = order.indexOf(a[0]); const bi = order.indexOf(b[0])
+      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi)
+    })
+  }, [catalogPackages])
+  // Paket legacy yang ditampilkan di wizard = cermin paket katalog aktif.
+  const wizardPackages = useMemo(() => {
+    if (!event) return []
+    if (catalogPackages.length === 0) return event.packages.filter((p) => !p.includesTrophy || event.isAntiZonkActive)
+    return event.packages.filter((p) => catalogPackages.some((c) => c.id === `cat-${event.id}-${p.packageCode}`))
+      .filter((p) => !p.includesTrophy || event.isAntiZonkActive)
+  }, [event, catalogPackages])
+
+  const paymentMethods = useMemo(() => event
+    ? state.paymentMethods.filter((m) => m.eventId === event.id && m.active)
+    : [], [event, state.paymentMethods])
+  const selectedMethod = paymentMethods.find((m) => m.id === selectedMethodId)
+  const legacyMethodId: PaymentMethod = selectedMethod
+    ? (selectedMethod.kind === 'QRIS' ? 'QRIS' : selectedMethod.kind === 'Bank' ? 'TRANSFER' : 'EWALLET')
+    : (PAYMENT_METHODS.some((m) => m.id === selectedMethodId) ? selectedMethodId as PaymentMethod : 'QRIS')
+  const paymentLabel = selectedMethod?.label
+    ?? (paymentMethods.length === 0
+      ? (PAYMENT_METHODS.find((m) => m.id === selectedMethodId)?.label ?? 'QRIS')
+      : 'Lainnya')
+
   const today = new Date()
   const maxBirth = today.toISOString().slice(0, 10)
   const minBirth = new Date(today.getFullYear() - 14, today.getMonth(), today.getDate()).toISOString().slice(0, 10)
@@ -65,17 +112,23 @@ export function Daftar() {
     () => checkCooldown(childName, handle, event?.eventNumber ?? 0, state.winners, state.events, state.registrations),
     [childName, handle, event, state.winners, state.events, state.registrations],
   )
-  const discount = useMemo(() => couponDiscount(coupon, pkg), [coupon, pkg])
+  const legacyDiscount = useMemo(() => couponDiscount(coupon, pkg), [coupon, pkg])
+  const eventDiscount = useMemo(
+    () => eventCouponDiscount(eventCoupon, pkg ? { id: catalogPkgId, price: pkg.price } : undefined),
+    [eventCoupon, pkg, catalogPkgId],
+  )
   const couponNotice = coupon?.couponType === 'FREE_3_PHOTO' && pkg?.packageCode !== 'REG_3'
     ? 'Golden Ticket hanya berlaku untuk paket Reguler 3 Foto.' : ''
+  const discount = Math.min(pkg?.price ?? 0, legacyDiscount + eventDiscount)
   const finalAmount = Math.max(0, (pkg?.price ?? 0) - discount)
   const needProof = finalAmount > 0
 
   useEffect(() => {
     let alive = true
-    void resolveArtwork(event?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
+    const key = selectedMethod?.kind === 'QRIS' ? selectedMethod.qrisImageKey : undefined
+    void resolveArtwork(key ?? event?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
     return () => { alive = false }
-  }, [event?.qrisImageKey])
+  }, [event?.qrisImageKey, selectedMethod])
 
   if (!event || !pkg) return (
     <div className="mx-auto max-w-xl p-4 pt-6">
@@ -93,17 +146,35 @@ export function Daftar() {
     if (target === 1) {
       if (!childName.trim()) errs.childName = 'Nama anak wajib diisi.'
       if (!birthDate) errs.birthDate = 'Tanggal lahir wajib diisi.'
+      else {
+        const ageCheck = validateAgeAtEvent(birthDate, event.openDate)
+        if (!ageCheck.ok) errs.birthDate = ageCheck.message ?? 'Usia di luar rentang lomba (0–13 tahun).'
+      }
       if (!domicile.trim()) errs.domicile = 'Domisili wajib diisi.'
       if (!normalizeHandle(handle)) errs.handle = 'Akun Instagram wajib diisi.'
       if (!whatsapp.trim()) errs.whatsapp = 'Nomor WhatsApp wajib diisi.'
-      else if (!/^\d+$/.test(whatsapp.trim())) errs.whatsapp = 'Gunakan angka saja.'
+      else {
+        const waCheck = validateWaNumber(whatsapp)
+        if (!waCheck.ok) errs.whatsapp = waCheck.message ?? 'Nomor WhatsApp tidak valid.'
+      }
+      if (isTwin && !twinName.trim()) errs.twinName = 'Nama anak kembar kedua wajib diisi.'
+      if (isTwin && twinName.trim() && twinName.trim().toLowerCase() === childName.trim().toLowerCase()) {
+        errs.twinName = 'Nama anak kembar kedua harus berbeda dari nama anak pertama.'
+      }
+      if (childName.trim() && handle.trim() && isDuplicateRegistration(state.registrations, event.id, childName, handle)) {
+        errs.duplicate = 'Nama anak dan akun Instagram ini sudah terdaftar di event ini.'
+      }
       if (age && !age.eligible) errs.birthDate = 'Usia di luar rentang lomba (0–13 tahun).'
       if (cooldown.blocked) errs.cooldown = cooldown.message ?? 'Pendaftaran diblokir.'
     }
-    if (target === 2 && photos.length !== pkg.photoQuota) errs.photos = `Unggah tepat ${pkg.photoQuota} foto.`
+    if (target === 2) {
+      const quota = checkPhotoQuota(photos.length, pkg.photoQuota)
+      if (!quota.ok) errs.photos = quota.message ?? `Unggah tepat ${pkg.photoQuota} foto.`
+    }
     if (target === 3) {
       if (needProof && !proofUrl) errs.proof = 'Bukti pembayaran wajib diunggah.'
       if (couponNotice) errs.coupon = couponNotice
+      if (eventCouponError) errs.eventCoupon = eventCouponError
       if (!agreed) errs.agreed = 'Centang pernyataan untuk mengirim.'
     }
     setErrors(errs)
@@ -134,6 +205,17 @@ export function Daftar() {
     e.target.value = ''
   }
 
+  const movePhoto = (index: number, dir: -1 | 1) => {
+    setPhotos((prev) => {
+      const nextPhotos = [...prev]
+      const target = index + dir
+      if (target < 0 || target >= nextPhotos.length) return prev
+      const [moved] = nextPhotos.splice(index, 1)
+      nextPhotos.splice(target, 0, moved)
+      return nextPhotos
+    })
+  }
+
   const onProof = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -151,8 +233,32 @@ export function Daftar() {
     } finally { setClaiming(false) }
   }
 
+  /** Validasi kupon event (tanpa mengunci dulu); klaim dilakukan saat submit. */
+  const onCheckEventCoupon = () => {
+    const code = eventCouponCode.trim()
+    if (!code) { setEventCoupon(null); setEventCouponError('Masukkan kode kupon event.'); return }
+    const found = state.eventCoupons.find((c) => c.code.trim().toLowerCase() === code.toLowerCase())
+    const err = eventCouponClaimError(found, catalogPkgId)
+    if (err) { setEventCoupon(null); setEventCouponError(err); return }
+    setEventCoupon(found ?? null)
+    setEventCouponError('')
+    toast('Kupon event valid — diskon akan diterapkan saat pendaftaran dikirim.')
+  }
+
   const submit = () => {
     for (let s = 0; s < STEPS.length; s++) if (!validate(s)) { setStep(s); return }
+    // Klaim kupon event saat submit (bila ada yang sudah divalidasi).
+    let claimedEventCouponId: string | undefined
+    if (eventCoupon) {
+      const claimed = claimEventCoupon(eventCoupon.code, catalogPkgId)
+      if (!claimed.ok) {
+        setEventCoupon(null)
+        setEventCouponError(claimed.message)
+        toast(claimed.message, 'error')
+        return
+      }
+      claimedEventCouponId = claimed.coupon?.id ?? eventCoupon.id
+    }
     const regPhotos: RegistrationPhoto[] = photos.map((p, i) => ({
       id: uid('photo'), photoIndex: i + 1, rawPhotoUrl: p.dataUrl, isShortlisted: false,
     }))
@@ -162,15 +268,21 @@ export function Daftar() {
       childFullName: childName.trim(), birthDate,
       ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
       domicile: domicile.trim(), instagramHandle: `@${normalizeHandle(handle)}`,
-      whatsappNumber: whatsapp.trim(), packageId, couponId: discount > 0 ? coupon?.id : undefined,
+      whatsappNumber: whatsapp.trim(), packageId, couponId: legacyDiscount > 0 ? coupon?.id : undefined,
+      eventCouponId: claimedEventCouponId ?? null,
       originalAmount: pkg.price, discountAmount: discount, finalAmount,
-      paymentMethod,
+      paymentMethod: paymentMethods.length > 0 ? (selectedMethod ? legacyMethodId : 'Lainnya') : legacyMethodId,
+      paymentMethodId: selectedMethod?.id ?? null,
+      paymentMethodLabel: paymentLabel,
       paymentProofUrl: proofUrl || undefined,
       intakeSource: 'SELF_SERVICE', status: 'PENDING_VERIFY', isPostedToIg: false,
+      isTwin: isTwin || undefined,
+      twinName: isTwin ? twinName.trim() : undefined,
       createdAt: new Date().toISOString(), photos: regPhotos,
     })
     setSubmitting(false)
     if (!ok) {
+      if (claimedEventCouponId) releaseEventCoupon(claimedEventCouponId)
       setCoupon(null)
       toast('Kupon sudah tidak aktif. Hapus kupon lalu kirim ulang pendaftaran.', 'error')
       return
@@ -181,7 +293,8 @@ export function Daftar() {
 
   const resetForm = () => {
     setSubmitted(false); setStep(0); setChildName(''); setBirthDate(''); setDomicile(''); setHandle('')
-    setWhatsapp(''); setPhotos([]); setProofUrl(''); setCoupon(null); setCouponQuery(''); setAgreed(false)
+    setWhatsapp(''); setIsTwin(false); setTwinName(''); setPhotos([]); setProofUrl(''); setCoupon(null); setCouponQuery('')
+    setEventCoupon(null); setEventCouponCode(''); setEventCouponError(''); setSelectedMethodId(''); setAgreed(false)
   }
 
   if (submitted) {
@@ -195,11 +308,12 @@ export function Daftar() {
           </div>
           <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600"><CheckCircle2 size={36} /></div>
           <h2 className="mt-5 font-display text-2xl font-bold text-slate-900">Pendaftaran Berhasil Dikirim</h2>
-          <p className="mt-2 text-sm text-slate-500">Terima kasih, {childName}. Tunggu verifikasi admin; nomor peserta akan diterbitkan setelah disetujui. Setelah itu, E-Sertifikat siap cetak bisa Anda unduh sendiri di halaman Cek Status.</p>
+          <p className="mt-2 text-sm text-slate-500">Terima kasih, {childName}. Tunggu verifikasi admin; nomor peserta akan diterbitkan setelah disetujui. E-Sertifikat tersedia setelah pemenang diumumkan dan bisa diunduh sendiri di halaman Cek Status.</p>
           <div className="mt-6 space-y-2 rounded-2xl bg-slate-50 p-4 text-left text-sm">
             <p className="flex justify-between"><span className="text-slate-500">Event</span><span className="font-semibold">Event Ke-{event.eventNumber}</span></p>
             <p className="flex justify-between"><span className="text-slate-500">Paket</span><span className="font-semibold">{pkg.packageName}</span></p>
-            <p className="flex justify-between"><span className="text-slate-500">Pembayaran</span><span className="font-semibold">{PAYMENT_METHODS.find((m) => m.id === paymentMethod)?.label}</span></p>
+            {isTwin && <p className="flex justify-between"><span className="text-slate-500">Anak kembar</span><span className="font-semibold">{twinName}</span></p>}
+            <p className="flex justify-between"><span className="text-slate-500">Pembayaran</span><span className="font-semibold">{paymentLabel}</span></p>
             <p className="flex justify-between"><span className="text-slate-500">Total</span><span className="font-semibold text-brand-600">{rupiah(finalAmount)}</span></p>
           </div>
           <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
@@ -212,7 +326,7 @@ export function Daftar() {
   }
 
   return (
-    <div className="flex h-[calc(100dvh-3.5rem)] flex-col">
+    <div className="flex h-[calc(100dvh-7rem)] flex-col lg:h-[calc(100dvh-4rem)]">
       <div className="shrink-0 border-b border-[var(--line)] bg-white px-4 pb-3 pt-3.5 sm:px-6">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -244,35 +358,67 @@ export function Daftar() {
           {step === 0 && (
             <Card className="!p-3.5 [&_.mb-5]:!mb-2.5">
               <SectionTitle title="Pilih Paket" subtitle="1 pendaftar = 1 nomor peserta untuk semua foto" />
-              <div className="space-y-2">
-                {event.packages.filter((p) => !p.includesTrophy || event.isAntiZonkActive).map((p) => {
-                  const style = PACKAGE_STYLE[p.packageCode] ?? { icon: Camera, color: 'bg-slate-100 text-slate-600' }
-                  const Icon = style.icon
-                  const active = packageId === p.id
-                  return (
-                    <button key={p.id} onClick={() => setPackageId(p.id)} className={`app-press flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left ${active ? 'border-brand-500 bg-brand-50/60' : 'border-[var(--line)] bg-white hover:border-brand-300'}`}>
-                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${style.color}`}><Icon size={17} /></span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
+              {groupedPackages.length > 0 ? groupedPackages.map(([group, pkgs]) => (
+                <div key={group} className="mb-3 last:mb-0">
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">{group}</p>
+                  <div className="space-y-2">
+                    {pkgs.map((c) => {
+                      const legacy = wizardPackages.find((p) => p.packageCode === c.id.replace(`cat-${event.id}-`, ''))
+                      if (!legacy) return null
+                      const style = PACKAGE_STYLE[legacy.packageCode] ?? { icon: Camera, color: 'bg-slate-100 text-slate-600' }
+                      const Icon = style.icon
+                      const active = packageId === legacy.id
+                      return (
+                        <div key={c.id} className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left ${active ? 'border-brand-500 bg-brand-50/60' : 'border-[var(--line)] bg-white'}`}>
+                          <button onClick={() => setPackageId(legacy.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${style.color}`}><Icon size={17} /></span>
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center gap-2">
+                                <span className="line-clamp-2 text-xs font-bold leading-snug text-slate-800">{c.name}</span>
+                                {style.badge && <span className="shrink-0 rounded bg-brand-100 px-1.5 py-0.5 text-[8px] font-bold uppercase text-brand-700">{style.badge}</span>}
+                              </span>
+                              <span className="mt-0.5 block text-[10px] text-slate-500">{c.photoQuota} foto{c.trophyText ? ` · ${c.trophyText}` : ''}</span>
+                            </span>
+                            <span className="shrink-0 text-right">
+                              <span className="block font-display text-sm font-bold text-brand-600">{rupiah(c.price)}</span>
+                              {active && <span className="mt-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-brand-500 text-white"><Check size={11} /></span>}
+                            </span>
+                          </button>
+                          <button onClick={() => setDetailPkg(c)} className="shrink-0 rounded-lg border border-[var(--line)] px-2 py-1 text-[10px] font-semibold text-brand-700">Detail</button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )) : (
+                <div className="space-y-2">
+                  {wizardPackages.map((p) => {
+                    const style = PACKAGE_STYLE[p.packageCode] ?? { icon: Camera, color: 'bg-slate-100 text-slate-600' }
+                    const Icon = style.icon
+                    const active = packageId === p.id
+                    return (
+                      <button key={p.id} onClick={() => setPackageId(p.id)} className={`app-press flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left ${active ? 'border-brand-500 bg-brand-50/60' : 'border-[var(--line)] bg-white hover:border-brand-300'}`}>
+                        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${style.color}`}><Icon size={17} /></span>
+                        <span className="min-w-0 flex-1">
                           <span className="line-clamp-2 text-xs font-bold leading-snug text-slate-800">{p.packageName}</span>
-                          {style.badge && <span className="shrink-0 rounded bg-brand-100 px-1.5 py-0.5 text-[8px] font-bold uppercase text-brand-700">{style.badge}</span>}
+                          <span className="mt-0.5 block text-[10px] text-slate-500">{p.photoQuota} foto{p.includesTrophy ? ` · piala ${p.trophyType?.replace(/_/g, ' ')}` : ''}</span>
                         </span>
-                        <span className="mt-0.5 block text-[10px] text-slate-500">{p.photoQuota} foto{p.includesTrophy ? ` · piala ${p.trophyType?.replace(/_/g, ' ')}` : ''}</span>
-                      </span>
-                      <span className="shrink-0 text-right">
-                        <span className="block font-display text-sm font-bold text-brand-600">{rupiah(p.price)}</span>
-                        {active && <span className="mt-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-brand-500 text-white"><Check size={11} /></span>}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
+                        <span className="shrink-0 font-display text-sm font-bold text-brand-600">{rupiah(p.price)}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
               <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-slate-50 px-2.5 py-2 text-[10px] font-medium text-slate-600">
                 <span className="flex items-center gap-1"><Check size={11} className="text-emerald-500" /> Frame otomatis</span>
                 <span className="flex items-center gap-1"><Check size={11} className="text-emerald-500" /> 1 nomor untuk semua foto</span>
-                <span className="flex items-center gap-1"><Check size={11} className="text-emerald-500" /> E-sertifikat</span>
+                <span className="flex items-center gap-1"><Check size={11} className="text-emerald-500" /> E-sertifikat setelah pengumuman</span>
                 <span className="flex items-center gap-1"><Gift size={11} className="text-brand-500" /> Kupon bisa dipakai nanti</span>
               </div>
+              <p className="mt-2 rounded-lg bg-brand-50 px-2.5 py-2 text-[10px] leading-relaxed text-brand-900">
+                <strong>Anak kembar — daftarkan sebagai satu.</strong> Satu paket, satu nomor peserta, satu kuota foto, dan satu harga untuk anak kembar.
+              </p>
+              {errors.package && <p className="mt-2 text-[11px] font-medium text-rose-600" role="alert">{errors.package}</p>}
             </Card>
           )}
 
@@ -290,6 +436,16 @@ export function Daftar() {
                 <Input label="Instagram *" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@username" error={errors.handle} />
                 <Input label="WhatsApp *" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="08xxxxxxxxxx" inputMode="numeric" error={errors.whatsapp} />
               </div>
+              <label className="mt-2.5 flex items-start gap-2 rounded-lg border border-[var(--line)] px-2.5 py-2 text-[11px] leading-relaxed text-slate-700">
+                <input type="checkbox" className="mt-0.5" checked={isTwin} onChange={(e) => setIsTwin(e.target.checked)} />
+                <span><strong>Anak kembar — daftarkan sebagai satu.</strong> Satu pendaftaran, satu paket, satu nomor peserta, satu kuota foto, dan satu harga untuk kedua anak kembar.</span>
+              </label>
+              {isTwin && (
+                <div className="mt-2">
+                  <Input label="Nama Anak Kembar Kedua *" value={twinName} onChange={(e) => setTwinName(e.target.value)} placeholder="Contoh: Cinta Aulia Kembar" error={errors.twinName} />
+                </div>
+              )}
+              {errors.duplicate && <p className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-rose-600" role="alert"><AlertTriangle size={13} /> {errors.duplicate}</p>}
               {age && (
                 <div className={`mt-2.5 flex items-center gap-2 rounded-lg px-2.5 py-2 text-[11px] ${age.eligible ? 'bg-brand-50 text-brand-900' : 'bg-rose-50 text-rose-800'}`}>
                   <Badge tone={age.eligible ? 'purple' : 'red'}>{age.category}</Badge>
@@ -314,12 +470,19 @@ export function Daftar() {
                 </div>
                 <span className="text-[11px] font-bold text-brand-600">{photos.length}/{pkg.photoQuota}</span>
               </div>
+              <p className="mb-2 text-[10px] text-slate-500">Ketuk foto untuk melihat penuh. Gunakan tombol panah untuk mengubah urutan foto.</p>
               <div className="flex flex-wrap gap-2">
                 {photos.map((p, i) => (
                   <div key={p.id} className="relative h-20 w-16 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                    <img src={p.dataUrl} alt={p.name} className="h-full w-full object-cover" />
+                    <button onClick={() => setLightboxIndex(i)} className="absolute inset-0" aria-label={`Lihat foto ${i + 1}`}>
+                      <img src={p.dataUrl} alt={p.name} className="h-full w-full object-cover" />
+                    </button>
                     <span className="absolute left-1 top-1 rounded bg-slate-900/70 px-1 text-[9px] font-bold text-white">{i + 1}</span>
-                    <button onClick={() => setPhotos((prev) => prev.filter((x) => x.id !== p.id))} className="absolute right-1 top-1 rounded bg-rose-600/80 p-0.5 text-white"><X size={11} /></button>
+                    <button onClick={() => setPhotos((prev) => prev.filter((x) => x.id !== p.id))} aria-label="Hapus foto" className="absolute right-1 top-1 rounded bg-rose-600/80 p-0.5 text-white"><X size={11} /></button>
+                    <span className="absolute bottom-1 left-1 flex gap-0.5">
+                      <button onClick={() => movePhoto(i, -1)} disabled={i === 0} aria-label="Geser foto ke kiri" className="rounded bg-slate-900/70 p-0.5 text-white disabled:opacity-30"><ChevronLeft size={11} /></button>
+                      <button onClick={() => movePhoto(i, 1)} disabled={i === photos.length - 1} aria-label="Geser foto ke kanan" className="rounded bg-slate-900/70 p-0.5 text-white disabled:opacity-30"><ChevronRight size={11} /></button>
+                    </span>
                   </div>
                 ))}
                 {photos.length < pkg.photoQuota && (
@@ -350,23 +513,48 @@ export function Daftar() {
                   <p className="flex justify-between"><span className="text-slate-500">Paket</span><strong className="truncate pl-1">{pkg.photoQuota} foto</strong></p>
                   <p className="flex justify-between"><span className="text-slate-500">Total</span><strong className="text-brand-600">{rupiah(finalAmount)}</strong></p>
                 </div>
+                {discount > 0 && (
+                  <p className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[10px] text-emerald-700">
+                    Diskon {rupiah(discount)} diterapkan · Harga paket {rupiah(pkg.price)} · Total bayar {rupiah(finalAmount)}
+                  </p>
+                )}
               </Card>
 
               <Card className="!p-3.5">
                 <p className="label mb-1.5">Metode Pembayaran</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {PAYMENT_METHODS.map((m) => {
-                    const color = m.id === 'QRIS' ? 'bg-emerald-50 text-emerald-600' : m.id === 'TRANSFER' ? 'bg-blue-50 text-blue-600' : 'bg-violet-50 text-violet-600'
-                    const active = paymentMethod === m.id
-                    return (
-                      <button key={m.id} onClick={() => setPaymentMethod(m.id)} className={`app-press flex items-center gap-1.5 rounded-lg border-2 px-2 py-2 ${active ? 'border-brand-500 bg-brand-50' : 'border-slate-200'}`}>
-                        <span className={`flex h-6 w-6 items-center justify-center rounded-md ${color}`}><m.icon size={13} /></span>
-                        <span className="text-[11px] font-bold text-slate-700">{m.label}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-                {paymentMethod === 'QRIS' && (
+                {paymentMethods.length > 0 ? (
+                  <div className="space-y-2">
+                    {paymentMethods.map((m) => {
+                      const active = selectedMethodId === m.id
+                      const Icon = m.kind === 'QRIS' ? QrCode : m.kind === 'Bank' ? Landmark : Wallet
+                      return (
+                        <button key={m.id} onClick={() => setSelectedMethodId(m.id)} className={`app-press flex w-full items-center gap-2.5 rounded-lg border-2 px-2.5 py-2 text-left ${active ? 'border-brand-500 bg-brand-50' : 'border-slate-200'}`}>
+                          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-brand-50 text-brand-600"><Icon size={14} /></span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[11px] font-bold text-slate-700">{m.label}</span>
+                            {m.accountNumber && <span className="block text-[10px] text-slate-500">{m.accountNumber}{m.accountName ? ` · ${m.accountName}` : ''}</span>}
+                            {m.kind === 'QRIS' && <span className="block text-[10px] text-slate-500">Scan kode QRIS panitia</span>}
+                          </span>
+                          {active && <Check size={15} className="text-brand-600" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2">
+                    {PAYMENT_METHODS.map((m) => {
+                      const color = m.id === 'QRIS' ? 'bg-emerald-50 text-emerald-600' : m.id === 'TRANSFER' ? 'bg-blue-50 text-blue-600' : 'bg-violet-50 text-violet-600'
+                      const active = selectedMethodId === m.id || (selectedMethodId === '' && m.id === 'QRIS')
+                      return (
+                        <button key={m.id} onClick={() => setSelectedMethodId(m.id)} className={`app-press flex items-center gap-1.5 rounded-lg border-2 px-2 py-2 ${active ? 'border-brand-500 bg-brand-50' : 'border-slate-200'}`}>
+                          <span className={`flex h-6 w-6 items-center justify-center rounded-md ${color}`}><m.icon size={13} /></span>
+                          <span className="text-[11px] font-bold text-slate-700">{m.label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+                {(selectedMethod?.kind === 'QRIS' || (paymentMethods.length === 0 && legacyMethodId === 'QRIS')) && (
                   <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-slate-50 p-2">
                     {qrisUrl ? <img src={qrisUrl} alt="QRIS" className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
                       : <span className="flex h-14 w-14 items-center justify-center rounded-lg border-2 border-dashed border-brand-300 text-brand-400"><QrCode size={22} /></span>}
@@ -377,10 +565,12 @@ export function Daftar() {
                     {qrisUrl && <Button size="sm" variant="ghost" onClick={() => setQrisOpen(true)}>Lihat</Button>}
                   </div>
                 )}
-                {event.paymentInfo && <p className="mt-2 line-clamp-2 rounded-lg bg-amber-50 px-2.5 py-2 text-[10px] leading-relaxed text-amber-800">{event.paymentInfo}</p>}
+                {paymentMethods.length === 0 && event.paymentInfo && <p className="mt-2 line-clamp-2 rounded-lg bg-amber-50 px-2.5 py-2 text-[10px] leading-relaxed text-amber-800">{event.paymentInfo}</p>}
+                {paymentMethods.length === 0 && <p className="mt-2 text-[10px] text-slate-500">Bila tidak memilih metode di atas, pembayaran dicatat sebagai “Lainnya”.</p>}
               </Card>
 
               <Card className="!p-3.5">
+                <p className="label mb-1.5">Kupon dari event sebelumnya</p>
                 <div className="flex gap-2">
                   <Input className="flex-1" value={couponQuery} onChange={(e) => setCouponQuery(e.target.value)} placeholder="Kode kupon / @IG (opsional)" />
                   <Button size="sm" onClick={onClaim} disabled={claiming}><Ticket size={14} /> {claiming ? 'Cek...' : 'Pakai'}</Button>
@@ -392,6 +582,19 @@ export function Daftar() {
                   </p>
                 )}
                 {couponNotice && <p className="mt-1.5 flex items-center gap-1.5 text-[10px] font-medium text-amber-700" role="alert"><AlertTriangle size={12} /> {couponNotice}</p>}
+                <p className="label mb-1.5 mt-3">Kupon event (Golden Ticket / Voucher)</p>
+                <div className="flex gap-2">
+                  <Input className="flex-1" value={eventCouponCode} onChange={(e) => { setEventCouponCode(e.target.value); setEventCouponError('') }} placeholder="Kode kupon event (opsional)" />
+                  <Button size="sm" variant="ghost" onClick={onCheckEventCoupon}><Ticket size={14} /> Cek kupon</Button>
+                </div>
+                {eventCoupon && (
+                  <p className="mt-2 flex items-center gap-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[10px] text-emerald-700">
+                    <CheckCircle2 size={13} /> <strong>{eventCoupon.code}</strong> · {eventCoupon.kind} · diskon {eventCoupon.discountType === 'percent' ? `${eventCoupon.discountValue}%` : rupiah(eventCoupon.discountValue)}
+                    <button onClick={() => { setEventCoupon(null); setEventCouponCode('') }} className="ml-auto text-emerald-500"><X size={12} /></button>
+                  </p>
+                )}
+                {eventCouponError && <p className="mt-1.5 text-[10px] font-medium text-rose-600" role="alert">{eventCouponError}</p>}
+                {errors.eventCoupon && <p className="mt-1.5 text-[11px] font-medium text-rose-600" role="alert">{errors.eventCoupon}</p>}
                 <div className="mt-2 flex items-center gap-2">
                   {needProof ? (
                     <>
@@ -414,7 +617,7 @@ export function Daftar() {
         </div>
       </div>
 
-      <div className="relative z-10 shrink-0 px-3 pt-2" style={{ paddingBottom: 'calc(3.5rem + env(safe-area-inset-bottom, 0px))' }}>
+      <div className="relative z-10 shrink-0 px-3 pt-2" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
         <div className="mx-auto max-w-3xl rounded-2xl border border-[var(--line)] bg-white/95 p-2 shadow-[0_12px_30px_-20px_rgba(15,23,42,0.45)] backdrop-blur">
           {cooldown.blocked && step === STEPS.length - 1 && <p className="mb-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700" role="alert">{cooldown.message}</p>}
           <div className="flex items-center gap-2">
@@ -447,6 +650,44 @@ export function Daftar() {
           <Button className="mt-4 w-full" onClick={() => setQrisOpen(false)}>Tutup</Button>
         </div>
       </Modal>
+
+      <Modal open={!!detailPkg} onClose={() => setDetailPkg(null)} title="Detail paket">
+        {detailPkg && (
+          <div>
+            <p className="font-display text-lg font-bold text-slate-900">{detailPkg.name}</p>
+            <p className="mt-1 text-sm text-slate-500">{detailPkg.group} · {detailPkg.photoQuota} foto</p>
+            <p className="mt-3 font-display text-2xl font-bold text-brand-600">{rupiah(detailPkg.price)}</p>
+            {detailPkg.trophyText && <p className="mt-2 text-sm text-slate-700">Termasuk {detailPkg.trophyText}.</p>}
+            {detailPkg.benefits.length > 0 && (
+              <ul className="mt-3 space-y-1.5">
+                {detailPkg.benefits.map((b) => (
+                  <li key={b} className="flex items-center gap-2 text-sm text-slate-600"><Check size={14} className="text-emerald-500" /> {b}</li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-4 rounded-xl bg-brand-50 px-4 py-3 text-xs leading-relaxed text-brand-900">
+              <strong>Anak kembar — daftarkan sebagai satu.</strong> Satu paket ini berlaku untuk satu pendaftaran kembar (satu nomor peserta, satu kuota foto, satu harga).
+            </p>
+            <div className="mt-4 flex gap-2">
+              <Button className="flex-1" onClick={() => {
+                const legacy = wizardPackages.find((p) => p.packageCode === detailPkg.id.replace(`cat-${event.id}-`, ''))
+                if (legacy) setPackageId(legacy.id)
+                setDetailPkg(null)
+              }}>Pilih paket ini</Button>
+              <Button variant="ghost" onClick={() => setDetailPkg(null)}>Tutup</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {lightboxIndex !== null && (
+        <Lightbox
+          photos={photos.map((p, i) => ({ src: p.dataUrl, alt: `${childName || 'Foto peserta'} — foto ${i + 1}`, caption: p.name }))}
+          index={lightboxIndex}
+          onClose={() => setLightboxIndex(null)}
+          onIndexChange={setLightboxIndex}
+        />
+      )}
     </div>
   )
 }

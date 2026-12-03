@@ -209,8 +209,14 @@ export const renderTemplate = async (opts: RenderOptions): Promise<string> => {
     }
     ctx.save()
     traceBox(ctx, px)
-    ctx.lineWidth = Math.max(2, w * 0.003)
-    ctx.strokeStyle = '#fbba58'
+    ctx.lineWidth = Math.max(3, w * 0.005)
+    ctx.strokeStyle = '#7C1D3E'
+    ctx.stroke()
+    ctx.restore()
+    ctx.save()
+    traceBox(ctx, px)
+    ctx.lineWidth = Math.max(2, w * 0.002)
+    ctx.strokeStyle = '#BD8A24'
     ctx.stroke()
     ctx.restore()
   }

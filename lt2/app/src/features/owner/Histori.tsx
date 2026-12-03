@@ -26,6 +26,8 @@ export function Histori() {
       prizes: f.prizes,
       coupons: f.coupons,
       redeemed: f.redeemed,
+      totalCosts: f.totalCosts,
+      profit: f.profit,
     }
   }
 
@@ -75,6 +77,8 @@ export function Histori() {
                       <p className="mt-1 text-sm text-slate-600">Tutup: <strong>{formatDate(event.closeDate)}</strong></p>
                       <p className="mt-1 text-sm text-slate-600">Pengumuman: <strong>{formatDate(event.announcementDate)}</strong></p>
                       <p className="mt-1 text-sm text-slate-600">Giveaway: <strong>{event.giveawayTitle || '-'}</strong></p>
+                      <p className="mt-1 text-sm text-slate-600">Total biaya (P&L): <strong>{rupiah(s.totalCosts)}</strong></p>
+                      <p className="mt-1 text-sm text-slate-600">Laba / rugi (P&L): <strong className={s.profit >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{rupiah(s.profit)}</strong></p>
                     </div>
                   </div>
                 </div>

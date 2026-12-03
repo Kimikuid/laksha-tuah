@@ -24,6 +24,14 @@ import { Penjurian } from './features/owner/Penjurian'
 import { Histori } from './features/owner/Histori'
 import { Keuangan } from './features/owner/Keuangan'
 import { Akun } from './features/owner/Akun'
+import { Hadiah } from './features/owner/Hadiah'
+import { Paket } from './features/owner/Paket'
+import { Pembayaran } from './features/owner/Pembayaran'
+import { Kupon } from './features/owner/Kupon'
+import { Pengumuman } from './features/owner/Pengumuman'
+import { Konten } from './features/owner/Konten'
+import { Ekspor } from './features/owner/Ekspor'
+import { LaporanUji } from './features/owner/LaporanUji'
 
 function RoleRoutes() {
   const { state } = useStore()
@@ -60,6 +68,14 @@ function RoleRoutes() {
         <Route path="histori" element={<Histori />} />
         <Route path="keuangan" element={<Keuangan />} />
         <Route path="akun" element={<Akun />} />
+        <Route path="hadiah" element={<Hadiah />} />
+        <Route path="paket" element={<Paket />} />
+        <Route path="pembayaran" element={<Pembayaran />} />
+        <Route path="kupon" element={<Kupon />} />
+        <Route path="pengumuman" element={<Pengumuman />} />
+        <Route path="konten" element={<Konten />} />
+        <Route path="ekspor" element={<Ekspor />} />
+        <Route path="laporan-uji" element={<LaporanUji />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Routes></Layout>} />
       <Route path="*" element={<Navigate to={roleHome[role]} replace />} />

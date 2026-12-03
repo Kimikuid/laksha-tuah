@@ -7,8 +7,7 @@ import { resolveArtwork, saveArtwork } from '../../lib/assetStore'
 import { bytesToDataUrl, downloadDataUrl, isApprovedStatus, readFileAsDataURL, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { readPsdLayers, type PsdLayer } from '../../lib/psdEngine'
-import { exportPng } from '../../lib/photopeaExport'
-import { generatePsd } from '../../lib/psdEngine'
+import { generatePsd, renderPsdPng } from '../../lib/psdEngine'
 import type { EventTemplate, TextKey } from '../../types'
 
 const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
@@ -44,7 +43,7 @@ const newDraft = (eventId: number, type: EventTemplate['templateType']): EventTe
   id: uid('tpl'), eventId, templateType: type,
   canvasWidth: dims[type][0], canvasHeight: dims[type][1],
   layoutConfig: {
-    photoBox: { x: 14, y: 12, width: 72, height: 66, shape: 'ARCH' },
+    photoBox: { x: 14, y: 12, width: 72, height: 66, shape: 'RECT' },
     texts: [],
   },
   updatedAt: new Date().toISOString(),
@@ -91,6 +90,15 @@ export function Template() {
   const [busy, setBusy] = useState(false)
   const masterRef = useRef<HTMLInputElement>(null)
   const previewSeq = useRef(0)
+  const masterBytesRef = useRef<{ key: string; bytes: ArrayBuffer } | null>(null)
+  const masterBytes = async (key: string): Promise<ArrayBuffer> => {
+    if (masterBytesRef.current?.key === key) return masterBytesRef.current.bytes
+    const url = await resolveArtwork(key)
+    if (!url) throw new Error('Master tidak ditemukan.')
+    const bytes = await dataUrlBytes(url)
+    masterBytesRef.current = { key, bytes }
+    return bytes
+  }
   const photoSlots = useMemo(
     () => layers.filter((l) => /^foto_\d+$/i.test(l.name)).map((l) => l.name).sort((a, b) => Number(a.split('_')[1]) - Number(b.split('_')[1])),
     [layers],
@@ -118,8 +126,6 @@ export function Template() {
         let url: string
         const masterKey = draft.photopea?.assetKey
         if (masterKey) {
-          const masterUrl = await resolveArtwork(masterKey)
-          if (!masterUrl) throw new Error('Master tidak ditemukan.')
           const values: Record<string, string> = {}
           for (const [token, layer] of Object.entries(mapping)) {
             if (token !== 'foto' && layer && data[token]) values[layer] = data[token]
@@ -127,9 +133,8 @@ export function Template() {
           const photoList = photoSlots.length
             ? photoSlots.map((slot, i) => ({ layerName: mapping[slot] ?? slot, dataUrl: samplePhotos[i] ?? photoUrl }))
             : mapping.foto ? [{ layerName: mapping.foto, dataUrl: photoUrl }] : []
-          const psd = await generatePsd(await dataUrlBytes(masterUrl), values, photoList)
-          const png = await exportPng(bytesToDataUrl(psd, 'image/vnd.adobe.photoshop'))
-          url = bytesToDataUrl(png, 'image/png')
+          // Preview lokal penuh dari master PSD — tanpa Photopea.
+          url = await renderPsdPng(await masterBytes(masterKey), values, photoList)
         } else {
           url = draft.templateType.startsWith('GRID_20')
             ? await renderGrid20(draft, samplePhotos.length ? samplePhotos : Array(20).fill(SAMPLE_PHOTO), '20 GOLDEN TICKET', data.tema_event, 0.22)
@@ -166,10 +171,12 @@ export function Template() {
   }
 
   const useSample = async () => {
+    // Master frame peserta yang terpasang adalah v2 — JANGAN ganti ke v5.6.
+    const fileName = type === 'PARTICIPANT_FRAME' ? 'master-sadar-kamera-v2.psd' : 'master-peserta.psd'
     try {
-      const response = await fetch(`${import.meta.env.BASE_URL}templates/master-peserta.psd`)
+      const response = await fetch(`${import.meta.env.BASE_URL}templates/${fileName}`)
       if (!response.ok) throw new Error('Contoh tidak ditemukan.')
-      await setMaster(await response.blob(), 'master-peserta.psd')
+      await setMaster(await response.blob(), fileName)
       toast('Master contoh dimuat.')
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Gagal memuat contoh.', 'error')
@@ -237,8 +244,7 @@ export function Template() {
     save()
     setBusy(true); setStatus('Menguji generate 1 peserta...')
     try {
-      const masterUrl = await resolveArtwork(key)
-      if (!masterUrl) throw new Error('Master tidak ditemukan.')
+      const bytes = await masterBytes(key)
       const values: Record<string, string> = {}
       for (const [token, layer] of Object.entries(mapping)) {
         if (token === 'foto' || !layer) continue
@@ -253,11 +259,12 @@ export function Template() {
         : mapping.foto && registration.photos[0]
           ? [{ layerName: mapping.foto, dataUrl: registration.photos[0].rawPhotoUrl }]
           : []
-      const psdBytes = await generatePsd(await dataUrlBytes(masterUrl), values, photoList)
+      // PNG dirender lokal dari master PSD; PSD editable diunduh menyusul.
+      const pngUrl = await renderPsdPng(bytes, values, photoList)
+      setPreview(pngUrl)
+      const psdBytes = await generatePsd(bytes, values, photoList)
       const psdUrl = bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop')
-      const pngBytes = await exportPng(psdUrl)
-      setPreview(bytesToDataUrl(pngBytes, 'image/png'))
-      setStatus('Uji berhasil.')
+      setStatus('Uji berhasil — PNG lokal + PSD editable diunduh.')
       toast('Uji generate berhasil.')
       downloadDataUrl(psdUrl, `uji-${registration.childFullName}.psd`)
     } catch (error) {
@@ -306,7 +313,7 @@ export function Template() {
             <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
           </div>
           {status && <p className="mt-3 rounded-lg bg-brand-50 px-3 py-2 text-[11px] text-brand-800">{status}</p>}
-          <p className="mt-3 text-[11px] leading-relaxed text-slate-500">Layer dibaca langsung dari file PSD di browser. Photopea hanya dipakai diam-diam untuk export PNG, jadi tidak ada iklan di aplikasi.</p>
+          <p className="mt-3 text-[11px] leading-relaxed text-slate-500">Layer dibaca langsung dari file PSD di browser (ag-psd). Preview dan PNG dirender lokal dari master PSD — tanpa Photopea, tanpa internet. Master frame peserta yang terpasang adalah v2.</p>
         </Card>
 
         <div className="space-y-4">
@@ -346,7 +353,7 @@ export function Template() {
           </Card>
 
           <Button className="w-full" onClick={save} disabled={!draft.photopea?.assetKey}><Save size={16} /> Simpan Template</Button>
-          <Button variant="ghost" className="w-full" onClick={testOne} disabled={busy || !draft.photopea?.assetKey}><Eye size={14} /> Simpan & Uji 1 Peserta</Button>
+          <Button variant="ghost" className="w-full" onClick={testOne} disabled={busy || !draft.photopea?.assetKey}><Eye size={14} /> Simpan, Uji &amp; Unduh 1 Peserta</Button>
           <Button variant="ghost" className="w-full" onClick={() => { setDraft(newDraft(eventId, type)); setMapping({}); setLayers([]) }}><Trash2 size={14} /> Kosongkan</Button>
           <div className="grid grid-cols-2 gap-2">
             <Input label="Lebar" type="number" value={draft.canvasWidth} onChange={(e) => setDraft({ ...draft, canvasWidth: Number(e.target.value) })} />

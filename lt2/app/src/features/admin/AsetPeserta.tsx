@@ -65,11 +65,11 @@ export function AsetPeserta() {
     setSummary('')
     try {
       const rows = buildRows(state, eventId, 'PARTICIPANT_FRAME')
-      const { files, failed } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
+      const { files, failed, psdPending } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
         setProgress(`${d}/${t} · ${title}`)
       })
       if (files.length) await downloadTypeZip('PARTICIPANT_FRAME', files)
-      setSummary(`${files.length}/${rows.length} berhasil${failed.length ? ` · gagal: ${failed.join(', ')}` : ''}`)
+      setSummary(`${files.length}/${rows.length} berhasil${failed.length ? ` · gagal: ${failed.join(', ')}` : ''}${psdPending ? ' · PSD editable menyusul di latar belakang (lihat Hasil Generate).' : ''}`)
       toast(`${files.length} desain berhasil digenerate.`, failed.length ? 'error' : 'success')
     } catch (error) {
       setSummary(error instanceof Error ? error.message : 'Gagal generate.')
@@ -153,7 +153,7 @@ export function AsetPeserta() {
                 <div className="mt-4 flex flex-wrap gap-2">
                   {reg.photos.map((p, i) => (
                     <div key={p.id} className="group relative">
-                      <img src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-24 w-20 rounded-lg border border-slate-200 object-cover" />
+                      <img src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-24 w-20 rounded-[9px] border-[3px] border-[#7C1D3E] object-cover outline outline-2 outline-[#BD8A24]" />
                       <button title="Download frame ini" onClick={() => downloadOne(reg, p.rawPhotoUrl, i)} className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-900/60 text-white opacity-0 transition group-hover:opacity-100">
                         {busy === `${reg.id}-${i}` ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
                       </button>

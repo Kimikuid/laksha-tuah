@@ -4,6 +4,7 @@
 - **Lokasi proyek:** `~/workspace/lt2/lt2/app/` (struktur `lt2/app/` dipertahankan; `lt2/prd.md` = salinan PRD v1.0)
 - **Stack:** React 18 + Vite 5 + TS strict + Tailwind 3, tanpa backend/auth/DB (state di `localStorage` `laksha-tuah-studio-v1`)
 - **Identitas visual (ikuti AGENTS.md):** premium minimal, kanvas krim, permukaan putih, aksen oranye brand `#ee7d0c`, font Inter. **Bukan** pink-marun/emas SOP — itu identitas artifact Muse, bukan proyek ini.
+- **Catatan port (2026-12-01):** saat lt2 di-port ke artifact live, warnanya diterapkan ulang ke pink-marun `#7c1d3e` / emas `#bd8a24`. Jadi port berikutnya dari lt2 ini akan mengembalikan oranye kecuali langkah pewarnaan ulang itu diulang — putuskan dulu apakah lt2 ikut pindah ke pink-marun/emas atau tetap oranye.
 - **Tanggal verifikasi:** 2026-12-01, di VM Linux ini (bukan Termux). Perintah Termux di AGENTS.md tidak dipakai.
 
 ## 1. Restore file `.trashed-*`

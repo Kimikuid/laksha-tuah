@@ -4,7 +4,7 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Toggle } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { deleteArtwork, resolveArtwork, saveArtwork } from '../../lib/assetStore'
-import { formatDate, getEvent, readFileAsDataURL, rupiah } from '../../lib/utils'
+import { CRITERIA, OFFICIAL_IG, OFFICIAL_WA, REQUIREMENTS, classifyAge, defaultHomeConfig, formatDate, getEvent, readFileAsDataURL, rupiah } from '../../lib/utils'
 import type { ContestEvent, EventStatus } from '../../types'
 
 const statuses: EventStatus[] = ['DRAFT', 'OPEN', 'CLOSED_JUDGING', 'ANNOUNCED', 'ARCHIVED']
@@ -13,10 +13,13 @@ const tone: Record<EventStatus, 'slate' | 'green' | 'amber' | 'blue' | 'purple'>
 }
 
 export function Event() {
-  const { state, saveEvent, createEvent, setEventStatus } = useStore()
+  const { state, saveEvent, createEvent, setEventStatus, duplicateEvent, saveHomeConfig } = useStore()
   const toast = useToast()
   const [editId, setEditId] = useState<number | null>(null)
   const [form, setForm] = useState<ContestEvent | null>(null)
+  const [formError, setFormError] = useState('')
+  const [waContact, setWaContact] = useState(OFFICIAL_WA)
+  const [igContact, setIgContact] = useState(OFFICIAL_IG)
   const [createOpen, setCreateOpen] = useState(false)
   const [newNumber, setNewNumber] = useState(state.events.length + 1)
   const [newTheme, setNewTheme] = useState('Bebas')
@@ -50,10 +53,33 @@ export function Event() {
     setQrisUrl('')
   }
 
-  const openEdit = (e: ContestEvent) => { setEditId(e.id); setForm(JSON.parse(JSON.stringify(e)) as ContestEvent) }
+  // Kontak panitia per event disimpan di HomeConfig (kartu kontak Beranda):
+  // contactTitle = "WhatsApp <nomor>", contactText = "Instagram <handle>".
+  const openEdit = (e: ContestEvent) => {
+    setEditId(e.id)
+    setForm(JSON.parse(JSON.stringify(e)) as ContestEvent)
+    setFormError('')
+    const cfg = state.homeConfigs.find((c) => c.eventId === e.id)
+    setWaContact(cfg?.contactTitle?.replace(/^WhatsApp\s+/i, '') || OFFICIAL_WA)
+    setIgContact(cfg?.contactText?.replace(/^Instagram\s+/i, '') || OFFICIAL_IG)
+  }
   const save = () => {
     if (!form) return
-    saveEvent(form); setEditId(null); setForm(null); toast('Event diperbarui.')
+    if (!form.title.trim()) { setFormError('Judul event wajib diisi.'); return }
+    if (!form.theme.trim()) { setFormError('Tema event wajib diisi.'); return }
+    if (form.openDate > form.closeDate) { setFormError('Tanggal buka tidak boleh setelah tanggal tutup.'); return }
+    if (form.closeDate > form.announcementDate) { setFormError('Tanggal tutup tidak boleh setelah tanggal pengumuman.'); return }
+    saveEvent(form)
+    const cfg = state.homeConfigs.find((c) => c.eventId === form.id) ?? defaultHomeConfig(form.id)
+    saveHomeConfig({ ...cfg, contactTitle: `WhatsApp ${waContact.trim() || OFFICIAL_WA}`, contactText: `Instagram ${igContact.trim() || OFFICIAL_IG}` })
+    setEditId(null); setForm(null); setFormError('')
+    toast('Event diperbarui.')
+  }
+  const duplicate = (e: ContestEvent) => {
+    const newId = duplicateEvent(e.id)
+    if (newId === null) { toast('Event tidak ditemukan.', 'error'); return }
+    const nextNumber = state.events.reduce((max, x) => Math.max(max, x.eventNumber), 0) + 1
+    toast(`Event Ke-${nextNumber} dibuat sebagai DRAFT dari Event Ke-${e.eventNumber}. Buku biaya disalin dengan harga direset Rp 0 / Rencana; pendaftaran, pemenang, kupon, dan desain tidak disalin.`)
   }
 
   return (
@@ -70,9 +96,13 @@ export function Event() {
                   <p className="mt-1 text-xs text-slate-400">{e.packages.length} paket · {e.templates.length} template · {state.registrations.filter((r) => r.eventId === e.id).length} pendaftar</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Select value={e.status} onChange={(ev) => { setEventStatus(e.id, ev.target.value as EventStatus); toast('Status event diperbarui.') }} className="w-44">
+                  <Select value={e.status} onChange={(ev) => {
+                    const res = setEventStatus(e.id, ev.target.value as EventStatus)
+                    toast(res.message, res.ok ? 'success' : 'error')
+                  }} className="w-44">
                     {statuses.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
                   </Select>
+                  <Button size="sm" variant="ghost" onClick={() => duplicate(e)}><Copy size={14} /> Duplikat</Button>
                   <Button size="sm" variant="ghost" onClick={() => openEdit(e)}><Pencil size={14} /> Edit</Button>
                 </div>
               </div>
@@ -96,22 +126,62 @@ export function Event() {
         </div>
       </Modal>
 
-      <Modal open={!!editId} onClose={() => { setEditId(null); setForm(null) }} title={`Edit Event Ke-${getEvent(state.events, editId ?? 0)?.eventNumber ?? ''}`} width="max-w-2xl">
+      <Modal open={!!editId} onClose={() => { setEditId(null); setForm(null); setFormError('') }} title={`Edit Event Ke-${getEvent(state.events, editId ?? 0)?.eventNumber ?? ''}`} width="max-w-2xl">
         {form && (
-          <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Input label="Judul" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-              <Input label="Tema" value={form.theme} onChange={(e) => setForm({ ...form, theme: e.target.value })} />
-              <Input label="Tanggal Buka" type="date" value={form.openDate.slice(0, 10)} onChange={(e) => setForm({ ...form, openDate: new Date(e.target.value).toISOString() })} />
-              <Input label="Tanggal Tutup" type="date" value={form.closeDate.slice(0, 10)} onChange={(e) => setForm({ ...form, closeDate: new Date(e.target.value).toISOString() })} />
-              <Input label="Tanggal Pengumuman" type="date" value={form.announcementDate.slice(0, 10)} onChange={(e) => setForm({ ...form, announcementDate: new Date(e.target.value).toISOString() })} />
+          <div className="space-y-5">
+            {formError && <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{formError}</p>}
+            <div>
+              <p className="label">Identitas event</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Input label="Judul" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+                <Input label="Tema" value={form.theme} onChange={(e) => setForm({ ...form, theme: e.target.value })} />
+                <Input label="Tanggal Buka" type="date" value={form.openDate.slice(0, 10)} onChange={(e) => setForm({ ...form, openDate: new Date(e.target.value).toISOString() })} />
+                <Input label="Tanggal Tutup" type="date" value={form.closeDate.slice(0, 10)} onChange={(e) => setForm({ ...form, closeDate: new Date(e.target.value).toISOString() })} />
+                <Input label="Tanggal Pengumuman" type="date" value={form.announcementDate.slice(0, 10)} onChange={(e) => setForm({ ...form, announcementDate: new Date(e.target.value).toISOString() })} />
+                <Select label="Status" value={form.status} onChange={(e) => {
+                  const res = setEventStatus(form.id, e.target.value as EventStatus)
+                  if (res.ok) setForm({ ...form, status: e.target.value as EventStatus })
+                  toast(res.message, res.ok ? 'success' : 'error')
+                }}>
+                  {statuses.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
+                </Select>
+              </div>
+              <label className="mt-4 block"><span className="label">Deskripsi</span><textarea className="input min-h-[80px]" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
             </div>
-            <label className="block"><span className="label">Deskripsi</span><textarea className="input min-h-[80px]" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+            <div>
+              <p className="label">Kontak panitia event ini</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Input label="WhatsApp panitia" value={waContact} onChange={(e) => setWaContact(e.target.value)} placeholder={OFFICIAL_WA} />
+                <Input label="Instagram panitia" value={igContact} onChange={(e) => setIgContact(e.target.value)} placeholder={OFFICIAL_IG} />
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">Tampil di kartu kontak Beranda event ini. Default kontak resmi: {OFFICIAL_WA} / {OFFICIAL_IG}.</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-4">
+              <p className="label">Batas usia kategori (tetap, sesuai SOP)</p>
+              <p className="text-sm text-slate-600">Baby: 0–30 bulan · Kids: 31–156 bulan (sampai 13 tahun). Usia dihitung pada tanggal buka event.</p>
+              <p className="mt-2 text-xs text-slate-500">
+                Pratinjau label: anak lahir {formatDate('2024-02-01')} → <strong>{classifyAge('2024-02-01', new Date('2026-06-01')).category} ({classifyAge('2024-02-01', new Date('2026-06-01')).ageDisplay})</strong>
+                {' · '}anak lahir {formatDate('2023-02-01')} → <strong>{classifyAge('2023-02-01', new Date('2026-06-01')).category} ({classifyAge('2023-02-01', new Date('2026-06-01')).ageDisplay})</strong>
+              </p>
+            </div>
             <div className="flex flex-wrap gap-6 rounded-xl bg-slate-50 p-4">
               <Toggle checked={form.isAntiZonkActive} onChange={(v) => setForm({ ...form, isAntiZonkActive: v })} label="Promo Anti Zonk aktif" />
               <Toggle checked={form.isGiveawayActive} onChange={(v) => setForm({ ...form, isGiveawayActive: v })} label="Giveaway aktif" />
             </div>
             {form.isGiveawayActive && <Input label="Label Giveaway" value={form.giveawayTitle} onChange={(e) => setForm({ ...form, giveawayTitle: e.target.value })} />}
+            <div className="rounded-xl border border-slate-200 p-4">
+              <p className="label">Syarat mengikuti lomba (7 — verbatim SOP)</p>
+              <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-slate-600">
+                {REQUIREMENTS.map((r) => <li key={r}>{r}</li>)}
+              </ol>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-4">
+              <p className="label">Kriteria penilaian & standar teknis foto (12 — verbatim SOP)</p>
+              <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm text-slate-600">
+                {CRITERIA.map((c) => <li key={c}>{c}</li>)}
+              </ol>
+              <p className="mt-2 text-[11px] text-slate-400">Teks syarat dan kriteria mengikuti SOP dan tidak bisa diubah dari form ini.</p>
+            </div>
             <div className="rounded-xl border border-slate-200 p-4">
               <p className="label">QRIS Panitia (opsional)</p>
               <div className="mt-2 flex flex-wrap items-center gap-3">
