@@ -435,8 +435,6 @@ interface StoreValue {
   gasLookupRegistration: (whatsappNumber: string) => Promise<{ ok: boolean; registrations: Registration[]; message: string }>
   /** Validasi kupon lewat GAS (validateCoupon). */
   gasValidateCoupon: (code: string, packageId: number | string) => Promise<{ ok: boolean; discount: number; couponId?: string; message: string }>
-  /** Isi alamat pemenang lewat GAS (submitWinnerAddress — cocok-persis WA). */
-  gasSubmitWinnerAddress: (winnerId: string, whatsappNumber: string, input: UtilsWinnerAddressInput) => Promise<ActionResult>
   /** Unduh backup JSON penuh dari GAS (exportData + recordExport). */
   gasExportBackup: () => Promise<{ filename: string; content: string }>
 }
@@ -3036,6 +3034,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Kupon retensi legacy tidak bisa diubah lewat jalur kelolaan ini.
         return { ok: false, message: 'Kupon tidak ditemukan atau tidak bisa diubah dari sini.' }
       }
+      // OM-31: kupon yang sedang diklaim (LOCKED), sudah ditebus
+      // (REDEEMED), atau sudah pernah dipakai tidak bisa diubah — riwayat
+      // pemakaian (siapa memakai apa, diskon berapa) harus tetap utuh.
+      if (existing && (existing.status === 'LOCKED' || existing.status === 'REDEEMED' || (existing.usedCount ?? 0) > 0)) {
+        return { ok: false, message: 'Kupon sudah pernah diklaim/dipakai dan tidak bisa diubah.' }
+      }
       const eventId = existing?.eventId ?? input.eventId ?? state.activeEventId
         ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[state.events.length - 1]?.id
       if (!eventId) return { ok: false, message: 'Belum ada event.' }
@@ -3094,6 +3098,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const eventCoupon = (state.eventCoupons ?? []).find((c) => c.id === id)
       if (eventCoupon) {
         if (eventCoupon.status === 'LOCKED') return { ok: false, message: 'Kupon sedang diklaim pendaftar dan tidak bisa dihapus.' }
+        // OM-31: kupon yang sudah ditebus / pernah dipakai tidak bisa
+        // dihapus — riwayat pemakaian harus tetap utuh. (Server deleteRow
+        // tidak punya penjaga Coupons; penjaga ini di klien.)
+        if (eventCoupon.status === 'REDEEMED' || (eventCoupon.usedCount ?? 0) > 0) {
+          return { ok: false, message: 'Kupon sudah pernah dipakai dan tidak bisa dihapus. Nonaktifkan saja.' }
+        }
         if (isGasEnabled()) {
           try {
             await gas('deleteRow', { table: 'Coupons', id }, { withSession: true })
@@ -3112,6 +3122,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const legacy = state.coupons.find((c) => c.id === id)
       if (!legacy) return { ok: false, message: 'Kupon tidak ditemukan.' }
       if (legacy.status === 'LOCKED') return { ok: false, message: 'Kupon sedang diklaim pendaftar dan tidak bisa dihapus.' }
+      // OM-31: sama seperti kupon event — yang sudah ditebus / pernah
+      // dipakai tidak bisa dihapus.
+      if (legacy.status === 'REDEEMED' || (legacy.usedCount ?? 0) > 0 || legacy.redeemedInRegistrationId) {
+        return { ok: false, message: 'Kupon sudah pernah dipakai dan tidak bisa dihapus. Nonaktifkan saja.' }
+      }
       setState((s) => ({
         ...s,
         coupons: s.coupons.filter((c) => c.id !== id),
@@ -4528,25 +4543,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       } catch (e) {
         return { ok: false, discount: 0, message: e instanceof Error ? e.message : 'Gagal memvalidasi kupon.' }
-      }
-    },
-
-    gasSubmitWinnerAddress: async (winnerId, whatsappNumber, input) => {
-      const winner = state.winners.find((w) => w.id === winnerId)
-      if (!winner) return { ok: false, message: 'Data pemenang tidak ditemukan.' }
-      try {
-        const res = await gas<{ message: string }>('submitWinnerAddress', {
-          registrationId: winner.registrationId,
-          whatsappNumber,
-          recipientName: input.recipientName.trim(),
-          addressLine: input.addressLine.trim(),
-          districtCity: input.districtCity.trim(),
-          postalCode: input.postalCode.trim(),
-          recipientPhone: input.recipientPhone.trim(),
-        })
-        return { ok: true, message: res.message ?? 'Alamat pengiriman tersimpan.' }
-      } catch (e) {
-        return { ok: false, message: e instanceof Error ? e.message : 'Gagal menyimpan alamat.' }
       }
     },
 

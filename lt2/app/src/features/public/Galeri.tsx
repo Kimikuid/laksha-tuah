@@ -3,7 +3,7 @@ import { GalleryVerticalEnd, Search } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Card, EmptyState, Input, Lightbox, SectionTitle, Select, Tabs } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
-import { isApprovedStatus, padNumber } from '../../lib/utils'
+import { isApprovedStatus, isTestEventTitle, padNumber } from '../../lib/utils'
 import { resolvePhotoUrls } from '../../lib/gasPhoto'
 import { OfflineBanner } from './OfflineBanner'
 
@@ -20,7 +20,7 @@ import { OfflineBanner } from './OfflineBanner'
  */
 export function Galeri() {
   const { state } = useStore()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN' || e.status === 'ANNOUNCED')?.id ?? state.events.find((e) => e.status !== 'DRAFT')?.id ?? 0)
+  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => (e.status === 'OPEN' || e.status === 'ANNOUNCED') && !isTestEventTitle(e.title))?.id ?? state.events.find((e) => e.status !== 'DRAFT' && !isTestEventTitle(e.title))?.id ?? 0)
   const [category, setCategory] = useState('ALL')
   const [query, setQuery] = useState('')
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
@@ -69,8 +69,9 @@ export function Galeri() {
       <Card dense>
         <SectionTitle dense title="Galeri Peserta" subtitle="Ketuk foto untuk melihat besar — geser untuk foto berikutnya" action={
           <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48" aria-label="Pilih event galeri">
-            {/* m20: pemilih event tidak menampilkan event DRAFT. */}
-            {state.events.filter((e) => e.status !== 'DRAFT').map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
+            {/* m20 + OM-34: pemilih event tidak menampilkan event DRAFT
+                atau event TEST (data dummy). */}
+            {state.events.filter((e) => e.status !== 'DRAFT' && !isTestEventTitle(e.title)).map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
           </Select>
         } />
         <Tabs

@@ -19,7 +19,7 @@ const isTestTitle = (title: string) => /\bTEST\b/i.test(title)
  * permanen, termasuk laporan hasil pengujian saat Mode Uji dibangun.
  */
 export function LaporanUji() {
-  const { state, setEventStatus, duplicateEvent, seedTestData, deleteTestEvent, deleteTestReport, saveEvent } = useStore()
+  const { state, setEventStatus, duplicateEvent, seedTestData, deleteTestEvent, deleteTestReport, saveEvent, gasEnabled } = useStore()
   const toast = useToast()
   const [busy, setBusy] = useState<string>('')
   const [deleteTarget, setDeleteTarget] = useState<ContestEvent | null>(null)
@@ -121,6 +121,13 @@ export function LaporanUji() {
         title="Mode Uji & Laporan Uji"
         subtitle="Uji seluruh alur aplikasi pada event salinan berlabel TEST — data event asli tidak pernah disentuh Mode Uji."
       />
+      {/* OC-11: label jujur — dalam mode lokal (tanpa server GAS), data
+          uji hanya simulasi di browser ini, bukan data server. */}
+      {!gasEnabled && (
+        <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium leading-relaxed text-amber-800 ring-1 ring-amber-200">
+          Mode lokal: pengisian data uji di halaman ini hanya simulasi lokal di browser ini — bukan data server, dan tidak menguji jalur server (aksi seed/delete server tidak berjalan tanpa koneksi GAS).
+        </p>
+      )}
 
       <Card className="border-gold-200 bg-gold-50/60">
         <div className="flex gap-3">

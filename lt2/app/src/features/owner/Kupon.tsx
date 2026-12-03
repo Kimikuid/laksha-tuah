@@ -48,7 +48,7 @@ const emptyForm: CouponForm = {
 }
 
 export function Kupon() {
-  const { state, saveCoupon, setCouponDisabled, deleteCoupon } = useStore()
+  const { state, saveCoupon, setCouponDisabled, deleteCoupon, releaseCoupon, releaseEventCoupon } = useStore()
   const toast = useToast()
   const activeEvent = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
@@ -97,14 +97,25 @@ export function Kupon() {
 
   const submit = async () => {
     const value = Number(form.discountValue)
-    if (!form.couponCode.trim()) { toast('Kode kupon wajib diisi.', 'error'); return }
+    const code = form.couponCode.trim().toUpperCase()
+    if (!code) { toast('Kode kupon wajib diisi.', 'error'); return }
     if (form.kind === 'VOUCHER' && (!Number.isFinite(value) || value < 1)) { toast('Nilai potongan harus lebih dari 0.', 'error'); return }
     if (form.kind === 'VOUCHER' && form.discountKind === 'PERCENT' && value > 100) { toast('Potongan persen maksimal 100%.', 'error'); return }
     if (!form.allPackages && form.packageIds.length === 0) { toast('Pilih minimal satu paket, atau pilih "Semua paket".', 'error'); return }
+    // OM-30: server tidak menolak kode duplikat — cegah di klien (kode
+    // unik lintas event; pemakaian kode dicari global oleh server).
+    const codeTaken =
+      state.coupons.some((c) => c.couponCode === code && c.id !== editing?.id)
+      || (state.eventCoupons ?? []).some((c) => c.code === code && c.id !== editing?.id)
+    if (codeTaken) { toast(`Kode "${code}" sudah dipakai kupon lain — pakai kode yang berbeda.`, 'error'); return }
+    // OM-33: kedaluwarsa lampau ditolak; limit 0 tidak valid (kosong =
+    // tanpa limit, bukan 0).
+    if (form.expiresAt && form.expiresAt.slice(0, 10) < new Date().toISOString().slice(0, 10)) { toast('Tanggal kedaluwarsa tidak boleh di masa lalu.', 'error'); return }
+    if (form.usageLimit.trim() !== '' && Number(form.usageLimit) < 1) { toast('Limit pemakaian minimal 1 (atau kosongkan untuk tanpa limit).', 'error'); return }
     const input: CouponInput = {
       id: editing?.id,
       eventId: editing ? undefined : event.id,
-      couponCode: form.couponCode.trim().toUpperCase(),
+      couponCode: code,
       kind: form.kind,
       discountKind: form.kind === 'VOUCHER' ? form.discountKind : null,
       discountValue: form.kind === 'GOLDEN_TICKET' ? 0 : value,
@@ -118,6 +129,16 @@ export function Kupon() {
     if (!res.ok) { toast(res.message, 'error'); return }
     toast(res.message)
     setFormOpen(false)
+  }
+
+  // OM-32: lepas kunci kupon event/legacy yang terkunci (mis. pendaftaran
+  // gagal/tidak jadi) — memanggil aksi pelepas server lewat store.
+  const releaseLock = async (c: Coupon) => {
+    setBusyId(c.id)
+    const hasEventCoupon = (state.eventCoupons ?? []).some((e) => e.id === c.id)
+    const res = hasEventCoupon ? await releaseEventCoupon(c.id) : await releaseCoupon(c.id)
+    setBusyId(null)
+    toast(res.message, res.ok ? 'success' : 'error')
   }
 
   const toggleDisabled = async (c: Coupon) => {
@@ -172,24 +193,37 @@ export function Kupon() {
                     {couponValueLabel(c)} · Berlaku: {scopeLabel(c)} · Terpakai {c.usedCount}{c.usageLimit ? ` dari ${c.usageLimit}` : ' (tanpa limit)'}
                     {c.expiresAt ? ` · Kedaluwarsa ${formatDate(c.expiresAt)}` : ' · Tanpa kedaluwarsa'}
                     {c.kind === 'LEGACY' && c.ownerChildName ? ` · Milik ${c.ownerChildName} (${c.ownerInstagram})` : ''}
+                    {/* OM-32: info kunci (sejak kapan) untuk kupon LOCKED. */}
+                    {c.displayStatus === 'LOCKED' && c.lockedAt ? ` · Dikunci sejak ${formatDate(c.lockedAt)}` : ''}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
+                  {/* OM-32: tombol pelepas kunci kupon yang terkunci. */}
+                  {c.displayStatus === 'LOCKED' && (
+                    <button
+                      onClick={() => void releaseLock(c)}
+                      disabled={busyId === c.id}
+                      aria-label={`Lepas kunci kupon ${c.couponCode}`}
+                      className="app-press flex h-8 items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 text-[11px] font-semibold text-amber-700 transition hover:border-amber-300"
+                    >
+                      Lepas kunci
+                    </button>
+                  )}
                   {c.kind !== 'LEGACY' && (
-                    <button onClick={() => openEdit(c)} aria-label={`Edit kupon ${c.couponCode}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700">
+                    <button onClick={() => openEdit(c)} disabled={c.displayStatus === 'LOCKED' || c.displayStatus === 'REDEEMED' || (c.usedCount ?? 0) > 0} title={c.displayStatus === 'REDEEMED' || (c.usedCount ?? 0) > 0 ? 'Kupon sudah pernah dipakai dan tidak bisa diubah' : undefined} aria-label={`Edit kupon ${c.couponCode}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-40">
                       <Pencil size={14} />
                     </button>
                   )}
                   <button
                     onClick={() => void toggleDisabled(c)}
-                    disabled={busyId === c.id}
+                    disabled={busyId === c.id || c.displayStatus === 'LOCKED' || c.displayStatus === 'REDEEMED'}
                     aria-label={`${c.isDisabled ? 'Aktifkan' : 'Nonaktifkan'} kupon ${c.couponCode}`}
                     className={`app-press flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition ${c.isDisabled ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-[var(--line)] text-slate-500 hover:border-rose-200 hover:text-rose-600'}`}
                   >
                     <Power size={13} /> {c.isDisabled ? 'Aktifkan' : 'Nonaktifkan'}
                   </button>
                   {c.kind !== 'LEGACY' && (
-                    <button onClick={() => setDeleteTarget(c)} aria-label={`Hapus kupon ${c.couponCode}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-400 transition hover:border-rose-200 hover:text-rose-600">
+                    <button onClick={() => setDeleteTarget(c)} disabled={c.displayStatus === 'REDEEMED' || (c.usedCount ?? 0) > 0} title={c.displayStatus === 'REDEEMED' || (c.usedCount ?? 0) > 0 ? 'Kupon sudah pernah dipakai dan tidak bisa dihapus — nonaktifkan saja' : undefined} aria-label={`Hapus kupon ${c.couponCode}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-400 transition hover:border-rose-200 hover:text-rose-600 disabled:opacity-40">
                       <Trash2 size={14} />
                     </button>
                   )}
@@ -228,7 +262,7 @@ export function Kupon() {
             </>
           )}
           {form.kind === 'GOLDEN_TICKET' && (
-            <p className="rounded-xl bg-gold-50 p-3 text-xs leading-relaxed text-gold-900">Golden Ticket membuat paket <strong>Reguler 3 Foto</strong> menjadi Rp 0 — sama seperti Golden Ticket dari undian. Untuk paket lain kupon ini tidak berlaku.</p>
+            <p className="rounded-xl bg-gold-50 p-3 text-xs leading-relaxed text-gold-900">Golden Ticket membuat harga paket menjadi Rp 0 untuk paket yang dipilih di bawah — bila "Berlaku untuk semua paket" aktif, kupon ini berlaku untuk semua paket (bukan hanya Reguler 3 Foto).</p>
           )}
           <div>
             <Toggle checked={form.allPackages} onChange={(v) => setForm({ ...form, allPackages: v })} label="Berlaku untuk semua paket" />
@@ -263,7 +297,7 @@ export function Kupon() {
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
         title={`Hapus kupon ${deleteTarget?.couponCode ?? ''}?`}
-        message="Kupon yang sudah pernah diklaim/dipakai tidak dapat dihapus permanen (server akan menolak) — nonaktifkan saja agar riwayat tetap utuh."
+        message="Kupon yang sudah pernah diklaim/dipakai tidak dapat dihapus permanen — nonaktifkan saja agar riwayat tetap utuh."
         confirmLabel="Ya, hapus"
         danger
         onConfirm={async () => {

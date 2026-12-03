@@ -4,6 +4,7 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { saveArtwork } from '../../lib/assetStore'
+import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { loadMasterBytes } from '../../lib/assetGenerator'
 import { bytesToDataUrl, downloadDataUrl, isApprovedStatus, readFileAsDataURL, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
@@ -115,7 +116,11 @@ export function Template() {
     let alive = true
     const requestId = ++previewSeq.current
     const timer = setTimeout(async () => {
-      const samplePhotos = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status)).flatMap((r) => r.photos.map((p) => p.rawPhotoUrl))
+      // C3: foto contoh di-resolve lewat proksi getPhoto — di mode GAS
+      // rawPhotoUrl kosong, jadi preview tanpa resolve akan kosong.
+      const sampleRegs = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
+      const resolvedRegs = await resolveRegistrationPhotos(sampleRegs)
+      const samplePhotos = resolvedRegs.flatMap((r) => r.photos.map((p) => p.rawPhotoUrl))
       const photoUrl = samplePhotos[0] ?? SAMPLE_PHOTO
       const data: Record<string, string> = {
         nama_anak: 'Cinta Aulia', nomor_peserta: '#001', kategori: 'BABY',
@@ -222,7 +227,12 @@ export function Template() {
       setLayers(result.layers)
       setMapping(mapped)
       setDraft(next)
-      saveTemplate(next)
+      const saveRes = await saveTemplate(next)
+      if (!saveRes.ok) {
+        setStatus(`Master PSD v2 terpasang di browser, tetapi gagal tersimpan ke server: ${saveRes.message}`)
+        toast(saveRes.message, 'error')
+        return
+      }
       setStatus(`Master PSD v2 "Sadar Kamera" terpasang sebagai Frame Peserta — ${result.width}×${result.height}px, ${result.layers.length} layer terbaca, ${Object.keys(mapped).length} token terpetakan & template tersimpan. Layer usia, domisili, biaya daftar & baris hadiah adalah teks statis di PSD (edit manual di Photoshop/Photopea bila perlu diganti).`)
       toast(auto ? 'Master PSD v2 Sadar Kamera terpasang otomatis.' : 'Master PSD v2 Sadar Kamera terpasang & tersimpan.')
     } catch (error) {
@@ -282,7 +292,10 @@ export function Template() {
     })
   }
 
-  const save = () => {
+  // A2: simpan template menunggu konfirmasi server sebelum toast sukses —
+  // klaim "dipublikasikan ke ruang Admin" hanya tampil bila server
+  // mengonfirmasi (mode GAS) atau penyimpanan lokal berhasil.
+  const save = async () => {
     const photoLayer = mapping.foto
     const photoBox = layers.find((l) => l.name === photoLayer)?.bounds
     const box = photoBox
@@ -301,15 +314,15 @@ export function Template() {
       updatedAt: new Date().toISOString(),
     }
     setDraft(next)
-    saveTemplate(next)
-    toast('Template disimpan dan dipublikasikan ke ruang Admin.')
+    const res = await saveTemplate(next)
+    toast(res.message, res.ok ? 'success' : 'error')
   }
 
   const testOne = async () => {
     const registration = state.registrations.find((r) => r.eventId === eventId && isApprovedStatus(r.status) && r.photos.length)
     const key = draft.photopea?.assetKey ?? draft.artworkKey
     if (!key || !registration) { toast('Butuh master + 1 peserta approved.', 'error'); return }
-    save()
+    await save()
     setBusy(true); setStatus('Menguji generate 1 peserta (render lokal, tanpa Photopea)...')
     try {
       const values: Record<string, string> = {}
@@ -321,9 +334,13 @@ export function Template() {
         else if (token === 'predikat_juara') values[layer] = 'Peserta'
         else if (token === 'tema_event') values[layer] = state.events.find((e) => e.id === eventId)?.theme ?? ''
       }
-      const firstPhoto = registration.photos[0]
+      // C3: foto di-resolve dulu lewat proksi getPhoto (mode GAS:
+      // rawPhotoUrl kosong) sebelum dipakai generate uji.
+      const [resolvedReg] = await resolveRegistrationPhotos([registration])
+      const reg = resolvedReg ?? registration
+      const firstPhoto = reg.photos[0]
       const photoList = photoSlots.length
-        ? photoSlots.map((slot, i) => ({ layerName: mapping[slot] ?? slot, dataUrl: registration.photos[i]?.rawPhotoUrl ?? firstPhoto?.rawPhotoUrl ?? '' }))
+        ? photoSlots.map((slot, i) => ({ layerName: mapping[slot] ?? slot, dataUrl: reg.photos[i]?.rawPhotoUrl ?? firstPhoto?.rawPhotoUrl ?? '' }))
         : mapping.foto && firstPhoto
           ? [{ layerName: mapping.foto, dataUrl: firstPhoto.rawPhotoUrl }]
           : []
@@ -380,6 +397,11 @@ export function Template() {
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
             {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang master v2 "Sadar Kamera".'}
             <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
+            {/* A2: label jujur — file master PSD (blob) hanya ada di
+                browser ini; yang tersimpan ke server hanya pemetaan layer
+                + layout template. Admin di perangkat lain tetap butuh
+                file PSD yang sama untuk generate. */}
+            <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">File master PSD hanya tersimpan di browser ini — pemetaan layer &amp; layout tersimpan ke server, tetapi file PSD-nya belum tersimpan bersama.</p>
             {draft.photopea?.fileName === MASTER_PSD_FILE_NAME && (
               <p className="mt-2 rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-800">
                 Master PSD v2 terpasang: desain ulang dari nol di grid presisi 1254×1254 (50 layer, 30 teks editable, tanpa latar poster lama, tidak ada teks bertabrakan). Token foto, nama, nomor, kategori, predikat & tema terpetakan otomatis; layer usia, domisili, biaya daftar & baris hadiah adalah teks statis di dalam PSD.

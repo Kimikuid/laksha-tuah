@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
-import { Banknote, Download, ExternalLink, Gift, Link2, Pencil, PieChart, Plus, Scale, Ticket, Trash2, TrendingUp, Wallet } from 'lucide-react'
+import { Banknote, Download, ExternalLink, Gift, Link2, Pencil, PieChart, Plus, Scale, Ticket, Trash2, Wallet } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { buildFinance, financeByEvent, packageOf } from '../../lib/finance'
+import { buildFinance, costItemTotal, financeByEvent, packageOf } from '../../lib/finance'
 import { downloadDataUrl, formatDate, formatGrams, prizeGiftLabel, rupiah } from '../../lib/utils'
 import type { CostCategory, CostItem, CostStatus, CostUnitBasis } from '../../types'
 
@@ -80,49 +80,48 @@ export function Keuangan() {
   const [costDelete, setCostDelete] = useState<CostItem | null>(null)
 
   const finance = useMemo(() => buildFinance(state, eventId), [state, eventId])
+  // OC-6: SATU definisi laba (sama persis dengan server buildFinance_).
+  // Field deprecated (profit/prizeCash/margin/breakEvenRegistrations)
+  // TIDAK dipakai lagi di tampilan ini — hanya profitForecast /
+  // profitActual, grossIncome, couponCost, cashPrizes, totalPrizeValue,
+  // goodsCostForecast / goodsCostActual.
   const {
-    registrations: scope, approved, gross, discount, net, prizes, profit,
-    coupons: couponScope, redeemed, redemptionRate: rate,
+    registrations: scope, approved, counted, grossIncome, netIncome, couponCost,
+    cashPrizes, totalPrizeValue, goodsCostForecast, goodsCostActual,
+    coupons: couponScope, redeemed, eventCoupons, eventRedeemed, redemptionRate: rate,
     byPayment: paymentBreakdown, byPackage: packageBreakdown,
-    monthly, avgOrder, margin, antiZonk, regular,
-    costForecast: plCostForecast, costActual: plCostActual, couponCostExcluded,
-    profitForecast, profitActual, marginForecast,
+    monthly, antiZonk, regular,
+    profitForecast, profitActual, marginForecast, couponCostExcluded,
   } = finance
   const perEvent = financeByEvent(state).map(({ event, finance: f }) => ({
-    event, count: f.approved.length, income: f.net, cost: f.prizes, profit: f.profit, discount: f.discount,
+    event, count: f.counted.length, grossIncome: f.grossIncome, couponCost: f.couponCost,
+    cashPrizes: f.cashPrizes, goodsCost: f.goodsCostForecast,
+    profitForecast: f.profitForecast, profitActual: f.profitActual,
   }))
   const maxMonth = Math.max(1, ...monthly.map((m) => m.income))
   const maxPackage = Math.max(1, ...packageBreakdown.map((p) => p.total))
   const splitTotal = Math.max(1, regular.total + antiZonk.total)
+
+  const winnerCount = useMemo(
+    () => state.winners.filter((w) => !eventId || w.eventId === eventId).length,
+    [state.winners, eventId],
+  )
 
   // ===== Buku biaya modal & untung/rugi =====
   const costScope = useMemo(
     () => state.costItems.filter((c) => !eventId || c.eventId === eventId),
     [state.costItems, eventId],
   )
-  const plannedCost = costScope.filter((c) => c.status === 'RENCANA').reduce((s, c) => s + c.totalCost, 0)
-  const realizedCost = costScope.filter((c) => c.status !== 'RENCANA').reduce((s, c) => s + c.totalCost, 0)
+  // OM-4: total baris lewat costItemTotal (PER_GRAM dihitung ulang).
+  const plannedCost = costScope.filter((c) => c.status === 'RENCANA').reduce((s, c) => s + costItemTotal(c), 0)
+  const realizedCost = costScope.filter((c) => c.status !== 'RENCANA').reduce((s, c) => s + costItemTotal(c), 0)
   const allCost = plannedCost + realizedCost
-  // Panel untung/rugi memakai SATU fungsi bersama (buildFinance): biaya
-  // modal di sana adalah plCostForecast/plCostActual — buku biaya TANPA
-  // kategori VOUCHER & GOLDEN_TICKET, karena pemasukan bersih sudah
-  // terpotong diskon kupon (menghitungnya lagi = diskon dihitung ganda).
-  // Angka yang sama tampil di kartu "Laba (prakiraan)" dan tabel per event.
-  const totalCostForecast = plCostForecast + prizes
-  const totalCostActual = plCostActual + prizes
-  // Harga paket rata-rata untuk titik impas: rata-rata transaksi terbayar;
-  // bila belum ada, rata-rata harga paket pada cakupan event terpilih.
-  const scopedPackages = state.events
-    .filter((e) => !eventId || e.id === eventId)
-    .flatMap((e) => e.packages)
-  const avgPackagePrice = avgOrder > 0
-    ? avgOrder
-    : scopedPackages.length
-      ? Math.round(scopedPackages.reduce((s, p) => s + p.price, 0) / scopedPackages.length)
-      : 0
-  const breakEvenNeeded = profitForecast >= 0 || avgPackagePrice <= 0
-    ? 0
-    : Math.ceil(-profitForecast / avgPackagePrice)
+  // OC-6 (cara KOTOR): total biaya P&L = biaya barang + hadiah tunai
+  // per baris Winner + biaya kupon REDEEMED. Baris buku biaya kategori
+  // Voucher/Golden Ticket TIDAK masuk goodsCost — nilainya sudah dihitung
+  // sebagai couponCost di atas (menghitung lagi = double-count).
+  const totalCostForecast = goodsCostForecast + cashPrizes + couponCost
+  const totalCostActual = goodsCostActual + cashPrizes + couponCost
   const costFormGrams = Number(costForm.gramsPerUnit.replace(',', '.')) || 0
   const costFormTotal = costForm.unitBasis === 'PER_GRAM'
     ? Math.round((Number(costForm.quantity) || 0) * costFormGrams * (Number(costForm.unitCost) || 0))
@@ -171,15 +170,15 @@ export function Keuangan() {
       return next
     })
   }
-  const saveCost = () => {
+  const saveCost = async () => {
     if (!costForm.name.trim()) { toast('Nama item biaya wajib diisi.', 'error'); return }
     if (!costEditing && !costEventId) { toast('Belum ada event untuk diberi item biaya.', 'error'); return }
     if (costForm.unitBasis === 'PER_GRAM' && !(costFormGrams > 0)) { toast('Berat gram per unit wajib diisi untuk biaya per gram.', 'error'); return }
     setCostSaving(true)
-    // ADAPTASI KOLISI: lt2 tidak punya CostItemInput dan saveCostItem lt2
-    // sinkron (item: CostItem) => void — bukan Promise<ActionResult>.
-    // Dibangun CostItem lengkap (id numerik baru = max+1, totalCost
-    // dihitung di sini; null live → undefined lt2).
+    // Id lokal numerik (max+1) dipakai sebagai id baris; di mode GAS
+    // upsertRow membuat baris baru dengan id itu bila belum ada
+    // (perilaku CREATE server terverifikasi) — hanya Events yang wajib
+    // memakai jalur tanpa-id (createGasRow).
     const numericCostIds = state.costItems.map((c) => Number(c.id)).filter((n) => Number.isFinite(n))
     const item: CostItem = {
       id: costEditing?.id ?? (numericCostIds.length ? Math.max(...numericCostIds) + 1 : costEventId * 100 + 1),
@@ -196,19 +195,19 @@ export function Keuangan() {
       purchaseUrl: costForm.purchaseUrl.trim() || undefined,
       notes: costForm.notes.trim() || undefined,
     }
-    saveCostItem(item)
+    const res = await saveCostItem(item)
     setCostSaving(false)
-    toast('Item biaya disimpan.')
+    toast(res.message, res.ok ? 'success' : 'error')
+    if (!res.ok) return
     setCostFormOpen(false)
     setCostEditing(null)
   }
-  const confirmDeleteCost = () => {
+  const confirmDeleteCost = async () => {
     if (!costDelete) return
     const target = costDelete
     setCostDelete(null)
-    // ADAPTASI KOLISI: deleteCostItem lt2 sinkron (id: string) => void.
-    deleteCostItem(String(target.id))
-    toast('Item biaya dihapus.')
+    const res = await deleteCostItem(String(target.id))
+    toast(res.message, res.ok ? 'success' : 'error')
   }
 
   const transactions = useMemo(() => {
@@ -237,11 +236,14 @@ export function Keuangan() {
     toast('Laporan CSV diunduh.')
   }
 
+  // OC-5/OC-6: kartu memakai definisi tunggal cara KOTOR. Tidak ada lagi
+  // kartu "margin" / "titik impas" — breakEvenRegistrations sudah
+  // deprecated (server menetapkan 0).
   const stats = [
-    { label: 'Omzet Kotor', value: rupiah(gross), sub: `${approved.length} pendaftar disetujui`, icon: Wallet },
-    { label: 'Omzet Bersih', value: rupiah(net), sub: `Diskon ${rupiah(discount)} · rata-rata ${rupiah(avgOrder)}`, icon: TrendingUp },
-    { label: 'Hadiah Tunai', value: rupiah(prizes), sub: `Margin laba ${margin}% dari omzet bersih`, icon: Gift },
-    { label: 'Laba (prakiraan)', value: rupiah(profit), sub: 'Bersih − hadiah tunai − biaya modal (di luar biaya kupon)', icon: Banknote },
+    { label: 'Omzet Kotor', value: rupiah(grossIncome), sub: `${counted.length} pendaftar dihitung · ${approved.length} disetujui`, icon: Wallet },
+    { label: 'Biaya Kupon (Hadiah)', value: rupiah(couponCost), sub: `Golden Ticket + Voucher ditebus · total nilai hadiah ${rupiah(totalPrizeValue)}`, icon: Ticket },
+    { label: 'Hadiah Tunai', value: rupiah(cashPrizes), sub: `${winnerCount} baris pemenang · per baris Winner (satu peserta boleh dua predikat)`, icon: Gift },
+    { label: 'Laba (prakiraan)', value: rupiah(profitForecast), sub: `Kotor − kupon − hadiah tunai − biaya modal · aktual ${rupiah(profitActual)}`, icon: Banknote },
   ]
 
   return (
@@ -280,7 +282,9 @@ export function Keuangan() {
 
       <Card className="border-brand-200">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <SectionTitle title="Untung / Rugi Event" subtitle="Pemasukan pendaftaran terbayar dikurangi buku biaya modal dan hadiah tunai" dense />
+          {/* OC-6: rumus laba TUNGGAL cara KOTOR (sama dengan server):
+              pemasukan kotor − biaya kupon − hadiah tunai − biaya modal. */}
+          <SectionTitle title="Untung / Rugi Event" subtitle="Pemasukan kotor pendaftaran dikurangi biaya kupon, hadiah tunai, dan buku biaya modal" dense />
           <div className="flex flex-wrap gap-1.5 pb-1">
             <Badge tone={profitForecast > 0 ? 'green' : profitForecast < 0 ? 'red' : 'amber'}>
               <Scale size={12} /> Prakiraan: {plStatus(profitForecast)}
@@ -292,42 +296,33 @@ export function Keuangan() {
         </div>
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           <div className="rounded-xl bg-brand-50/70 p-3">
-            <p className="text-[11px] font-semibold text-slate-500">Total pemasukan</p>
-            <p className="mt-1 font-display text-lg font-extrabold leading-none text-slate-900 sm:text-xl">{rupiah(net)}</p>
-            <p className="mt-1 text-[11px] text-slate-400">{approved.length} pendaftaran terbayar · kotor {rupiah(gross)}</p>
+            <p className="text-[11px] font-semibold text-slate-500">Total pemasukan (kotor)</p>
+            <p className="mt-1 font-display text-lg font-extrabold leading-none text-slate-900 sm:text-xl">{rupiah(grossIncome)}</p>
+            <p className="mt-1 text-[11px] text-slate-400">{counted.length} pendaftar dihitung (belum ditolak) · setelah kupon {rupiah(netIncome)}</p>
           </div>
           <div className="rounded-xl bg-slate-50 p-3">
-            <p className="text-[11px] font-semibold text-slate-500">Total biaya</p>
+            <p className="text-[11px] font-semibold text-slate-500">Total biaya (hadiah + modal)</p>
             <p className="mt-1 font-display text-lg font-extrabold leading-none text-slate-900 sm:text-xl">{rupiah(totalCostForecast)}</p>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-              Prakiraan (di luar biaya kupon) {rupiah(totalCostForecast)} · aktual (sudah dibeli/dibayar) {rupiah(totalCostActual)}
+              Prakiraan {rupiah(totalCostForecast)} · aktual (sudah dibeli/dibayar) {rupiah(totalCostActual)}
             </p>
           </div>
           <div className={`rounded-xl p-3 ${profitForecast >= 0 ? 'bg-emerald-50' : 'bg-rose-50'}`}>
             <p className="text-[11px] font-semibold text-slate-500">Untung / rugi (prakiraan)</p>
             <p className={`mt-1 font-display text-lg font-extrabold leading-none sm:text-xl ${profitForecast >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{rupiah(profitForecast)}</p>
-            <p className="mt-1 text-[11px] text-slate-500">Margin {marginForecast}% dari pemasukan · aktual {rupiah(profitActual)}</p>
+            <p className="mt-1 text-[11px] text-slate-500">Margin {marginForecast}% dari pemasukan setelah kupon · aktual {rupiah(profitActual)}</p>
           </div>
           <div className="rounded-xl bg-gold-50 p-3">
-            <p className="text-[11px] font-semibold text-gold-800">Titik impas</p>
-            {breakEvenNeeded > 0 ? (
-              <>
-                <p className="mt-1 font-display text-lg font-extrabold leading-none text-gold-900 sm:text-xl">{breakEvenNeeded} pendaftaran lagi</p>
-                <p className="mt-1 text-[11px] leading-relaxed text-gold-800">Dihitung dari harga paket rata-rata {rupiah(avgPackagePrice)} per pendaftaran terbayar.</p>
-              </>
-            ) : (
-              <>
-                <p className="mt-1 font-display text-lg font-extrabold leading-none text-gold-900 sm:text-xl">Sudah impas</p>
-                <p className="mt-1 text-[11px] leading-relaxed text-gold-800">Pemasukan sudah menutup seluruh biaya prakiraan{avgPackagePrice ? ` · harga paket rata-rata ${rupiah(avgPackagePrice)}` : ''}.</p>
-              </>
-            )}
+            <p className="text-[11px] font-semibold text-gold-800">Total nilai hadiah</p>
+            <p className="mt-1 font-display text-lg font-extrabold leading-none text-gold-900 sm:text-xl">{rupiah(totalPrizeValue)}</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-gold-800">Tunai {rupiah(cashPrizes)} + kupon ditebus {rupiah(couponCost)} — kupon Golden Ticket &amp; Voucher juga hadiah bernilai uang.</p>
           </div>
         </div>
         <div className="mt-2 grid gap-1.5 text-[11px] leading-relaxed text-slate-500 sm:grid-cols-3">
           <p className="rounded-lg bg-slate-50 px-2.5 py-2">Biaya <strong className="text-slate-700">Rencana</strong>: {rupiah(plannedCost)} — baru prakiraan, belum dikeluarkan. Item yang tertaut ke hadiah dihitung satu kali di sini.</p>
           <p className="rounded-lg bg-slate-50 px-2.5 py-2">Biaya <strong className="text-slate-700">sudah dibeli/dibayar</strong>: {rupiah(realizedCost)} — aktual dari buku biaya.</p>
-          <p className="rounded-lg bg-slate-50 px-2.5 py-2">Uang tunai hadiah: {rupiah(prizes)} — hanya terhitung untuk hadiah yang pemenangnya <strong className="text-slate-700">sudah ditetapkan</strong>; hadiah tanpa pemenang belum menjadi biaya.</p>
-          <p className="rounded-lg bg-slate-50 px-2.5 py-2 sm:col-span-3">Metode: pemasukan dihitung <strong className="text-slate-700">bersih</strong> (sudah terpotong diskon kupon), jadi baris biaya kategori Voucher &amp; Golden Ticket <strong className="text-slate-700">tidak dihitung lagi</strong> di untung/rugi ini — kalau dihitung, diskon yang sama tercatat dua kali.{couponCostExcluded > 0 && <> Nilai baris biaya kupon yang dikecualikan: {rupiah(couponCostExcluded)} (tetap tampil di Buku Biaya Modal untuk pelacakan).</>}</p>
+          <p className="rounded-lg bg-slate-50 px-2.5 py-2">Uang tunai hadiah: {rupiah(cashPrizes)} — dihitung <strong className="text-slate-700">per baris pemenang</strong>; satu peserta yang menang dua predikat dihitung dua kali. Hadiah tanpa pemenang belum menjadi biaya.</p>
+          <p className="rounded-lg bg-slate-50 px-2.5 py-2 sm:col-span-3">Metode: pemasukan dihitung <strong className="text-slate-700">kotor</strong> (harga paket penuh), dan diskon kupon yang sudah ditebus dihitung sebagai <strong className="text-slate-700">biaya hadiah</strong> ({rupiah(couponCost)}: Golden Ticket = harga paket penuh, Voucher = jumlah diskon; kupon yang masih terkunci/belum ditebus belum dihitung). Baris buku biaya kategori Voucher &amp; Golden Ticket hanya catatan — nilainya sudah tercermin sebagai biaya kupon di atas, jadi <strong className="text-slate-700">tidak dihitung lagi</strong> di untung/rugi ini.{couponCostExcluded > 0 && <> Nilai baris biaya kupon yang dikecualikan: {rupiah(couponCostExcluded)} (tetap tampil di Buku Biaya Modal untuk pelacakan).</>}</p>
         </div>
       </Card>
 
@@ -360,8 +355,8 @@ export function Keuangan() {
                     </div>
                     <p className="mt-0.5 text-xs text-slate-500">
                       {c.unitBasis === 'PER_GRAM'
-                        ? <>{c.quantity} keping × {formatGrams(c.gramsPerUnit ?? 0)} gram × {rupiah(c.unitCost)}/gram = <strong className="text-slate-800">{rupiah(c.totalCost)}</strong></>
-                        : <>{c.quantity} × {rupiah(c.unitCost)} = <strong className="text-slate-800">{rupiah(c.totalCost)}</strong></>}
+                        ? <>{c.quantity} keping × {formatGrams(c.gramsPerUnit ?? 0)} gram × {rupiah(c.unitCost)}/gram = <strong className="text-slate-800">{rupiah(costItemTotal(c))}</strong></>
+                        : <>{c.quantity} × {rupiah(c.unitCost)} = <strong className="text-slate-800">{rupiah(costItemTotal(c))}</strong></>}
                       {c.unitCost === 0 && <span className="text-amber-700"> · harga modal belum diisi Owner</span>}
                     </p>
                     {c.unitBasis === 'PER_GRAM' && (
@@ -436,13 +431,13 @@ export function Keuangan() {
           </div>
           <div className="mt-5 rounded-xl bg-brand-50 p-4">
             <p className="flex items-center gap-2 text-xs font-semibold text-brand-900"><Ticket size={14} /> Redemption Kupon</p>
-            <p className="mt-1 text-xs text-brand-800">{redeemed} dari {couponScope.length} kupon terpakai · <strong>{rate}%</strong></p>
+            <p className="mt-1 text-xs text-brand-800">{redeemed + eventRedeemed} dari {couponScope.length + eventCoupons.length} kupon terpakai · <strong>{rate}%</strong></p>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-white"><div className="h-full rounded-full bg-brand-500 transition-all duration-500" style={{ width: `${rate}%` }} /></div>
           </div>
         </Card>
 
         <Card>
-          <SectionTitle title="Komposisi Paket" subtitle="Kontribusi omzet bersih per paket" />
+          <SectionTitle title="Komposisi Paket" subtitle="Kontribusi pemasukan per paket (setelah diskon)" />
           <div className="space-y-3">
             {packageBreakdown.map((p) => (
               <div key={p.code}>
@@ -472,21 +467,22 @@ export function Keuangan() {
       </div>
 
       <Card>
-        <SectionTitle title="Rincian per Event" subtitle="Detail pendapatan, diskon, hadiah, dan laba" />
+        <SectionTitle title="Rincian per Event" subtitle="Omzet kotor, biaya kupon, hadiah tunai, biaya modal, dan laba (cara kotor, sama dengan server)" />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[680px] text-left text-sm">
+          <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-              <tr><th className="py-3">Event</th><th>Pendaftar</th><th>Omzet</th><th>Diskon</th><th>Hadiah</th><th>Laba</th></tr>
+              <tr><th className="py-3">Event</th><th>Pendaftar</th><th>Omzet Kotor</th><th>Biaya Kupon</th><th>Hadiah Tunai</th><th>Biaya Modal</th><th>Laba Prakiraan</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {perEvent.map((e) => (
                 <tr key={e.event.id} className="transition hover:bg-slate-50">
                   <td className="py-3 font-semibold text-slate-800">Event Ke-{e.event.eventNumber}</td>
                   <td>{e.count}</td>
-                  <td>{rupiah(e.income)}</td>
-                  <td className="text-rose-500">-{rupiah(e.discount)}</td>
-                  <td className="text-amber-600">{rupiah(e.cost)}</td>
-                  <td className={`font-bold ${e.profit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{rupiah(e.profit)}</td>
+                  <td>{rupiah(e.grossIncome)}</td>
+                  <td className="text-rose-500">-{rupiah(e.couponCost)}</td>
+                  <td className="text-amber-600">{rupiah(e.cashPrizes)}</td>
+                  <td>{rupiah(e.goodsCost)}</td>
+                  <td className={`font-bold ${e.profitForecast >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{rupiah(e.profitForecast)}</td>
                 </tr>
               ))}
             </tbody>
@@ -591,7 +587,7 @@ export function Keuangan() {
         open={!!costDelete}
         onClose={() => setCostDelete(null)}
         title="Hapus item biaya?"
-        message={costDelete ? `Item "${costDelete.name}" (${rupiah(costDelete.totalCost)}) akan dihapus dari buku biaya. Ringkasan untung/rugi ikut berubah.` : ''}
+        message={costDelete ? `Item "${costDelete.name}" (${rupiah(costItemTotal(costDelete))}) akan dihapus dari buku biaya. Ringkasan untung/rugi ikut berubah.` : ''}
         confirmLabel="Ya, hapus"
         danger
         onConfirm={confirmDeleteCost}

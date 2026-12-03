@@ -24,6 +24,9 @@ interface AnnouncementForm {
   startsAt: string
   endsAt: string
   isActive: boolean
+  /** OC-12: pengumuman membawa eventId — Beranda hanya menampilkan
+   *  pengumuman event yang sedang dibuka. */
+  eventId: number
 }
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -34,13 +37,13 @@ export function Pengumuman() {
   const rows: AnnouncementRow[] = state.announcements ?? []
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<AnnouncementRow | null>(null)
-  const [form, setForm] = useState<AnnouncementForm>({ title: '', body: '', kind: 'INFO', startsAt: today(), endsAt: '', isActive: true })
+  const [form, setForm] = useState<AnnouncementForm>({ title: '', body: '', kind: 'INFO', startsAt: today(), endsAt: '', isActive: true, eventId: state.events.find((e) => e.id === state.activeEventId)?.id ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0 })
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<AnnouncementRow | null>(null)
 
   const openCreate = () => {
     setEditing(null)
-    setForm({ title: '', body: '', kind: 'INFO', startsAt: today(), endsAt: '', isActive: true })
+    setForm({ title: '', body: '', kind: 'INFO', startsAt: today(), endsAt: '', isActive: true, eventId: form.eventId })
     setFormOpen(true)
   }
 
@@ -53,16 +56,14 @@ export function Pengumuman() {
       startsAt: a.startsAt,
       endsAt: a.endsAt ?? '',
       isActive: a.isActive,
+      eventId: a.eventId ?? form.eventId,
     })
     setFormOpen(true)
   }
 
-  const submit = () => {
+  const submit = async () => {
     if (!form.title.trim() || !form.body.trim()) { toast('Judul dan isi pengumuman wajib diisi.', 'error'); return }
     if (form.endsAt && form.endsAt < form.startsAt) { toast('Tanggal selesai tidak boleh sebelum tanggal mulai.', 'error'); return }
-    // ADAPTASI KOLISI: saveAnnouncement lt2 sinkron (announcement:
-    // Announcement) => void — bukan Promise<ActionResult> atas
-    // AnnouncementInput. Dibangun Announcement lengkap (id + createdAt).
     const announcement: Announcement = {
       id: editing?.id ?? uid('ann'),
       title: form.title.trim(),
@@ -71,12 +72,14 @@ export function Pengumuman() {
       startsAt: form.startsAt,
       endsAt: form.endsAt || undefined,
       isActive: form.isActive,
+      eventId: form.eventId,
       createdAt: editing?.createdAt ?? new Date().toISOString(),
     }
     setSaving(true)
-    saveAnnouncement(announcement)
+    const res = await saveAnnouncement(announcement)
     setSaving(false)
-    toast('Pengumuman disimpan.')
+    if (!res.ok) { toast(res.message, 'error'); return }
+    toast(res.message)
     setFormOpen(false)
   }
 
@@ -141,6 +144,9 @@ export function Pengumuman() {
             <Input label="Selesai tampil (opsional)" type="date" value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} />
           </div>
           <Toggle checked={form.isActive} onChange={(v) => setForm({ ...form, isActive: v })} label="Aktif (tampil di Beranda selama jendela tanggalnya)" />
+          <Select label="Event" value={form.eventId} onChange={(e) => setForm({ ...form, eventId: Number(e.target.value) })}>
+            {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber} — {e.theme}</option>)}
+          </Select>
           <div className="flex gap-2 pt-1">
             <Button variant="ghost" className="flex-1" onClick={() => setFormOpen(false)}>Batal</Button>
             <Button className="flex-1" onClick={() => void submit()} disabled={saving}>{saving ? 'Menyimpan…' : editing ? 'Simpan perubahan' : 'Buat pengumuman'}</Button>
@@ -155,11 +161,10 @@ export function Pengumuman() {
         message={`"${deleteTarget?.title ?? ''}" akan hilang dari banner dan seksi Pengumuman di Beranda.`}
         confirmLabel="Ya, hapus"
         danger
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deleteTarget) return
-          // ADAPTASI KOLISI: deleteAnnouncement lt2 sinkron (id) => void.
-          deleteAnnouncement(deleteTarget.id)
-          toast('Pengumuman dihapus.')
+          const res = await deleteAnnouncement(deleteTarget.id)
+          toast(res.message, res.ok ? 'success' : 'error')
           setDeleteTarget(null)
         }}
       />

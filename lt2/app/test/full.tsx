@@ -20,6 +20,7 @@ import {
   SOP_STATUS_LABELS, OFFICIAL_WA, OFFICIAL_IG, eventCouponDiscount, findRegistrationByWa,
   isDuplicateRegistration, validateWaNumber, checkPhotoQuota, validateAgeAtEvent,
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto, participantWaLink,
+  totalPrizeCash, prizeCashBreakdown,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
@@ -443,6 +444,14 @@ const remountWith = (state: AppState) => {
 }
 /** Reset ke state demo (bentuk seed lama) — dipakai mayoritas test stateful. */
 const resetDemo = () => remountWith(demoState())
+/** Panggil publishWinners secara sinkron (mode lokal) dan kembalikan
+ *  ActionResult-nya — helper `call` baru didefinisikan jauh di bawah file,
+ *  sementara test publishWinners ada di atasnya. */
+const publishWinnersSync = (eventId: number, selections: Parameters<typeof store.publishWinners>[1]) => {
+  let res: { ok: boolean; message?: string } | undefined
+  act(() => { res = store.publishWinners(eventId, selections) as { ok: boolean; message?: string } })
+  return res!
+}
 /** Reset ke seed live (1 event Ke-1, tanpa data demo). */
 const resetLive = () => act(() => store.resetData())
 
@@ -657,30 +666,43 @@ test('saveTemplate menambah dan memperbarui template berdasarkan templateType', 
   assert.equal(store.state.events.find((e) => e.id === 4)!.templates[0].layoutConfig.texts[0].x, 42)
 })
 
-test('publishWinners membuat pemenang, kupon GT/VO, dan mengubah status event', () => {
+test('publishWinners membuat pemenang dan mengubah status event (tanpa kupon retensi)', () => {
   resetDemo()
+  // OM-22: publish hanya dari CLOSED_JUDGING (gate berlaku di kedua mode).
+  act(() => store.setEventStatus(3, 'CLOSED_JUDGING'))
   const approved = store.state.registrations.filter((r) => r.eventId === 3 && isApprovedStatus(r.status))
   const selections = [
     { registrationId: approved[0].id, photoId: approved[0].photos[0].id, awardGroup: 'MAIN_CATEGORY' as const, awardTitle: 'Best of the Best', categoryScope: 'BABY' as const, cashPrize: 200000, trophyType: '4_LEGS' as const },
     { registrationId: approved[1].id, photoId: approved[1].photos[0].id, awardGroup: 'GOLDEN_TICKET' as const, awardTitle: 'Golden Ticket #1', categoryScope: 'ALL' as const, cashPrize: 0 },
     { registrationId: approved[2].id, photoId: approved[2].photos[0].id, awardGroup: 'VOUCHER_EXTRA' as const, awardTitle: 'Voucher 10rb #1', categoryScope: 'ALL' as const, cashPrize: 0 },
   ]
-  act(() => store.publishWinners(3, selections))
+  const res = publishWinnersSync(3, selections)
+  assert.equal(res.ok, true)
   const s = store.state
   assert.equal(s.events.find((e) => e.id === 3)?.status, 'ANNOUNCED')
   assert.equal(s.winners.filter((w) => w.eventId === 3).length, 3)
   assert.equal(s.winners.find((w) => w.awardTitle === 'Best of the Best')?.cashPrize, 200000)
-  const gt = s.coupons.find((c) => c.couponType === 'FREE_3_PHOTO' && c.issuedFromEventId === 3)!
-  const vo = s.coupons.find((c) => c.couponType === 'VOUCHER_10K' && c.issuedFromEventId === 3)!
-  assert.equal(gt.discountValue, 30000)
-  assert.equal(vo.discountValue, 10000)
-  assert.match(gt.couponCode, /^LT3-GT-\d+$/)
-  assert.match(vo.couponCode, /^LT3-VO-\d+$/)
-  assert.equal(gt.status, 'ACTIVE')
+  // OM-22: server tidak punya aksi pembuatan kupon retensi — publish
+  // TIDAK boleh membuat kupon GT/VO apa pun.
+  assert.equal(s.coupons.filter((c) => c.issuedFromEventId === 3 && (c.couponType === 'FREE_3_PHOTO' || c.couponType === 'VOUCHER_10K')).length, 0)
+  assert.equal((s.eventCoupons ?? []).filter((c) => c.eventId === 3).length, 0)
 })
 
-test('publishWinners membatasi maksimal 20 kupon GT/VO dan menduplikasi peserta', () => {
+test('publishWinners ditolak bila event belum CLOSED_JUDGING', () => {
   resetDemo()
+  const approved = store.state.registrations.filter((r) => r.eventId === 3 && isApprovedStatus(r.status))
+  const res = publishWinnersSync(3, [{
+    registrationId: approved[0].id, photoId: approved[0].photos[0].id,
+    awardGroup: 'MAIN_CATEGORY' as const, awardTitle: 'Best of the Best', categoryScope: 'BABY' as const, cashPrize: 200000,
+  }])
+  assert.equal(res.ok, false)
+  assert.equal(store.state.events.find((e) => e.id === 3)?.status, 'OPEN')
+  assert.equal(store.state.winners.filter((w) => w.eventId === 3).length, 0)
+})
+
+test('publishWinners menduplikasi peserta per predikat tanpa membuat kupon retensi', () => {
+  resetDemo()
+  act(() => store.setEventStatus(3, 'CLOSED_JUDGING'))
   const s0 = store.state
   const approved = s0.registrations.filter((r) => r.eventId === 3 && isApprovedStatus(r.status))
   const selections = Array.from({ length: 25 }, (_, i) => ({
@@ -693,7 +715,8 @@ test('publishWinners membatasi maksimal 20 kupon GT/VO dan menduplikasi peserta'
   }))
   act(() => store.publishWinners(3, selections))
   assert.equal(store.state.winners.filter((w) => w.eventId === 3).length, approved.length)
-  assert.equal(store.state.coupons.filter((c) => c.issuedFromEventId === 3 && c.couponType === 'FREE_3_PHOTO').length, approved.length)
+  // OM-22: tidak ada kupon retensi yang dibuat dari publish.
+  assert.equal(store.state.coupons.filter((c) => c.issuedFromEventId === 3 && c.couponType === 'FREE_3_PHOTO').length, 0)
 })
 
 test('approveRegistration menyimpan jejak kupon yang ditebus', () => {
@@ -716,6 +739,7 @@ test('publishWinners mempertahankan pemenang lama di luar slot (tidak menghapus 
     registrationId: s0.registrations[0].id, photoId: s0.registrations[0].photos[0].id,
     awardGroup: 'MAIN_CATEGORY' as const, awardTitle: 'Juara Umum', categoryScope: 'ALL' as const, cashPrize: 100000,
   }]
+  act(() => store.setEventStatus(2, 'CLOSED_JUDGING'))
   act(() => store.publishWinners(2, sel))
   const after = store.state.winners.filter((w) => w.eventId === 2)
   // 2 pemenang seed dipertahankan + 1 seleksi baru = 3
@@ -723,6 +747,7 @@ test('publishWinners mempertahankan pemenang lama di luar slot (tidak menghapus 
   // baris pemenang lama tetap sama (id dipertahankan, alamat/fulfillment tidak hilang)
   for (const w of before) assert.ok(after.some((a) => a.id === w.id))
   // publish ulang seleksi yang sama tidak menduplikasi pemenang
+  act(() => store.setEventStatus(2, 'CLOSED_JUDGING'))
   act(() => store.publishWinners(2, sel))
   assert.equal(store.state.winners.filter((w) => w.eventId === 2).length, 3)
 })
@@ -1200,7 +1225,7 @@ const pages: [string, () => ReactElement, string[]][] = [
   ['/owner/template', Template, ['Visual Template Builder', 'Live Preview']],
   ['/owner/penjurian', Penjurian, ['Panel Penjurian', 'Publish Winners']],
   ['/owner/histori', Histori, ['Histori Lintas Event']],
-  ['/owner/keuangan', Keuangan, ['Pusat Keuangan', 'Omzet Bersih', 'Metode Pembayaran']],
+  ['/owner/keuangan', Keuangan, ['Pusat Keuangan', 'Omzet Kotor', 'Metode Pembayaran']],
   ['/owner/akun', Akun, ['Daftar Akun']],
   ['/owner/hadiah', Hadiah, ['Daftar Hadiah', 'Tambah Hadiah']],
   ['/owner/paket', Paket, ['Paket Pendaftaran', 'Tambah Paket']],
@@ -1433,6 +1458,7 @@ test('updateEngagement mencatat like/komentar dan membatasi nilai negatif', () =
 test('publishWinners memajukan peserta ke JUDGED', () => {
   resetDemo()
   const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  act(() => store.setEventStatus(3, 'CLOSED_JUDGING'))
   act(() => store.publishWinners(3, [{
     registrationId: cinta.id, photoId: cinta.photos[0].id,
     awardGroup: 'MAIN_CATEGORY' as const, awardTitle: 'Best of the Best', categoryScope: 'BABY' as const, cashPrize: 200000,
@@ -1868,24 +1894,35 @@ test('P&L: biaya Voucher/Golden Ticket dikecualikan, hadiah tunai hanya bila ada
   const f = buildFinance(withCosts, 2)
   assert.equal(f.costItemsTotal, 100000)
   assert.equal(f.excludedCosts, 200000)
-  assert.equal(f.prizeCash, 300000)
-  assert.equal(f.totalCosts, 400000)
-  assert.equal(f.profit, 80000 - 400000)
+  // OC-6: definisi tunggal cara KOTOR — gross 80.000, kupon 0, tunai
+  // 300.000, barang 100.000 → laba prakiraan & aktual −320.000.
+  assert.equal(f.grossIncome, 80000)
+  assert.equal(f.couponCost, 0)
+  assert.equal(f.cashPrizes, 300000)
+  assert.equal(f.totalPrizeValue, 300000)
+  assert.equal(f.profitForecast, -320000)
+  assert.equal(f.profitActual, -320000)
+  assert.equal(f.profit, -320000, 'alias deprecated profit = profitActual')
   assert.equal(f.verdict, 'Rugi')
   assert.equal(f.mode, 'Aktual')
-  assert.equal(f.margin, -400)
-  assert.equal(f.breakEvenRegistrations, 10)
-  // Dua pemenang 'Best of the Best' dengan satu baris Prize → hadiah dihitung sekali.
+  assert.equal(f.marginForecast, -400)
+  // OC-6: titik impas dihapus (server menetapkan 0).
+  assert.equal(f.breakEvenRegistrations, 0)
+  // OM-23: dua pemenang 'Best of the Best' dengan satu baris Prize →
+  // hadiah dihitung PER BARIS Winner: 300.000 + 200.000 = 500.000.
   const s2 = demoState()
   s2.prizes = makePrizes(2)
   const dup = { ...s2.winners[0], id: 'win_dup', registrationId: s2.registrations[1].id }
   const f2 = buildFinance({ ...s2, winners: [...s2.winners, dup] }, 2)
-  assert.equal(f2.prizeCash, 300000)
+  assert.equal(f2.cashPrizes, 500000)
   assert.equal(f2.prizes, 500000)
-  // Event OPEN tanpa pemenang: Prakiraan, hadiah tunai 0.
+  // Event OPEN tanpa pemenang: Prakiraan, hadiah tunai 0, laba = kotor.
   const f3 = buildFinance(demoState(), 3)
   assert.equal(f3.mode, 'Prakiraan')
-  assert.equal(f3.prizeCash, 0)
+  assert.equal(f3.cashPrizes, 0)
+  assert.equal(f3.grossIncome, 230000)
+  assert.equal(f3.profitForecast, 230000)
+  assert.equal(f3.profitActual, 230000)
   assert.equal(f3.verdict, 'Untung')
 })
 
@@ -1906,6 +1943,31 @@ test('kupon event: klaim, lepas manual, klaim basi >48 jam dilepas', () => {
   assert.equal(call(() => store.releaseStaleEventCouponClaims()), 1)
   assert.equal(store.state.eventCoupons.find((c) => c.id === 'ec2')?.status, 'ACTIVE')
   assert.equal(call(() => store.releaseStaleEventCouponClaims()), 0)
+})
+
+test('OM-31: kupon REDEEMED / pernah dipakai tidak bisa diedit atau dihapus', async () => {
+  reset2()
+  const used = {
+    id: 'ec31', eventId: 3, kind: 'Voucher' as const, code: 'PAKAI31',
+    discountType: 'fixed' as const, discountValue: 5000, appliesToPackageIds: [] as string[],
+    limit: 5, usedCount: 1, status: 'REDEEMED' as const,
+  }
+  act(() => store.saveEventCoupon(used))
+  let editRes: { ok: boolean; message?: string } | undefined
+  await act(async () => { editRes = await store.saveCoupon({ id: 'ec31', couponCode: 'PAKAI31', kind: 'VOUCHER', discountKind: 'FIXED', discountValue: 9000, eventId: 3, packageIds: [] }) })
+  assert.equal(editRes?.ok, false, 'edit kupon REDEEMED harus ditolak')
+  assert.equal(store.state.eventCoupons.find((c) => c.id === 'ec31')?.discountValue, 5000, 'nilai kupon tidak berubah')
+  let delRes: { ok: boolean; message?: string } | undefined
+  await act(async () => { delRes = await store.deleteCoupon('ec31') })
+  assert.equal(delRes?.ok, false, 'hapus kupon REDEEMED harus ditolak')
+  assert.ok(store.state.eventCoupons.some((c) => c.id === 'ec31'), 'kupon tetap ada')
+  // Kupon ACTIVE yang belum pernah dipakai tetap bisa dihapus.
+  const fresh = { ...used, id: 'ec32', code: 'SEGAR32', usedCount: 0, status: 'ACTIVE' as const }
+  act(() => store.saveEventCoupon(fresh))
+  let delFresh: { ok: boolean; message?: string } | undefined
+  await act(async () => { delFresh = await store.deleteCoupon('ec32') })
+  assert.equal(delFresh?.ok, true)
+  assert.equal(store.state.eventCoupons.some((c) => c.id === 'ec32'), false)
 })
 
 test('ekspor CSV + backup JSON mencatat lastExportAt', () => {
@@ -2666,15 +2728,15 @@ const renderOwner = (Component: () => ReactElement, path: string) => {
   )
 }
 
-test('hadiah: total tunai dihitung dari daftar (Rp 425.000), bukan hardcode', () => {
+test('hadiah: total tunai dihitung per slot dari daftar (Rp 850.000), bukan hardcode', () => {
   const html = renderOwner(Hadiah, '/owner/hadiah')
-  assert.ok(html.includes('Rp 425.000'), 'total tunai 6 hadiah SOP harus Rp 425.000')
+  assert.ok(html.includes('Rp 850.000'), 'total tunai 6 hadiah SOP harus Rp 850.000 (4 hadiah × 2 slot)')
   assert.ok(html.includes('Best of the Best'))
   assert.ok(html.includes('Giveaway 3 Piala Marmer'))
   // Total dihitung dari state, bukan teks statis: ubah satu hadiah, total ikut berubah.
   const seed = demoState()
-  const total = seed.prizes.filter((p) => p.eventId === 3).reduce((s, p) => s + p.cashAmount, 0)
-  assert.equal(total, 425000)
+  const total = totalPrizeCash(seed.prizes.filter((p) => p.eventId === 3))
+  assert.equal(total, 850000)
 })
 
 test('hadiah ↔ biaya: hapus hadiah melepas kaitan baris biaya (tidak menghapus baris)', () => {
@@ -2703,15 +2765,98 @@ test('buildFinance P&L: mode Prakiraan untuk event OPEN, hadiah tunai hanya bila
   const seed = demoState()
   const f3 = buildFinance(seed, 3)
   assert.equal(f3.mode, 'Prakiraan')
-  assert.equal(f3.prizeCash, 0)
+  assert.equal(f3.cashPrizes, 0)
   assert.equal(f3.costItemsTotal, 0, 'semua baris biaya seed masih Rencana')
-  assert.equal(f3.totalCosts, 0)
-  assert.equal(f3.profit, f3.net)
+  assert.equal(f3.totalPrizeValue, 0)
+  // OC-6: laba = omzet KOTOR (230.000), bukan net (180.000).
+  assert.equal(f3.grossIncome, 230000)
+  assert.equal(f3.profitForecast, 230000)
+  assert.equal(f3.profitActual, f3.grossIncome)
   const f2 = buildFinance(seed, 2)
   assert.equal(f2.mode, 'Aktual')
-  assert.equal(f2.prizeCash, 300000, 'Best of the Best 200rb + Juara Umum 100rb')
+  assert.equal(f2.cashPrizes, 300000, 'Best of the Best 200rb + Juara Umum 100rb')
   assert.equal(f2.excludedCosts, 0)
-  assert.ok(f2.breakEvenRegistrations >= 0)
+  assert.equal(f2.breakEvenRegistrations, 0, 'titik impas dihapus (OC-6)')
+})
+
+test('OC-6 regresi: GT Rp 30.000 + pemenang Rp 200.000 + operasional Rp 50.000 → laba −250.000', () => {
+  const s = demoState()
+  const gtReg = {
+    ...s.registrations.find((r) => r.eventId === 2)!,
+    id: 'reg-gt', eventId: 2, status: 'REGISTERED' as const,
+    originalAmount: 30000, discountAmount: 30000, finalAmount: 0,
+    eventCouponId: 'ec-gt',
+  }
+  const gtCoupon = {
+    id: 'ec-gt', eventId: 2, kind: 'GOLDEN_TICKET' as const, code: 'GT-TEST',
+    discountType: 'full' as const, discountValue: 0, appliesToPackageIds: [] as string[],
+    limit: 1, usedCount: 1, status: 'REDEEMED' as const,
+  }
+  const winner = { ...s.winners.find((w) => w.eventId === 2)!, id: 'win-gt', cashPrize: 200000 }
+  const state: AppState = {
+    ...s,
+    registrations: s.registrations.filter((r) => r.eventId !== 2).concat([gtReg as Registration]),
+    winners: s.winners.filter((w) => w.eventId !== 2).concat([winner as Winner]),
+    eventCoupons: [gtCoupon],
+    costItems: [{
+      id: 'c-op', eventId: 2, name: 'Operasional', category: 'OPERASIONAL' as const,
+      quantity: 1, unitCost: 50000, totalCost: 50000, status: 'DIBELI' as const,
+    }],
+  }
+  const f = buildFinance(state, 2)
+  assert.equal(f.grossIncome, 30000)
+  assert.equal(f.couponCost, 30000, 'GT REDEEMED = harga paket penuh')
+  assert.equal(f.netIncome, 0)
+  assert.equal(f.cashPrizes, 200000)
+  assert.equal(f.totalPrizeValue, 230000)
+  assert.equal(f.profitForecast, -250000)
+  assert.equal(f.profitActual, -250000)
+})
+
+test('OC-6 regresi: kupon LOCKED belum dihitung sebagai biaya kupon', () => {
+  const s = demoState()
+  const lockedReg = {
+    ...s.registrations.find((r) => r.eventId === 2)!,
+    id: 'reg-locked', eventId: 2, status: 'PENDING_VERIFY' as const,
+    originalAmount: 30000, discountAmount: 30000, finalAmount: 0,
+    eventCouponId: 'ec-locked',
+  }
+  const lockedCoupon = {
+    id: 'ec-locked', eventId: 2, kind: 'VOUCHER' as const, code: 'VO-LOCKED',
+    discountType: 'fixed' as const, discountValue: 30000, appliesToPackageIds: [] as string[],
+    limit: 1, usedCount: 0, status: 'LOCKED' as const,
+  }
+  const state: AppState = {
+    ...s,
+    registrations: s.registrations.filter((r) => r.eventId !== 2).concat([lockedReg as Registration]),
+    winners: s.winners.filter((w) => w.eventId !== 2),
+    eventCoupons: [lockedCoupon],
+    costItems: [],
+  }
+  const f = buildFinance(state, 2)
+  assert.equal(f.grossIncome, 30000, 'PENDING_VERIFY ikut dihitung (kotor)')
+  assert.equal(f.couponCost, 0, 'LOCKED belum dihitung')
+  assert.equal(f.profitForecast, 30000)
+})
+
+test('OC-5 regresi: total hadiah tunai per slot = Rp 850.000 (4 hadiah × 2 slot)', () => {
+  const prizes = makePrizes(2)
+  assert.equal(totalPrizeCash(prizes), 850000)
+  const breakdown = prizeCashBreakdown(prizes)
+  // 5 baris MAIN_CATEGORY (termasuk Best Popular Rp 0); 4 di antaranya tunai.
+  assert.equal(breakdown.length, 5)
+  const cashRows = breakdown.filter((b) => b.totalCash > 0)
+  assert.equal(cashRows.length, 4)
+  for (const b of cashRows) assert.equal(b.slots, 2, `${b.name} dibuka untuk Baby + Kids`)
+  assert.deepEqual(cashRows.map((b) => b.totalCash).sort((a, b) => b - a), [400000, 200000, 150000, 100000])
+})
+
+test('C5 regresi: Golden Ticket (discountType full) menutup harga paket penuh', () => {
+  const gt = { discountType: 'full' as const, discountValue: 0, appliesToPackageIds: [] as string[] }
+  assert.equal(eventCouponDiscount(gt, { id: 'cat-2-REG_3', price: 30000 }), 30000)
+  assert.equal(eventCouponDiscount(gt, { id: 'cat-2-REG_3', price: 30000 }) - 30000, 0, 'finalAmount = 0')
+  const voucher = { discountType: 'fixed' as const, discountValue: 10000, appliesToPackageIds: [] as string[] }
+  assert.equal(eventCouponDiscount(voucher, { id: 'cat-2-REG_1', price: 50000 }), 10000)
 })
 
 test('exportCsv buku biaya berisi baris seed dan mencatat waktu ekspor terakhir', () => {
@@ -2927,14 +3072,17 @@ test('pesan WA Verifikasi mengikuti status + nomor peserta (live: waMessageFor i
 test('pesan WA Pengiriman meminta alamat, menyebut kontes + predikat (live: waAddressRequest internal)', () => {
   reset2()
   const html = renderPublic('/admin/pengiriman', Pengiriman)
-  const m = html.match(/href="(https:\/\/wa\.me\/[^"]+)"[^>]*aria-label="Kirim WA minta alamat ke Alya Putri"/)
-  assert.ok(m, 'tautan Kirim WA Alya Putri tidak ada')
+  // Bima (SHIPPED) masih bisa dimintai alamat lewat WA; Alya (COMPLETED)
+  // tidak lagi — alamatnya sudah terkunci (mA-14).
+  const m = html.match(/href="(https:\/\/wa\.me\/[^"]+)"[^>]*aria-label="Kirim WA minta alamat ke Bima Pratama"/)
+  assert.ok(m, 'tautan Kirim WA Bima Pratama tidak ada')
   const msg = decodeURIComponent(m[1].split('text=')[1])
   assert.match(msg, /Laksha Tuah Photo Contest/)
   assert.match(msg, /Event Ke-2/)
-  assert.match(msg, /Best of the Best/)
+  assert.match(msg, /Juara Umum/)
   assert.match(msg, /alamat lengkap/)
   assert.match(msg, /Cek Status/)
+  assert.equal(html.includes('aria-label="Kirim WA minta alamat ke Alya Putri"'), false, 'pemenang COMPLETED tidak lagi dimintai alamat lewat WA')
 })
 
 test('validasi Manual: duplikat, kuota foto, WA, usia dari tanggal buka event', () => {
@@ -3286,8 +3434,9 @@ test('OM-2: buildFinance tidak double-count biaya emas terkait hadiah', () => {
   // Biaya emas dihitung sekali Rp 1.900.000 (bukan Rp 3.800.000 dari
   // totalCost basi); hadiah tunai sekali Rp 200.000 — tidak dobel.
   assert.equal(f.costItemsTotal, 1900000)
-  assert.equal(f.prizeCash, 300000)
-  assert.equal(f.totalCosts, 2200000)
+  assert.equal(f.cashPrizes, 300000)
+  assert.equal(f.goodsCostActual, 1900000)
+  assert.equal(f.profitActual, 80000 - 1900000 - 300000)
 })
 
 test('OM-4: CSV buku biaya memakai total emas + kolom Basis/Gram', () => {
@@ -3400,10 +3549,11 @@ test('gasMap: mapGasPrizeToLocal memetakan hadiah SOP ke Prize live (sertifikat 
   assert.equal(noCert.prizeType, 'PIALA')
 })
 
-test('gasMap: mapGasCouponToLocal memecah appliesToPackageIds dan memetakan full → fixed 0', () => {
+test('gasMap: mapGasCouponToLocal memecah appliesToPackageIds dan memetakan full → full (C5/OC-7)', () => {
   const coupon = mapGasCouponToLocal({ id: 'cpn-1', eventId: 1, kind: 'Golden Ticket', code: 'GT-1', discountType: 'full', discountValue: 0, appliesToPackageIds: 'pkg-reg_3,pkg-reg_1', limit: 20, usedCount: 0, expiresAt: '', status: 'ACTIVE', lockedByRegistrationId: '', lockedAt: '' })
   assert.deepEqual(coupon.appliesToPackageIds, ['pkg-reg_3', 'pkg-reg_1'])
-  assert.equal(coupon.discountType, 'fixed')
+  // C5/OC-7: 'full' (Golden Ticket) dipertahankan — bukan lagi 'fixed' 0.
+  assert.equal(coupon.discountType, 'full')
   assert.equal(coupon.discountValue, 0)
   const pct = mapGasCouponToLocal({ id: 'cpn-2', eventId: 1, kind: 'Voucher', code: 'VO-25', discountType: 'percent', discountValue: 25, appliesToPackageIds: '', limit: 0, usedCount: 0, status: 'ACTIVE' })
   assert.equal(pct.discountType, 'percent')
@@ -3446,7 +3596,9 @@ test('gasMap: mapGasRegistrationToLocal memetakan pendaftaran + foto terurut', (
   assert.equal(reg.photos.length, 2)
   assert.equal(reg.photos[0].id, 'pho-1', 'foto harus terurut berdasarkan photoIndex')
   assert.equal(reg.photos[0].isShortlisted, true)
-  assert.equal(reg.photos[0].rawPhotoUrl, 'https://example.invalid/f1.jpg')
+  // C3: server tidak lagi mengirim URL Telegram — rawPhotoUrl selalu ''
+  // (foto diambil lewat proksi getPhoto).
+  assert.equal(reg.photos[0].rawPhotoUrl, '')
   assert.equal(reg.paymentMethodId, null, 'GAS tidak menyimpan paymentMethodId')
 })
 

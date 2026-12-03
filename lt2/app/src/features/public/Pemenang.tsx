@@ -1,16 +1,19 @@
 import { useState } from 'react'
 import { Award, Download, Trophy } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
+import { Badge, Button, Card, EmptyState, SectionTitle, Select, useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
-import { certificateLabel, getEvent, rupiah, winnerTrophyLabel } from '../../lib/utils'
+import { certificateLabel, getEvent, isTestEventTitle, rupiah, winnerTrophyLabel } from '../../lib/utils'
 import { downloadCertificate } from '../../lib/certificate'
+import { fetchPhotoDataUrl } from '../../lib/gasPhoto'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration, Winner } from '../../types'
 
 export function Pemenang() {
   const { state } = useStore()
-  const announced = state.events.filter((e) => e.status === 'ANNOUNCED' || e.status === 'ARCHIVED')
+  const toast = useToast()
+  // OM-34: event TEST (dummy) tidak pernah tampil sebagai pemenang publik.
+  const announced = state.events.filter((e) => (e.status === 'ANNOUNCED' || e.status === 'ARCHIVED') && !isTestEventTitle(e.title))
   const [eventId, setEventId] = useState<number>(announced[0]?.id ?? 0)
   const event = getEvent(state.events, eventId)
   const winners = state.winners.filter((w) => w.eventId === eventId)
@@ -110,7 +113,13 @@ export function Pemenang() {
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
                     <span className="flex min-w-0 items-center gap-1 text-[11px] text-slate-400"><Trophy size={12} className="shrink-0" /> <span className="truncate">Tema: {event?.theme}</span></span>
-                    {hasCert(w) && <Button size="sm" variant="ghost" className="shrink-0" onClick={() => void downloadCertificate(state, reg, w.awardTitle, photoUrl)}><Download size={14} /> E-Sertifikat</Button>}
+                    {hasCert(w) && <Button size="sm" variant="ghost" className="shrink-0" onClick={async () => {
+                      // C3: foto sertifikat di-resolve lewat getPhoto dari
+                      // selectedPhotoId — selectedPhotoUrl kosong di GAS.
+                      const url = photoUrl || (w.selectedPhotoId ? await fetchPhotoDataUrl(w.selectedPhotoId) ?? undefined : undefined)
+                      const ok = await downloadCertificate(state, reg, w.awardTitle, url)
+                      toast(ok ? 'E-Sertifikat siap cetak (300 DPI) diunduh.' : 'Template sertifikat belum tersedia.', ok ? 'success' : 'error')
+                    }}><Download size={14} /> E-Sertifikat</Button>}
                   </div>
                 </Card>
               )

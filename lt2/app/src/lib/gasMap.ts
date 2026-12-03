@@ -1026,23 +1026,28 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
 
   if (hasSession) {
     // Pendaftaran lengkap per event (listRegistrations menyaring per event).
+    // Bila jawabannya tidak membawa `items` (bentuk tak terduga / mock),
+    // baseline galeri publik dipertahankan — jangan timpa dengan kosong.
     const allRegs: Registration[] = []
+    let regsShapeOk = true
     for (const ev of events) {
       const regs = await gas<{ items: GasRow[] }>(
         'listRegistrations',
         { eventId: ev.id },
         { withSession: true },
       )
-      for (const r of regs.items ?? []) {
+      if (!Array.isArray(regs.items)) { regsShapeOk = false; break }
+      for (const r of regs.items) {
         allRegs.push(mapGasRegistrationToLocal(r, (r.photos as GasRow[] | undefined) ?? [], packageIdMap))
       }
     }
-    registrations = allRegs
+    if (regsShapeOk) registrations = allRegs
     // Tabel staf lengkap (semua status — termasuk slide tersembunyi,
     // testimoni PENDING, pengumuman/FAQ tidak aktif) — OC-9/OC-10/
     // OC-12/OC-13: lewat listTable, bukan aksi publik yang menyaring.
     // Templates ikut (A2). Kegagalan satu tabel di sini tidak boleh
-    // meruntuhkan hidrasi — baseline publik di atas tetap dipakai.
+    // meruntuhkan hidrasi — baseline publik di atas tetap dipakai; begitu
+    // pula jawaban tanpa `items` (bentuk tak terduga) tidak menimpa baseline.
     try {
       const [winRows, slideRows, testiRows, annRows, faqRows, templateRows] = await Promise.all([
         gas<{ items: GasRow[] }>('listTable', { table: 'Winners' }, { withSession: true }),
@@ -1052,20 +1057,22 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
         gas<{ items: GasRow[] }>('listTable', { table: 'FaqItems' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'Templates' }, { withSession: true }),
       ])
-      winners = (winRows.items ?? []).map(mapGasWinnerToLocal)
-      // OM-3: usageCount hadiah dihitung dari Winners (bukan kolom Sheet
-      // yang selalu 0 setelah hydrate) — dipakai guard hapus hadiah.
-      for (const p of prizes) {
-        p.usageCount = winners.filter((w) => w.prizeId === p.id).length
+      if (Array.isArray(winRows.items)) {
+        winners = (winRows.items ?? []).map(mapGasWinnerToLocal)
+        // OM-3: usageCount hadiah dihitung dari Winners (bukan kolom Sheet
+        // yang selalu 0 setelah hydrate) — dipakai guard hapus hadiah.
+        for (const p of prizes) {
+          p.usageCount = winners.filter((w) => w.prizeId === p.id).length
+        }
       }
-      const staffSlides = (slideRows.items ?? []).map(mapGasHomeSlideToLocal)
+      const staffSlides = Array.isArray(slideRows.items) ? (slideRows.items ?? []).map(mapGasHomeSlideToLocal) : []
       if (staffSlides.length > 0) {
         homeSlides.length = 0
         homeSlides.push(...staffSlides)
       }
-      testimonials = (testiRows.items ?? []).map(mapGasTestimonialToLocal)
-      announcements = (annRows.items ?? []).map(mapGasAnnouncementToLocal)
-      faqItems = (faqRows.items ?? []).map(mapGasFaqItemToLocal)
+      if (Array.isArray(testiRows.items)) testimonials = (testiRows.items ?? []).map(mapGasTestimonialToLocal)
+      if (Array.isArray(annRows.items)) announcements = (annRows.items ?? []).map(mapGasAnnouncementToLocal)
+      if (Array.isArray(faqRows.items)) faqItems = (faqRows.items ?? []).map(mapGasFaqItemToLocal)
       // A2: template dari GAS (layoutConfig JSON) menempel ke event-nya.
       const gasTemplates = (templateRows.items ?? [])
         .map(mapGasTemplateToLocal)

@@ -20,10 +20,16 @@ export function Histori() {
       regs: f.registrations,
       baby: f.approved.filter((r) => r.category === 'BABY').length,
       kids: f.approved.filter((r) => r.category === 'KIDS').length,
-      omzet: f.net,
+      // OC-6: angka memakai definisi tunggal cara KOTOR (sama dengan
+      // server + halaman Keuangan): omzet = grossIncome, bukan net.
+      omzet: f.grossIncome,
       regularOmzet: regular.reduce((s, r) => s + r.finalAmount, 0),
       zonkOmzet: antiZonk.reduce((s, r) => s + r.finalAmount, 0),
-      prizes: f.prizes,
+      prizes: f.cashPrizes,
+      couponCost: f.couponCost,
+      totalPrizeValue: f.totalPrizeValue,
+      profitForecast: f.profitForecast,
+      profitActual: f.profitActual,
       coupons: f.coupons,
       redeemed: f.redeemed,
     }
@@ -57,9 +63,22 @@ export function Histori() {
                 <div className="space-y-3">
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <StatCard animate label="Pendaftar Disetujui" value={s.baby + s.kids} sub={`Baby ${s.baby} · Kids ${s.kids}`} icon={<Users size={20} />} />
-                    <StatCard label="Omzet" value={rupiah(s.omzet)} sub={`Reguler ${rupiah(s.regularOmzet)}`} icon={<ChartNoAxesCombined size={20} />} />
+                    <StatCard label="Omzet Kotor" value={rupiah(s.omzet)} sub={`Reguler ${rupiah(s.regularOmzet)}`} icon={<ChartNoAxesCombined size={20} />} />
                     <StatCard label="Anti Zonk" value={rupiah(s.zonkOmzet)} sub="Promo piala" icon={<Coins size={20} />} />
-                    <StatCard label="Total Hadiah Tunai" value={rupiah(s.prizes)} sub="Dari pemenang" icon={<Coins size={20} />} />
+                    <StatCard label="Total Hadiah Tunai" value={rupiah(s.prizes)} sub="Per baris pemenang" icon={<Coins size={20} />} />
+                  </div>
+                  {/* OC-6: baris P&L (definisi tunggal cara kotor) per event. */}
+                  <div className="rounded-xl border border-brand-200 bg-brand-50/50 p-4">
+                    <p className="label">Laba / Rugi Event (cara kotor)</p>
+                    <div className="mt-1 grid gap-x-4 gap-y-1 text-sm text-slate-700 sm:grid-cols-2">
+                      <p>Omzet kotor: <strong>{rupiah(s.omzet)}</strong></p>
+                      <p>Biaya kupon (ditebus): <strong className="text-rose-600">−{rupiah(s.couponCost)}</strong></p>
+                      <p>Hadiah tunai: <strong className="text-amber-600">−{rupiah(s.prizes)}</strong></p>
+                      <p>Total nilai hadiah: <strong>{rupiah(s.totalPrizeValue)}</strong></p>
+                      <p>Laba prakiraan: <strong className={s.profitForecast >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{rupiah(s.profitForecast)}</strong></p>
+                      <p>Laba aktual: <strong className={s.profitActual >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{rupiah(s.profitActual)}</strong></p>
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-slate-500">Laba = omzet kotor − biaya kupon − hadiah tunai − biaya modal (prakiraan: semua biaya; aktual: yang sudah dibeli/dibayar). Sama dengan panel Untung/Rugi di halaman Keuangan dan laporan server.</p>
                   </div>
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="rounded-xl border border-slate-200 p-4">

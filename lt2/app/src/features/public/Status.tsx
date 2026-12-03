@@ -6,7 +6,7 @@ import { Badge, Button, Card, EmptyState, Input, Lightbox, Textarea, useToast, t
 import { downloadCertificate } from '../../lib/certificate'
 import { resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
-import { resolvePhotoUrls } from '../../lib/gasPhoto'
+import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { eventIg, eventWa, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateWaNumber } from '../../lib/utils'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration } from '../../types'
@@ -269,7 +269,11 @@ export function Status() {
           return
         }
       }
-      const ok = await downloadCertificate(state, registration, 'Sertifikat Partisipasi', registration.photos[0]?.rawPhotoUrl)
+      // C3: foto sertifikat di-resolve dulu lewat proksi getPhoto — di
+      // mode GAS rawPhotoUrl kosong dan sertifikat akan tanpa foto.
+      const [resolvedReg] = await resolveRegistrationPhotos([registration])
+      const photoUrl = resolvedReg?.photos[0]?.rawPhotoUrl ?? registration.photos[0]?.rawPhotoUrl
+      const ok = await downloadCertificate(state, registration, 'Sertifikat Partisipasi', photoUrl)
       toast(ok ? 'E-Sertifikat siap cetak (300 DPI) diunduh.' : 'Template sertifikat belum tersedia.', ok ? 'success' : 'error')
     } catch {
       toast('Gagal membuat sertifikat.', 'error')

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { AlertTriangle, Crown, KeyRound, Pencil, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { AlertTriangle, Crown, KeyRound, LogOut, Pencil, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
 import { useStore, type RecoveryResult, type StaffUserInput } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, RecoveryCodeDisplay, SectionTitle, Select, useToast } from '../../components/ui'
 import { formatDate } from '../../lib/utils'
@@ -23,7 +23,7 @@ import type { AppUser, Role } from '../../types'
  *    terakhir tidak dapat dihapus (ditegakkan server).
  */
 export function Akun() {
-  const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword } = useStore()
+  const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword, listSessions, revokeSession, gasLogout } = useStore()
   const toast = useToast()
   const [editing, setEditing] = useState<AppUser | null>(null)
   const [name, setName] = useState('')
@@ -40,6 +40,41 @@ export function Akun() {
   const [confirmRegen, setConfirmRegen] = useState(false)
   const [codeBusy, setCodeBusy] = useState(false)
   const [codeMade, setCodeMade] = useState(false)
+
+  // OC-2: di mode GAS, daftar sesi diambil dari server (listSessions,
+  // OWNER-only, tanpa token) — bukan dari cache lokal. Sesi bisa dicabut
+  // satu per satu (revokeSession). Di mode lokal, daftar berasal dari
+  // state.sessions dan pencabutan hanya menghapusnya secara lokal.
+  type ServerSession = { id: string; userId: string; email: string; name: string; role: string; expiresAt: string; expired: boolean; createdAt: string }
+  const [serverSessions, setServerSessions] = useState<ServerSession[] | null>(null)
+  const [sessionsLoading, setSessionsLoading] = useState(false)
+  const [revokeBusyId, setRevokeBusyId] = useState<string | null>(null)
+  const refreshSessions = async () => {
+    if (!gasEnabled) { setServerSessions(null); return }
+    setSessionsLoading(true)
+    try {
+      setServerSessions(await listSessions())
+    } catch {
+      setServerSessions(null)
+    } finally {
+      setSessionsLoading(false)
+    }
+  }
+  useEffect(() => { void refreshSessions() }, [gasEnabled])
+  const revoke = async (s: ServerSession | { id: string; userId: string }) => {
+    setRevokeBusyId(s.id)
+    const res = await revokeSession(s.id)
+    setRevokeBusyId(null)
+    toast(res.message, res.ok ? 'success' : 'error')
+    if (!res.ok) return
+    if (s.userId === session?.userId) {
+      // Mencabut sesi sendiri = keluar sekarang.
+      gasLogout()
+      toast('Sesi Anda dicabut — Anda sudah keluar.')
+      return
+    }
+    void refreshSessions()
+  }
 
   // ADAPTASI PORT: tanpa server actions (`api.listActiveSessions` /
   // `api.getRecoveryStatus`) — sesi aktif & status kode pemulihan
@@ -191,7 +226,32 @@ export function Akun() {
           </div>
           <div className="min-w-0">
             <p className="label">Sesi aktif di server</p>
-            {activeSessions.length === 0 ? (
+            {gasEnabled ? (
+              sessionsLoading ? (
+                <p className="text-sm text-slate-500">Memuat daftar sesi…</p>
+              ) : serverSessions === null ? (
+                <p className="text-sm text-slate-500">Daftar sesi tidak dapat dimuat — periksa koneksi lalu muat ulang.</p>
+              ) : serverSessions.length === 0 ? (
+                <p className="text-sm text-slate-500">Tidak ada sesi aktif tercatat.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {serverSessions.map((s) => (
+                    <div key={s.id} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${s.expired ? 'bg-slate-300' : 'bg-emerald-500'}`} />
+                      <span className="min-w-0 flex-1 basis-36 break-words text-slate-700 [overflow-wrap:anywhere]"><strong>{s.name}</strong> · {s.email}</span>
+                      <Badge tone={s.role === 'OWNER' ? 'amber' : 'blue'}>{s.role}</Badge>
+                      {s.expired && <Badge tone="slate">Kedaluwarsa</Badge>}
+                      <span className="shrink-0 text-[11px] text-slate-400">{formatDate(s.createdAt, true)}{s.expiresAt ? ` · s.d. ${formatDate(s.expiresAt, true)}` : ''}</span>
+                      {!s.expired && (
+                        <Button size="sm" variant="ghost" disabled={revokeBusyId === s.id} onClick={() => void revoke(s)}>
+                          <LogOut size={12} /> {revokeBusyId === s.id ? 'Mencabut…' : s.userId === session?.userId ? 'Cabut (saya)' : 'Cabut'}
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : activeSessions.length === 0 ? (
               <p className="text-sm text-slate-500">Tidak ada sesi aktif tercatat.</p>
             ) : (
               <div className="space-y-1.5">
@@ -205,7 +265,7 @@ export function Akun() {
                 ))}
               </div>
             )}
-            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Menonaktifkan akun memutus akses loginnya; sesi yang sudah berjalan berhenti berlaku pada pemeriksaan berikutnya.</p>
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Menonaktifkan akun memutus akses loginnya; sesi yang sudah berjalan berhenti berlaku pada pemeriksaan berikutnya. Di mode GAS, sesi dapat dicabut langsung dari sini (mencabut sesi sendiri membuat Anda keluar).</p>
           </div>
         </div>
       </Card>

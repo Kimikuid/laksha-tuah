@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Award, Banknote, Coins, Gem, Gift, Link2, Medal, Pencil, Plus, Trash2, Trophy, Unlink } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
-import { PRIZE_TYPES, certificateLabel, eventPrizes, formatGrams, prizeGiftLabel, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { PRIZE_TYPES, certificateLabel, eventPrizes, formatGrams, prizeCashBreakdown, prizeGiftLabel, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import type { CostItem, Prize, PrizeType } from '../../types'
 
 const TROPHY_CHIPS = ['Piala 1 Kaki', 'Piala 2 Kaki', 'Piala 4 Kaki', 'Piala Marmer']
@@ -48,6 +48,9 @@ export function Hadiah() {
 
   const prizes = event ? eventPrizes(event.id, state.prizes) : []
   const totalCash = totalPrizeCash(prizes)
+  // OC-5: rincian per predikat — tiap hadiah × jumlah slot pemenang
+  // (ALL = 2 slot Baby+Kids, Baby/Kids = 1 slot). Total SOP Rp 850.000.
+  const cashBreakdown = prizeCashBreakdown(prizes)
   const linkedCostsOf = (prizeId: number) => state.costItems.filter((c) => c.eventId === event?.id && c.prizeId === prizeId)
 
   if (!event) return null
@@ -76,7 +79,7 @@ export function Hadiah() {
     setFormOpen(true)
   }
 
-  const save = () => {
+  const save = async () => {
     if (!form.title.trim()) { toast('Nama hadiah wajib diisi, misalnya "Best Kostum".', 'error'); return }
     if (!Number.isFinite(form.cashAmount) || form.cashAmount < 0) { toast('Uang tunai tidak boleh negatif.', 'error'); return }
     const grams = form.goldGrams.trim() ? Number(form.goldGrams.replace(',', '.')) : null
@@ -106,11 +109,13 @@ export function Hadiah() {
       linkedCostCount: editing?.linkedCostCount ?? 0,
       linkedCostTotal: editing?.linkedCostTotal ?? 0,
     }
-    savePrize(prize)
+    const res = await savePrize(prize)
+    if (!res.ok) { setSaving(false); toast(res.message, 'error'); return }
     // ADAPTASI: checkbox "sekalian buat baris biaya" — live server
     // membuatnya (Rp 0 / RENCANA, per-gram untuk emas); savePrize lt2
     // tidak melakukannya, jadi dibuat di sini lewat saveCostItem +
     // linkPrizeCost dengan konvensi yang sama seperti server live.
+    let costFailed = false
     if (!editing && form.createCostItem && form.prizeType !== 'UANG_TUNAI') {
       const gift = prizeGiftLabel(prize)
       const costCategory = form.prizeType === 'PIALA' ? 'PIALA' as const
@@ -135,42 +140,41 @@ export function Hadiah() {
           ? `Baris biaya otomatis dari hadiah "${prize.title}" — isi harga modal per gram di sini; total = jumlah × gram × harga per gram.`
           : `Baris biaya otomatis dari hadiah "${prize.title}" — isi harga modalnya di Keuangan.`,
       }
-      saveCostItem(costItem)
-      linkPrizeCost(String(prizeId), String(costId))
+      const costRes = await saveCostItem(costItem)
+      if (costRes.ok) await linkPrizeCost(String(prizeId), String(costId))
+      else { costFailed = true; toast(costRes.message, 'error') }
     }
     setSaving(false)
-    toast(editing ? 'Hadiah diperbarui.' : 'Hadiah ditambahkan.')
+    if (!costFailed) toast(res.message)
     setFormOpen(false)
     setEditing(null)
   }
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!deleteTarget) return
     const target = deleteTarget
     setDeleteTarget(null)
     setBusyId(target.id)
-    // ADAPTASI KOLISI: deletePrize lt2 sinkron (id: string) => void.
-    // Guard "dipakai pemenang" sudah ditegakkan view (deleteBlocked);
-    // String(id) karena Prize.id live bertipe number.
-    deletePrize(String(target.id))
+    // OM-28: guard "dipakai pemenang" ditegakkan store + server
+    // (deleteBlocked di view); server juga menolak bila dipakai Winner.
+    const res = await deletePrize(String(target.id))
     setBusyId(null)
-    toast('Hadiah dihapus.')
+    toast(res.message, res.ok ? 'success' : 'error')
   }
 
-  const deleteWithCosts = (handling: 'UNLINK' | 'DELETE') => {
+  const deleteWithCosts = async (handling: 'UNLINK' | 'DELETE') => {
     if (!deleteTarget) return
     const target = deleteTarget
     setDeleteTarget(null)
     setBusyId(target.id)
-    // ADAPTASI KOLISI: deletePrize lt2 selalu melepas tautan biaya
-    // (tidak menghapus barisnya). Untuk 'DELETE', baris tertaut dihapus
-    // dulu lewat deleteCostItem — perilaku yang sama seperti server live.
+    // deletePrize selalu melepas tautan biaya (tidak menghapus barisnya).
+    // Untuk 'DELETE', baris tertaut dihapus dulu lewat deleteCostItem.
     if (handling === 'DELETE') {
-      for (const c of linkedCostsOf(target.id)) deleteCostItem(String(c.id))
+      for (const c of linkedCostsOf(target.id)) await deleteCostItem(String(c.id))
     }
-    deletePrize(String(target.id))
+    const res = await deletePrize(String(target.id))
     setBusyId(null)
-    toast('Hadiah dihapus.')
+    toast(res.message, res.ok ? 'success' : 'error')
   }
 
   const deleteLinked = deleteTarget ? linkedCostsOf(deleteTarget.id) : []
@@ -194,8 +198,17 @@ export function Hadiah() {
         />
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <Badge tone="amber">Total hadiah uang tunai: {rupiah(totalCash)}</Badge>
-          <span>Dihitung otomatis dari hadiah utama di daftar ini. Jenis hadiah tidak harus piala — medali, emas, uang tunai, piagam, atau lainnya. Modal barangnya tercatat di Buku Biaya (Keuangan) lewat item biaya yang tertaut ke tiap hadiah.</span>
+          <span>Dihitung otomatis dari hadiah utama di daftar ini — <strong className="text-slate-700">per slot pemenang</strong>: hadiah untuk semua kategori (Baby + Kids) dihitung 2×, hadiah satu kategori 1×. Jenis hadiah tidak harus piala — medali, emas, uang tunai, piagam, atau lainnya. Modal barangnya tercatat di Buku Biaya (Keuangan) lewat item biaya yang tertaut ke tiap hadiah.</span>
         </div>
+        {cashBreakdown.length > 0 && (
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {cashBreakdown.map((b) => (
+              <span key={b.prizeId} className="chip bg-gold-50 text-gold-800 ring-1 ring-gold-200">
+                {b.name}: {rupiah(b.cashPerSlot)} × {b.slots} slot = <strong>{rupiah(b.totalCash)}</strong>
+              </span>
+            ))}
+          </div>
+        )}
 
         {prizes.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-brand-200 bg-brand-50/50 px-4 py-6 text-center">

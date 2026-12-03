@@ -141,6 +141,10 @@ function HomeSettingsCard() {
           </Select>
         }
       />
+      {/* OC-14: pengaturan Beranda hanya tersimpan di browser ini —
+          server belum punya aksi untuk menyimpannya, jadi tidak ikut
+          tersinkron ke perangkat lain. */}
+      <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium leading-relaxed text-amber-800">Pengaturan ini hanya tersimpan di browser ini (belum tersimpan bersama di server).</p>
       <div className="space-y-3">
         <Input label="Judul besar Beranda" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder="Lomba Foto Anak Laksha Tuah" hint="Kosongkan untuk kembali ke judul baku." />
         <div>
@@ -309,7 +313,7 @@ export function Konten() {
     setFaqFormOpen(true)
   }
 
-  const submitFaq = () => {
+  const submitFaq = async () => {
     if (!faqQuestion.trim() || !faqAnswer.trim()) { toast('Pertanyaan dan jawaban wajib diisi.', 'error'); return }
     // ADAPTASI KOLISI: saveFaqItem live ({id?, question, answer,
     // isActive}) => Promise<ActionResult>; lt2 (item: FaqItem) => void —
@@ -317,7 +321,7 @@ export function Konten() {
     // pemilik = event aktif (FAQ lt2 per-event, bukan global seperti live).
     const faqEventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0
     const allFaqs = state.faqItems ?? state.faqs ?? []
-    saveFaqItem({
+    const res = await saveFaqItem({
       id: editingFaq?.id ?? uid('faq'),
       eventId: editingFaq?.eventId ?? faqEventId,
       question: faqQuestion.trim(),
@@ -325,8 +329,8 @@ export function Konten() {
       sortOrder: editingFaq?.sortOrder ?? (allFaqs.reduce((m, f) => Math.max(m, f.sortOrder), 0) + 1),
       isActive: editingFaq?.isActive ?? true,
     })
-    toast('FAQ disimpan.')
-    setFaqFormOpen(false)
+    toast(res.message, res.ok ? 'success' : 'error')
+    if (res.ok) setFaqFormOpen(false)
   }
 
   const slides = [...(state.homeSlides ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)
@@ -480,14 +484,11 @@ export function Konten() {
         message="Gambar akan hilang dari carousel Beranda."
         confirmLabel="Ya, hapus"
         danger
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deleteSlide) return
-          // ADAPTASI KOLISI: deleteHomeSlide lt2 sinkron (id) => void.
-          // (Pesan live soal "server menolak bila gambar aktif terakhir"
-          // tidak berlaku di lt2 — deleteHomeSlide lt2 tanpa guard itu.)
-          deleteHomeSlide(deleteSlide.id)
-          toast('Gambar carousel dihapus.')
-          setDeleteSlide(null)
+          const res = await deleteHomeSlide(deleteSlide.id)
+          toast(res.message, res.ok ? 'success' : 'error')
+          if (res.ok) setDeleteSlide(null)
         }}
       />
       <ConfirmDialog
@@ -497,12 +498,11 @@ export function Konten() {
         message={deleteFaq ? `"${deleteFaq.question}" akan hilang dari Beranda.` : ''}
         confirmLabel="Ya, hapus"
         danger
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deleteFaq) return
-          // ADAPTASI KOLISI: deleteFaqItem lt2 sinkron (id) => void.
-          deleteFaqItem(deleteFaq.id)
-          toast('FAQ dihapus.')
-          setDeleteFaq(null)
+          const res = await deleteFaqItem(deleteFaq.id)
+          toast(res.message, res.ok ? 'success' : 'error')
+          if (res.ok) setDeleteFaq(null)
         }}
       />
       <ConfirmDialog

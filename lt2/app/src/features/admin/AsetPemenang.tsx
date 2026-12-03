@@ -58,7 +58,7 @@ export function AsetPemenang() {
   // gagal (foto hilang, render gagal) TIDAK masuk ZIP; ringkasan per
   // baris ditampilkan di bawah tombol. A1: foto di-resolve dulu lewat
   // getPhoto (mode GAS: rawPhotoUrl kosong).
-  const batch = async (type: 'WINNER_SINGLE_FRAME' | 'E_CERTIFICATE', name: string) => {
+  const batch = async (type: 'WINNER_SINGLE_FRAME' | 'E_CERTIFICATE') => {
     const template = tpl(type)
     if (!template) { toast('Template tidak tersedia.', 'error'); return }
     if (!template.photopea?.assetKey) { toast('Master PSD belum terpasang — pasang master di halaman Template dulu.', 'error'); return }
@@ -175,8 +175,8 @@ export function AsetPemenang() {
           <>
             <div className="mb-3 flex flex-wrap gap-1.5">
               {[
-                { id: 'poster', label: 'Poster Pemenang (ZIP)', icon: Download, fn: () => batch('WINNER_SINGLE_FRAME', 'poster-pemenang') },
-                { id: 'cert', label: 'E-Sertifikat (ZIP)', icon: Award, fn: () => batch('E_CERTIFICATE', 'e-sertifikat') },
+                { id: 'poster', label: 'Poster Pemenang (ZIP)', icon: Download, fn: () => batch('WINNER_SINGLE_FRAME') },
+                { id: 'cert', label: 'E-Sertifikat (ZIP)', icon: Award, fn: () => batch('E_CERTIFICATE') },
                 { id: 'sticker', label: 'Stiker Piala (ZIP)', icon: Sticker, fn: downloadStickers },
                 { id: 'gt', label: 'Grid 20 Golden Ticket', icon: Grid3X3, fn: () => downloadGrid('GOLDEN_TICKET') },
                 { id: 'vo', label: 'Grid 20 Voucher', icon: Grid3X3, fn: () => downloadGrid('VOUCHER_EXTRA') },
@@ -186,12 +186,19 @@ export function AsetPemenang() {
                 </Button>
               ))}
             </div>
+            {/* A6: label jujur bila template poster/sertifikat memakai
+                fallback generik (master PSD tidak termuat). */}
+            {(tpl('WINNER_SINGLE_FRAME') && isGenericFallbackTemplate(tpl('WINNER_SINGLE_FRAME')!)) && (
+              <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">{GENERIC_FALLBACK_LABEL} — poster memakai desain sederhana sampai master PSD dipasang di halaman Template.</p>
+            )}
+            {summary && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{summary}</p>}
             <div className="grid gap-2 md:grid-cols-2">
               {winners.map((w) => {
                 const reg = regOf(w)
+                const photo = photoOf(w)
                 return (
                   <div key={w.id} className="flex items-start gap-2.5 rounded-xl border border-slate-100 p-2.5">
-                    {photoOf(w) && <img src={photoOf(w)} alt={reg?.childFullName} className="photo-frame-sm h-14 w-12 shrink-0 object-cover" />}
+                    {photo && <PhotoImg photoId={photo.id} src={photo.rawPhotoUrl} alt={reg?.childFullName ?? 'Foto pemenang'} className="photo-frame-sm h-14 w-12 shrink-0 object-cover" />}
                     <div className="min-w-0 flex-1">
                       {/* Predikat & nama tidak lagi dipotong truncate dalam
                           satu baris sempit: predikat di baris sendiri, nama

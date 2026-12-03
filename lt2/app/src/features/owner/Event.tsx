@@ -69,12 +69,14 @@ export function Event() {
     if (f.waNumber && !/^\+?\d[\d\s-]*$/.test(f.waNumber.trim())) errs.waNumber = 'Nomor WhatsApp hanya boleh berisi angka (boleh diawali +).'
     return errs
   }
-  const save = () => {
+  const save = async () => {
     if (!form) return
     const errs = validateForm(form)
     setErrors(errs)
     if (Object.keys(errs).length > 0) { toast('Periksa kembali isian yang bertanda merah.', 'error'); return }
-    saveEvent(form); setEditId(null); setForm(null); toast('Event diperbarui.')
+    const res = await saveEvent(form)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    setEditId(null); setForm(null); toast(res.message)
   }
 
   return (
@@ -91,7 +93,7 @@ export function Event() {
                   <p className="mt-1 text-xs text-slate-400">{e.packages.length} paket · {e.templates.length} template · {state.registrations.filter((r) => r.eventId === e.id).length} pendaftar · WA {eventWa(e)} · {eventIg(e)}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Select value={e.status} onChange={(ev) => { setEventStatus(e.id, ev.target.value as EventStatus); toast('Status event diperbarui.') }} className="w-44">
+                  <Select value={e.status} onChange={async (ev) => { const res = await setEventStatus(e.id, ev.target.value as EventStatus); toast(res.message, res.ok ? 'success' : 'error') }} className="w-44">
                     {statuses.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
                   </Select>
                   <Button size="sm" variant="ghost" onClick={() => openEdit(e)}><Pencil size={14} /> Edit</Button>
@@ -133,7 +135,7 @@ export function Event() {
           </Select>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setCreateOpen(false)}>Batal</Button>
-            <Button onClick={() => { createEvent(newNumber, newTheme || 'Bebas', duplicateFrom); setCreateOpen(false); toast(`Event Ke-${newNumber} dibuat.`) }}><Copy size={15} /> Buat Event</Button>
+            <Button onClick={async () => { const res = await createEvent(newNumber, newTheme || 'Bebas', duplicateFrom); if (!res.ok) { toast(res.message, 'error'); return } setCreateOpen(false); toast(`Event Ke-${newNumber} dibuat.`) }}><Copy size={15} /> Buat Event</Button>
           </div>
         </div>
       </Modal>

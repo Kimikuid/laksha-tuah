@@ -29,7 +29,7 @@ function downloadText(text: string, filename: string, mime = 'text/csv;charset=u
 const stamp = () => new Date().toISOString().slice(0, 10)
 
 export function Ekspor() {
-  const { state, recordExport, resetData } = useStore()
+  const { state, recordExport, resetData, gasEnabled, gasExportBackup } = useStore()
   const toast = useToast()
   const navigate = useNavigate()
   const activeEvent = state.events.find((e) => e.id === state.activeEventId)
@@ -165,6 +165,27 @@ export function Ekspor() {
 
   const downloadFullBackup = async () => {
     setBusy('CADANGAN_PENUH')
+    // OC-1: di mode GAS, cadangan penuh diambil dari server
+    // (gasExportBackup — snapshot yang sudah disanitasi, OWNER-only),
+    // bukan dirakit dari state lokal (bisa memuat field sensitif).
+    if (gasEnabled) {
+      try {
+        const { filename, content } = await gasExportBackup()
+        downloadText(content, filename, 'application/json;charset=utf-8')
+        const res = await recordExport('CADANGAN_PENUH')
+        setBusy('')
+        if (res.ok) {
+          setBackupConfirmed(true)
+          toast('Cadangan penuh (dari server) diunduh & tercatat — langkah reset berikutnya terbuka.')
+        } else {
+          toast(`File terunduh, tetapi pencatatan ekspor gagal: ${res.message}`, 'error')
+        }
+      } catch (e) {
+        setBusy('')
+        toast(`Gagal mengunduh cadangan dari server: ${e instanceof Error ? e.message : 'error tak dikenal'}`, 'error')
+      }
+      return
+    }
     const payload = {
       dieksporPada: new Date().toISOString(),
       event: { id: ev.id, nomor: ev.eventNumber, judul: ev.title, tema: ev.theme, status: ev.status },
@@ -229,7 +250,7 @@ export function Ekspor() {
         <div className="mt-3 flex flex-col gap-2 rounded-xl bg-brand-50 p-3 sm:flex-row sm:items-center">
           <p className="flex min-w-0 flex-1 items-start gap-2 text-xs leading-relaxed text-brand-900">
             <DatabaseBackup size={16} className="mt-0.5 shrink-0" />
-            <span><strong>Cadangan penuh (JSON)</strong> — satu berkas berisi pendaftar, pemenang, hadiah, paket, metode bayar, buku biaya, dan kupon event ini. Unduh ini sebelum reset data.</span>
+            <span><strong>Cadangan penuh (JSON)</strong> — satu berkas berisi pendaftar, pemenang, hadiah, paket, metode bayar, buku biaya, dan kupon event ini{gasEnabled ? ' (diambil dari server, sudah disanitasi)' : ''}. Unduh ini sebelum reset data.</span>
           </p>
           <Button onClick={() => void downloadFullBackup()} disabled={busy === 'CADANGAN_PENUH'}>
             <Download size={14} /> {busy === 'CADANGAN_PENUH' ? 'Menyiapkan…' : 'Unduh cadangan penuh'}
@@ -237,6 +258,9 @@ export function Ekspor() {
         </div>
       </Card>
 
+      {/* OM-15: reset TIDAK tersedia di mode GAS (tidak ada aksi reset di
+          server) — kartunya disembunyikan, bukan hanya dinonaktifkan. */}
+      {!gasEnabled && (
       <Card className="border-rose-200">
         <SectionTitle title="Reset Data (Zona Berbahaya)" subtitle="Reset tidak bisa jalan diam-diam: wajib cadangan dulu, konfirmasi ketik, dan sesi Owner" />
         <div className="space-y-2.5">
@@ -263,6 +287,7 @@ export function Ekspor() {
           {!canReset && <p className="text-[11px] text-slate-400">Tombol aktif setelah cadangan dikonfirmasi dan kata RESET diketik persis. Server juga memeriksa ulang sesi Owner + kata konfirmasi ini.</p>}
         </div>
       </Card>
+      )}
 
       <ConfirmDialog
         open={resetOpen}

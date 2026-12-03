@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Select, Textarea, useToast } from '../../components/ui'
 import { OfflineBanner } from './OfflineBanner'
+import { isTestEventTitle } from '../../lib/utils'
 
 export function Testimoni() {
   const { state, submitTestimonial } = useStore()
@@ -11,11 +12,9 @@ export function Testimoni() {
   const totalPendaftar = state.events.reduce((s, e) => s + (e.totalRegistrations ?? 0), 0)
   const totalEvent = state.events.length
   const totalPemenang = state.winners.length
-  // M11: hanya testimoni yang sudah disetujui Owner yang tampil — testimoni
-  // PENDING yang baru dikirim tidak boleh tampil sebelum disetujui (server
-  // pun hanya mengembalikan APPROVED; sebelumnya halaman ini merender semua
-  // status apa adanya).
-  const approved = state.testimonials.filter((t) => t.status === 'APPROVED')
+  // M11 + OM-34: hanya testimoni APPROVED yang tampil, dan bukan
+  // testimoni dummy Mode Uji (seed menulis eventLabel 'Event Uji').
+  const approved = state.testimonials.filter((t) => t.status === 'APPROVED' && t.eventLabel !== 'Event Uji' && !isTestEventTitle(t.eventLabel))
   // CTA mengikuti status event: "Daftar" hanya ditawarkan saat ada event
   // yang pendaftarannya benar-benar terbuka; selain itu arahkan ke
   // halaman pemenang / cek status yang relevan.

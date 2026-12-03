@@ -250,7 +250,7 @@ export function Penjurian() {
                 return (
                   <div key={slot.id} className={`flex w-full items-center gap-2.5 rounded-lg p-2 transition ${isActive ? 'bg-brand-100 ring-1 ring-brand-300' : picked ? 'bg-emerald-50 ring-1 ring-emerald-100' : 'hover:bg-slate-50'}`}>
                     <button onClick={() => setActiveSlot(isActive ? null : slot.id)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" aria-pressed={isActive} aria-label={`Slot ${slot.label}${picked ? `, terisi ${picked.name}` : ''}`}>
-                      {picked ? <img src={picked.photoUrl} alt={`Foto pemenang ${slot.label}`} className="photo-frame-sm h-11 w-11 shrink-0 object-cover" /> : <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">{slot.group === 'MAIN_CATEGORY' ? <Trophy size={16} /> : slot.group === 'GIVEAWAY_LUCKY' ? <Award size={16} /> : <span className="text-xs">#</span>}</div>}
+                      {picked ? <PhotoImg photoId={picked.photoId} src={picked.photoUrl} alt={`Foto pemenang ${slot.label}`} className="photo-frame-sm h-11 w-11 shrink-0 object-cover" /> : <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">{slot.group === 'MAIN_CATEGORY' ? <Trophy size={16} /> : slot.group === 'GIVEAWAY_LUCKY' ? <Award size={16} /> : <span className="text-xs">#</span>}</div>}
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-semibold text-slate-700">{slot.label}</p>
                         <p className="truncate text-[11px] text-slate-400">{picked ? picked.name : isActive ? 'Ketuk foto di galeri untuk mengisi' : 'Klik lalu pilih foto'}</p>

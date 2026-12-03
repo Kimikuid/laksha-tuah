@@ -1,14 +1,28 @@
 import { useMemo, useState } from 'react'
 import { Download, Loader2, Package, Sparkles, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, Input, SectionTitle, Select } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { resolveArtwork } from '../../lib/assetStore'
-import { buildRows, downloadAllZip, downloadTypeZip, generateType, TEMPLATE_LABELS } from '../../lib/assetGenerator'
+import { cleanupOrphanArtwork, resolveArtwork } from '../../lib/assetStore'
+import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
+import { buildRows, buildRowsDetailed, downloadAllZip, downloadTypeZip, generateType, TEMPLATE_LABELS } from '../../lib/assetGenerator'
 import { getEvent } from '../../lib/utils'
 import type { GeneratedDesign, TemplateType } from '../../types'
 
 const TYPES = Object.keys(TEMPLATE_LABELS) as TemplateType[]
+
+// A12: ZIP disimpan sebagai Blob (bukan data URL base64) di state React —
+// base64 PNG utuh di state menduplikasi memori berkali lipat. Konversi ke
+// dataUrl hanya sesaat saat mengunduh.
+const dataUrlToBlob = async (dataUrl: string): Promise<Blob> => (await fetch(dataUrl)).blob()
+const blobToDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
+  const reader = new FileReader()
+  reader.onload = () => resolve(String(reader.result))
+  reader.onerror = () => reject(reader.error)
+  reader.readAsDataURL(blob)
+})
+type ZipEntry = { name: string; blob: Blob }
+const toZipFiles = async (entries: ZipEntry[]) => Promise.all(entries.map(async (e) => ({ name: e.name, dataUrl: await blobToDataUrl(e.blob) })))
 
 export function AsetSemua() {
   const { state, saveGeneratedDesign, removeGeneratedDesign } = useStore()
@@ -18,10 +32,12 @@ export function AsetSemua() {
   const [done, setDone] = useState(0)
   const [total, setTotal] = useState(0)
   const [label, setLabel] = useState('')
-  const [zips, setZips] = useState<Partial<Record<TemplateType, { name: string; dataUrl: string }[]>>>({})
+  const [zips, setZips] = useState<Partial<Record<TemplateType, ZipEntry[]>>>({})
   const [summary, setSummary] = useState('')
   const [filterType, setFilterType] = useState('ALL')
   const [filterQuery, setFilterQuery] = useState('')
+  const [confirmCleanup, setConfirmCleanup] = useState(false)
+  const [cleaning, setCleaning] = useState(false)
   const event = getEvent(state.events, eventId)
   const designs = (state.generatedDesigns ?? []).filter((d) =>
     d.eventId === eventId
@@ -37,15 +53,29 @@ export function AsetSemua() {
   const runType = async (type: TemplateType) => {
     const template = event?.templates.find((t) => t.templateType === type)
     if (!template?.photopea?.assetKey) { toast(`${TEMPLATE_LABELS[type]}: master PSD belum di-upload.`, 'error'); return }
-    const rows = buildRows(state, eventId, type)
-    if (!rows.length) { toast(`${TEMPLATE_LABELS[type]}: tidak ada data yang digenerate.`, 'info'); return }
+    // A1: foto di-resolve dulu (mode GAS: rawPhotoUrl kosong).
+    const resolvedRegs = await resolveRegistrationPhotos(state.registrations.filter((r) => r.eventId === eventId))
+    const resolvedState = {
+      ...state,
+      registrations: state.registrations.map((r) => resolvedRegs.find((x) => x.id === r.id) ?? r),
+    }
+    const { rows, skipped } = buildRowsDetailed(resolvedState, eventId, type)
+    if (!rows.length) { toast(`${TEMPLATE_LABELS[type]}: tidak ada data yang digenerate.${skipped.length ? ` Dilewati: ${skipped.map((s) => s.title).join(', ')}.` : ''}`, 'info'); return }
     setBusy(type); setDone(0); setTotal(rows.length); setLabel(TEMPLATE_LABELS[type]); setSummary('')
     try {
-      const { files, failed } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
+      // A11: actor diteruskan agar generatedBy berisi nama pelaku.
+      const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
         setDone(d); setTotal(t); setLabel(`${TEMPLATE_LABELS[type]} · ${title}`)
-      })
-      setZips((prev) => ({ ...prev, [type]: files }))
-      setSummary(`${TEMPLATE_LABELS[type]}: ${files.length}/${rows.length} berhasil${failed.length ? ` · gagal: ${failed.join(', ')}` : ''}`)
+      }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf' })
+      const zipEntries = await Promise.all(files.map(async (f) => ({ name: f.name, blob: await dataUrlToBlob(f.dataUrl) })))
+      setZips((prev) => ({ ...prev, [type]: zipEntries }))
+      const parts = [
+        `${TEMPLATE_LABELS[type]}: ${files.length}/${rows.length} berhasil`,
+        failed.length ? `gagal: ${failed.join(', ')}` : '',
+        skipped.length ? `dilewati: ${skipped.map((s) => s.title).join(', ')}` : '',
+        warnings.length ? `peringatan: ${warnings.join('; ')}` : '',
+      ].filter(Boolean)
+      setSummary(parts.join(' · '))
       toast(`${files.length} aset ${TEMPLATE_LABELS[type]} siap.`, failed.length ? 'error' : 'success')
     } catch (error) {
       setSummary(error instanceof Error ? error.message : 'Gagal generate.')
@@ -58,16 +88,23 @@ export function AsetSemua() {
     const configured = types.filter((t) => t.template?.photopea?.assetKey && t.rows > 0)
     if (!configured.length) { toast('Belum ada master PSD + data yang siap.', 'error'); return }
     const notes: string[] = []
+    // A1: foto di-resolve sekali untuk semua jenis (mode GAS).
+    const resolvedRegs = await resolveRegistrationPhotos(state.registrations.filter((r) => r.eventId === eventId))
+    const resolvedState = {
+      ...state,
+      registrations: state.registrations.map((r) => resolvedRegs.find((x) => x.id === r.id) ?? r),
+    }
     for (const item of configured) {
       const template = item.template!
-      const rows = buildRows(state, eventId, item.type)
+      const { rows, skipped } = buildRowsDetailed(resolvedState, eventId, item.type)
       setBusy(item.type); setDone(0); setTotal(rows.length); setLabel(TEMPLATE_LABELS[item.type])
       try {
-        const { files, failed } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
+        const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
           setDone(d); setTotal(t); setLabel(`${TEMPLATE_LABELS[item.type]} · ${title}`)
-        })
-        setZips((prev) => ({ ...prev, [item.type]: files }))
-        notes.push(`${TEMPLATE_LABELS[item.type]}: ${files.length}/${rows.length}${failed.length ? ` (gagal ${failed.length})` : ''}`)
+        }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf' })
+        const zipEntries = await Promise.all(files.map(async (f) => ({ name: f.name, blob: await dataUrlToBlob(f.dataUrl) })))
+        setZips((prev) => ({ ...prev, [item.type]: zipEntries }))
+        notes.push(`${TEMPLATE_LABELS[item.type]}: ${files.length}/${rows.length}${failed.length ? ` (gagal ${failed.length})` : ''}${skipped.length ? ` (dilewati ${skipped.length})` : ''}${warnings.length ? ` (peringatan ${warnings.length})` : ''}`)
       } catch (error) {
         notes.push(`${TEMPLATE_LABELS[item.type]}: gagal (${error instanceof Error ? error.message : 'error'})`)
       }
@@ -85,6 +122,34 @@ export function AsetSemua() {
     document.body.appendChild(a); a.click(); a.remove()
   }
 
+  // A3: hapus blob yatim (file di IndexedDB yang tidak lagi dirujuk desain
+  // hasil generate, slide, QRIS, atau master PSD mana pun) — hanya atas
+  // perintah eksplisit, setelah semua data termuat, agar tidak ada file
+  // hidup yang ikut terhapus saat hidrasi belum selesai.
+  const cleanupOrphans = async () => {
+    setCleaning(true)
+    try {
+      const known = new Set<string>()
+      for (const d of state.generatedDesigns ?? []) {
+        if (d.pngKey) known.add(d.pngKey)
+        if (d.psdKey) known.add(d.psdKey)
+      }
+      for (const s of state.homeSlides ?? []) if (s.imageKey) known.add(s.imageKey)
+      for (const e of state.events) {
+        if (e.qrisImageKey) known.add(e.qrisImageKey)
+        for (const t of e.templates ?? []) if (t.photopea?.assetKey) known.add(t.photopea.assetKey)
+      }
+      for (const m of state.paymentMethods ?? []) if (m.qrisImageKey) known.add(m.qrisImageKey)
+      const { removed } = await cleanupOrphanArtwork([...known])
+      toast(removed.length ? `${removed.length} file yatim dihapus.` : 'Tidak ada file yatim.', removed.length ? 'success' : 'info')
+    } catch {
+      toast('Gagal membersihkan file yatim.', 'error')
+    } finally {
+      setCleaning(false)
+      setConfirmCleanup(false)
+    }
+  }
+
   return (
     <div className="space-y-3">
       <Card>
@@ -94,8 +159,14 @@ export function AsetSemua() {
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
             </Select>
             <Button size="sm" onClick={runAll} disabled={!!busy}><Sparkles size={14} /> Generate Semua</Button>
-            <Button size="sm" variant="ghost" onClick={() => downloadAllZip(TYPES.filter((type) => zips[type]?.length).map((type) => ({ type, files: zips[type]! })))} disabled={!Object.values(zips).some((files) => files?.length)}>
+            <Button size="sm" variant="ghost" onClick={async () => {
+              const groups = await Promise.all(TYPES.filter((type) => zips[type]?.length).map(async (type) => ({ type, files: await toZipFiles(zips[type]!) })))
+              await downloadAllZip(groups)
+            }} disabled={!Object.values(zips).some((files) => files?.length)}>
               <Package size={14} /> Unduh Semua (ZIP)
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmCleanup(true)} disabled={cleaning}>
+              <Trash2 size={14} /> {cleaning ? 'Membersihkan…' : 'Bersihkan file yatim'}
             </Button>
           </div>
         } />
@@ -115,7 +186,7 @@ export function AsetSemua() {
                 <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template?.photopea?.assetKey ? 'master siap' : 'master belum di-upload'}</p>
               </div>
               <Button size="sm" variant="ghost" onClick={() => runType(item.type)} disabled={!!busy || !item.template?.photopea?.assetKey || !item.rows}><Loader2 size={13} className={busy === item.type ? 'animate-spin' : 'hidden'} /> Generate</Button>
-              {zips[item.type]?.length ? <Button size="sm" onClick={() => downloadTypeZip(item.type, zips[item.type]!)}><Package size={13} /> ZIP</Button> : null}
+              {zips[item.type]?.length ? <Button size="sm" onClick={async () => downloadTypeZip(item.type, await toZipFiles(zips[item.type]!))}><Package size={13} /> ZIP</Button> : null}
             </div>
           ))}
         </div>
@@ -137,6 +208,11 @@ export function AsetSemua() {
             {designs.map((design) => (
               <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{TEMPLATE_LABELS[design.templateType]}</Badge></span>
+                {/* A11: status PSD + pelaku per desain. */}
+                <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
+                  PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
+                </Badge>
+                {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
                 <Button size="sm" variant="ghost" onClick={() => download(design, 'pngKey')}><Download size={13} /> PNG</Button>
                 {design.psdKey && <Button size="sm" variant="ghost" onClick={() => download(design, 'psdKey')}><Download size={13} /> PSD</Button>}
                 <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={13} /></Button>
@@ -145,6 +221,15 @@ export function AsetSemua() {
           </div>
         )}
       </Card>
+      <ConfirmDialog
+        open={confirmCleanup}
+        onClose={() => setConfirmCleanup(false)}
+        title="Bersihkan file yatim?"
+        message="File gambar/PSD di penyimpanan browser yang tidak lagi dirujuk desain hasil generate, slide, QRIS, atau master PSD mana pun akan dihapus permanen."
+        confirmLabel="Ya, bersihkan"
+        danger
+        onConfirm={() => void cleanupOrphans()}
+      />
     </div>
   )
 }

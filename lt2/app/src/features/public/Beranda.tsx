@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, AnimatedNumber, Badge, Card, SectionTitle } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { categoryRangeLabel, certificateLabel, ctaForStatus, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { categoryRangeLabel, certificateLabel, ctaForStatus, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
 import { handleImgError } from './imgFallback'
 import { OfflineBanner } from './OfflineBanner'
@@ -261,7 +261,18 @@ export function Beranda() {
     .map((s) => ({ src: s.url ?? s.imageUrl ?? (s.builtin ? BUILTIN_SLIDE_SRC[s.builtin] : undefined) ?? '', alt: s.alt }))
     .filter((s) => s.src)
   const heroSlides = ownerSlides.length > 0 ? ownerSlides : HERO_SLIDES
-  const announcements = state.announcements
+  // OM-34/OC-12: pengumuman publik hanya yang aktif, dalam jendela
+  // tanggal, milik event ini (atau tanpa event = global), dan BUKAN dari
+  // event TEST (data dummy tidak boleh bocor ke Beranda).
+  const todayStr = new Date().toISOString().slice(0, 10)
+  const testEventIds = new Set(state.events.filter((e) => isTestEventTitle(e.title)).map((e) => e.id))
+  const announcements = state.announcements.filter((a) =>
+    a.isActive !== false
+    && !testEventIds.has(a.eventId ?? -1)
+    && (a.eventId == null || a.eventId === event.id)
+    && (a.startsAt ?? '').slice(0, 10) <= todayStr
+    && (!a.endsAt || a.endsAt.slice(0, 10) >= todayStr),
+  )
   const bannerAnnouncement = announcements.find((a) => a.kind === 'URGENT') ?? announcements[0]
   // Defense-in-depth (hotfix Beranda blank): cache lama tanpa kunci `faqs`
   // membuat `state.faqs` undefined; fallback ke `faqItems` (alias lt2).
@@ -472,7 +483,8 @@ export function Beranda() {
               <Card dense>
                 <SectionTitle dense title="Seri Event Laksha Tuah" subtitle="Arsip dan siklus event" />
                 <div className="space-y-1.5">
-                  {[...state.events].reverse().map((e) => (
+                  {/* OM-34: event TEST (dummy) tidak tampil di arsip publik. */}
+                  {[...state.events].reverse().filter((e) => !isTestEventTitle(e.title)).map((e) => (
                     <div key={e.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-2">
                       <span className="text-xs font-semibold text-slate-700">Event Ke-{e.eventNumber} <span className="font-normal text-slate-400">· Tema {e.theme} · tutup {formatDate(e.closeDate)}</span></span>
                       <Badge tone={e.status === 'OPEN' ? 'green' : e.status === 'ANNOUNCED' ? 'blue' : 'slate'}>{e.status.replace(/_/g, ' ')}</Badge>
