@@ -3170,6 +3170,79 @@ test('Verifikasi merender 6 tab berhitung + cari + sortir', () => {
   assert.ok(html.includes('Elsa Maharani'))
 })
 
+test('MA-17/MA-18: Approve & Tolak di Verifikasi lewat ConfirmDialog; tab Diposting punya Batalkan posting', () => {
+  reset2()
+  let renderer: any
+  const nodeText = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(nodeText).join('')
+    if (node && typeof node === 'object' && 'children' in node) return nodeText(node.children)
+    if (node && typeof node === 'object' && 'props' in node) return nodeText(node.props.children)
+    return ''
+  }
+  act(() => {
+    renderer = TR.create(
+      <MemoryRouter initialEntries={['/admin/verifikasi']}>
+        <StoreProvider><ToastProvider><Verifikasi /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+  })
+  const clickButton = (pred: (n: any) => boolean) => {
+    const btn = renderer.root.findAll((n: any) => n.type === 'button' && pred(n))[0]
+    assert.ok(btn, 'tombol yang dicari tidak ada')
+    act(() => { btn.props.onClick() })
+    return btn
+  }
+  const dialogText = () => nodeText(renderer.root.findByProps({ role: 'dialog' }))
+  const confirmButton = (labelStart: string) => renderer.root.findAll((n: any) => n.type === 'button' && nodeText(n).trim().startsWith(labelStart))[0]
+  // MA-18: tab Diposting (Gita Salsabila PUBLISHED) punya tombol Batalkan posting.
+  clickButton((n: any) => n.props.role === 'tab' && nodeText(n).includes('Diposting'))
+  assert.ok(renderer.root.findAll((n: any) => n.type === 'button' && nodeText(n).includes('Batalkan posting')).length > 0, 'tombol Batalkan posting tidak ada di tab Diposting')
+  // MA-17: tab Menunggu — Approve baris membuka dialog konfirmasi (bukan langsung approve).
+  clickButton((n: any) => n.props.role === 'tab' && nodeText(n).includes('Menunggu'))
+  clickButton((n: any) => nodeText(n).trim().startsWith('Approve'))
+  assert.ok(dialogText().includes('Setujui pendaftaran ini?'), 'dialog konfirmasi Approve tidak muncul')
+  assert.ok(dialogText().includes('Elsa Maharani'), 'dialog Approve harus menyebut nama pendaftar')
+  clickButton((n: any) => nodeText(n).trim() === 'Batal')
+  // MA-17: Tolak baris membuka dialog + tombol konfirmasi nonaktif sampai alasan diisi.
+  // (Baris dirender 2x: kartu HP + tabel desktop — ambil yang pertama.)
+  const tolakBtn = renderer.root.findAllByProps({ 'aria-label': 'Tolak Elsa Maharani' })[0]
+  act(() => { tolakBtn.props.onClick() })
+  assert.ok(dialogText().includes('Tolak pendaftaran ini?'), 'dialog konfirmasi Tolak tidak muncul')
+  assert.ok(dialogText().includes('dihapus secara permanen'), 'dialog Tolak harus menyebut foto + topik dihapus permanen')
+  assert.equal(confirmButton('Ya, tolak permanen')?.props.disabled, true, 'tombol tolak harus nonaktif bila alasan kosong')
+  const reasonInput = renderer.root.findAllByType('input').find((i: any) => String(i.props.placeholder ?? '').includes('Foto tidak sesuai'))
+  assert.ok(reasonInput, 'input alasan penolakan tidak ada di dialog Tolak')
+  act(() => { reasonInput.props.onChange({ target: { value: 'Foto tidak sesuai ketentuan lomba' } }) })
+  assert.equal(confirmButton('Ya, tolak permanen')?.props.disabled, false, 'tombol tolak harus aktif setelah alasan diisi')
+  act(() => { renderer.unmount() })
+})
+
+test('MA-12: modal detail Verifikasi menandai "Belum ada bukti bayar" bila bukti kosong', () => {
+  reset2()
+  let renderer: any
+  const nodeText = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(nodeText).join('')
+    if (node && typeof node === 'object' && 'children' in node) return nodeText(node.children)
+    if (node && typeof node === 'object' && 'props' in node) return nodeText(node.props.children)
+    return ''
+  }
+  act(() => {
+    renderer = TR.create(
+      <MemoryRouter initialEntries={['/admin/verifikasi']}>
+        <StoreProvider><ToastProvider><Verifikasi /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+  })
+  // Elsa (PENDING_VERIFY) tidak punya paymentProofUrl di fixture demo.
+  const detailBtn = renderer.root.findAll((n: any) => n.type === 'button' && nodeText(n).trim().startsWith('Detail'))[0]
+  assert.ok(detailBtn, 'tombol Detail tidak ada')
+  act(() => { detailBtn.props.onClick() })
+  assert.ok(nodeText(renderer.root.findByProps({ role: 'dialog' })).includes('Belum ada bukti bayar'), 'penanda Belum ada bukti bayar tidak muncul di modal detail')
+  act(() => { renderer.unmount() })
+})
+
 test('Manual merender opsi kembar + paket aktif', () => {
   const html = renderPublic('/admin/manual', Manual)
   assert.ok(html.includes('Anak kembar — daftarkan sebagai satu'))
@@ -3212,6 +3285,44 @@ test('Pengiriman merender kartu pemenang + Kirim WA + penjelasan manual di modal
   }
   const dialog = renderer.root.findByProps({ role: 'dialog' })
   assert.ok(textOf(dialog).includes('Transfer/pengiriman dilakukan di luar aplikasi'), 'penjelasan manual tidak ada di modal Kelola')
+  act(() => renderer.unmount())
+})
+
+test('MA-11: Pengiriman memperingatkan peserta multi-predikat + status kirim per predikat', () => {
+  // Alya Putri diberi predikat kedua (fixture demo hanya punya 1 predikat per peserta).
+  const demo = demoState()
+  const alya = demo.winners.find((w) => w.childFullName === 'Alya Putri')!
+  demo.winners.push({ ...alya, id: uid('win'), awardTitle: 'Juara Favorite', fulfillmentStatus: 'PENDING', trackingNumber: '' })
+  remountWith(demo)
+  const html = renderPublic('/admin/pengiriman', Pengiriman)
+  // SSR menyisipkan node komentar di antara angka dan teks (`2<!-- --> predikat`).
+  const clean = html.replace(/<!-- -->/g, '')
+  assert.ok(html.includes('lebih dari satu predikat'), 'peringatan multi-predikat tidak ada di daftar Pengiriman')
+  assert.ok(clean.includes('2 predikat'), 'badge jumlah predikat tidak ada di kartu pemenang')
+  // Modal Kelola menampilkan status kirim tiap predikat peserta itu.
+  let renderer: any
+  act(() => {
+    renderer = TR.create(
+      <MemoryRouter initialEntries={['/admin/pengiriman']}>
+        <StoreProvider><ToastProvider><Pengiriman /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+      { createNodeMock: testNodeMock },
+    )
+  })
+  const kelola = renderer.root.findAllByType('button').find((b: any) => String(b.props.children ?? '').includes('Kelola'))
+  assert.ok(kelola, 'tombol Kelola tidak ditemukan')
+  act(() => { kelola.props.onClick() })
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  const dialogText = textOf(renderer.root.findByProps({ role: 'dialog' }))
+  assert.ok(dialogText.includes('punya 2 predikat'), 'modal Kelola tidak menyebut peserta punya 2 predikat')
+  assert.ok(dialogText.includes('Juara Favorite'), 'modal Kelola tidak menampilkan predikat kedua')
+  assert.ok(dialogText.includes('PENDING'), 'modal Kelola tidak menampilkan status kirim predikat kedua')
   act(() => renderer.unmount())
 })
 

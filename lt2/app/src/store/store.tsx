@@ -268,6 +268,9 @@ interface StoreValue {
   updateEngagement: (id: string, likes: number, comments: number) => ActionResult | Promise<ActionResult>
   toggleShortlist: (photoId: string) => void
   markPosted: (id: string) => ActionResult | Promise<ActionResult>
+  /** Batalkan posting (MA-18): PUBLISHED → REGISTERED lewat aksi server
+   *  unpublishRegistration; lokal hanya berubah bila server ok. */
+  unpublishRegistration: (id: string) => ActionResult | Promise<ActionResult>
   claimCoupon: (query: string) => { ok: boolean; coupon?: AppState['coupons'][number]; message: string }
   publishWinners: (eventId: number, selections: WinnerSelection[]) => ActionResult | Promise<ActionResult>
   updateWinner: (id: string, patch: Partial<Winner>) => ActionResult | Promise<ActionResult>
@@ -797,6 +800,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           status: r.status === 'REGISTERED' ? 'PUBLISHED' : r.status,
         } : r),
         notifications: pushNotification(s, id, `Foto ${target.childFullName} sudah diposting ke Instagram.`, 'POSTED', 'Foto diposting'),
+      }
+    })
+  }
+
+  /** Terapkan "batal posting" ke state lokal (MA-18). */
+  const applyUnpublishLocal = (id: string) => {
+    setState((s) => {
+      const target = s.registrations.find((r) => r.id === id)
+      if (!target) return s
+      return {
+        ...s,
+        registrations: s.registrations.map((r) => r.id === id ? {
+          ...r,
+          isPostedToIg: false,
+          status: r.status === 'PUBLISHED' ? 'REGISTERED' : r.status,
+        } : r),
+        notifications: pushNotification(s, id, `Posting foto ${target.childFullName} dibatalkan — pendaftaran kembali Terdaftar.`, 'APPROVED', 'Posting dibatalkan'),
+        auditLog: audit(s, 'Posting dibatalkan', `${target.childFullName} · PUBLISHED → REGISTERED`),
       }
     })
   }
@@ -1874,6 +1895,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       applyMarkPostedLocal(id)
       return { ok: true, message: 'Foto ditandai sudah diposting.' }
+    },
+
+    unpublishRegistration: (id) => {
+      // MA-18: id pendaftaran diterjemahkan ke id GAS sebelum dikirim.
+      const target = state.registrations.find((r) => r.id === id)
+      if (!target) return { ok: false, message: 'Pendaftaran tidak ditemukan.' }
+      if (target.status !== 'PUBLISHED') return { ok: false, message: 'Hanya pendaftaran berstatus Diposting yang bisa dibatalkan postingnya.' }
+      if (isGasEnabled()) {
+        return (async () => {
+          try {
+            await gas('unpublishRegistration', { registrationId: resolveGasRegistrationId(id) }, { withSession: true })
+            applyUnpublishLocal(id)
+            return { ok: true, message: 'Posting dibatalkan — pendaftaran kembali Terdaftar.' }
+          } catch (e) {
+            const message = e instanceof Error ? e.message : 'Gagal membatalkan posting.'
+            setGasError(`Pembatalan posting gagal: ${message}`)
+            return { ok: false, message }
+          }
+        })()
+      }
+      applyUnpublishLocal(id)
+      return { ok: true, message: 'Posting dibatalkan — pendaftaran kembali Terdaftar.' }
     },
 
     claimCoupon: (query) => {

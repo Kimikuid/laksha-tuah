@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ArrowDownWideNarrow, Check, Eye, Heart, MessageCircle, RefreshCw, Search, Send, TicketX, Trash2, X } from 'lucide-react'
+import { ArrowDownWideNarrow, Check, Eye, Heart, MessageCircle, RefreshCw, Search, Send, TicketX, Trash2, Undo2, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Lightbox, Modal, SectionTitle, Select, Tabs } from '../../components/ui'
 import { useToast } from '../../components/ui'
@@ -41,7 +41,7 @@ function waMessageFor(r: Registration): string {
 }
 
 export function Verifikasi() {
-  const { state, gasError, gasRefresh, approveRegistration, rejectRegistration, markPosted, setRegistrationStatus, updateEngagement, releaseCoupon, deleteRegistration } = useStore()
+  const { state, gasError, gasRefresh, approveRegistration, rejectRegistration, markPosted, unpublishRegistration, setRegistrationStatus, updateEngagement, releaseCoupon, deleteRegistration } = useStore()
   const toast = useToast()
   const [searchParams] = useSearchParams()
   // mA-5: tab awal bisa dibuka lewat ?tab= (dipakai chip SOP Dashboard).
@@ -57,6 +57,13 @@ export function Verifikasi() {
   const [photoIdx, setPhotoIdx] = useState<number | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  // MA-17: konfirmasi sebelum Approve / Reject (Reject menghapus foto +
+  // topik Telegram secara permanen, jadi alasan wajib diisi di dialog).
+  const [approveTarget, setApproveTarget] = useState<Registration | null>(null)
+  const [rejectTarget, setRejectTarget] = useState<Registration | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
+  // MA-18: konfirmasi sebelum membatalkan posting (PUBLISHED → REGISTERED).
+  const [unpublishTarget, setUnpublishTarget] = useState<Registration | null>(null)
   // mA-3: kunci aksi per pendaftaran selama aksi async berjalan (cegah klik ganda).
   const [busyId, setBusyId] = useState<string | null>(null)
   // C3: salinan foto detail yang URL-nya sudah di-resolve via getPhoto
@@ -145,14 +152,25 @@ export function Verifikasi() {
       setBusyId(null)
     }
   }
-  const reject = async () => {
-    if (!detail || busyId) return
-    setBusyId(detail.id)
-    const res = await rejectRegistration(detail.id, reason.trim() || 'Tidak memenuhi ketentuan lomba.')
+  const reject = async (r: Registration, reasonText: string) => {
+    if (busyId) return
+    setBusyId(r.id)
+    const res = await rejectRegistration(r.id, reasonText.trim())
     setBusyId(null)
     if (!res.ok) { toast(res.message, 'error'); return }
-    setDetail(null); setReason('')
+    setDetail(null); setReason(''); setRejectTarget(null); setRejectReason('')
     toast('Pendaftaran ditolak.')
+  }
+
+  // MA-18: batalkan posting — PUBLISHED → REGISTERED, hanya setelah
+  // konfirmasi; foto di Telegram tetap tersimpan (bukan penolakan).
+  const unpublish = async (r: Registration) => {
+    if (busyId) return
+    setBusyId(r.id)
+    const res = await unpublishRegistration(r.id)
+    setBusyId(null)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    toast(`${r.childFullName} kembali Terdaftar — posting dibatalkan.`)
   }
 
   // MA-19: peringatan duplikat nama+IG di event yang sama (server juga
@@ -167,11 +185,14 @@ export function Verifikasi() {
     <>
       <Button size="sm" variant="ghost" onClick={() => openDetail(r)}><Eye size={14} /> Detail</Button>
       {tab === 'PENDING_VERIFY' && <>
-        <Button size="sm" variant="danger" disabled={busyId === r.id} onClick={() => { openDetail(r); setReason('') }} aria-label={`Tolak ${r.childFullName}`}><X size={14} /></Button>
-        <Button size="sm" disabled={busyId === r.id} onClick={() => void approve(r)}><Check size={14} /> {busyId === r.id ? 'Memproses…' : 'Approve'}</Button>
+        <Button size="sm" variant="danger" disabled={busyId === r.id} onClick={() => { setRejectTarget(r); setRejectReason('') }} aria-label={`Tolak ${r.childFullName}`}><X size={14} /></Button>
+        <Button size="sm" disabled={busyId === r.id} onClick={() => setApproveTarget(r)}><Check size={14} /> {busyId === r.id ? 'Memproses…' : 'Approve'}</Button>
       </>}
       {r.status === 'REGISTERED' && <Button size="sm" variant="ghost" disabled={busyId === r.id} onClick={() => void advance(r)}><Send size={14} /> Tandai Diposting</Button>}
-      {r.status === 'PUBLISHED' && <Button size="sm" variant="ghost" disabled={busyId === r.id} onClick={() => void advance(r)}>Masuk Penjurian</Button>}
+      {r.status === 'PUBLISHED' && <>
+        <Button size="sm" variant="ghost" disabled={busyId === r.id} onClick={() => setUnpublishTarget(r)}><Undo2 size={14} /> Batalkan posting</Button>
+        <Button size="sm" variant="ghost" disabled={busyId === r.id} onClick={() => void advance(r)}>Masuk Penjurian</Button>
+      </>}
       {r.status === 'JUDGED' && <Button size="sm" variant="ghost" disabled={busyId === r.id} onClick={() => void advance(r)}>Tandai Selesai</Button>}
       {isApprovedStatus(r.status) && <Badge tone="green">#{padNumber(r.participantNumber ?? 0)}</Badge>}
     </>
@@ -339,13 +360,19 @@ export function Verifikasi() {
                 </div>
               </div>
             )}
-            {(detail.paymentProofUrl || detail.paymentProofPhotoId) && (
+            {(detail.paymentProofUrl || detail.paymentProofPhotoId) ? (
               <div>
                 <p className="label">Bukti Transfer — ketuk untuk memperbesar</p>
                 <button onClick={() => setPhotoIdx(detail.photos.length)} aria-label="Lihat besar bukti transfer" className="app-press overflow-hidden rounded-lg border border-slate-200">
                   {/* C3: bukti bayar lewat proksi getPhoto (paymentProofPhotoId). */}
                   <PhotoImg photoId={detail.paymentProofPhotoId} src={detail.paymentProofUrl} alt="Bukti transfer" className="h-28 object-cover sm:h-36" />
                 </button>
+              </div>
+            ) : (
+              /* MA-12: penanda jelas bila belum ada bukti bayar — Admin
+                 tidak boleh menyetujui tanpa sadar buktinya kosong. */
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-relaxed text-amber-900 sm:text-xs">
+                <strong>Belum ada bukti bayar</strong> — pendaftaran ini belum melampirkan bukti transfer. Minta bukti bayar kepada pendaftar sebelum menyetujui.
               </div>
             )}
             {detail.status === 'PENDING_VERIFY' && detail.couponId && (
@@ -373,7 +400,17 @@ export function Verifikasi() {
             {detail.status === 'PENDING_VERIFY' && (
               <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-3 sm:flex-row sm:items-end">
                 <Input className="flex-1" label="Alasan Penolakan" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Isi jika menolak pendaftar" />
-                <div className="flex gap-2"><Button variant="ghost" onClick={() => setDetail(null)}>Batal</Button><Button variant="danger" disabled={busyId === detail.id} onClick={() => void reject()}>Tolak</Button><Button disabled={busyId === detail.id} onClick={() => void approve(detail)}><Check size={14} /> {busyId === detail.id ? 'Memproses…' : 'Approve'}</Button></div>
+                {/* MA-17: Approve & Tolak lewat ConfirmDialog — Tolak
+                    menghapus foto + topik Telegram secara permanen. */}
+                <div className="flex gap-2"><Button variant="ghost" onClick={() => setDetail(null)}>Batal</Button><Button variant="danger" disabled={busyId === detail.id} onClick={() => { setRejectTarget(detail); setRejectReason(reason) }}>Tolak</Button><Button disabled={busyId === detail.id} onClick={() => setApproveTarget(detail)}><Check size={14} /> {busyId === detail.id ? 'Memproses…' : 'Approve'}</Button></div>
+              </div>
+            )}
+            {detail.status === 'PUBLISHED' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-slate-500">
+                  Foto sudah diposting. Bila salah posting, batalkan agar pendaftaran kembali Terdaftar dan tidak tampil di galeri publik — foto di Telegram tetap tersimpan.
+                </p>
+                <Button size="sm" variant="ghost" disabled={busyId === detail.id} onClick={() => setUnpublishTarget(detail)}><Undo2 size={14} /> Batalkan posting</Button>
               </div>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
@@ -404,6 +441,44 @@ export function Verifikasi() {
           if (res.ok) { toast(res.message); setDetail(null) }
           else toast(res.message, 'error')
         }}
+      />
+
+      {/* MA-17: konfirmasi Approve — tampilkan nama + nomor + paket. */}
+      <ConfirmDialog
+        open={!!approveTarget}
+        title="Setujui pendaftaran ini?"
+        message={approveTarget ? `${approveTarget.childFullName}${approveTarget.participantNumber ? ` (#${padNumber(approveTarget.participantNumber)})` : ''} · Paket ${event?.packages.find((p) => p.id === approveTarget.packageId)?.packageName ?? '-'} akan disetujui dan mendapat nomor peserta. Pastikan foto, bukti bayar, dan klaim kupon sudah diperiksa.` : ''}
+        confirmLabel={approveTarget && busyId === approveTarget.id ? 'Memproses…' : 'Ya, setujui'}
+        onClose={() => setApproveTarget(null)}
+        onConfirm={() => { if (approveTarget) void approve(approveTarget) }}
+      />
+
+      {/* MA-17: konfirmasi Reject — alasan WAJIB diisi; tombol konfirmasi
+          nonaktif sampai alasan terisi. Menolak menghapus foto + topik
+          Telegram peserta secara permanen. */}
+      <ConfirmDialog
+        open={!!rejectTarget}
+        title="Tolak pendaftaran ini?"
+        message={rejectTarget ? `${rejectTarget.childFullName}${rejectTarget.participantNumber ? ` (#${padNumber(rejectTarget.participantNumber)})` : ''} akan DITOLAK. Foto peserta dan topik Telegram-nya akan dihapus secara permanen dan tidak bisa dikembalikan — peserta harus mendaftar ulang bila ingin ikut lagi.` : ''}
+        confirmLabel={rejectTarget && busyId === rejectTarget.id ? 'Memproses…' : 'Ya, tolak permanen'}
+        danger
+        confirmDisabled={!rejectReason.trim()}
+        onClose={() => { setRejectTarget(null); setRejectReason('') }}
+        onConfirm={() => { if (rejectTarget) void reject(rejectTarget, rejectReason) }}
+      >
+        <div className="mt-3">
+          <Input label="Alasan penolakan (wajib)" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="Contoh: Foto tidak sesuai ketentuan lomba" />
+        </div>
+      </ConfirmDialog>
+
+      {/* MA-18: konfirmasi batalkan posting — PUBLISHED → REGISTERED. */}
+      <ConfirmDialog
+        open={!!unpublishTarget}
+        title="Batalkan posting ini?"
+        message={unpublishTarget ? `${unpublishTarget.childFullName}${unpublishTarget.participantNumber ? ` (#${padNumber(unpublishTarget.participantNumber)})` : ''} tidak lagi berstatus Diposting dan tidak tampil di galeri publik. Foto di Telegram tetap tersimpan, dan pendaftaran bisa ditandai diposting lagi bila perlu.` : ''}
+        confirmLabel={unpublishTarget && busyId === unpublishTarget.id ? 'Memproses…' : 'Ya, batalkan posting'}
+        onClose={() => setUnpublishTarget(null)}
+        onConfirm={() => { if (unpublishTarget) void unpublish(unpublishTarget) }}
       />
 
       <Lightbox

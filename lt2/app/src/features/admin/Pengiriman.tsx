@@ -48,6 +48,18 @@ export function Pengiriman() {
   const [deleting, setDeleting] = useState(false)
   const winners = state.winners.filter((w) => w.eventId === eventId)
   const event = getEvent(state.events, eventId)
+  // MA-11: peserta dengan >1 baris Winner (satu predikat = satu baris).
+  // Alamat yang diisi pemenang berlaku untuk SEMUA baris Winner peserta
+  // itu (server: submitWinnerAddress memperbarui semua baris
+  // non-COMPLETED) — jadi Admin harus melihat status kirim per predikat.
+  const winnersByRegistration = new Map<string, Winner[]>()
+  for (const w of winners) {
+    const list = winnersByRegistration.get(w.registrationId) ?? []
+    list.push(w)
+    winnersByRegistration.set(w.registrationId, list)
+  }
+  const multiWinnerGroups = [...winnersByRegistration.values()].filter((g) => g.length > 1)
+  const siblingWinners = edit ? (winnersByRegistration.get(edit.registrationId) ?? []).filter((w) => w.id !== edit.id) : []
   // MA-8: alamat terkunci bila COMPLETED — untuk staf juga.
   const locked = edit?.fulfillmentStatus === 'COMPLETED'
   // MA-4: pilihan status hanya status sekarang + langkah berikutnya.
@@ -138,6 +150,18 @@ export function Pengiriman() {
           <EmptyState icon={<Truck size={28} />} title="Belum ada pemenang" description="Data pemenang akan muncul setelah penjurian diterbitkan." />
         ) : (
           <>
+            {/* MA-11: peringatan bila ada peserta dengan >1 predikat —
+                alamat yang diisi berlaku untuk semua predikatnya. */}
+            {multiWinnerGroups.length > 0 && (
+              <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-relaxed text-amber-900 sm:text-xs">
+                <strong>Peserta dengan lebih dari satu predikat:</strong>{' '}
+                {multiWinnerGroups.map((g) => {
+                  const name = state.registrations.find((r) => r.id === g[0].registrationId)?.childFullName ?? g[0].childFullName ?? ''
+                  return `${name} (${g.map((w) => w.awardTitle).join(', ')})`
+                }).join('; ')}.
+                Alamat yang diisi berlaku untuk <strong>semua predikat</strong> peserta itu — periksa status kirim tiap predikat sebelum menandai selesai.
+              </div>
+            )}
             {/* HP: kartu ringkas per pemenang — tanpa tabel geser samping */}
             <div className="space-y-1.5 lg:hidden">
               {winners.map((w) => {
@@ -165,6 +189,10 @@ export function Pengiriman() {
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       <Badge tone={addr.tone}>{addr.label}</Badge>
+                      {/* MA-11: penanda peserta multi-predikat di kartu. */}
+                      {(winnersByRegistration.get(w.registrationId) ?? []).length > 1 && (
+                        <Badge tone="amber">{(winnersByRegistration.get(w.registrationId) ?? []).length} predikat</Badge>
+                      )}
                       <span className="text-[11px] text-slate-400">Resi: {w.trackingNumber || '-'}</span>
                     </div>
                     <div className="mt-2 flex items-center justify-end gap-1.5 border-t border-[var(--line)] pt-2">
@@ -208,7 +236,7 @@ export function Pengiriman() {
                         </div>
                       </td>
                       <td className="text-xs text-slate-600">{w.cashPrize > 0 ? `Tunai + ${winnerTrophyLabel(w) ? winnerTrophyLabel(w) : 'Piagam'}` : (winnerTrophyLabel(w) || 'Piagam')}</td>
-                      <td><Badge tone={addr.tone}>{addr.label}</Badge></td>
+                      <td><Badge tone={addr.tone}>{addr.label}</Badge>{(winnersByRegistration.get(w.registrationId) ?? []).length > 1 && (<> <Badge tone="amber">{(winnersByRegistration.get(w.registrationId) ?? []).length} predikat</Badge></>)}</td>
                       <td className="text-xs text-slate-500">{w.trackingNumber || '-'}</td>
                       <td><Badge tone={tone[w.fulfillmentStatus]}>{w.fulfillmentStatus}</Badge></td>
                       <td className="text-right">
@@ -244,6 +272,19 @@ export function Pengiriman() {
           <p className="rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-3 py-2.5 text-xs leading-relaxed text-slate-500">
             Transfer/pengiriman dilakukan di luar aplikasi; halaman ini hanya mencatat alamat, rekening, resi, dan statusnya. Alamat bisa diisi pemenang lewat Cek Status, atau diminta lewat WA lalu diketik di sini.
           </p>
+          {/* MA-11: status kirim per predikat — alamat di bawah ini berlaku
+              untuk semua predikat peserta yang sama. */}
+          {edit && siblingWinners.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
+              <strong>Peserta ini punya {siblingWinners.length + 1} predikat.</strong> Alamat di bawah berlaku untuk semua predikatnya. Status kirim per predikat:
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                <li>{edit.awardTitle}: {edit.fulfillmentStatus}{edit.trackingNumber ? ` · resi ${edit.trackingNumber}` : ''} (predikat ini)</li>
+                {siblingWinners.map((o) => (
+                  <li key={o.id}>{o.awardTitle}: {o.fulfillmentStatus}{o.trackingNumber ? ` · resi ${o.trackingNumber}` : ''}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {locked && (
             <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs leading-relaxed text-emerald-800">
               Hadiah sudah selesai dikirim (COMPLETED) — alamat pengiriman terkunci dan tidak bisa diubah lagi, termasuk oleh staf.

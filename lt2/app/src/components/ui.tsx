@@ -56,12 +56,13 @@ export const MetricBar = ({ label, detail, value, max, color = 'bg-brand-500' }:
   </div>
 )
 
-export const ConfirmDialog = ({ open, title, message, confirmLabel = 'Ya, lanjutkan', onConfirm, onClose, danger = false }: { open: boolean; title: string; message: string; confirmLabel?: string; onConfirm: () => void; onClose: () => void; danger?: boolean }) => (
+export const ConfirmDialog = ({ open, title, message, confirmLabel = 'Ya, lanjutkan', onConfirm, onClose, danger = false, children, confirmDisabled = false }: { open: boolean; title: string; message: string; confirmLabel?: string; onConfirm: () => void; onClose: () => void; danger?: boolean; children?: ReactNode; confirmDisabled?: boolean }) => (
   <Modal open={open} onClose={onClose} title={title}>
     <p className="text-[13px] leading-relaxed text-slate-600 sm:text-sm">{message}</p>
+    {children}
     <div className="mt-4 flex justify-end gap-2 sm:mt-6">
       <Button variant="ghost" onClick={onClose}>Batal</Button>
-      <Button variant={danger ? 'danger' : 'primary'} onClick={() => { onConfirm(); onClose() }}>{confirmLabel}</Button>
+      <Button variant={danger ? 'danger' : 'primary'} disabled={confirmDisabled} onClick={() => { onConfirm(); onClose() }}>{confirmLabel}</Button>
     </div>
   </Modal>
 )
