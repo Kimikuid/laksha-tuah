@@ -42,7 +42,10 @@ function useCountdown(closeDate: string) {
     const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
   }, [])
-  const target = new Date(`${closeDate}T23:59:59`).getTime()
+  // closeDate live berupa ISO penuh ("2027-01-01T17:00:00.000Z"); menempel
+  // "T23:59:59" ke sana menghasilkan Invalid Date (countdown NaN:NaN:NaN).
+  // Hanya tempel bila berupa tanggal "YYYY-MM-DD" saja.
+  const target = new Date(closeDate.includes('T') ? closeDate : `${closeDate}T23:59:59`).getTime()
   const diff = Math.max(0, target - now)
   return {
     expired: diff <= 0,
@@ -240,7 +243,9 @@ export function Beranda() {
   const heroSlides = ownerSlides.length > 0 ? ownerSlides : HERO_SLIDES
   const announcements = state.announcements
   const bannerAnnouncement = announcements.find((a) => a.kind === 'URGENT') ?? announcements[0]
-  const faqItems = state.faqs.filter((f) => f.isActive)
+  // Defense-in-depth (hotfix Beranda blank): cache lama tanpa kunci `faqs`
+  // membuat `state.faqs` undefined; fallback ke `faqItems` (alias lt2).
+  const faqItems = (state.faqs ?? state.faqItems ?? []).filter((f) => f.isActive)
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col">

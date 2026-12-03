@@ -919,6 +919,9 @@ export async function loadGasState(): Promise<GasHydration> {
       eventCoupons,
       announcements: (announcements.items ?? []).map(mapGasAnnouncementToLocal),
       faqItems,
+      // Hotfix Beranda blank: Beranda live membaca `state.faqs`, bukan
+      // `faqItems` — sinkronkan keduanya supaya FAQ GAS tampil di Beranda.
+      faqs: faqItems,
       testimonials: (testimonials.items ?? []).map(mapGasTestimonialToLocal),
       homeSlides,
       staffUsers,
@@ -954,6 +957,9 @@ export const applyGasHydration = (current: AppState, hydrated: GasHydration): Ap
     homeConfigs: events.map(
       (e) => current.homeConfigs?.find((c) => c.eventId === e.id) ?? defaultHomeConfig(e.id),
     ),
+    // Hotfix Beranda blank: `faqs` selalu ikut `faqItems` hasil hidrasi
+    // (patch dari sumber lain mungkin hanya membawa `faqItems`).
+    faqs: hydrated.patch.faqs ?? hydrated.patch.faqItems ?? current.faqs ?? current.faqItems ?? [],
     notifications: [],
     testReports: [],
     generatedDesigns: [],

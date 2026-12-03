@@ -847,6 +847,79 @@ test('Gerbang hidrasi aplikasi: setelah hidrasi selesai konten aplikasi tampil',
 })
 
 
+test('REGRESI Beranda blank: cache lama tanpa kunci faqs + hidrasi GAS tetap merender Beranda (5 FAQ GAS)', async () => {
+  // Simulasi cache HP user era ccab4ea: state seed live TANPA kunci `faqs`
+  // (hanya `faqItems`); di main 722811b Beranda throw "Cannot read
+  // properties of undefined (reading 'filter')" dan seluruh tree unmount
+  // → putih kosong. Test ini harus GAGAL di main dan lolos setelah hotfix.
+  const prevStored = memory.get('laksha-tuah-studio-v1')
+  const legacy = createSeedState() as unknown as Record<string, unknown>
+  delete legacy.faqs
+  memory.set('laksha-tuah-studio-v1', JSON.stringify(legacy))
+  // Balasan GAS dengan 5 FAQ live (berbeda dari seed) untuk membuktikan
+  // sinkronisasi faqs ← faqItems hasil hidrasi, bukan FAQ seed.
+  const gasFaqReply = {
+    ...GAS_GET_EVENT_REPLY,
+    faqItems: [1, 2, 3, 4, 5].map((n) => ({
+      id: `faq-gas-${n}`, eventId: 1,
+      question: `Pertanyaan GAS ${n}?`, answer: `Jawaban GAS ${n}.`,
+      sortOrder: n, isActive: true,
+    })),
+  }
+  const { restore } = withMockGasFetch(gasFaqReply)
+  const g = globalThis as unknown as Record<string, unknown>
+  const prevWindow = g.window
+  const prevRaf = g.requestAnimationFrame
+  const prevCancelRaf = g.cancelAnimationFrame
+  g.window = {
+    matchMedia: () => ({ matches: true, addListener() {}, removeListener() {} }),
+    setInterval: (fn: (...args: never[]) => void, ms?: number) => setInterval(fn, ms),
+    clearInterval: (id: unknown) => clearInterval(id as never),
+  }
+  g.requestAnimationFrame = (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 16) as unknown as number
+  g.cancelAnimationFrame = (id: number) => clearTimeout(id)
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let store2: ReturnType<typeof useStore> | undefined
+  const Capture2 = () => { store2 = useStore(); return null }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/public/beranda']}>
+          <StoreProvider><Capture2 /><ToastProvider><GasHydrationGate><Beranda /></GasHydrationGate></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    await act(async () => { await store2!.gasRefresh() })
+    const text = textOf(r.toJSON())
+    assert.equal(store2!.gasStatus, 'ready', 'gasStatus harus ready setelah hidrasi')
+    assert.ok(text.includes('Event Ke-1'), 'Beranda harus tampil (bukan putih kosong) dengan cache lama tanpa faqs')
+    assert.ok(text.includes('Pertanyaan GAS 1?'), 'FAQ GAS hasil hidrasi harus tampil di Beranda, bukan FAQ seed')
+    assert.equal(store2!.state.faqs.length, 5, 'state.faqs harus tersinkron dari faqItems GAS (5 FAQ)')
+    // Countdown tidak boleh NaN: closeDate GAS berupa ISO penuh
+    // ("2027-01-01T17:00:00.000Z") harus terurai apa adanya.
+    assert.equal(text.includes('NaN'), false, 'countdown tidak boleh NaN:NaN:NaN')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    if (prevWindow === undefined) delete g.window
+    else g.window = prevWindow
+    if (prevRaf === undefined) delete g.requestAnimationFrame
+    else g.requestAnimationFrame = prevRaf
+    if (prevCancelRaf === undefined) delete g.cancelAnimationFrame
+    else g.cancelAnimationFrame = prevCancelRaf
+    restore()
+    if (prevStored === undefined) memory.delete('laksha-tuah-studio-v1')
+    else memory.set('laksha-tuah-studio-v1', prevStored)
+  }
+})
+
+
 act(() => storeRenderer.unmount())
 
 console.log('\n=== 4. CANVAS ENGINE ===')
@@ -1914,6 +1987,14 @@ const renderPublic = (path: string, Component: () => ReactElement) => renderToSt
 )
 
 test('Beranda: carousel 3:2 dengan counter, countdown, tab sticky, FAQ, kembar, CTA ikut status', () => {
+  // Hotfix countdown: closeDate event OPEN demo (2026-04-01) sudah lewat
+  // dari "sekarang" (Des 2026) — dulu countdown tetap tampil karena parse
+  // ISO menghasilkan NaN sehingga `expired` selalu false. Geser closeDate
+  // ke masa depan agar countdown benar-benar tampil; kembalikan demo
+  // standar di finally supaya test sesudahnya tidak terpengaruh.
+  const demo = demoState()
+  demo.events.find((e) => e.status === 'OPEN')!.closeDate = '2099-01-01T00:00:00.000Z'
+  remountWith(demo)
   const html = renderPublic('/public/beranda', Beranda)
   // Counter live `{idx + 1} / {count}` disisipi node komentar oleh SSR
   // (`1<!-- --> / <!-- -->3`) — buang komentar sebelum assert.
@@ -1978,6 +2059,7 @@ test('Beranda: carousel 3:2 dengan counter, countdown, tab sticky, FAQ, kembar, 
     else g.requestAnimationFrame = prevRaf
     if (prevCancelRaf === undefined) delete g.cancelAnimationFrame
     else g.cancelAnimationFrame = prevCancelRaf
+    resetDemo()
   }
 })
 

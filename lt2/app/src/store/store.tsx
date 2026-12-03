@@ -438,6 +438,10 @@ const loadState = (): AppState => {
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
           homeSlides: Array.isArray(parsed.homeSlides) ? parsed.homeSlides : [],
           faqItems: Array.isArray(parsed.faqItems) ? parsed.faqItems : [],
+          // Hotfix Beranda blank: `faqs` (yang dibaca Beranda live) tidak ada
+          // di cache era ccab4ea (hanya `faqItems`); tanpa default ini
+          // `state.faqs` undefined dan Beranda throw saat render.
+          faqs: Array.isArray(parsed.faqs) ? parsed.faqs : (Array.isArray(parsed.faqItems) ? parsed.faqItems : []),
           testimonials: Array.isArray(parsed.testimonials) ? parsed.testimonials : [],
           homeConfigs: Array.isArray(parsed.homeConfigs) && parsed.homeConfigs.length > 0
             ? parsed.homeConfigs
