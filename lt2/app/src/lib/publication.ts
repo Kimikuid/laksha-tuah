@@ -225,7 +225,7 @@ const wrapText = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number)
 
 /**
  * Render poster SOP menjadi PNG 1080×1350 (rasio feed 4:5) memakai canvas 2D.
- * Identitas visual proyek: kanvas krim, permukaan putih, aksen oranye #ee7d0c.
+ * Identitas visual proyek: kanvas krim, permukaan putih, aksen marun #8c3a56 / emas #cda34c (sama seperti webapp live).
  */
 export const renderPosterPng = (poster: SopPoster, event: ContestEvent): string => {
   const W = 1080
@@ -236,7 +236,7 @@ export const renderPosterPng = (poster: SopPoster, event: ContestEvent): string 
   const ctx = canvas.getContext('2d')!
   ctx.fillStyle = '#fdf6ec'
   ctx.fillRect(0, 0, W, H)
-  ctx.fillStyle = '#ee7d0c'
+  ctx.fillStyle = '#8c3a56'
   ctx.fillRect(0, 0, W, 300)
   ctx.fillStyle = '#ffffff'
   ctx.textAlign = 'center'
@@ -260,7 +260,7 @@ export const renderPosterPng = (poster: SopPoster, event: ContestEvent): string 
     y += 56
   }
   y += 12
-  ctx.fillStyle = '#ee7d0c'
+  ctx.fillStyle = '#cda34c'
   ctx.fillRect(W / 2 - 60, y, 120, 6)
   y += 48
   ctx.textAlign = 'left'

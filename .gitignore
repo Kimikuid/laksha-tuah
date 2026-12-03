@@ -13,3 +13,10 @@ dist/
 *.local
 .env*
 !.env.example
+
+# Perkakas lokal & file audit — jangan pernah masuk repo publik
+tools/
+crosscheck-live.json
+.venv/
+__pycache__/
+*.pyc

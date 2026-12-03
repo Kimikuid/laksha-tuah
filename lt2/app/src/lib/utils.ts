@@ -580,13 +580,22 @@ export const trophyTextToCode = (trophyText?: string | null): TrophyType | undef
 export const winnerTrophyLabel = (w: Pick<Winner, 'prizeGiftLabel' | 'prizeTrophyText' | 'trophyType'>): string =>
   w.prizeGiftLabel ?? w.prizeTrophyText ?? legacyTrophyLabel(w.trophyType)
 
+/** Normalisasi nomor WA Indonesia ke bentuk tampil "08…" (data Sheets bisa
+ *  datang sebagai angka tanpa 0 di depan, mis. 85113742889). */
+const waDisplay = (wa: string): string => {
+  const digits = wa.replace(/\D/g, '')
+  if (digits.startsWith('62')) return `0${digits.slice(2)}`
+  if (digits.startsWith('8')) return `0${digits}`
+  return digits
+}
+
 /** Nomor WA event (atau baku), dan tautan wa.me-nya. */
-export const eventWa = (event?: ContestEvent | null): string => event?.waNumber?.trim() || OFFICIAL_WA
+export const eventWa = (event?: ContestEvent | null): string => waDisplay(event?.waNumber?.trim() || OFFICIAL_WA)
 export const eventIg = (event?: ContestEvent | null): string =>
   event?.igHandle?.trim() ? `@${event.igHandle.trim().replace(/^@+/, '')}` : OFFICIAL_IG
 const waLink = (wa: string): string => {
   const digits = wa.replace(/\D/g, '')
-  const normalized = digits.startsWith('0') ? `62${digits.slice(1)}` : digits
+  const normalized = digits.startsWith('0') ? `62${digits.slice(1)}` : digits.startsWith('8') ? `62${digits}` : digits
   return `https://wa.me/${normalized}`
 }
 export const eventWaLink = (event?: ContestEvent | null): string => waLink(eventWa(event))
@@ -629,5 +638,6 @@ export const couponValueLabel = (coupon: Coupon): string => {
 export const participantWaLink = (whatsappNumber: string, text: string): string => {
   let digits = whatsappNumber.replace(/\D/g, '')
   if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
+  else if (digits.startsWith('8')) digits = `62${digits}`
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
 }
