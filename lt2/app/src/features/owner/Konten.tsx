@@ -46,6 +46,7 @@ export function Konten() {
     const load = async () => {
       const next: Record<string, string> = {}
       for (const s of slides) {
+        if (s.imageUrl) { next[s.id] = s.imageUrl; continue }
         const url = await resolveArtwork(s.imageKey)
         if (url) next[s.id] = url
       }

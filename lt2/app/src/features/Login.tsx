@@ -230,7 +230,7 @@ export function Login() {
 
         <button
           type="button"
-          onClick={() => { setRole('PUBLIC'); navigate('/public/daftar') }}
+          onClick={() => { setRole('PUBLIC'); navigate(roleHome.PUBLIC) }}
           className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:border-brand-300 hover:text-brand-700"
         >
           <UserRound size={16} /> Masuk sebagai publik

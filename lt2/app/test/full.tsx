@@ -2,17 +2,18 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { readPsd, initializeCanvas } from 'ag-psd'
 import { renderToString } from 'react-dom/server'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactElement } from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
 import { StoreProvider, useStore } from '../src/store/store'
+import { GasHydrationGate, RequireStaff } from '../src/App'
 import { Accordion, AnimatedNumber, Modal, Select, ToastProvider } from '../src/components/ui'
 import { RoleSwitcher } from '../src/components/RoleSwitcher'
 import { Login } from '../src/features/Login'
 import { Layout } from '../src/components/Layout'
-import { createSeedState, makePrizes } from '../src/data/seed'
+import { createSeedState, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
 import {
-  MAIN_AWARDS, REQUIREMENTS, CRITERIA, uid, rupiah, formatDate, ageInMonths,
+  MAIN_AWARDS, REQUIREMENTS, CRITERIA, uid, rupiah, formatDate, ageInMonths, defaultHomeConfig,
   classifyAge, normalizeHandle, getEvent, getTemplate, nextParticipantNumber,
   checkCooldown, padNumber, downloadDataUrl, bytesToDataUrl, couponDiscount, isApprovedStatus,
   migrateRegistrationStatus, sortByPopularity, totalEngagement, REGISTRATION_STAGES,
@@ -30,10 +31,10 @@ import { buildFinance } from '../src/lib/finance'
 import { buildRows, generateType } from '../src/lib/assetGenerator'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, mostCommonColor, psdFontStack, psdColorCss } from '../src/lib/psdEngine'
 import { downloadCertificate } from '../src/lib/certificate'
-import type { Winner } from '../src/types'
+import type { AppState, ContestEvent, Coupon, Registration, RegistrationPhoto, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
-import { Daftar, STEPS, PAYMENT_METHODS } from '../src/features/public/Daftar'
+import { Daftar, STEPS, PAYMENT_METHODS, wizardPackagesFor, hasValidPackageSelection } from '../src/features/public/Daftar'
 import { Status } from '../src/features/public/Status'
 import { Galeri } from '../src/features/public/Galeri'
 import { Pemenang } from '../src/features/public/Pemenang'
@@ -92,6 +93,133 @@ console.error = (...args: unknown[]) => {
   originalError(...args)
 }
 
+
+// --- Fixture data demo (replika seed lama, sebelum penyelarasan live 2026-12-03) ---
+// Seed live kini: 1 event Ke-1 OPEN, 0 pendaftar/pemenang/kupon. Test yang butuh
+// data demo memakai demoState()/resetDemo() agar tidak bergantung pada seed live.
+const svgPhoto = (bg: string, label: string, accent = '#fb9a26') =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="750"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${bg}"/><stop offset="1" stop-color="#0f172a"/></linearGradient></defs><rect width="600" height="750" fill="url(#g)"/><circle cx="300" cy="300" r="120" fill="${accent}" opacity="0.85"/><circle cx="262" cy="285" r="13" fill="#fff"/><circle cx="338" cy="285" r="13" fill="#fff"/><path d="M255 335 Q300 380 345 335" stroke="#fff" stroke-width="12" fill="none" stroke-linecap="round"/><text x="300" y="520" font-family="Arial" font-size="48" fill="#fff" text-anchor="middle" font-weight="bold">${label}</text><text x="300" y="570" font-family="Arial" font-size="24" fill="#fff" text-anchor="middle" opacity="0.8">Laksha Tuah Photo Contest</text></svg>`,
+  )}`
+
+const demoEvent = (
+  id: number, eventNumber: number, status: ContestEvent['status'], theme: string,
+): ContestEvent => ({
+  id,
+  eventNumber,
+  title: `Laksha Tuah Photo Contest Event Ke-${eventNumber}`,
+  theme,
+  description: 'Lomba foto anak sejahtera dengan tema bebas dan kategori Baby serta Kids.',
+  openDate: `2026-0${id}-01T00:00:00.000Z`,
+  closeDate: `2026-0${id + 1}-01T00:00:00.000Z`,
+  announcementDate: `2026-0${id + 1}-10T00:00:00.000Z`,
+  status,
+  isAntiZonkActive: true,
+  isGiveawayActive: true,
+  giveawayTitle: 'Giveaway 3 Piala Marmer',
+  paymentInfo: 'Transfer BCA 1234567890 a.n. Laksha Tuah Photo Contest. Setelah bayar, unggah bukti transfer di langkah pembayaran.',
+  packages: makePackages(id, id * 10),
+  templates: makeTemplates(id),
+  createdAt: '2026-01-01T00:00:00.000Z',
+})
+
+const demoReg = (
+  eventId: number, name: string, birth: string, domisili: string, handle: string,
+  packageId: number, status: Registration['status'], number: number | undefined,
+  photos: number, source: Registration['intakeSource'] = 'SELF_SERVICE',
+  couponId?: string, likes = 0, comments = 0, isPostedToIg = false,
+): Registration => {
+  const { category, ageDisplay } = classifyAge(birth, new Date('2026-03-01T00:00:00.000Z'))
+  const pkg = makePackages(eventId, eventId * 10).find((p) => p.id === packageId)!
+  const list: RegistrationPhoto[] = Array.from({ length: photos }, (_, i) => ({
+    id: uid('photo'),
+    photoIndex: i + 1,
+    rawPhotoUrl: svgPhoto(['#3b82f6', '#ec4899', '#10b981', '#8b5cf6', '#f59e0b'][i % 5], `${name.split(' ')[0]} ${i + 1}`),
+    isShortlisted: false,
+  }))
+  return {
+    id: uid('reg'), eventId, participantNumber: number,
+    childFullName: name, birthDate: birth, ageDisplay, category,
+    domicile: domisili, instagramHandle: handle, whatsappNumber: '081234567890',
+    packageId, couponId,
+    originalAmount: pkg.price, discountAmount: 0, finalAmount: pkg.price,
+    paymentMethod: ['QRIS', 'TRANSFER', 'EWALLET'][photos % 3],
+    intakeSource: source, status, isPostedToIg,
+    likes, comments,
+    approvedAt: status !== 'PENDING_VERIFY' && status !== 'REJECTED' ? '2026-03-02T00:00:00.000Z' : undefined,
+    createdAt: '2026-03-01T00:00:00.000Z', photos: list,
+  }
+}
+
+/** State demo = bentuk seed lama (4 event, 7 pendaftar, 2 pemenang, 2 kupon). */
+const demoState = (): AppState => {
+  const base = createSeedState()
+  const events = [
+    demoEvent(1, 1, 'ARCHIVED', 'Bebas'),
+    demoEvent(2, 2, 'ANNOUNCED', 'Keluarga'),
+    demoEvent(3, 3, 'OPEN', 'Bebas'),
+    demoEvent(4, 4, 'DRAFT', 'Bebas'),
+  ]
+  const registrations: Registration[] = [
+    demoReg(2, 'Alya Putri', '2024-01-15', 'Bandung', '@alya.putri', 23, 'FULFILLED', 7, 3, 'SELF_SERVICE', undefined, 342, 58, true),
+    demoReg(2, 'Bima Pratama', '2020-05-10', 'Jakarta', '@bima.pratama', 22, 'JUDGED', 8, 3, 'SELF_SERVICE', undefined, 187, 31, true),
+    demoReg(3, 'Cinta Aulia', '2024-06-20', 'Surabaya', '@cintaaulia', 32, 'REGISTERED', 1, 3, 'SELF_SERVICE', undefined, 128, 24, false),
+    demoReg(3, 'Daffa Rizky', '2018-03-12', 'Yogyakarta', '@daffarizky', 33, 'REGISTERED', 2, 6, 'SELF_SERVICE', undefined, 96, 18, false),
+    demoReg(3, 'Elsa Maharani', '2023-11-05', 'Malang', '@elsamaharani', 32, 'PENDING_VERIFY', undefined, 3),
+    demoReg(3, 'Fajar Nugroho', '2017-08-25', 'Semarang', '@fajarnugroho', 31, 'PENDING_VERIFY', undefined, 1, 'ADMIN_MANUAL'),
+    demoReg(3, 'Gita Salsabila', '2025-02-14', 'Depok', '@gitasalsabila', 34, 'PUBLISHED', 3, 10, 'SELF_SERVICE', undefined, 210, 41, true),
+  ]
+  const byName = (name: string) => registrations.find((r) => r.childFullName === name)!
+  const winners: Winner[] = [
+    {
+      id: uid('win'), eventId: 2, registrationId: byName('Alya Putri').id,
+      selectedPhotoId: byName('Alya Putri').photos[0].id,
+      awardGroup: 'MAIN_CATEGORY', categoryScope: 'BABY', awardTitle: 'Best of the Best',
+      cashPrize: 200000, trophyType: '4_LEGS', fulfillmentStatus: 'COMPLETED',
+      trackingNumber: 'JNE1234567890', shippingAddress: 'Bandung', paymentAccount: 'BCA 1234567890',
+      createdAt: '2026-03-10T00:00:00.000Z',
+    },
+    {
+      id: uid('win'), eventId: 2, registrationId: byName('Bima Pratama').id,
+      selectedPhotoId: byName('Bima Pratama').photos[0].id,
+      awardGroup: 'MAIN_CATEGORY', categoryScope: 'KIDS', awardTitle: 'Juara Umum',
+      cashPrize: 100000, trophyType: '2_LEGS', fulfillmentStatus: 'SHIPPED',
+      trackingNumber: 'JNE0987654321', shippingAddress: 'Jakarta', paymentAccount: 'BCA 9876543210',
+      createdAt: '2026-03-10T00:00:00.000Z',
+    },
+  ]
+  const coupons: Coupon[] = [
+    {
+      id: uid('cpn'), couponCode: 'LT2-GT-0842', couponType: 'FREE_3_PHOTO', discountValue: 30000,
+      issuedFromEventId: 2, ownerInstagram: 'alsya.putri', ownerChildName: 'Alya Putri',
+      status: 'ACTIVE', createdAt: '2026-03-10T00:00:00.000Z',
+    },
+    {
+      id: uid('cpn'), couponCode: 'LT2-VO-1190', couponType: 'VOUCHER_10K', discountValue: 10000,
+      issuedFromEventId: 2, ownerInstagram: 'bimapr', ownerChildName: 'Bima Pratama',
+      status: 'ACTIVE', createdAt: '2026-03-10T00:00:00.000Z',
+    },
+  ]
+  const seedPrizes = makePrizes(3)
+  const seedCostItems = makeCostItems(3, seedPrizes)
+  for (const p of seedPrizes) {
+    const linked = seedCostItems.find((c) => c.prizeId === p.id)
+    if (linked) p.linkedCostId = linked.id
+  }
+  return {
+    ...base,
+    events,
+    registrations,
+    winners,
+    coupons,
+    prizes: seedPrizes,
+    eventPackages: events.flatMap((e) => makeCatalogPackages(e.id)),
+    costItems: seedCostItems,
+    faqItems: makeFaqItems(3),
+    homeConfigs: events.map((e) => defaultHomeConfig(e.id)),
+  }
+}
+
 console.log('\n=== 1. UTILITAS ===')
 
 test('uid menghasilkan id unik dengan prefix', () => {
@@ -147,7 +275,7 @@ test('padNumber mengisi nol sesuai panjang', () => {
 })
 
 test('getEvent dan getTemplate menemukan data yang benar', () => {
-  const events = createSeedState().events
+  const events = demoState().events
   assert.equal(getEvent(events, 3)?.eventNumber, 3)
   assert.equal(getEvent(events, 99), undefined)
   assert.equal(getTemplate(getEvent(events, 3), 'E_CERTIFICATE')?.canvasWidth, 2480)
@@ -155,13 +283,13 @@ test('getEvent dan getTemplate menemukan data yang benar', () => {
 })
 
 test('nextParticipantNumber menghitung max+1 per event', () => {
-  const regs = createSeedState().registrations
+  const regs = demoState().registrations
   assert.equal(nextParticipantNumber(regs, 3), 4)
   assert.equal(nextParticipantNumber(regs, 2), 9)
   assert.equal(nextParticipantNumber(regs, 99), 1)
 })
 
-const seed = createSeedState()
+const seed = demoState()
 const bestWinner = seed.winners[0]
 const events = seed.events
 const regs = seed.registrations
@@ -213,37 +341,55 @@ test('konstanta MAIN_AWARDS, REQUIREMENTS, dan CRITERIA lengkap', () => {
 
 console.log('\n=== 2. INTEGRITAS DATA SEED ===')
 
-test('seed memiliki 4 event dengan status dan 8 template tiap event', () => {
+test('seed live: 1 event Ke-1 OPEN dengan 15 template dan 5 paket', () => {
   const s = createSeedState()
-  assert.deepEqual(s.events.map((e) => e.status), ['ARCHIVED', 'ANNOUNCED', 'OPEN', 'DRAFT'])
-  for (const e of s.events) {
-    assert.equal(e.templates.length, 8)
-    assert.equal(e.packages.length, 5)
-  }
+  assert.equal(s.events.length, 1)
+  assert.deepEqual(s.events.map((e) => e.status), ['OPEN'])
+  assert.equal(s.events[0].eventNumber, 1)
+  assert.equal(s.events[0].theme, 'Bebas')
+  assert.equal(s.events[0].openDate, '2026-12-03T00:00:00.000Z')
+  assert.equal(s.events[0].closeDate, '2027-01-02T00:00:00.000Z')
+  assert.equal(s.events[0].announcementDate, '2027-01-09T00:00:00.000Z')
+  assert.equal(s.events[0].templates.length, 15)
+  assert.equal(s.events[0].packages.length, 5)
+  assert.deepEqual(s.registrations, [])
+  assert.deepEqual(s.winners, [])
+  assert.deepEqual(s.coupons, [])
+  // 3 slide builtin live (gambar asli public/slides/*.webp, urutan live).
+  assert.equal(s.homeSlides.length, 3)
+  assert.deepEqual(s.homeSlides.map((x) => x.imageUrl), ['slides/hero-lomba.webp', 'slides/carousel-foto.webp', 'slides/carousel-piala.webp'])
+  assert.deepEqual(s.homeSlides.map((x) => x.sortOrder), [1, 2, 3])
+  assert.deepEqual(s.homeSlides.map((x) => x.visible), [true, true, true])
 })
 
-test('dimensi template sesuai spesifikasi (1080x1350, 2480x3508, stiker)', () => {
-  const templates = createSeedState().events[2].templates
+test('dimensi template live (PARTICIPANT_FRAME 1254x1254, sertifikat, stiker, poster)', () => {
+  const templates = createSeedState().events[0].templates
   const dim = (t: string) => templates.find((x) => x.templateType === t)!
-  assert.equal(dim('PARTICIPANT_FRAME').canvasWidth, 1080)
-  assert.equal(dim('PARTICIPANT_FRAME').canvasHeight, 1350)
+  assert.equal(dim('PARTICIPANT_FRAME').canvasWidth, 1254)
+  assert.equal(dim('PARTICIPANT_FRAME').canvasHeight, 1254)
   assert.equal(dim('E_CERTIFICATE').canvasWidth, 2480)
   assert.equal(dim('TROPHY_STICKER_4_LEGS').canvasWidth, 3600)
   assert.equal(dim('TROPHY_STICKER_4_LEGS').canvasHeight, 1200)
+  assert.equal(dim('TEASER_OPENING').canvasWidth, 1080)
+  assert.equal(dim('TEASER_OPENING').canvasHeight, 1350)
+  assert.equal(dim('CLOSE_BANNER').canvasWidth, 1080)
+  assert.equal(templates.length, 15)
 })
 
-test('seed berisi kupon aktif dan harga paket sesuai PRD', () => {
+test('seed live tanpa kupon demo; fixture demo berisi kupon aktif dan harga paket sesuai live', () => {
   const s = createSeedState()
-  assert.equal(s.coupons.length, 2)
-  assert.equal(s.coupons[0].discountValue, 30000)
-  assert.equal(s.coupons[1].discountValue, 10000)
-  const pkg = s.events[2].packages
+  assert.equal(s.coupons.length, 0)
+  const pkg = s.events[0].packages
   assert.deepEqual(pkg.map((p) => p.price), [20000, 30000, 50000, 100000, 185000])
   assert.deepEqual(pkg.map((p) => p.photoQuota), [1, 3, 6, 10, 10])
+  const d = demoState()
+  assert.equal(d.coupons.length, 2)
+  assert.equal(d.coupons[0].discountValue, 30000)
+  assert.equal(d.coupons[1].discountValue, 10000)
 })
 
 test('logika diskon kupon: Golden Ticket menutup REG_3 penuh, voucher memotong 10rb', () => {
-  const s = createSeedState()
+  const s = demoState()
   const price = (code: string) => s.events[2].packages.find((p) => p.packageCode === code)!.price
   const pkg = (code: string) => s.events[2].packages.find((p) => p.packageCode === code)!
   const total = (coupon: typeof s.coupons[number], code: string) => Math.max(0, price(code) - couponDiscount(coupon, pkg(code)))
@@ -275,20 +421,39 @@ function Capture() {
 
 const reset = () => act(() => store.resetData())
 
-test('state awal: PUBLIC, 4 event, 7 pendaftar, 2 pemenang, 2 kupon, 2 akun', () => {
-  reset()
+/** Mount ulang StoreProvider dengan state demo (ditulis dulu ke localStorage stub). */
+const remountWith = (state: AppState) => {
+  memory.set('laksha-tuah-studio-v1', JSON.stringify(state))
+  try { act(() => { storeRenderer.unmount() }) } catch { /* renderer sudah unmount */ }
+  act(() => {
+    storeRenderer = TR.create(
+      <StoreProvider>
+        <Capture />
+      </StoreProvider>,
+    )
+  })
+}
+/** Reset ke state demo (bentuk seed lama) — dipakai mayoritas test stateful. */
+const resetDemo = () => remountWith(demoState())
+/** Reset ke seed live (1 event Ke-1, tanpa data demo). */
+const resetLive = () => act(() => store.resetData())
+
+test('state awal (seed live): PUBLIC, 1 event Ke-1 OPEN, 0 pendaftar/pemenang/kupon, 2 akun', () => {
+  resetLive()
   const s = store.state
   assert.equal(s.currentRole, 'PUBLIC')
-  assert.equal(s.events.length, 4)
-  assert.equal(s.registrations.length, 7)
-  assert.equal(s.winners.length, 2)
-  assert.equal(s.coupons.length, 2)
+  assert.equal(s.events.length, 1)
+  assert.equal(s.events[0].eventNumber, 1)
+  assert.equal(s.events[0].status, 'OPEN')
+  assert.equal(s.registrations.length, 0)
+  assert.equal(s.winners.length, 0)
+  assert.equal(s.coupons.length, 0)
   assert.equal(s.users.length, 2)
   assert.deepEqual(s.auditLog, [])
 })
 
 test('finance: omzet bersih dan hadiah konsisten dengan pendaftar disetujui', () => {
-  const s = createSeedState()
+  const s = demoState()
   const f = buildFinance(s, 2)
   assert.equal(f.approved.length + f.pending.length + s.registrations.filter((r) => r.status === 'REJECTED' && r.eventId === 2).length, s.registrations.filter((r) => r.eventId === 2).length)
   assert.equal(f.net, f.approved.reduce((sum, r) => sum + r.finalAmount, 0))
@@ -297,7 +462,7 @@ test('finance: omzet bersih dan hadiah konsisten dengan pendaftar disetujui', ()
 })
 
 test('finance: tren bulanan, rata-rata, dan split paket tersedia', () => {
-  const f = buildFinance(createSeedState(), 3)
+  const f = buildFinance(demoState(), 3)
   assert.ok(f.monthly.length > 0)
   assert.equal(f.monthly.reduce((sum, m) => sum + m.income, 0), f.net)
   assert.ok(f.avgOrder > 0)
@@ -307,14 +472,14 @@ test('finance: tren bulanan, rata-rata, dan split paket tersedia', () => {
 })
 
 test('audit log mencatat aksi nyata', () => {
-  reset()
+  resetDemo()
   act(() => store.approveRegistration(store.state.registrations.find((r) => r.status === 'PENDING_VERIFY')!.id))
   assert.equal(store.state.auditLog.length, 1)
   assert.equal(store.state.auditLog[0].action, 'Pendaftar disetujui')
 })
 
 test('login OWNER/ADMIN dan logout mengubah peran serta currentUser', () => {
-  reset()
+  resetDemo()
   act(() => store.login('OWNER'))
   assert.equal(store.state.currentRole, 'OWNER')
   assert.equal(store.state.currentUser?.role, 'OWNER')
@@ -328,7 +493,7 @@ test('login OWNER/ADMIN dan logout mengubah peran serta currentUser', () => {
 })
 
 test('claimCoupon menerima kode kupon aktif', () => {
-  reset()
+  resetDemo()
   const result = store.claimCoupon('LT2-GT-0842')
   assert.equal(result.ok, true)
   assert.equal(result.coupon?.couponType, 'FREE_3_PHOTO')
@@ -336,20 +501,20 @@ test('claimCoupon menerima kode kupon aktif', () => {
 })
 
 test('claimCoupon menerima akun IG pemilik kupon (case-insensitive)', () => {
-  reset()
+  resetDemo()
   assert.equal(store.claimCoupon(' @ALSYA.PUTRI ').ok, true)
   assert.equal(store.claimCoupon('@bimapr').ok, true)
 })
 
 test('claimCoupon menolak kupon tidak ditemukan', () => {
-  reset()
+  resetDemo()
   const result = store.claimCoupon('TIDAK-ADA')
   assert.equal(result.ok, false)
   assert.match(result.message, /tidak ditemukan/)
 })
 
 test('addRegistration mengunci kupon yang diklaim', () => {
-  reset()
+  resetDemo()
   const coupon = store.state.coupons[0]
   const reg = { ...store.state.registrations[0], id: 'reg_new', couponId: coupon.id, status: 'PENDING_VERIFY' as const, participantNumber: undefined }
   act(() => store.addRegistration(reg as any))
@@ -359,7 +524,7 @@ test('addRegistration mengunci kupon yang diklaim', () => {
 })
 
 test('addRegistration menolak kupon yang sudah terpakai dan mengembalikan false', () => {
-  reset()
+  resetDemo()
   const coupon = store.state.coupons[0]
   const reg = { ...store.state.registrations[0], id: 'reg_pertama', couponId: coupon.id, status: 'PENDING_VERIFY' as const, participantNumber: undefined }
   act(() => store.addRegistration(reg as any))
@@ -371,7 +536,7 @@ test('addRegistration menolak kupon yang sudah terpakai dan mengembalikan false'
 })
 
 test('setActiveEvent mengubah event yang dikelola', () => {
-  reset()
+  resetDemo()
   act(() => store.setActiveEvent(2))
   assert.equal(store.state.activeEventId, 2)
   act(() => store.setActiveEvent(999))
@@ -379,7 +544,7 @@ test('setActiveEvent mengubah event yang dikelola', () => {
 })
 
 test('approveRegistration memberi nomor peserta berikutnya dan menebus kupon', () => {
-  reset()
+  resetDemo()
   const coupon = store.state.coupons[0]
   const reg = { ...store.state.registrations[0], id: 'reg_new', eventId: 3, couponId: coupon.id, status: 'PENDING_VERIFY' as const, participantNumber: undefined }
   act(() => store.addRegistration(reg as any))
@@ -393,14 +558,14 @@ test('approveRegistration memberi nomor peserta berikutnya dan menebus kupon', (
 })
 
 test('approveRegistration tidak mengubah nomor jika sudah memiliki nomor', () => {
-  reset()
+  resetDemo()
   act(() => store.approveRegistration(store.state.registrations[0].id))
   const reg = store.state.registrations.find((r) => r.id === store.state.registrations[0].id)!
   assert.equal(reg.participantNumber, 7)
 })
 
 test('beberapa approve berturut mendapat nomor unik berurutan', () => {
-  reset()
+  resetDemo()
   const pending = store.state.registrations.filter((r) => r.status === 'PENDING_VERIFY' && r.eventId === 3)
   pending.forEach((r, i) => {
     act(() => store.approveRegistration(r.id))
@@ -410,7 +575,7 @@ test('beberapa approve berturut mendapat nomor unik berurutan', () => {
 })
 
 test('rejectRegistration menyimpan alasan dan mengembalikan kupon ke ACTIVE', () => {
-  reset()
+  resetDemo()
   const coupon = store.state.coupons[1]
   const reg = { ...store.state.registrations[0], id: 'reg_rej', couponId: coupon.id, status: 'PENDING_VERIFY' as const }
   act(() => store.addRegistration(reg as any))
@@ -424,7 +589,7 @@ test('rejectRegistration menyimpan alasan dan mengembalikan kupon ke ACTIVE', ()
 })
 
 test('toggleShortlist dan markPosted memperbarui foto dan status posting', () => {
-  reset()
+  resetDemo()
   const target = store.state.registrations[0]
   const photoId = target.photos[0].id
   act(() => store.toggleShortlist(photoId))
@@ -442,17 +607,17 @@ test('toggleShortlist dan markPosted memperbarui foto dan status posting', () =>
 })
 
 test('createEvent membuat event DRAFT dengan paket dan template default', () => {
-  reset()
+  resetDemo()
   act(() => store.createEvent(5, 'Bebas'))
   const created = store.state.events[store.state.events.length - 1]
   assert.equal(created.eventNumber, 5)
   assert.equal(created.status, 'DRAFT')
   assert.equal(created.packages.length, 5)
-  assert.equal(created.templates.length, 8)
+  assert.equal(created.templates.length, 15)
 })
 
 test('createEvent dengan duplicateFrom menyalin paket dan template dengan id unik', () => {
-  reset()
+  resetDemo()
   act(() => store.createEvent(5, 'Keluarga', 3))
   const source = store.state.events.find((e) => e.id === 3)!
   const created = store.state.events[store.state.events.length - 1]
@@ -464,7 +629,7 @@ test('createEvent dengan duplicateFrom menyalin paket dan template dengan id uni
 })
 
 test('setEventStatus dan saveEvent mengubah event yang dituju saja', () => {
-  reset()
+  resetDemo()
   act(() => store.setEventStatus(4, 'OPEN'))
   assert.equal(store.state.events.find((e) => e.id === 4)?.status, 'OPEN')
   assert.equal(store.state.events.find((e) => e.id === 3)?.status, 'OPEN')
@@ -474,18 +639,18 @@ test('setEventStatus dan saveEvent mengubah event yang dituju saja', () => {
 })
 
 test('saveTemplate menambah dan memperbarui template berdasarkan templateType', () => {
-  reset()
+  resetDemo()
   const event = store.state.events.find((e) => e.id === 4)!
   const template = { ...event.templates[0], eventId: 4, layoutConfig: JSON.parse(JSON.stringify(event.templates[0].layoutConfig)) }
   const updatedText = template.layoutConfig.texts[0]
   updatedText.x = 42
   act(() => store.saveTemplate(template))
-  assert.equal(store.state.events.find((e) => e.id === 4)!.templates.length, 8)
+  assert.equal(store.state.events.find((e) => e.id === 4)!.templates.length, 15)
   assert.equal(store.state.events.find((e) => e.id === 4)!.templates[0].layoutConfig.texts[0].x, 42)
 })
 
 test('publishWinners membuat pemenang, kupon GT/VO, dan mengubah status event', () => {
-  reset()
+  resetDemo()
   const approved = store.state.registrations.filter((r) => r.eventId === 3 && isApprovedStatus(r.status))
   const selections = [
     { registrationId: approved[0].id, photoId: approved[0].photos[0].id, awardGroup: 'MAIN_CATEGORY' as const, awardTitle: 'Best of the Best', categoryScope: 'BABY' as const, cashPrize: 200000, trophyType: '4_LEGS' as const },
@@ -507,7 +672,7 @@ test('publishWinners membuat pemenang, kupon GT/VO, dan mengubah status event', 
 })
 
 test('publishWinners membatasi maksimal 20 kupon GT/VO dan menduplikasi peserta', () => {
-  reset()
+  resetDemo()
   const s0 = store.state
   const approved = s0.registrations.filter((r) => r.eventId === 3 && isApprovedStatus(r.status))
   const selections = Array.from({ length: 25 }, (_, i) => ({
@@ -524,7 +689,7 @@ test('publishWinners membatasi maksimal 20 kupon GT/VO dan menduplikasi peserta'
 })
 
 test('approveRegistration menyimpan jejak kupon yang ditebus', () => {
-  reset()
+  resetDemo()
   const coupon = store.state.coupons[0]
   const reg = { ...store.state.registrations[0], id: 'reg_trace', eventId: 3, couponId: coupon.id, status: 'PENDING_VERIFY' as const, participantNumber: undefined }
   act(() => store.addRegistration(reg as any))
@@ -535,7 +700,7 @@ test('approveRegistration menyimpan jejak kupon yang ditebus', () => {
 })
 
 test('publishWinners mempertahankan pemenang lama di luar slot (tidak menghapus pemenang kustom)', () => {
-  reset()
+  resetDemo()
   const s0 = store.state
   const before = s0.winners.filter((w) => w.eventId === 2)
   assert.equal(before.length, 2)
@@ -555,7 +720,7 @@ test('publishWinners mempertahankan pemenang lama di luar slot (tidak menghapus 
 })
 
 test('updateWinner dan deleteWinner mengubah data pemenang', () => {
-  reset()
+  resetDemo()
   const id = store.state.winners[0].id
   act(() => store.updateWinner(id, { fulfillmentStatus: 'SHIPPED', trackingNumber: 'RESI-1' }))
   let winner = store.state.winners.find((w) => w.id === id)!
@@ -566,7 +731,7 @@ test('updateWinner dan deleteWinner mengubah data pemenang', () => {
 })
 
 test('addUser dan removeUser mengelola daftar akun', () => {
-  reset()
+  resetDemo()
   const user = { id: 'usr_test', name: 'Admin Baru', email: 'baru@laksha.id', role: 'ADMIN' as const, isActive: true }
   act(() => store.addUser(user))
   assert.equal(store.state.users.length, 3)
@@ -576,11 +741,105 @@ test('addUser dan removeUser mengelola daftar akun', () => {
 })
 
 test('state tersimpan ke localStorage', () => {
-  reset()
+  resetDemo()
   assert.ok(memory.has('laksha-tuah-studio-v1'))
   const raw = JSON.parse(memory.get('laksha-tuah-studio-v1')!)
   assert.equal(raw.events.length, 4)
 })
+
+test('Gerbang hidrasi aplikasi: selama hidrasi GAS berjalan tampil loading dan konten aplikasi tersembunyi', async () => {
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  // fetch yang tidak pernah selesai → gasStatus tetap 'loading'.
+  ;(globalThis as unknown as { fetch: unknown }).fetch = () => new Promise(() => {})
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/public/beranda']}>
+          <StoreProvider><ToastProvider><GasHydrationGate><Beranda /></GasHydrationGate></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    const text = textOf(r.toJSON())
+    assert.ok(text.includes('Memuat data dari Google Sheets'), 'layar loading aplikasi harus tampil selama hidrasi GAS')
+    assert.equal(text.includes('Event Ke-1'), false, 'konten Beranda (seed lokal) tidak boleh tampil sebelum hidrasi selesai')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+  }
+})
+
+test('Gerbang hidrasi aplikasi: setelah hidrasi selesai konten aplikasi tampil', async () => {
+  const { restore } = withMockGasFetch(GAS_GET_EVENT_REPLY)
+  // Beranda menjalankan efek browser (requestAnimationFrame di useCountUp,
+  // window.setInterval di useCountdown) — stub di lingkungan test Node.
+  const g = globalThis as unknown as Record<string, unknown>
+  const prevWindow = g.window
+  const prevRaf = g.requestAnimationFrame
+  const prevCancelRaf = g.cancelAnimationFrame
+  g.window = {
+    matchMedia: () => ({ matches: true, addListener() {}, removeListener() {} }),
+    setInterval: (fn: (...args: never[]) => void, ms?: number) => setInterval(fn, ms),
+    clearInterval: (id: unknown) => clearInterval(id as never),
+  }
+  g.requestAnimationFrame = (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 16) as unknown as number
+  g.cancelAnimationFrame = (id: number) => clearTimeout(id)
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let store2: ReturnType<typeof useStore> | undefined
+  const Capture2 = () => { store2 = useStore(); return null }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/public/beranda']}>
+          <StoreProvider><Capture2 /><ToastProvider><GasHydrationGate><Beranda /></GasHydrationGate></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    await act(async () => { await store2!.gasRefresh() })
+    const text = textOf(r.toJSON())
+    assert.equal(store2!.gasStatus, 'ready', 'gasStatus harus ready setelah hidrasi')
+    assert.ok(text.includes('Event Ke-1'), 'Beranda harus tampil setelah hidrasi GAS selesai')
+    assert.equal(text.includes('Memuat data dari Google Sheets'), false, 'layar loading harus hilang setelah hidrasi')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    if (prevWindow === undefined) delete g.window
+    else g.window = prevWindow
+    if (prevRaf === undefined) delete g.requestAnimationFrame
+    else g.requestAnimationFrame = prevRaf
+    if (prevCancelRaf === undefined) delete g.cancelAnimationFrame
+    else g.cancelAnimationFrame = prevCancelRaf
+    restore()
+  }
+})
+
 
 act(() => storeRenderer.unmount())
 
@@ -621,7 +880,7 @@ const ctxStub: any = {
   set src(_value: string) { if (this.onload) this.onload() }
 }
 
-const templateOf = (type: string) => createSeedState().events[2].templates.find((t) => t.templateType === type)!
+const templateOf = (type: string) => demoState().events[2].templates.find((t) => t.templateType === type)!
 
 test('renderTemplate menghasilkan PNG dengan ukuran canvas sesuai template', async () => {
   const tpl = templateOf('PARTICIPANT_FRAME')
@@ -633,8 +892,8 @@ test('renderTemplate menghasilkan PNG dengan ukuran canvas sesuai template', asy
     previewScale: 0.5,
   })
   assert.equal(out, 'data:image/png;base64,AAAA')
-  assert.equal((ctxStub.canvas as any).width, 540)
-  assert.equal((ctxStub.canvas as any).height, 675)
+  assert.equal((ctxStub.canvas as any).width, 627)
+  assert.equal((ctxStub.canvas as any).height, 627)
   assert.ok(graphics.includes('drawImage'))
   assert.ok(graphics.includes('text:Cinta Aulia'))
   assert.ok(graphics.includes('text:#001'))
@@ -643,11 +902,17 @@ test('renderTemplate menghasilkan PNG dengan ukuran canvas sesuai template', asy
 test('renderTemplate memotong bentuk ARCH dan RECT dengan benar', async () => {
   const photo = 'data:image/png;base64,AAAA'
   graphics.length = 0
+  // Seed live memakai RECT (arch ditolak): frame peserta + grid memotong sudut membulat.
   await renderTemplate({ template: templateOf('PARTICIPANT_FRAME'), photoUrl: photo, data: { nama_anak: 'Test' } })
-  assert.ok(graphics.includes('arc'))
+  assert.ok(graphics.includes('arcTo'))
   graphics.length = 0
   await renderTemplate({ template: templateOf('GRID_20_GOLDEN_TICKET'), photoUrl: photo, data: {} })
   assert.ok(graphics.includes('arcTo'))
+  // Bentuk ARCH lama tetap didukung mesin render bila layout lama memakainya.
+  graphics.length = 0
+  const archTpl = { ...templateOf('PARTICIPANT_FRAME'), layoutConfig: { ...templateOf('PARTICIPANT_FRAME').layoutConfig, photoBox: { ...templateOf('PARTICIPANT_FRAME').layoutConfig.photoBox, shape: 'ARCH' as const } } }
+  await renderTemplate({ template: archTpl, photoUrl: photo, data: { nama_anak: 'Test' } })
+  assert.ok(graphics.includes('arc'))
 })
 
 test('renderTemplate tahan terhadap gambar rusak dan overlay gagal', async () => {
@@ -712,7 +977,7 @@ test('generateTemplateGuide menghasilkan panduan PNG dengan area foto dan token'
   const out = generateTemplateGuide(templateOf('PARTICIPANT_FRAME'))
   assert.equal(out, 'data:image/png;base64,AAAA')
   assert.ok(graphics.includes('strokeRect'))
-  assert.ok(graphics.includes('text:FOTO - ARCH'))
+  assert.ok(graphics.includes('text:FOTO - RECT'))
   assert.ok(graphics.includes('text:{{nama_anak}}'))
   graphics.length = 0
   generateTemplateGuide(templateOf('GRID_20_GOLDEN_TICKET'))
@@ -736,7 +1001,7 @@ test('withDpi menyisipkan metadata resolusi cetak ke PNG', () => {
 })
 
 test('downloadCertificate menghasilkan unduhan sertifikat cetak', async () => {
-  const s = createSeedState()
+  const s = demoState()
   const reg = s.registrations.find((r) => r.status === 'REGISTERED')!
   graphics.length = 0
   const ok = await downloadCertificate(s, reg, 'Sertifikat Partisipasi')
@@ -846,17 +1111,46 @@ test('halaman Aset Pemenang menyediakan semua tombol unduh', () => {
 })
 
 test('Layout menyediakan navigasi bawah bergaya aplikasi untuk mobile', () => {
-  const html = renderToString(
-    <MemoryRouter initialEntries={['/public/beranda']}>
-      <StoreProvider><ToastProvider><Layout><div>Konten</div></Layout></ToastProvider></StoreProvider>
-    </MemoryRouter>,
-  )
-  assert.ok(html.includes('nav-glass'))
-  assert.ok(html.includes('Navigasi utama'))
-  for (const label of ['Daftar', 'Status', 'Testimoni']) {
-    assert.ok(html.includes(`>${label}<`), `label "${label}" tidak ada di navigasi bawah`)
+  resetDemo()
+  // Nav publik Beranda-first: 3 tab utama di nav bawah, sisanya di lembar "Lainnya".
+  const findNode = (node: any, pred: (n: any) => boolean): any => {
+    if (!node) return null
+    if (Array.isArray(node)) {
+      for (const c of node) { const f = findNode(c, pred); if (f) return f }
+      return null
+    }
+    if (pred(node)) return node
+    return findNode(node.children, pred)
   }
-  assert.equal(html.includes('>Galeri<'), false, 'navigasi publik seharusnya fokus ke pendaftaran')
+  let renderer: any
+  act(() => {
+    renderer = TR.create(
+      <MemoryRouter initialEntries={['/public/beranda']}>
+        <StoreProvider><ToastProvider><Layout><div>Konten</div></Layout></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+  })
+  const nav = renderer.root.findByProps({ 'aria-label': 'Navigasi utama' })
+  assert.ok(String(nav.props.className).includes('nav-glass'), 'nav bawah harus bergaya nav-glass')
+  assert.ok(String(nav.props.className).includes('shrink-0'), 'nav bawah harus in-flow (shrink-0)')
+  const bottomNav = findNode(renderer.toJSON(), (n: any) => n.props?.['aria-label'] === 'Navigasi utama')
+  const bottomText = JSON.stringify(bottomNav)
+  for (const label of ['Beranda', 'Daftar', 'Galeri']) {
+    assert.ok(bottomText.includes(label), `label "${label}" tidak ada di navigasi bawah`)
+  }
+  for (const label of ['Status', 'Testimoni', 'Pemenang']) {
+    assert.equal(bottomText.includes(label), false, `label "${label}" seharusnya di lembar Lainnya, bukan nav bawah`)
+  }
+  act(() => { renderer.root.findByProps({ 'aria-label': 'Menu lainnya' }).props.onClick() })
+  const sheet = findNode(renderer.toJSON(), (n: any) => n.props?.role === 'dialog')
+  const sheetText = JSON.stringify(sheet)
+  for (const label of ['Pemenang', 'Cek Status', 'Testimoni']) {
+    assert.ok(sheetText.includes(label), `label "${label}" tidak ada di lembar Lainnya`)
+  }
+  for (const label of ['Beranda', 'Daftar', 'Galeri']) {
+    assert.equal(sheetText.includes(`>${label}<`), false, `label "${label}" sudah ada di nav bawah, tidak perlu di lembar Lainnya`)
+  }
+  act(() => renderer.unmount())
 
   const daftarHtml = renderToString(
     <MemoryRouter initialEntries={['/public/daftar']}>
@@ -864,12 +1158,10 @@ test('Layout menyediakan navigasi bawah bergaya aplikasi untuk mobile', () => {
     </MemoryRouter>,
   )
   assert.ok(daftarHtml.includes('Navigasi utama'), 'navbar publik harus tetap ada di halaman daftar')
-  for (const label of ['Daftar', 'Status', 'Testimoni']) {
-    assert.ok(daftarHtml.includes(`>${label}<`), `label "${label}" tidak ada di navbar halaman daftar`)
-  }
+  resetDemo()
 })
 
-test('halaman Template menampilkan 8 jenis slot dan token teks dinamis', () => {
+test('halaman Template menampilkan 15 jenis slot dan token teks dinamis', () => {
   const html = renderToString(
     <MemoryRouter initialEntries={['/owner/template']}>
       <StoreProvider><ToastProvider><Template /></ToastProvider></StoreProvider>
@@ -892,7 +1184,7 @@ test('master PSD contoh memiliki layer foto dan teks yang bisa dipetakan', () =>
 })
 
 test('buildRowsframe peserta membuat satu aset per foto peserta', () => {
-  const state = createSeedState()
+  const state = demoState()
   const rows = buildRows(state, 3, 'PARTICIPANT_FRAME')
   const reg = state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
   const own = rows.filter((r) => r.registrationId === reg.id)
@@ -917,7 +1209,7 @@ act(() => {
 })
 
 test('migrateRegistrationStatus memetakan status lama ke 5 tahap SOP', () => {
-  const s = createSeedState()
+  const s = demoState()
   assert.equal(migrateRegistrationStatus({ id: 'x', status: 'APPROVED', isPostedToIg: false }, []), 'REGISTERED')
   assert.equal(migrateRegistrationStatus({ id: 'x', status: 'APPROVED', isPostedToIg: true }, []), 'PUBLISHED')
   assert.equal(migrateRegistrationStatus({ id: 'x', status: 'PENDING_VERIFY', isPostedToIg: false }, []), 'PENDING_VERIFY')
@@ -938,7 +1230,7 @@ test('isApprovedStatus mencakup REGISTERED sampai FULFILLED', () => {
 })
 
 test('seed memakai status 5 tahap dan engagement awal', () => {
-  const s = createSeedState()
+  const s = demoState()
   const byName = (n: string) => s.registrations.find((r) => r.childFullName === n)!
   assert.equal(byName('Alya Putri').status, 'FULFILLED')
   assert.equal(byName('Bima Pratama').status, 'JUDGED')
@@ -950,7 +1242,7 @@ test('seed memakai status 5 tahap dan engagement awal', () => {
 })
 
 test('setRegistrationStatus hanya mengizinkan transisi SOP yang sah', () => {
-  reset()
+  resetDemo()
   const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
   act(() => store.setRegistrationStatus(cinta.id, 'FULFILLED'))
   assert.equal(store.state.registrations.find((r) => r.id === cinta.id)?.status, 'REGISTERED')
@@ -964,7 +1256,7 @@ test('setRegistrationStatus hanya mengizinkan transisi SOP yang sah', () => {
 })
 
 test('updateEngagement mencatat like/komentar dan membatasi nilai negatif', () => {
-  reset()
+  resetDemo()
   const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
   act(() => store.updateEngagement(cinta.id, -5, 3))
   const updated = store.state.registrations.find((r) => r.id === cinta.id)!
@@ -976,7 +1268,7 @@ test('updateEngagement mencatat like/komentar dan membatasi nilai negatif', () =
 })
 
 test('publishWinners memajukan peserta ke JUDGED', () => {
-  reset()
+  resetDemo()
   const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
   act(() => store.publishWinners(3, [{
     registrationId: cinta.id, photoId: cinta.photos[0].id,
@@ -986,7 +1278,7 @@ test('publishWinners memajukan peserta ke JUDGED', () => {
 })
 
 test('updateWinner COMPLETED memajukan peserta ke FULFILLED', () => {
-  reset()
+  resetDemo()
   const bima = store.state.registrations.find((r) => r.childFullName === 'Bima Pratama')!
   assert.equal(bima.status, 'JUDGED')
   const winner = store.state.winners.find((w) => w.registrationId === bima.id)!
@@ -995,7 +1287,7 @@ test('updateWinner COMPLETED memajukan peserta ke FULFILLED', () => {
 })
 
 test('poster SOP berjumlah 7 dengan isi syarat/kriteria verbatim', () => {
-  const event = createSeedState().events[2]
+  const event = demoState().events[2]
   const posters = getSopPosters(event)
   assert.equal(posters.length, 7)
   assert.deepEqual(posters.map((p) => p.id), ['teaser', 'main', 'syarat', 'kriteria', 'anti-zonk', 'giveaway', 'close'])
@@ -1008,7 +1300,7 @@ test('poster SOP berjumlah 7 dengan isi syarat/kriteria verbatim', () => {
 })
 
 test('katalog caption SOP berjumlah 10 jenis', () => {
-  const event = createSeedState().events[2]
+  const event = demoState().events[2]
   const catalog = getCaptionCatalog(event)
   assert.equal(catalog.length, 10)
   assert.equal(catalog[6].jenis, 'Postingan Foto Peserta (Feed)')
@@ -1018,7 +1310,7 @@ test('katalog caption SOP berjumlah 10 jenis', () => {
 })
 
 test('buildParticipantCaption memakai format baku SOP', () => {
-  const s = createSeedState()
+  const s = demoState()
   const event = s.events[2]
   const cinta = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
   const caption = buildParticipantCaption(cinta, event)
@@ -1074,7 +1366,7 @@ act(() => {
     </StoreProvider>,
   )
 })
-const reset2 = () => act(() => store.resetData())
+const reset2 = () => resetDemo()
 const call = <T,>(fn: () => T): T => {
   let out!: T
   act(() => { out = fn() })
@@ -1117,7 +1409,7 @@ test('diskon kupon event berlaku untuk paket APAPUN (bukan hanya REG_3)', () => 
 })
 
 test('pencarian WA hanya exact match (bukan substring/nama)', () => {
-  const s = createSeedState()
+  const s = demoState()
   assert.ok(findRegistrationByWa(s.registrations, '081234567890'))
   assert.ok(findRegistrationByWa(s.registrations, '+6281234567890'))
   assert.ok(findRegistrationByWa(s.registrations, '6281234567890'))
@@ -1128,7 +1420,7 @@ test('pencarian WA hanya exact match (bukan substring/nama)', () => {
 })
 
 test('duplikat nama+IG pada event yang sama ditolak; event lain / setelah ditolak boleh', () => {
-  const s = createSeedState()
+  const s = demoState()
   assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@cintaaulia'), true)
   assert.equal(isDuplicateRegistration(s.registrations, 3, 'CINTA AULIA', 'cintaaulia'), true)
   assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@lain'), false)
@@ -1162,7 +1454,7 @@ test('kuota foto paket ditegakkan eksak', () => {
 })
 
 test('cooldown: Best of the Best event 2 diblokir di event 3, boleh di event 5', () => {
-  const s = createSeedState()
+  const s = demoState()
   const blocked = checkCooldown('Alya Putri', '@alya.putri', 3, s.winners, s.events, s.registrations)
   assert.equal(blocked.blocked, true)
   assert.equal(blocked.winEvent, 2)
@@ -1200,16 +1492,28 @@ test('re-OPEN event berpemenang ditolak (guard + helper)', () => {
   assert.equal(store.state.events.find((e) => e.id === 4)?.status, 'OPEN')
 })
 
-test('seed data fondasi: 6 hadiah SOP, 11 baris biaya Rp 0/RENCANA, Anti Zonk free ongkir', () => {
+test('seed data fondasi live: 6 hadiah SOP (Harapan/Favorite tanpa piala), 9 baris biaya Rp 0/RENCANA, Anti Zonk free ongkir', () => {
   const s = createSeedState()
   assert.equal(s.schemaVersion, 4)
-  assert.equal(s.prizes.filter((p) => p.eventId === 3).length, 6)
+  assert.equal(s.prizes.filter((p) => p.eventId === 1).length, 6)
   assert.equal(s.prizes.find((p) => p.name === 'Best of the Best')?.cash, 200000)
-  assert.equal(s.costItems.length, 11)
-  assert.equal(s.costItems.filter((c) => c.prizeId).length, 6)
+  assert.equal(s.prizes.find((p) => p.name === 'Juara Harapan')?.trophyText, null)
+  assert.equal(s.prizes.find((p) => p.name === 'Juara Favorite')?.trophyText, null)
+  assert.equal(s.prizes.find((p) => p.name === 'Juara Umum')?.certificate, 'E-Piagam')
+  assert.equal(s.prizes.find((p) => p.name === 'Best of the Best')?.certificate, 'Piagam')
+  assert.equal(s.costItems.length, 9)
+  assert.equal(s.costItems.filter((c) => c.prizeId).length, 4)
   assert.ok(s.costItems.every((c) => c.unitCost === 0 && c.status === 'Rencana'))
-  assert.equal(s.prizes.filter((p) => p.linkedCostId).length, 6)
-  const anti = s.eventPackages.filter((p) => p.eventId === 3 && p.group === 'Promo Anti Zonk')
+  assert.equal(s.prizes.filter((p) => p.linkedCostId).length, 4)
+  assert.equal(s.costItems.some((c) => c.name === 'Piala Juara Harapan'), false)
+  assert.equal(s.costItems.some((c) => c.name === 'Piala Juara Favorite'), false)
+  assert.equal(s.costItems.some((c) => c.name === 'Biaya operasional event'), false)
+  assert.equal(s.costItems.find((c) => c.name === 'Piala Best of the Best (4 Kaki)')?.quantity, 2)
+  assert.equal(s.costItems.filter((c) => c.category === 'Piala Anti Zonk').length, 2)
+  assert.equal(s.faqItems.length, 5)
+  assert.equal(s.faqItems[0].question, 'Bagaimana cara mendaftar?')
+  assert.equal(s.faqItems[4].question, 'Kapan e-sertifikat bisa diunduh?')
+  const anti = s.eventPackages.filter((p) => p.eventId === 1 && p.group === 'Promo Anti Zonk')
   assert.equal(anti.length, 2)
   assert.ok(anti.every((p) => p.benefits.includes('Free Ongkir Pulau Jawa')))
   assert.deepEqual(s.paymentMethods, [])
@@ -1387,7 +1691,7 @@ test('updateWinner memvalidasi foto pemenang (foto asing → foto pertama pesert
 })
 
 test('P&L: biaya Voucher/Golden Ticket dikecualikan, hadiah tunai hanya bila ada pemenang, tanpa hitung ganda', () => {
-  const s = createSeedState()
+  const s = demoState()
   const withCosts = {
     ...s,
     costItems: [
@@ -1407,14 +1711,14 @@ test('P&L: biaya Voucher/Golden Ticket dikecualikan, hadiah tunai hanya bila ada
   assert.equal(f.margin, -400)
   assert.equal(f.breakEvenRegistrations, 10)
   // Dua pemenang 'Best of the Best' dengan satu baris Prize → hadiah dihitung sekali.
-  const s2 = createSeedState()
+  const s2 = demoState()
   s2.prizes = makePrizes(2)
   const dup = { ...s2.winners[0], id: 'win_dup', registrationId: s2.registrations[1].id }
   const f2 = buildFinance({ ...s2, winners: [...s2.winners, dup] }, 2)
   assert.equal(f2.prizeCash, 300000)
   assert.equal(f2.prizes, 500000)
   // Event OPEN tanpa pemenang: Prakiraan, hadiah tunai 0.
-  const f3 = buildFinance(createSeedState(), 3)
+  const f3 = buildFinance(demoState(), 3)
   assert.equal(f3.mode, 'Prakiraan')
   assert.equal(f3.prizeCash, 0)
   assert.equal(f3.verdict, 'Untung')
@@ -1461,9 +1765,9 @@ test('duplicateEvent menyalin hadiah/biaya (harga direset) tanpa pendaftar/pemen
   assert.equal(ev.status, 'DRAFT')
   assert.equal(store.state.prizes.filter((p) => p.eventId === newId).length, 6)
   const costs = store.state.costItems.filter((c) => c.eventId === newId)
-  assert.equal(costs.length, 11)
+  assert.equal(costs.length, 9)
   assert.ok(costs.every((c) => c.unitCost === 0 && c.status === 'Rencana'))
-  assert.equal(costs.filter((c) => c.prizeId).length, 6)
+  assert.equal(costs.filter((c) => c.prizeId).length, 4)
   assert.equal(store.state.registrations.filter((r) => r.eventId === newId).length, 0)
   assert.equal(store.state.winners.filter((w) => w.eventId === newId).length, 0)
   assert.equal(store.state.eventCoupons.filter((c) => c.eventId === newId).length, 0)
@@ -1509,6 +1813,76 @@ test('login staf: kata sandi salah ditolak, benar masuk + sesi tercatat', () => 
   assert.equal(call(() => store.changeOwnPassword('usr_admin', 'adminbaru123', 'lain12345')).ok, false)
 })
 
+test('Gerbang staf: tamu tanpa sesi dialihkan ke /login (admin + owner)', () => {
+  reset2()
+  const renderGuard = (path: string, route: string) => {
+    let renderer: any
+    act(() => {
+      renderer = TR.create(
+        <MemoryRouter initialEntries={[path]}>
+          <StoreProvider><ToastProvider>
+            <Routes>
+              <Route path={route} element={<RequireStaff><div>Konten Staf</div></RequireStaff>} />
+              <Route path="/login" element={<div>Halaman Login</div>} />
+            </Routes>
+          </ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    return renderer
+  }
+  let renderer = renderGuard('/admin/dashboard', '/admin/*')
+  let text = JSON.stringify(renderer.toJSON())
+  assert.equal(text.includes('Konten Staf'), false, 'tamu tidak boleh melihat konten Admin')
+  assert.ok(text.includes('Halaman Login'), 'tamu di /admin/* harus diarahkan ke /login')
+  act(() => renderer.unmount())
+  renderer = renderGuard('/owner/dashboard', '/owner/*')
+  text = JSON.stringify(renderer.toJSON())
+  assert.equal(text.includes('Konten Staf'), false, 'tamu tidak boleh melihat konten Owner')
+  assert.ok(text.includes('Halaman Login'), 'tamu di /owner/* harus diarahkan ke /login')
+  act(() => renderer.unmount())
+  reset2()
+})
+
+test('Gerbang staf: pindah peran demo tetap ditolak, sesi login kata sandi boleh masuk', () => {
+  reset2()
+  // Pindah peran demo (setRole) mengisi currentUser TANPA sesi → tetap tamu.
+  act(() => store.login('OWNER'))
+  assert.equal(store.state.sessions.length, 0, 'pindah peran demo tidak boleh mencatat sesi')
+  const renderGuard = (path: string, route: string) => {
+    let renderer: any
+    act(() => {
+      renderer = TR.create(
+        <MemoryRouter initialEntries={[path]}>
+          <StoreProvider><ToastProvider>
+            <Routes>
+              <Route path={route} element={<RequireStaff><div>Konten Staf</div></RequireStaff>} />
+              <Route path="/login" element={<div>Halaman Login</div>} />
+            </Routes>
+          </ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    return renderer
+  }
+  let renderer = renderGuard('/owner/dashboard', '/owner/*')
+  let text = JSON.stringify(renderer.toJSON())
+  assert.equal(text.includes('Konten Staf'), false, 'pindah peran demo tidak boleh membuka halaman Owner')
+  assert.ok(text.includes('Halaman Login'), 'pindah peran demo harus diarahkan ke /login')
+  act(() => renderer.unmount())
+  // Login sungguhan dengan kata sandi → sesi tercatat → boleh masuk.
+  act(() => store.logout())
+  act(() => store.saveStaffUser({ ...store.state.staffUsers.find((u) => u.id === 'usr_admin')!, passwordHash: hashPassword('adminbaru123') }))
+  assert.equal(call(() => store.loginStaff('admin@laksha.id', 'adminbaru123')).ok, true)
+  assert.equal(store.state.sessions.filter((s) => s.userId === 'usr_admin').length, 1)
+  renderer = renderGuard('/admin/dashboard', '/admin/*')
+  text = JSON.stringify(renderer.toJSON())
+  assert.ok(text.includes('Konten Staf'), 'sesi login Admin harus boleh membuka halaman Admin')
+  assert.equal(text.includes('Halaman Login'), false, 'sesi login Admin tidak boleh dilempar ke /login')
+  act(() => renderer.unmount())
+  reset2()
+})
+
 console.log('\n=== 9. ALUR PUBLIK (agen publik, 2026-12-03) ===')
 
 const renderPublic = (path: string, Component: () => ReactElement) => renderToString(
@@ -1522,7 +1896,7 @@ test('Beranda: carousel 3:2 dengan counter, countdown, tab sticky, FAQ, kembar, 
   assert.ok(html.includes('1 / 3'), 'counter carousel "1 / 3" tidak ada')
   assert.ok(html.includes('Pendaftaran ditutup dalam'), 'countdown penutupan tidak ada')
   for (const label of ['Info', 'Paket', 'Hadiah', 'Syarat']) assert.ok(html.includes(`>${label}<`), `tab "${label}" tidak ada`)
-  assert.ok(html.includes('Berapa batas usia peserta?'), 'FAQ dari state tidak tampil')
+  assert.ok(html.includes('Bagaimana cara mendaftar?'), 'FAQ live dari state tidak tampil')
   assert.ok(html.includes('Anak kembar — daftarkan sebagai satu'), 'penjelasan kembar tidak ada')
   assert.ok(html.includes('Promo Anti Zonk'), 'grup paket Promo Anti Zonk tidak ada')
   assert.ok(html.includes('Lihat detail paket'), 'tombol Detail paket tidak ada')
@@ -1594,6 +1968,39 @@ test('Daftar: opsi kembar, kupon event tanpa hardcode, grup paket, tombol Detail
   assert.ok(text().includes('Lainnya'), 'pembayaran tanpa metode (Lainnya) tidak dijelaskan')
   assert.equal(text().includes('REG_3'), false, 'kode paket hardcode tidak boleh ada di wizard')
   act(() => { r.unmount() })
+})
+
+test('Daftar: wizardPackagesFor mencocokkan paket GAS (id pkg-*) dengan paket legacy lewat kode', () => {
+  const seed = demoState()
+  const event = seed.events[2] // Event Ke-3 (id 3), 5 paket legacy REG_1..ANTI_ZONK_2LEGS
+  // Id katalog gaya GAS (seperti yang dikembalikan getEvent live: pkg-reg_1, ...).
+  const gasCats = seed.eventPackages.filter((p) => p.eventId === 3).map((p, i) => ({
+    ...p,
+    id: ['pkg-reg_1', 'pkg-reg_3', 'pkg-reg_6', 'pkg-anti_zonk_1leg', 'pkg-anti_zonk_2legs'][i],
+  }))
+  const pkgs = wizardPackagesFor(event, gasCats)
+  assert.equal(pkgs.length, 5, 'semua 5 paket GAS harus tampil di wizard')
+  assert.deepEqual(pkgs.map((p) => p.packageCode), ['REG_1', 'REG_3', 'REG_6', 'ANTI_ZONK_1LEG', 'ANTI_ZONK_2LEGS'])
+  // Id katalog gaya seed lokal tetap cocok.
+  const localCats = seed.eventPackages.filter((p) => p.eventId === 3)
+  assert.equal(wizardPackagesFor(event, localCats).length, 5, 'id katalog cat-<id>-<kode> harus tetap cocok')
+  // Katalog event lain / kode tak dikenal tidak ikut tampil.
+  const foreign = [{ ...localCats[0], id: 'pkg-reg_1', eventId: 99 }]
+  assert.equal(wizardPackagesFor(event, foreign).length, 1, 'hanya kode yang cocok yang tampil')
+  assert.equal(wizardPackagesFor(undefined, gasCats).length, 0, 'tanpa event tidak ada paket')
+  assert.equal(wizardPackagesFor(event, []).length, 5, 'tanpa katalog, paket legacy tampil sebagai fallback')
+})
+
+test('Daftar: hasValidPackageSelection menolak packageId kosong / basi', () => {
+  const seed = demoState()
+  const event = seed.events[2]
+  const pkgs = wizardPackagesFor(event, seed.eventPackages.filter((p) => p.eventId === 3))
+  const validId = event.packages[1].id
+  assert.equal(hasValidPackageSelection(validId, pkgs), true, 'paket yang tampil harus valid')
+  assert.equal(hasValidPackageSelection(0, pkgs), false, 'packageId 0 (belum pilih) tidak valid')
+  assert.equal(hasValidPackageSelection(302, []), false, 'tanpa paket tampil, tidak ada pilihan valid')
+  // Id paket event lain (basi setelah hidrasi GAS mengganti event) tidak valid.
+  assert.equal(hasValidPackageSelection(102, pkgs), false, 'id paket event lain tidak valid di event ini')
 })
 
 test('Status: pencarian hanya nomor WA eksak, bukan nama/IG', () => {
@@ -1872,7 +2279,7 @@ test('hadiah: total tunai dihitung dari daftar (Rp 425.000), bukan hardcode', ()
   assert.ok(html.includes('Best of the Best'))
   assert.ok(html.includes('Giveaway 3 Piala Marmer'))
   // Total dihitung dari state, bukan teks statis: ubah satu hadiah, total ikut berubah.
-  const seed = createSeedState()
+  const seed = demoState()
   const total = seed.prizes.filter((p) => p.eventId === 3).reduce((s, p) => s + p.cash, 0)
   assert.equal(total, 425000)
 })
@@ -1899,7 +2306,7 @@ test('setEventStatus menolak re-OPEN event berpemenang, mengizinkan event tanpa 
 })
 
 test('buildFinance P&L: mode Prakiraan untuk event OPEN, hadiah tunai hanya bila ada pemenang', () => {
-  const seed = createSeedState()
+  const seed = demoState()
   const f3 = buildFinance(seed, 3)
   assert.equal(f3.mode, 'Prakiraan')
   assert.equal(f3.prizeCash, 0)
@@ -2038,7 +2445,7 @@ test('waLink membangun tautan wa.me dengan pesan ter-encode', () => {
 })
 
 test('statusWaMessage memakai status + nomor peserta', () => {
-  const s = createSeedState()
+  const s = demoState()
   const cinta = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
   assert.match(statusWaMessage(cinta, 3), /sudah disetujui/)
   assert.match(statusWaMessage(cinta, 3), /Nomor peserta: #001/)
@@ -2047,7 +2454,7 @@ test('statusWaMessage memakai status + nomor peserta', () => {
 })
 
 test('addressRequestMessage menyebut kontes + predikat', () => {
-  const s = createSeedState()
+  const s = demoState()
   const alya = s.registrations.find((r) => r.childFullName === 'Alya Putri')!
   const win = s.winners.find((w) => w.registrationId === alya.id)!
   const msg = addressRequestMessage(alya, win, 2)
@@ -2058,7 +2465,7 @@ test('addressRequestMessage menyebut kontes + predikat', () => {
 })
 
 test('validasi Manual: duplikat, kuota foto, WA, usia dari tanggal buka event', () => {
-  const s = createSeedState()
+  const s = demoState()
   assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@cintaaulia'), true)
   assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@lain'), false)
   assert.equal(isDuplicateRegistration(s.registrations, 3, 'Nama Baru', '@cintaaulia'), false)
@@ -2078,7 +2485,7 @@ test('validasi Manual: duplikat, kuota foto, WA, usia dari tanggal buka event', 
 })
 
 test('buildRows: frame & sertifikat 19 baris, stiker 1 kaki 10 baris, grid kosong di event 3', () => {
-  const s = createSeedState()
+  const s = demoState()
   assert.equal(buildRows(s, 3, 'PARTICIPANT_FRAME').length, 19)
   assert.equal(buildRows(s, 3, 'E_CERTIFICATE').length, 19)
   assert.equal(buildRows(s, 3, 'TROPHY_STICKER_1_LEG').length, 10)
@@ -2162,9 +2569,9 @@ test('AsetPemenang merender foto berbingkai + predikat + status/resi', () => {
   assert.ok(html.includes('Selesai'))
 })
 
-test('AsetSemua merender 8 jenis + catatan render lokal', () => {
+test('AsetSemua merender 15 jenis + catatan render lokal', () => {
   const html = renderPublic('/admin/aset-semua', AsetSemua)
-  for (const marker of ['Generate Semua Aset', 'Frame Peserta', 'Poster Pemenang', 'Grid 20 Golden Ticket', 'E-Sertifikat', 'Stiker Piala 1 Kaki', 'Stiker Piala 2 Kaki', 'Stiker Piala 4 Kaki', 'PNG dirender lokal dari master PSD']) {
+  for (const marker of ['Generate Semua Aset', 'Frame Peserta', 'Poster Pemenang', 'Grid 20 Golden Ticket', 'E-Sertifikat', 'Stiker Piala 1 Kaki', 'Stiker Piala 2 Kaki', 'Stiker Piala 4 Kaki', 'Teaser Opening', 'Banner Utama', 'Slide Syarat', 'Slide Kriteria', 'Poster Anti Zonk', 'Poster Giveaway', 'Banner Penutup', 'PNG dirender lokal dari master PSD']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada`)
   }
 })
@@ -2194,7 +2601,7 @@ test('Dashboard Admin menautkan Pengiriman hadiah', () => {
 
 test('renderPsdPng lokal: master v2 dirender dari composite, teks diganti, foto dipasang', async () => {
   graphics.length = 0
-  const s = createSeedState()
+  const s = demoState()
   const photo = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!.photos[0].rawPhotoUrl
   const out = await renderPsdPng(masterV2Bytes, {
     nama_anak: 'Cinta Aulia', nomor_peserta: '#001', kategori: 'BABY',
@@ -2220,7 +2627,7 @@ test('renderPsdPngFromParsed menolak PSD tanpa composite dengan pesan jelas', as
 })
 
 test('generateType lokal: 19 PNG frame event 3, PSD menyusul di latar belakang', async () => {
-  const s = createSeedState()
+  const s = demoState()
   const masterDataUrl = bytesToDataUrl(masterV2Bytes, 'image/vnd.adobe.photoshop')
   const masterKey = await saveArtwork(new Blob([masterV2Bytes], { type: 'image/vnd.adobe.photoshop' }), masterDataUrl)
   const seedTpl = s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
@@ -2249,7 +2656,7 @@ test('generateType lokal: 19 PNG frame event 3, PSD menyusul di latar belakang',
 // oleh approve/reject, lepas kupon legacy manual, publishWinners mempertahankan
 // pemenang kustom. =====
 test('approve menebus kupon event yang diklaim; reject melepaskannya kembali', () => {
-  reset()
+  resetDemo()
   const coupon = { id: 'ec-int', eventId: 3, kind: 'Voucher' as const, code: 'INTEGRASI10', discountType: 'percent' as const, discountValue: 10, appliesToPackageIds: [] as string[], limit: 5, usedCount: 0, status: 'ACTIVE' as const }
   act(() => store.saveEventCoupon(coupon))
   const claimed = call(() => store.claimEventCoupon('INTEGRASI10', 'cat-3-REG_1'))
@@ -2271,7 +2678,7 @@ test('approve menebus kupon event yang diklaim; reject melepaskannya kembali', (
 })
 
 test('releaseCoupon melepas kupon legacy yang terkunci tanpa menolak pendaftaran', () => {
-  reset()
+  resetDemo()
   const coupon = store.state.coupons[0]
   const reg = { ...store.state.registrations[0], id: 'reg_rel', couponId: coupon.id, status: 'PENDING_VERIFY' as const, participantNumber: undefined }
   act(() => store.addRegistration(reg as any))
@@ -2348,7 +2755,7 @@ test('gasMap: eventCouponToGasRow menggabung appliesToPackageIds dengan koma', (
 })
 
 test('gasMap: buildPackageIdMap + buildReversePackageIdMap memetakan id GAS ↔ legacy', () => {
-  const seed = createSeedState()
+  const seed = demoState()
   const event = seed.events[2] // Event Ke-3 (id 3)
   const cats = seed.eventPackages.filter((p) => p.eventId === 3)
   const map = buildPackageIdMap([event], cats)
@@ -2464,6 +2871,162 @@ test('gas: gasSetStaffPassword mengirim aksi setStaffPassword dengan userId', as
     assert.equal(body.password, 'sandi-baru-123')
   } finally {
     restore()
+  }
+})
+
+/** Balasan getEvent gaya GAS live: Event Ke-1 OPEN, 5 paket ber-id `pkg-*`. */
+const GAS_GET_EVENT_REPLY = {
+  ok: true,
+  event: {
+    id: 1, eventNumber: 1, title: 'Event Ke-1', theme: 'Bebas',
+    description: 'Lomba foto anak Laksha Tuah Photo Contest — tema bebas, usia 0–13 tahun.',
+    openDate: '2026-12-02T17:00:00.000Z', closeDate: '2027-01-01T17:00:00.000Z',
+    announcementDate: '2027-01-08T17:00:00.000Z', status: 'OPEN',
+    isAntiZonkActive: true, isGiveawayActive: true, giveawayTitle: 'Giveaway',
+    paymentInfo: '', createdAt: '2026-12-03T00:00:00.000Z',
+  },
+  packages: [
+    { id: 'pkg-reg_1', eventId: 1, packageCode: 'REG_1', packageName: 'Reguler 1 Foto', photoQuota: 1, price: 20000, groupName: 'Reguler', trophyText: '', benefits: '1 foto peserta|Dinilai juri|E-sertifikat', sortOrder: 1, featured: false, active: true, icon: '' },
+    { id: 'pkg-reg_3', eventId: 1, packageCode: 'REG_3', packageName: 'Reguler 3 Foto', photoQuota: 3, price: 30000, groupName: 'Reguler', trophyText: '', benefits: '3 foto peserta|Dinilai juri|E-sertifikat', sortOrder: 2, featured: true, active: true, icon: '' },
+    { id: 'pkg-reg_6', eventId: 1, packageCode: 'REG_6', packageName: 'Reguler 6 Foto', photoQuota: 6, price: 50000, groupName: 'Reguler', trophyText: '', benefits: '6 foto peserta|Dinilai juri|E-sertifikat', sortOrder: 3, featured: false, active: true, icon: '' },
+    { id: 'pkg-anti_zonk_1leg', eventId: 1, packageCode: 'ANTI_ZONK_1LEG', packageName: 'Anti Zonk 10 Foto + Piala 1 Kaki', photoQuota: 10, price: 100000, groupName: 'Promo Anti Zonk', trophyText: 'Piala 1 Kaki', benefits: '10 foto peserta|Piala 1 Kaki|Free Ongkir Pulau Jawa|E-sertifikat', sortOrder: 4, featured: false, active: true, icon: '' },
+    { id: 'pkg-anti_zonk_2legs', eventId: 1, packageCode: 'ANTI_ZONK_2LEGS', packageName: 'Anti Zonk 10 Foto + Piala 2 Kaki', photoQuota: 10, price: 185000, groupName: 'Promo Anti Zonk', trophyText: 'Piala 2 Kaki', benefits: '10 foto peserta|Piala 2 Kaki|Free Ongkir Pulau Jawa|E-sertifikat', sortOrder: 5, featured: false, active: true, icon: '' },
+  ],
+  prizes: [],
+  paymentMethods: [],
+  faqItems: [],
+  homeSlides: [],
+}
+
+test('Daftar (mode GAS): setelah hidrasi, wizard menampilkan 5 paket Event Ke-1 dan Lanjut lolos', async () => {
+  const { restore } = withMockGasFetch(GAS_GET_EVENT_REPLY)
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let store2: ReturnType<typeof useStore> | undefined
+  const Capture2 = () => { store2 = useStore(); return null }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/public/daftar']}>
+          <StoreProvider><Capture2 /><ToastProvider><Daftar /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    // Hidrasi selesai (efek mount provider juga memanggil loadGasState
+    // dengan fetch yang sama — refresh eksplisit memastikan gasStatus ready).
+    await act(async () => { await store2!.gasRefresh() })
+    const text = () => textOf(r.toJSON())
+    assert.equal(store2!.gasStatus, 'ready', 'gasStatus harus ready setelah hidrasi')
+    // GAS tanpa slide (fixture homeSlides: []) → fallback 3 slide builtin live.
+    assert.deepEqual(store2!.state.homeSlides.map((s) => s.imageUrl), ['slides/hero-lomba.webp', 'slides/carousel-foto.webp', 'slides/carousel-piala.webp'])
+    assert.ok(text().includes('Event Ke-1'), 'wizard harus menampilkan Event Ke-1 dari GAS')
+    assert.equal(text().includes('Event Ke-3'), false, 'seed demo Event Ke-3 tidak boleh tampil di mode GAS')
+    assert.equal(text().includes('Pendaftaran sedang ditutup'), false, 'pesan ditutup palsu tidak boleh muncul saat event OPEN')
+    for (const name of ['Reguler 1 Foto', 'Reguler 3 Foto', 'Reguler 6 Foto', 'Anti Zonk 10 Foto + Piala 1 Kaki', 'Anti Zonk 10 Foto + Piala 2 Kaki']) {
+      assert.ok(text().includes(name), `paket GAS "${name}" tidak tampil di wizard`)
+    }
+    // Lanjut tidak diblokir bila paket valid terpilih (default paket ke-2).
+    const lanjut = r.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Lanjut'))
+    assert.equal(lanjut.props.disabled, false, 'Lanjut harus aktif bila paket valid terpilih')
+    act(() => { lanjut.props.onClick() })
+    assert.ok(text().includes('Anak kembar — daftarkan sebagai satu'), 'Lanjut harus sampai ke langkah Data Anak')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    restore()
+  }
+})
+
+test('Daftar (mode GAS): selama hidrasi berjalan tampil layar loading, bukan seed Event Ke-3', async () => {
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  // fetch yang tidak pernah selesai → gasStatus tetap 'loading'.
+  ;(globalThis as unknown as { fetch: unknown }).fetch = () => new Promise(() => {})
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/public/daftar']}>
+          <StoreProvider><ToastProvider><Daftar /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    const text = textOf(r.toJSON())
+    assert.ok(text.includes('Memuat data pendaftaran'), 'layar loading harus tampil selama hidrasi GAS')
+    assert.equal(text.includes('Event Ke-3'), false, 'seed Event Ke-3 tidak boleh tampil selama hidrasi')
+    assert.equal(text.includes('Pendaftaran sedang ditutup'), false, 'pesan ditutup palsu tidak boleh muncul selama hidrasi')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+  }
+})
+
+test('Daftar (mode GAS): bila hidrasi gagal tampil layar error dengan tombol coba lagi, bukan seed', async () => {
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => { throw new Error('jaringan putus') }
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/public/daftar']}>
+          <StoreProvider><ToastProvider><Daftar /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    const text = textOf(r.toJSON())
+    assert.ok(text.includes('Gagal memuat data pendaftaran'), 'layar error harus tampil bila hidrasi GAS gagal')
+    assert.ok(text.includes('Coba lagi'), 'tombol coba lagi harus ada')
+    assert.equal(text.includes('Event Ke-3'), false, 'seed Event Ke-3 tidak boleh tampil bila hidrasi gagal')
+    assert.equal(text.includes('Pendaftaran sedang ditutup'), false, 'pesan ditutup palsu tidak boleh muncul bila hidrasi gagal')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
   }
 })
 

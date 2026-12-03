@@ -62,7 +62,7 @@ export function Hadiah() {
     const cost = linkedCost(p)
     setEditing(p)
     setForm({
-      id: p.id, name: p.name, kind: p.kind, cash: p.cash, trophyText: p.trophyText,
+      id: p.id, name: p.name, kind: p.kind, cash: p.cash, trophyText: p.trophyText ?? '',
       certificate: p.certificate ?? '', scope: p.scope, group: p.group, sortOrder: p.sortOrder,
       medalMaterial: p.medalMaterial ?? '', medalFinish: p.medalFinish ?? '',
       goldGrams: p.goldGrams ?? 1,

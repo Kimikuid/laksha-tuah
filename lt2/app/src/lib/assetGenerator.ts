@@ -22,6 +22,13 @@ export const TEMPLATE_LABELS: Record<TemplateType, string> = {
   TROPHY_STICKER_1_LEG: 'Stiker Piala 1 Kaki',
   TROPHY_STICKER_2_LEGS: 'Stiker Piala 2 Kaki',
   TROPHY_STICKER_4_LEGS: 'Stiker Piala 4 Kaki',
+  TEASER_OPENING: 'Teaser Opening',
+  MAIN_BANNER: 'Banner Utama',
+  TERMS_SLIDE: 'Slide Syarat',
+  CRITERIA_SLIDE: 'Slide Kriteria',
+  ANTI_ZONK_POSTER: 'Poster Anti Zonk',
+  GIVEAWAY_POSTER: 'Poster Giveaway',
+  CLOSE_BANNER: 'Banner Penutup',
 }
 
 const valuesOf = (reg: Registration, state: AppState, title: string): Record<TextKey, string> => ({

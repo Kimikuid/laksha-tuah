@@ -102,7 +102,9 @@ export function Beranda() {
   // Foto fallback carousel: foto peserta terverifikasi (maks 3) bila belum ada slide.
   const fallbackPhotos = useMemo(() => approvedRegs.flatMap((r) => r.photos.map((p) => ({ src: p.rawPhotoUrl, alt: r.childFullName }))).slice(0, 3), [approvedRegs])
   const carouselImages = useMemo(() => {
-    if (slides.length > 0) return slides.map((s) => ({ src: slideUrls[s.imageKey] ?? '', alt: s.alt || 'Slide beranda' }))
+    // Slide builtin memakai imageUrl relatif (public/slides/*.webp) —
+    // langsung dipakai; slide unggahan Owner memakai imageKey (assetStore).
+    if (slides.length > 0) return slides.map((s) => ({ src: s.imageUrl || slideUrls[s.imageKey] || '', alt: s.alt || 'Slide beranda' }))
     return fallbackPhotos
   }, [slides, slideUrls, fallbackPhotos])
 
@@ -111,6 +113,7 @@ export function Beranda() {
     void (async () => {
       const entries: Record<string, string> = {}
       for (const s of slides) {
+        if (s.imageUrl) continue
         const url = await resolveArtwork(s.imageKey)
         if (url) entries[s.imageKey] = url
       }

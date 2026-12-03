@@ -15,6 +15,13 @@ export type TemplateType =
   | 'TROPHY_STICKER_1_LEG'
   | 'TROPHY_STICKER_2_LEGS'
   | 'TROPHY_STICKER_4_LEGS'
+  | 'TEASER_OPENING'
+  | 'MAIN_BANNER'
+  | 'TERMS_SLIDE'
+  | 'CRITERIA_SLIDE'
+  | 'ANTI_ZONK_POSTER'
+  | 'GIVEAWAY_POSTER'
+  | 'CLOSE_BANNER'
 
 export type TextKey = 'nama_anak' | 'nomor_peserta' | 'kategori' | 'predikat_juara' | 'tema_event'
 
@@ -246,8 +253,8 @@ export interface Prize {
   kind: PrizeKind
   /** Hadiah tunai (Rp). Dihitung sebagai biaya di P&L HANYA bila sudah ada pemenang. */
   cash: number
-  /** Teks piala, mis. 'Piala 4 Kaki' / 'Piala Marmer'. */
-  trophyText: string
+  /** Teks piala, mis. 'Piala 4 Kaki' / 'Piala Marmer'; null = hadiah tanpa piala (live: Juara Harapan & Juara Favorite null). */
+  trophyText: string | null
   certificate: 'Piagam' | 'E-Piagam' | null
   scope: 'Baby' | 'Kids' | 'Semua'
   group: 'Utama' | 'Giveaway'
@@ -361,6 +368,10 @@ export interface HomeSlide {
   id: string
   eventId: number
   imageKey: string
+  /** URL relatif publik (mis. 'slides/hero-lomba.webp') — dipakai langsung
+   *  tanpa assetStore; diisi untuk 3 slide builtin live. Slide unggahan
+   *  Owner tetap memakai imageKey (blob IndexedDB). */
+  imageUrl?: string
   alt: string
   sortOrder: number
   visible: boolean

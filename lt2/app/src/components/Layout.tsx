@@ -8,8 +8,11 @@ import type { Role } from '../types'
 
 export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]> = {
   PUBLIC: [
-    { to: '/public/status', label: 'Cek Status', icon: <Search size={18} /> },
+    { to: '/public/beranda', label: 'Beranda', icon: <Home size={18} /> },
     { to: '/public/daftar', label: 'Daftar', icon: <Ticket size={20} /> },
+    { to: '/public/galeri', label: 'Galeri', icon: <Images size={18} /> },
+    { to: '/public/pemenang', label: 'Pemenang', icon: <Award size={18} /> },
+    { to: '/public/status', label: 'Cek Status', icon: <Search size={18} /> },
     { to: '/public/testimoni', label: 'Testimoni', icon: <Star size={18} /> },
   ],
   ADMIN: [
@@ -42,7 +45,7 @@ export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]>
 }
 
 export const roleHome: Record<Role, string> = {
-  PUBLIC: '/public/daftar',
+  PUBLIC: '/public/beranda',
   ADMIN: '/admin/dashboard',
   OWNER: '/owner/dashboard',
 }
@@ -50,13 +53,10 @@ export const roleHome: Record<Role, string> = {
 const roleLabel: Record<Role, string> = { PUBLIC: 'Publik', ADMIN: 'Admin', OWNER: 'Owner' }
 
 const shortLabel: Record<string, string> = {
-  'Beranda Event': 'Beranda',
   'Daftar & Klaim Kupon': 'Daftar',
   Daftar: 'Daftar',
   'Cek Status': 'Status',
   Testimoni: 'Testimoni',
-  'Galeri Peserta': 'Galeri',
-  'Pemenang & Sertifikat': 'Pemenang',
   Dashboard: 'Beranda',
   'Verifikasi Pendaftar': 'Verifikasi',
   'Input Manual WA/DM': 'Manual',
@@ -82,11 +82,7 @@ const shortLabel: Record<string, string> = {
 
 /** Menu tambahan di lembar "Lainnya" (di luar 3 tab utama nav bawah). */
 const extraNav: Record<Role, { to: string; label: string; icon: ReactNode }[]> = {
-  PUBLIC: [
-    { to: '/public/beranda', label: 'Beranda Event', icon: <Home size={18} /> },
-    { to: '/public/galeri', label: 'Galeri Peserta', icon: <Images size={18} /> },
-    { to: '/public/pemenang', label: 'Pemenang & Sertifikat', icon: <Award size={18} /> },
-  ],
+  PUBLIC: NAV.PUBLIC.slice(3),
   ADMIN: NAV.ADMIN.slice(3),
   OWNER: NAV.OWNER.slice(3),
 }

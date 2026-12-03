@@ -240,7 +240,7 @@ export function Penjurian() {
       registrationId: customReg.id, photoId,
       awardGroup: 'MAIN_CATEGORY', awardTitle: customPredicate.trim(),
       categoryScope: customReg.category,
-      cashPrize: customPrize?.cash ?? 0, trophyType: trophyTypeOf(customPrize?.trophyText),
+      cashPrize: customPrize?.cash ?? 0, trophyType: trophyTypeOf(customPrize?.trophyText ?? undefined),
     }
     snapshotWinners({
       key: `${customReg.id}|${customPredicate.trim()}`,

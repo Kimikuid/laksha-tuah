@@ -21,7 +21,7 @@ import type {
   EventPackage, FaqItem, HomeSlide, PaymentMethod, Prize,
   Registration, RegistrationPhoto, StaffUser, Testimonial, TrophyType, Winner,
 } from '../types'
-import { makeTemplates } from '../data/seed'
+import { makeHomeSlides, makeTemplates } from '../data/seed'
 import {
   CRITERIA, OFFICIAL_IG, OFFICIAL_WA, REQUIREMENTS, defaultHomeConfig,
 } from './utils'
@@ -207,6 +207,7 @@ export const mapGasHomeSlideToLocal = (row: GasRow): HomeSlide => ({
   id: toStr(row.id),
   eventId: toNum(row.eventId),
   imageKey: toStr(row.imageKey),
+  imageUrl: optStr(row.imageUrl),
   alt: toStr(row.alt),
   sortOrder: toNum(row.sortOrder, 1),
   visible: toBool(row.visible, true),
@@ -516,6 +517,7 @@ export const homeSlideToGasRow = (s: HomeSlide): GasRow => ({
   id: s.id,
   eventId: s.eventId,
   imageKey: s.imageKey,
+  imageUrl: s.imageUrl ?? '',
   alt: s.alt,
   sortOrder: s.sortOrder,
   visible: s.visible,
@@ -609,6 +611,12 @@ export async function loadGasState(): Promise<GasHydration> {
 
   const openEvent = events.find((e) => e.status === 'OPEN') ?? events[0]
   const eventId = openEvent?.id ?? 0
+
+  // Fallback builtin live: sheet HomeSlides GAS masih kosong
+  // (crosscheck-live.json gasHomeSlides: []) — live selalu menampilkan
+  // 3 slide builtin (public/slides/*.webp), jadi hydrate pun demikian.
+  // Bila GAS sudah berisi slide, yang dipakai tetap data GAS.
+  if (homeSlides.length === 0 && eventId > 0) homeSlides.push(...makeHomeSlides(eventId))
 
   const [gallery, testimonials, winnersRes, announcements] = await Promise.all([
     gas<{ items: GasRow[] }>('listGallery', { eventId }),

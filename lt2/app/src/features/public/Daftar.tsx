@@ -5,8 +5,9 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, SectionTitle, useToast } from '../../components/ui'
 import { Lightbox } from '../../components/Lightbox'
 import { resolveArtwork } from '../../lib/assetStore'
+import { catalogPackageCode } from '../../lib/gasMap'
 import { checkCooldown, checkPhotoQuota, classifyAge, couponDiscount, eventCouponDiscount, eventCouponClaimError, isDuplicateRegistration, normalizeHandle, readFileAsDataURL, rupiah, uid, validateAgeAtEvent, validateWaNumber } from '../../lib/utils'
-import type { CatalogPackage, Coupon, EventCoupon, RegistrationPhoto } from '../../types'
+import type { CatalogPackage, ContestEvent, Coupon, EventCoupon, RegistrationPhoto } from '../../types'
 
 interface PickedPhoto { id: string; name: string; size: number; dataUrl: string }
 
@@ -30,8 +31,32 @@ const PACKAGE_STYLE: Record<string, { icon: typeof Camera; color: string; badge?
   ANTI_ZONK_2LEGS: { icon: Crown, color: 'bg-amber-100 text-amber-600', badge: 'Dapat piala' },
 }
 
+/**
+ * Paket legacy yang ditampilkan di wizard = cermin paket katalog aktif.
+ * Pencocokan memakai KODE paket (`catalogPackageCode`), bukan id katalog
+ * mentah — id dari GAS (`pkg-reg_1`) dan dari seed lokal (`cat-3-REG_1`)
+ * berbeda bentuknya tapi kodenya sama (`REG_1`). Pencocokan id mentah
+ * (`c.id === 'cat-<eventId>-<kode>'`) membuat wizard kosong di mode GAS
+ * padahal paket yang sama tampil di Beranda dan Owner > Paket.
+ */
+export const wizardPackagesFor = (
+  event: ContestEvent | undefined,
+  catalogPackages: CatalogPackage[],
+): ContestEvent['packages'] => {
+  if (!event) return []
+  if (catalogPackages.length === 0) return event.packages.filter((p) => !p.includesTrophy || event.isAntiZonkActive)
+  return event.packages.filter((p) => catalogPackages.some((c) => catalogPackageCode(c.id) === p.packageCode))
+    .filter((p) => !p.includesTrophy || event.isAntiZonkActive)
+}
+
+/** True bila paket yang dipilih benar-benar ada di daftar yang ditampilkan wizard. */
+export const hasValidPackageSelection = (
+  packageId: number,
+  wizardPackages: ContestEvent['packages'],
+): boolean => packageId !== 0 && wizardPackages.some((p) => p.id === packageId)
+
 export function Daftar() {
-  const { state, addRegistration, claimCoupon, claimEventCoupon, releaseEventCoupon } = useStore()
+  const { state, gasEnabled, gasStatus, gasError, gasRefresh, addRegistration, claimCoupon, claimEventCoupon, releaseEventCoupon } = useStore()
   const toast = useToast()
   const event = state.events.find((e) => e.status === 'OPEN')
   const photoInput = useRef<HTMLInputElement>(null)
@@ -68,7 +93,7 @@ export function Daftar() {
   const catalogPackages = useMemo(() => event
     ? state.eventPackages.filter((p) => p.eventId === event.id && p.active).sort((a, b) => a.sortOrder - b.sortOrder)
     : [], [event, state.eventPackages])
-  const catalogForLegacy = (legacyCode: string) => catalogPackages.find((c) => c.id === `cat-${event?.id}-${legacyCode}` || c.name === event?.packages.find((p) => p.packageCode === legacyCode)?.packageName)
+  const catalogForLegacy = (legacyCode: string) => catalogPackages.find((c) => catalogPackageCode(c.id) === legacyCode || c.name === event?.packages.find((p) => p.packageCode === legacyCode)?.packageName)
   const catalogPkg = pkg ? catalogForLegacy(pkg.packageCode) : undefined
   const catalogPkgId = catalogPkg?.id ?? (pkg ? String(pkg.id) : '')
   const groupedPackages = useMemo(() => {
@@ -84,13 +109,12 @@ export function Daftar() {
       return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi)
     })
   }, [catalogPackages])
-  // Paket legacy yang ditampilkan di wizard = cermin paket katalog aktif.
-  const wizardPackages = useMemo(() => {
-    if (!event) return []
-    if (catalogPackages.length === 0) return event.packages.filter((p) => !p.includesTrophy || event.isAntiZonkActive)
-    return event.packages.filter((p) => catalogPackages.some((c) => c.id === `cat-${event.id}-${p.packageCode}`))
-      .filter((p) => !p.includesTrophy || event.isAntiZonkActive)
-  }, [event, catalogPackages])
+  // Paket legacy yang ditampilkan di wizard = cermin paket katalog aktif
+  // (pencocokan lewat kode paket — lihat wizardPackagesFor).
+  const wizardPackages = useMemo(
+    () => wizardPackagesFor(event, catalogPackages),
+    [event, catalogPackages],
+  )
 
   const paymentMethods = useMemo(() => event
     ? state.paymentMethods.filter((m) => m.eventId === event.id && m.active)
@@ -130,7 +154,41 @@ export function Daftar() {
     return () => { alive = false }
   }, [event?.qrisImageKey, selectedMethod])
 
-  if (!event || !pkg) return (
+  // Bila event berganti (mis. hidrasi GAS mengganti seed Event Ke-3 dengan
+  // Event Ke-1 dari server), paket terpilih lama tidak lagi berlaku —
+  // pilih default event baru supaya `pkg` tidak hilang dan wizard tidak
+  // jatuh ke layar "Pendaftaran sedang ditutup" yang palsu.
+  useEffect(() => {
+    if (event && !event.packages.some((p) => p.id === packageId)) {
+      setPackageId(event.packages[1]?.id ?? event.packages[0]?.id ?? 0)
+    }
+  }, [event, packageId])
+
+  // --- Mode GAS: seed lokal TIDAK BOLEH tampil. Selama hidrasi berjalan
+  // tampilkan layar loading; bila hidrasi gagal tampilkan layar error
+  // dengan tombol coba lagi — jangan pernah menampilkan Event Ke-3 demo
+  // atau pesan "ditutup" dari data seed yang belum terganti.
+  if (gasEnabled && gasStatus === 'loading') return (
+    <div className="mx-auto max-w-xl p-4 pt-6">
+      <Card className="text-center">
+        <Loader2 size={28} className="mx-auto animate-spin text-brand-600" />
+        <p className="mt-3 font-display text-lg font-bold text-slate-900">Memuat data pendaftaran…</p>
+        <p className="mt-2 text-sm text-slate-500">Mengambil data event terbaru dari server.</p>
+      </Card>
+    </div>
+  )
+
+  if (gasEnabled && gasStatus === 'error') return (
+    <div className="mx-auto max-w-xl p-4 pt-6">
+      <Card className="text-center">
+        <p className="font-display text-lg font-bold text-slate-900">Gagal memuat data pendaftaran</p>
+        <p className="mt-2 text-sm text-slate-500">{gasError || 'Tidak bisa mengambil data event dari server. Periksa koneksi lalu coba lagi.'}</p>
+        <Button className="mt-4" onClick={() => void gasRefresh()}>Coba lagi</Button>
+      </Card>
+    </div>
+  )
+
+  if (!event || event.packages.length === 0) return (
     <div className="mx-auto max-w-xl p-4 pt-6">
       <Card className="text-center">
         <p className="font-display text-lg font-bold text-slate-900">Pendaftaran sedang ditutup</p>
@@ -140,9 +198,23 @@ export function Daftar() {
     </div>
   )
 
+  // Paket terpilih belum sinkron dengan event yang baru dihidrasi — efek di
+  // atas akan memperbaikinya pada render berikut; jangan tampilkan pesan
+  // "ditutup" untuk kondisi sementara ini.
+  if (!pkg) return (
+    <div className="mx-auto max-w-xl p-4 pt-6">
+      <Card className="text-center">
+        <Loader2 size={28} className="mx-auto animate-spin text-brand-600" />
+        <p className="mt-3 font-display text-lg font-bold text-slate-900">Memuat pilihan paket…</p>
+      </Card>
+    </div>
+  )
+
   const validate = (target: number) => {
     const errs: Record<string, string> = {}
-    if (target === 0 && !packageId) errs.package = 'Pilih paket terlebih dahulu.'
+    // Langkah 1 lolos hanya bila paket yang dipilih benar-benar ada di
+    // daftar yang ditampilkan wizard (bukan sekadar packageId terisi).
+    if (target === 0 && !hasValidPackageSelection(packageId, wizardPackages)) errs.package = 'Pilih paket terlebih dahulu.'
     if (target === 1) {
       if (!childName.trim()) errs.childName = 'Nama anak wajib diisi.'
       if (!birthDate) errs.birthDate = 'Tanggal lahir wajib diisi.'
@@ -363,7 +435,7 @@ export function Daftar() {
                   <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">{group}</p>
                   <div className="space-y-2">
                     {pkgs.map((c) => {
-                      const legacy = wizardPackages.find((p) => p.packageCode === c.id.replace(`cat-${event.id}-`, ''))
+                      const legacy = wizardPackages.find((p) => p.packageCode === catalogPackageCode(c.id))
                       if (!legacy) return null
                       const style = PACKAGE_STYLE[legacy.packageCode] ?? { icon: Camera, color: 'bg-slate-100 text-slate-600' }
                       const Icon = style.icon
@@ -408,6 +480,11 @@ export function Daftar() {
                     )
                   })}
                 </div>
+              )}
+              {wizardPackages.length === 0 && (
+                <p className="rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-800" role="alert">
+                  Belum ada paket yang bisa dipilih untuk event ini. Coba lagi nanti atau hubungi panitia.
+                </p>
               )}
               <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-slate-50 px-2.5 py-2 text-[10px] font-medium text-slate-600">
                 <span className="flex items-center gap-1"><Check size={11} className="text-emerald-500" /> Frame otomatis</span>
@@ -631,7 +708,7 @@ export function Daftar() {
               </div>
             </div>
             {step < STEPS.length - 1 ? (
-              <button onClick={next} className="app-press flex h-12 min-w-[132px] shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-500 px-5 text-sm font-bold text-white shadow-[0_6px_16px_-8px_rgba(238,125,12,0.9)]">
+              <button onClick={next} disabled={step === 0 && !hasValidPackageSelection(packageId, wizardPackages)} className="app-press flex h-12 min-w-[132px] shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-500 px-5 text-sm font-bold text-white shadow-[0_6px_16px_-8px_rgba(238,125,12,0.9)] disabled:opacity-50">
                 Lanjut <ArrowRight size={16} />
               </button>
             ) : (
@@ -670,7 +747,7 @@ export function Daftar() {
             </p>
             <div className="mt-4 flex gap-2">
               <Button className="flex-1" onClick={() => {
-                const legacy = wizardPackages.find((p) => p.packageCode === detailPkg.id.replace(`cat-${event.id}-`, ''))
+                const legacy = wizardPackages.find((p) => p.packageCode === catalogPackageCode(detailPkg.id))
                 if (legacy) setPackageId(legacy.id)
                 setDetailPkg(null)
               }}>Pilih paket ini</Button>

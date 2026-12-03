@@ -11,7 +11,7 @@ import { hashPassword, hashRecoveryCode, randomPassword, randomRecoveryCode, ran
 import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, isGasEnabled, setGasSession } from '../lib/gas'
 import {
   announcementToGasRow, applyGasHydration, buildPackageIdMap, buildReversePackageIdMap,
-  catalogPackageToGasRow, costItemToGasRow, eventCouponToGasRow, eventToGasRow,
+  catalogPackageCode, catalogPackageToGasRow, costItemToGasRow, eventCouponToGasRow, eventToGasRow,
   faqItemToGasRow, homeSlideToGasRow, loadGasState, mapGasRegistrationToLocal,
   mirrorRegistrationToGas, paymentMethodToGasRow, prizeToGasRow, testimonialToGasRow,
 } from '../lib/gasMap'
@@ -281,7 +281,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(loadState)
   const [storageError, setStorageError] = useState('')
   // --- Backend Google Apps Script (opsional) ---
-  const [gasStatus, setGasStatus] = useState<'off' | 'loading' | 'ready' | 'error'>('off')
+  const [gasStatus, setGasStatus] = useState<'off' | 'loading' | 'ready' | 'error'>(isGasEnabled() ? 'loading' : 'off')
   const [gasError, setGasError] = useState('')
 
   useEffect(() => {
@@ -960,8 +960,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const pkg = (state.eventPackages ?? []).find((p) => p.id === id)
       if (!pkg) return { ok: false, message: 'Paket tidak ditemukan.' }
       // Dipakai = ada pendaftar pada paket legacy yang berkode sama di event yang sama.
+      // Cocokkan lewat kode paket (catalogPackageCode), bukan id mentah:
+      // id GAS `pkg-reg_1` vs kode `REG_1` tidak cocok dengan endsWith
+      // yang case-sensitive, sehingga paket GAS yang terpakai bisa keliru
+      // dianggap belum dipakai.
       const legacy = state.events.find((e) => e.id === pkg.eventId)?.packages
-        .find((p) => pkg.id === `cat-${pkg.eventId}-${p.packageCode}` || pkg.id.endsWith(`-${p.packageCode}`))
+        .find((p) => catalogPackageCode(pkg.id) === p.packageCode)
       const used = legacy ? state.registrations.some((r) => r.eventId === pkg.eventId && r.packageId === legacy.id) : false
       if (used) return { ok: false, message: 'Paket sudah dipakai pendaftar dan tidak bisa dihapus. Nonaktifkan saja.' }
       const activeCount = (state.eventPackages ?? []).filter((p) => p.eventId === pkg.eventId && p.active).length

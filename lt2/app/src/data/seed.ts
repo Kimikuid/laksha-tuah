@@ -1,13 +1,8 @@
 import type {
-  AppState, CatalogPackage, ContestEvent, CostItem, Coupon, EventPackage, EventTemplate, FaqItem, LayoutConfig,
-  Prize, Registration, RegistrationPhoto, StaffUser, TemplateType, TextKey, Winner,
+  AppState, CatalogPackage, ContestEvent, CostItem, EventPackage, EventTemplate, FaqItem, HomeSlide, LayoutConfig,
+  Prize, StaffUser, TemplateType, TextKey,
 } from '../types'
-import { classifyAge, defaultHomeConfig, uid } from '../lib/utils'
-
-const svgPhoto = (bg: string, label: string, accent = '#fb9a26') =>
-  `data:image/svg+xml;utf8,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="750"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${bg}"/><stop offset="1" stop-color="#0f172a"/></linearGradient></defs><rect width="600" height="750" fill="url(#g)"/><circle cx="300" cy="300" r="120" fill="${accent}" opacity="0.85"/><circle cx="262" cy="285" r="13" fill="#fff"/><circle cx="338" cy="285" r="13" fill="#fff"/><path d="M255 335 Q300 380 345 335" stroke="#fff" stroke-width="12" fill="none" stroke-linecap="round"/><text x="300" y="520" font-family="Arial" font-size="48" fill="#fff" text-anchor="middle" font-weight="bold">${label}</text><text x="300" y="570" font-family="Arial" font-size="24" fill="#fff" text-anchor="middle" opacity="0.8">Laksha Tuah Photo Contest</text></svg>`,
-  )}`
+import { defaultHomeConfig, uid } from '../lib/utils'
 
 const text = (
   id: string, key: TextKey, x: number, y: number, width: number, fontSize: number,
@@ -17,6 +12,12 @@ const text = (
   fontFamily: 'Georgia', strokeColor: '#0f172a', strokeWidth: 3,
 })
 
+/**
+ * Layout default per jenis template — cermin layout_config live (event 7,
+ * artifact laksha-tuah-photo-contest-studio, 2026-12-03). Semua photoBox
+ * berbentuk RECT (sudut membulat); arch DITOLAK Owner dan sudah
+ * dinormalisasi ke RECT di live.
+ */
 const defaultLayout = (type: TemplateType): LayoutConfig => {
   if (type.startsWith('GRID_20')) {
     return {
@@ -25,9 +26,21 @@ const defaultLayout = (type: TemplateType): LayoutConfig => {
       texts: [text('t_theme', 'tema_event', 5, 3, 90, 5), text('t_title', 'predikat_juara', 5, 94, 90, 4)],
     }
   }
+  if (type === 'PARTICIPANT_FRAME') {
+    return {
+      photoBox: { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' },
+      texts: [
+        text('t_theme', 'tema_event', 49.9, 19.5, 46.3, 5, 'center', '#8c3a56'),
+        text('t_award', 'predikat_juara', 3.8, 66.3, 44.2, 3, 'center', '#8c3a56'),
+        text('t_num', 'nomor_peserta', 49.9, 75.6, 23.1, 4, 'left', '#3d2530'),
+        text('t_cat', 'kategori', 73, 75.6, 23.1, 4, 'right', '#3d2530'),
+        text('t_name', 'nama_anak', 51.5, 85.8, 43.1, 3, 'left', '#3d2530'),
+      ],
+    }
+  }
   if (type === 'E_CERTIFICATE') {
     return {
-      photoBox: { x: 38, y: 30, width: 24, height: 30, shape: 'ARCH' },
+      photoBox: { x: 38, y: 30, width: 24, height: 30, shape: 'RECT' },
       texts: [
         text('t_title', 'predikat_juara', 10, 10, 80, 6),
         text('t_name', 'nama_anak', 10, 66, 80, 7),
@@ -38,7 +51,7 @@ const defaultLayout = (type: TemplateType): LayoutConfig => {
   }
   if (type.startsWith('TROPHY_STICKER')) {
     return {
-      photoBox: { x: 50, y: 42, width: 30, height: 38, shape: 'ARCH' },
+      photoBox: { x: 50, y: 42, width: 30, height: 38, shape: 'RECT' },
       texts: [
         text('t_title', 'predikat_juara', 5, 12, 90, 7),
         text('t_name', 'nama_anak', 5, 30, 90, 6),
@@ -46,8 +59,84 @@ const defaultLayout = (type: TemplateType): LayoutConfig => {
       ],
     }
   }
+  if (type === 'TEASER_OPENING') {
+    return {
+      photoBox: { x: 30, y: 52, width: 40, height: 32, shape: 'RECT' },
+      texts: [
+        text('t_title', 'predikat_juara', 8, 8, 84, 6),
+        text('t_theme', 'tema_event', 8, 30, 84, 9),
+        text('t_cat', 'kategori', 8, 90, 84, 4),
+      ],
+    }
+  }
+  if (type === 'MAIN_BANNER') {
+    return {
+      photoBox: { x: 5, y: 20, width: 90, height: 52, shape: 'RECT' },
+      texts: [
+        text('t_theme', 'tema_event', 5, 6, 90, 7),
+        text('t_title', 'predikat_juara', 5, 78, 90, 6),
+        text('t_cat', 'kategori', 5, 90, 90, 4),
+      ],
+    }
+  }
+  if (type === 'TERMS_SLIDE') {
+    return {
+      photoBox: { x: 78, y: 4, width: 18, height: 14, shape: 'RECT' },
+      texts: [
+        text('t_title', 'predikat_juara', 6, 6, 66, 6, 'left'),
+        text('t_theme', 'tema_event', 6, 20, 88, 4, 'left'),
+        text('t_name', 'nama_anak', 6, 34, 88, 4, 'left'),
+        text('t_cat', 'kategori', 6, 48, 88, 4, 'left'),
+        text('t_num', 'nomor_peserta', 6, 62, 88, 4, 'left'),
+      ],
+    }
+  }
+  if (type === 'CRITERIA_SLIDE') {
+    return {
+      photoBox: { x: 4, y: 4, width: 18, height: 14, shape: 'RECT' },
+      texts: [
+        text('t_theme', 'tema_event', 6, 24, 88, 4, 'right'),
+        text('t_name', 'nama_anak', 6, 38, 88, 4, 'right'),
+        text('t_cat', 'kategori', 6, 52, 88, 4, 'right'),
+        text('t_num', 'nomor_peserta', 6, 66, 88, 4, 'right'),
+        text('t_title', 'predikat_juara', 28, 84, 66, 6, 'right'),
+      ],
+    }
+  }
+  if (type === 'ANTI_ZONK_POSTER') {
+    return {
+      photoBox: { x: 4, y: 18, width: 44, height: 62, shape: 'RECT' },
+      texts: [
+        text('t_title', 'predikat_juara', 52, 14, 44, 6, 'left'),
+        text('t_theme', 'tema_event', 52, 34, 44, 5, 'left'),
+        text('t_cat', 'kategori', 52, 52, 44, 4, 'left'),
+        text('t_name', 'nama_anak', 4, 86, 92, 4),
+      ],
+    }
+  }
+  if (type === 'GIVEAWAY_POSTER') {
+    return {
+      photoBox: { x: 52, y: 18, width: 44, height: 62, shape: 'RECT' },
+      texts: [
+        text('t_title', 'predikat_juara', 4, 14, 44, 6, 'right'),
+        text('t_theme', 'tema_event', 4, 34, 44, 5, 'right'),
+        text('t_cat', 'kategori', 4, 52, 44, 4, 'right'),
+        text('t_name', 'nama_anak', 4, 86, 92, 4),
+      ],
+    }
+  }
+  if (type === 'CLOSE_BANNER') {
+    return {
+      photoBox: { x: 5, y: 56, width: 90, height: 38, shape: 'RECT' },
+      texts: [
+        text('t_title', 'predikat_juara', 8, 10, 84, 8),
+        text('t_theme', 'tema_event', 8, 28, 84, 5),
+        text('t_cat', 'kategori', 8, 40, 84, 4),
+      ],
+    }
+  }
   return {
-    photoBox: { x: 14, y: 12, width: 72, height: 66, shape: 'ARCH' },
+    photoBox: { x: 14, y: 12, width: 72, height: 66, shape: 'RECT' },
     texts: [
       text('t_name', 'nama_anak', 8, 81, 84, 6),
       text('t_num', 'nomor_peserta', 8, 88, 42, 4, 'left'),
@@ -57,13 +146,16 @@ const defaultLayout = (type: TemplateType): LayoutConfig => {
   }
 }
 
+/** 15 jenis template live (event 7 artifact) — 8 jenis lama + 7 poster SOP Bagian III. */
 const TEMPLATE_TYPES: TemplateType[] = [
   'PARTICIPANT_FRAME', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
   'E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS',
+  'TEASER_OPENING', 'MAIN_BANNER', 'TERMS_SLIDE', 'CRITERIA_SLIDE',
+  'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER',
 ]
 
 const dims: Record<TemplateType, [number, number]> = {
-  PARTICIPANT_FRAME: [1080, 1350],
+  PARTICIPANT_FRAME: [1254, 1254],
   WINNER_SINGLE_FRAME: [1080, 1350],
   GRID_20_GOLDEN_TICKET: [1080, 1350],
   GRID_20_VOUCHER: [1080, 1350],
@@ -71,6 +163,13 @@ const dims: Record<TemplateType, [number, number]> = {
   TROPHY_STICKER_1_LEG: [1200, 1600],
   TROPHY_STICKER_2_LEGS: [2400, 1200],
   TROPHY_STICKER_4_LEGS: [3600, 1200],
+  TEASER_OPENING: [1080, 1350],
+  MAIN_BANNER: [1080, 1350],
+  TERMS_SLIDE: [1080, 1350],
+  CRITERIA_SLIDE: [1080, 1350],
+  ANTI_ZONK_POSTER: [1080, 1350],
+  GIVEAWAY_POSTER: [1080, 1350],
+  CLOSE_BANNER: [1080, 1350],
 }
 
 export const makeTemplates = (eventId: number): EventTemplate[] =>
@@ -101,59 +200,85 @@ export const makeCatalogPackages = (eventId: number): CatalogPackage[] => [
   { id: `cat-${eventId}-ANTI_ZONK_2LEGS`, eventId, name: 'Anti Zonk 10 Foto + Piala 2 Kaki', price: 185000, photoQuota: 10, group: 'Promo Anti Zonk', trophyText: 'Piala 2 Kaki', benefits: ['10 foto peserta', 'Piala 2 Kaki', 'Free Ongkir Pulau Jawa', 'E-sertifikat'], sortOrder: 5, active: true, icon: null },
 ]
 
-/** 6 hadiah SOP (MAIN_AWARDS + Giveaway 3 Piala Marmer). */
+/**
+ * 6 hadiah SOP live (event 7 artifact): total tunai Rp 425.000.
+ * trophyText null = hadiah tanpa piala (live: Juara Harapan & Juara Favorite).
+ * certificate mengikuti kode live: PIAGAM → 'Piagam', E_PIAGAM → 'E-Piagam', NONE → null.
+ */
 export const makePrizes = (eventId: number): Prize[] => [
   { id: `prz-${eventId}-best`, eventId, name: 'Best of the Best', kind: 'Uang Tunai', cash: 200000, trophyText: 'Piala 4 Kaki', certificate: 'Piagam', scope: 'Semua', group: 'Utama', sortOrder: 1 },
-  { id: `prz-${eventId}-umum`, eventId, name: 'Juara Umum', kind: 'Uang Tunai', cash: 100000, trophyText: 'Piala 2 Kaki', certificate: 'Piagam', scope: 'Semua', group: 'Utama', sortOrder: 2 },
-  { id: `prz-${eventId}-harapan`, eventId, name: 'Juara Harapan', kind: 'Uang Tunai', cash: 75000, trophyText: 'Piala 1 Kaki', certificate: 'Piagam', scope: 'Semua', group: 'Utama', sortOrder: 3 },
-  { id: `prz-${eventId}-favorite`, eventId, name: 'Juara Favorite', kind: 'Uang Tunai', cash: 50000, trophyText: 'Piala 1 Kaki', certificate: 'Piagam', scope: 'Semua', group: 'Utama', sortOrder: 4 },
+  { id: `prz-${eventId}-umum`, eventId, name: 'Juara Umum', kind: 'Uang Tunai', cash: 100000, trophyText: 'Piala 2 Kaki', certificate: 'E-Piagam', scope: 'Semua', group: 'Utama', sortOrder: 2 },
+  { id: `prz-${eventId}-harapan`, eventId, name: 'Juara Harapan', kind: 'Uang Tunai', cash: 75000, trophyText: null, certificate: 'E-Piagam', scope: 'Semua', group: 'Utama', sortOrder: 3 },
+  { id: `prz-${eventId}-favorite`, eventId, name: 'Juara Favorite', kind: 'Uang Tunai', cash: 50000, trophyText: null, certificate: 'E-Piagam', scope: 'Semua', group: 'Utama', sortOrder: 4 },
   { id: `prz-${eventId}-popular`, eventId, name: 'Best Popular', kind: 'Piala', cash: 0, trophyText: 'Piala 1 Kaki', certificate: 'E-Piagam', scope: 'Semua', group: 'Utama', sortOrder: 5 },
   { id: `prz-${eventId}-giveaway`, eventId, name: 'Giveaway 3 Piala Marmer', kind: 'Piala', cash: 0, trophyText: 'Piala Marmer', certificate: null, scope: 'Semua', group: 'Giveaway', sortOrder: 6 },
 ]
 
 /**
- * 11 baris buku biaya awal (semua Rp 0 / RENCANA): 6 terkait ke 6 hadiah SOP,
- * sisanya tanpa kaitan — Piala Anti Zonk, E-Piagam, Voucher, Golden Ticket,
- * Operasional. Harga diisi Owner saat belanja nyata.
+ * 9 baris buku biaya awal live (event 7 artifact, semua Rp 0 / RENCANA).
+ * Live TIDAK punya 'Piala Juara Harapan', 'Piala Juara Favorite', maupun
+ * 'Biaya operasional event'. Piala hadiah utama qty 2 (kategori Baby & Kids);
+ * Piala Anti Zonk ada 2 baris (1 Kaki + 2 Kaki). Harga diisi Owner saat belanja nyata.
  */
 export const makeCostItems = (eventId: number, prizes: Prize[]): CostItem[] => {
   const prizeId = (name: string) => prizes.find((p) => p.name === name)?.id ?? null
-  const row = (name: string, category: CostItem['category'], quantity: number, linkedPrize?: string): CostItem => ({
+  const row = (name: string, category: CostItem['category'], quantity: number, linkedPrize?: string, notes?: string): CostItem => ({
     id: uid('cost'), eventId, name, category, quantity, unitCost: 0, status: 'Rencana',
-    prizeId: linkedPrize ? prizeId(linkedPrize) : null,
+    prizeId: linkedPrize ? prizeId(linkedPrize) : null, notes,
   })
   return [
-    row('Piala Best of the Best', 'Piala', 1, 'Best of the Best'),
-    row('Piala Juara Umum', 'Piala', 1, 'Juara Umum'),
-    row('Piala Juara Harapan', 'Piala', 1, 'Juara Harapan'),
-    row('Piala Juara Favorite', 'Piala', 1, 'Juara Favorite'),
-    row('Piala Best Popular', 'Piala', 1, 'Best Popular'),
-    row('Piala Marmer Giveaway', 'Piala', 3, 'Giveaway 3 Piala Marmer'),
-    row('Piala Anti Zonk 1 Kaki', 'Piala Anti Zonk', 1),
-    row('E-Piagam Best Popular', 'Sertifikat', 1),
-    row('Voucher 10rb', 'Voucher', 20),
-    row('Golden Ticket', 'Golden Ticket', 20),
-    row('Biaya operasional event', 'Operasional', 1),
+    row('Piala Best of the Best (4 Kaki)', 'Piala', 2, 'Best of the Best', 'Juara Best of the Best kategori Baby & Kids.'),
+    row('Piala Juara Umum (2 Kaki)', 'Piala', 2, 'Juara Umum', 'Juara Umum kategori Baby & Kids.'),
+    row('Piala Best Popular (1 Kaki)', 'Piala', 2, 'Best Popular', 'Best Popular kategori Baby & Kids (like + komentar terbanyak).'),
+    row('Piala Anti Zonk 1 Kaki', 'Piala Anti Zonk', 1, undefined, 'Satu piala per peserta paket Anti Zonk 1 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.'),
+    row('Piala Anti Zonk 2 Kaki', 'Piala Anti Zonk', 1, undefined, 'Satu piala per peserta paket Anti Zonk 2 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.'),
+    row('E-Piagam / Sertifikat', 'Sertifikat', 1, undefined, 'Biaya desain/cetak sertifikat — sesuaikan jumlah dengan kebutuhan event.'),
+    row('Giveaway 3 Piala Marmer', 'Piala', 3, 'Giveaway 3 Piala Marmer', 'Tepat 3 Piala Marmer untuk 3 Lucky Winners (SOP).'),
+    row('Voucher Potongan', 'Voucher', 20, undefined, 'Nilai potongan per klaim untuk catatan Owner (maksimal 20 klaim). Tidak dihitung sebagai biaya di untung/rugi — pemasukan bersih sudah terpotong diskon kupon.'),
+    row('Golden Ticket', 'Golden Ticket', 20, undefined, 'Nilai hadiah per klaim untuk catatan Owner (maksimal 20 klaim). Tidak dihitung sebagai biaya di untung/rugi — pemasukan bersih sudah terpotong diskon kupon.'),
   ]
 }
 
+/**
+ * 5 FAQ live — teks PERSIS dari artifact (faq_items event 7, 2026-12-03).
+ * Catatan: FAQ backend GAS berbeda isinya; artifact adalah patokan.
+ */
 export const makeFaqItems = (eventId: number): FaqItem[] => [
-  { id: uid('faq'), eventId, question: 'Berapa batas usia peserta?', answer: 'Anak berusia 0–13 tahun, dihitung pada tanggal buka event. Kategori Baby sampai 30 bulan, Kids 31 bulan sampai 13 tahun.', sortOrder: 1 },
-  { id: uid('faq'), eventId, question: 'Bagaimana cara mendaftar?', answer: 'Pilih paket, isi data anak, unggah foto sesuai kuota paket, lalu lakukan pembayaran. Pendaftaran diverifikasi Admin sebelum nomor peserta diterbitkan.', sortOrder: 2 },
-  { id: uid('faq'), eventId, question: 'Apakah anak kembar bisa ikut?', answer: 'Bisa. Anak kembar didaftarkan sebagai satu entri: satu paket, satu nomor peserta, dan satu kuota foto.', sortOrder: 3 },
+  { id: uid('faq'), eventId, question: 'Bagaimana cara mendaftar?', answer: 'Pilih paket di tab Paket, lalu buka halaman Daftar: isi data anak, unggah foto sesuai kuota paket, pilih metode pembayaran (QRIS, transfer, atau e-wallet), dan unggah bukti bayar. Setelah admin memverifikasi, anak mendapat 1 nomor peserta resmi.', sortOrder: 1 },
+  { id: uid('faq'), eventId, question: 'Satu pendaftaran bisa untuk berapa anak?', answer: 'Satu pendaftaran berlaku untuk satu anak dan menghasilkan satu nomor peserta, yang dipakai untuk semua foto di dalam paketnya. Pengecualian untuk anak kembar: sepasang kembar boleh jadi satu — satu paket, satu nomor peserta untuk berdua, harga tetap dihitung satu paket (bukan per anak), dan keduanya boleh berfoto berdua dalam satu frame. Tandai opsi anak kembar pada langkah Data Anak saat mendaftar. Untuk anak lain yang bukan kembar, buat pendaftaran terpisah.', sortOrder: 2 },
+  { id: uid('faq'), eventId, question: 'Apa itu Golden Ticket dan Voucher?', answer: 'Kupon apresiasi dari event sebelumnya. Nilai potongan dan paket yang berlaku mengikuti ketentuan kupon yang kamu terima — tidak ada nominal tetap: Golden Ticket bisa menutup sebagian atau seluruh harga paket yang berlaku untuknya, dan Voucher memotong harga sesuai nilai pada kuponmu. Masukkan kodenya pada langkah Pembayaran saat mendaftar; potongannya dihitung otomatis.', sortOrder: 3 },
+  { id: uid('faq'), eventId, question: 'Apa bedanya paket Anti Zonk?', answer: 'Paket Promo Anti Zonk sudah termasuk piala sesuai paketnya, jadi peserta pasti membawa pulang piala apa pun hasil penilaian juri. Semua paket Anti Zonk juga termasuk gratis ongkos kirim untuk wilayah Pulau Jawa.', sortOrder: 4 },
+  { id: uid('faq'), eventId, question: 'Kapan e-sertifikat bisa diunduh?', answer: 'E-sertifikat peserta tersedia di halaman Cek Status setelah pemenang diumumkan. Cari pendaftaran memakai nomor WhatsApp, akun Instagram, atau nomor peserta (harus sama persis dengan data pendaftaran).', sortOrder: 5 },
+]
+
+/**
+ * 3 slide carousel builtin live (artifact event 7, 2026-12-03 — lihat
+ * ~/workspace/lt2/crosscheck-live.json §homeSlides). Gambar ASLI live
+ * (aset .webp bundled di client artifact), disalin apa adanya ke
+ * public/slides/ — BUKAN rekonstruksi/generasi baru. imageUrl relatif
+ * (base './' di Pages) supaya tampil di GitHub Pages maupun dev server.
+ * imageKey sengaja '' — slide builtin tidak memakai blob assetStore.
+ * Dipakai seed lokal DAN fallback hydrate GAS (gasMap.ts) bila sheet
+ * HomeSlides kosong, meniru live yang selalu menampilkan 3 slide ini.
+ */
+export const makeHomeSlides = (eventId: number): HomeSlide[] => [
+  { id: '2544dda3-3cea-4673-bc24-0469c74411b9', eventId, imageKey: '', imageUrl: 'slides/hero-lomba.webp', alt: 'Ilustrasi anak-anak ceria dengan kamera dan piala lomba foto', sortOrder: 1, visible: true },
+  { id: '75e3ddc9-588f-4522-bc70-1a6380641cdf', eventId, imageKey: '', imageUrl: 'slides/carousel-foto.webp', alt: 'Ilustrasi anak memotret dengan kamera mainan di depan deretan foto peserta yang digantung', sortOrder: 2, visible: true },
+  { id: '504beb14-444d-4da8-9f82-feeb8f9c8388', eventId, imageKey: '', imageUrl: 'slides/carousel-piala.webp', alt: 'Ilustrasi anak perempuan mengangkat piala emas di samping kamera', sortOrder: 3, visible: true },
 ]
 
 const makeEvent = (
   id: number, eventNumber: number, status: ContestEvent['status'], theme: string,
+  openDate: string, closeDate: string, announcementDate: string,
 ): ContestEvent => ({
   id,
   eventNumber,
   title: `Laksha Tuah Photo Contest Event Ke-${eventNumber}`,
   theme,
   description: 'Lomba foto anak sejahtera dengan tema bebas dan kategori Baby serta Kids.',
-  openDate: `2026-0${id}-01T00:00:00.000Z`,
-  closeDate: `2026-0${id + 1}-01T00:00:00.000Z`,
-  announcementDate: `2026-0${id + 1}-10T00:00:00.000Z`,
+  openDate,
+  closeDate,
+  announcementDate,
   status,
     isAntiZonkActive: true,
     isGiveawayActive: true,
@@ -164,88 +289,23 @@ const makeEvent = (
   createdAt: '2026-01-01T00:00:00.000Z',
 })
 
-const makeReg = (
-  eventId: number, name: string, birth: string, domisili: string, handle: string,
-  packageId: number, status: Registration['status'], number: number | undefined,
-  photos: number, source: Registration['intakeSource'] = 'SELF_SERVICE',
-  couponId?: string, likes = 0, comments = 0, isPostedToIg = false,
-): Registration => {
-  const { category, ageDisplay } = classifyAge(birth, new Date('2026-03-01T00:00:00.000Z'))
-  const pkg = makePackages(eventId, eventId * 10).find((p) => p.id === packageId)!
-  const list: RegistrationPhoto[] = Array.from({ length: photos }, (_, i) => ({
-    id: uid('photo'),
-    photoIndex: i + 1,
-    rawPhotoUrl: svgPhoto(['#3b82f6', '#ec4899', '#10b981', '#8b5cf6', '#f59e0b'][i % 5], `${name.split(' ')[0]} ${i + 1}`),
-    isShortlisted: false,
-  }))
-  return {
-    id: uid('reg'), eventId, participantNumber: number,
-    childFullName: name, birthDate: birth, ageDisplay, category,
-    domicile: domisili, instagramHandle: handle, whatsappNumber: '081234567890',
-    packageId, couponId,
-      originalAmount: pkg.price, discountAmount: 0, finalAmount: pkg.price,
-      paymentMethod: ['QRIS', 'TRANSFER', 'EWALLET'][photos % 3],
-      intakeSource: source, status, isPostedToIg,
-      likes, comments,
-      approvedAt: status !== 'PENDING_VERIFY' && status !== 'REJECTED' ? '2026-03-02T00:00:00.000Z' : undefined,
-    createdAt: '2026-03-01T00:00:00.000Z', photos: list,
-  }
-}
-
+/**
+ * Seed = keadaan live saat ini (artifact event 7, 2026-12-03):
+ * 1 event (Ke-1, OPEN, tema "Bebas", buka 2026-12-03, tutup 2027-01-02,
+ * umumkan 2027-01-09), 0 pendaftar, 0 pemenang, 0 kupon. TIDAK ada lagi data
+ * demo (Event Ke-3, Alya/Bima/Cinta, dst.) — test yang butuh data demo
+ * membangun fixture sendiri di test/full.tsx.
+ * homeSlides = 3 slide builtin live (makeHomeSlides; gambar asli di
+ * public/slides/, metadata di ~/workspace/lt2/crosscheck-live.json).
+ */
 export const createSeedState = (): AppState => {
   const events = [
-    makeEvent(1, 1, 'ARCHIVED', 'Bebas'),
-    makeEvent(2, 2, 'ANNOUNCED', 'Keluarga'),
-    makeEvent(3, 3, 'OPEN', 'Bebas'),
-    makeEvent(4, 4, 'DRAFT', 'Bebas'),
+    makeEvent(1, 1, 'OPEN', 'Bebas', '2026-12-03T00:00:00.000Z', '2027-01-02T00:00:00.000Z', '2027-01-09T00:00:00.000Z'),
   ]
 
-  const registrations: Registration[] = [
-    makeReg(2, 'Alya Putri', '2024-01-15', 'Bandung', '@alya.putri', 23, 'FULFILLED', 7, 3, 'SELF_SERVICE', undefined, 342, 58, true),
-    makeReg(2, 'Bima Pratama', '2020-05-10', 'Jakarta', '@bima.pratama', 22, 'JUDGED', 8, 3, 'SELF_SERVICE', undefined, 187, 31, true),
-    makeReg(3, 'Cinta Aulia', '2024-06-20', 'Surabaya', '@cintaaulia', 32, 'REGISTERED', 1, 3, 'SELF_SERVICE', undefined, 128, 24, false),
-    makeReg(3, 'Daffa Rizky', '2018-03-12', 'Yogyakarta', '@daffarizky', 33, 'REGISTERED', 2, 6, 'SELF_SERVICE', undefined, 96, 18, false),
-    makeReg(3, 'Elsa Maharani', '2023-11-05', 'Malang', '@elsamaharani', 32, 'PENDING_VERIFY', undefined, 3),
-    makeReg(3, 'Fajar Nugroho', '2017-08-25', 'Semarang', '@fajarnugroho', 31, 'PENDING_VERIFY', undefined, 1, 'ADMIN_MANUAL'),
-    makeReg(3, 'Gita Salsabila', '2025-02-14', 'Depok', '@gitasalsabila', 34, 'PUBLISHED', 3, 10, 'SELF_SERVICE', undefined, 210, 41, true),
-  ]
-  const byName = (name: string) => registrations.find((r) => r.childFullName === name)!
-
-  const winners: Winner[] = [
-    {
-      id: uid('win'), eventId: 2, registrationId: byName('Alya Putri').id,
-      selectedPhotoId: byName('Alya Putri').photos[0].id,
-      awardGroup: 'MAIN_CATEGORY', categoryScope: 'BABY', awardTitle: 'Best of the Best',
-      cashPrize: 200000, trophyType: '4_LEGS', fulfillmentStatus: 'COMPLETED',
-      trackingNumber: 'JNE1234567890', shippingAddress: 'Bandung', paymentAccount: 'BCA 1234567890',
-      createdAt: '2026-03-10T00:00:00.000Z',
-    },
-    {
-      id: uid('win'), eventId: 2, registrationId: byName('Bima Pratama').id,
-      selectedPhotoId: byName('Bima Pratama').photos[0].id,
-      awardGroup: 'MAIN_CATEGORY', categoryScope: 'KIDS', awardTitle: 'Juara Umum',
-      cashPrize: 100000, trophyType: '2_LEGS', fulfillmentStatus: 'SHIPPED',
-      trackingNumber: 'JNE0987654321', shippingAddress: 'Jakarta', paymentAccount: 'BCA 9876543210',
-      createdAt: '2026-03-10T00:00:00.000Z',
-    },
-  ]
-
-  const coupons: Coupon[] = [
-    {
-      id: uid('cpn'), couponCode: 'LT2-GT-0842', couponType: 'FREE_3_PHOTO', discountValue: 30000,
-      issuedFromEventId: 2, ownerInstagram: 'alsya.putri', ownerChildName: 'Alya Putri',
-      status: 'ACTIVE', createdAt: '2026-03-10T00:00:00.000Z',
-    },
-    {
-      id: uid('cpn'), couponCode: 'LT2-VO-1190', couponType: 'VOUCHER_10K', discountValue: 10000,
-      issuedFromEventId: 2, ownerInstagram: 'bimapr', ownerChildName: 'Bima Pratama',
-      status: 'ACTIVE', createdAt: '2026-03-10T00:00:00.000Z',
-    },
-  ]
-
-  // Hadiah SOP + buku biaya Event Ke-3 (OPEN). Hadiah ↔ biaya ditaut dua arah.
-  const seedPrizes = makePrizes(3)
-  const seedCostItems = makeCostItems(3, seedPrizes)
+  // Hadiah SOP + buku biaya Event Ke-1 (OPEN). Hadiah ↔ biaya ditaut dua arah.
+  const seedPrizes = makePrizes(1)
+  const seedCostItems = makeCostItems(1, seedPrizes)
   for (const p of seedPrizes) {
     const linked = seedCostItems.find((c) => c.prizeId === p.id)
     if (linked) p.linkedCostId = linked.id
@@ -255,9 +315,9 @@ export const createSeedState = (): AppState => {
     currentRole: 'PUBLIC',
     currentUser: null,
     events,
-    registrations,
-    winners,
-    coupons,
+    registrations: [],
+    winners: [],
+    coupons: [],
     users: [
       { id: 'usr_owner', name: 'Rangga Laksha', email: 'owner@laksha.id', role: 'OWNER', isActive: true },
       { id: 'usr_admin', name: 'Dina Rahmawati', email: 'admin@laksha.id', role: 'ADMIN', isActive: true },
@@ -272,8 +332,8 @@ export const createSeedState = (): AppState => {
     eventCoupons: [],
     announcements: [],
     notifications: [],
-    homeSlides: [],
-    faqItems: makeFaqItems(3),
+    homeSlides: makeHomeSlides(1),
+    faqItems: makeFaqItems(1),
     testimonials: [],
     homeConfigs: events.map((e) => defaultHomeConfig(e.id)),
     staffUsers: [

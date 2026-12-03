@@ -19,6 +19,13 @@ const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
   { id: 'TROPHY_STICKER_1_LEG', label: 'Stiker Piala 1 Kaki' },
   { id: 'TROPHY_STICKER_2_LEGS', label: 'Stiker Piala 2 Kaki' },
   { id: 'TROPHY_STICKER_4_LEGS', label: 'Stiker Piala 4 Kaki' },
+  { id: 'TEASER_OPENING', label: 'Teaser Opening' },
+  { id: 'MAIN_BANNER', label: 'Banner Utama' },
+  { id: 'TERMS_SLIDE', label: 'Slide Syarat' },
+  { id: 'CRITERIA_SLIDE', label: 'Slide Kriteria' },
+  { id: 'ANTI_ZONK_POSTER', label: 'Poster Anti Zonk' },
+  { id: 'GIVEAWAY_POSTER', label: 'Poster Giveaway' },
+  { id: 'CLOSE_BANNER', label: 'Banner Penutup' },
 ]
 
 const TOKENS: { key: TextKey | 'foto'; label: string }[] = [
@@ -33,10 +40,14 @@ const TOKENS: { key: TextKey | 'foto'; label: string }[] = [
 const SAMPLE_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><rect width="400" height="500" fill="#334155"/><circle cx="200" cy="200" r="80" fill="#fb9a26"/><text x="200" y="400" font-family="Arial" font-size="28" fill="white" text-anchor="middle">SAMPLE</text></svg>')}`
 
 const dims: Record<EventTemplate['templateType'], [number, number]> = {
-  PARTICIPANT_FRAME: [1080, 1350], WINNER_SINGLE_FRAME: [1080, 1350],
+  PARTICIPANT_FRAME: [1254, 1254], WINNER_SINGLE_FRAME: [1080, 1350],
   GRID_20_GOLDEN_TICKET: [1080, 1350], GRID_20_VOUCHER: [1080, 1350],
   E_CERTIFICATE: [2480, 3508], TROPHY_STICKER_1_LEG: [1200, 1600],
   TROPHY_STICKER_2_LEGS: [2400, 1200], TROPHY_STICKER_4_LEGS: [3600, 1200],
+  TEASER_OPENING: [1080, 1350], MAIN_BANNER: [1080, 1350],
+  TERMS_SLIDE: [1080, 1350], CRITERIA_SLIDE: [1080, 1350],
+  ANTI_ZONK_POSTER: [1080, 1350], GIVEAWAY_POSTER: [1080, 1350],
+  CLOSE_BANNER: [1080, 1350],
 }
 
 const newDraft = (eventId: number, type: EventTemplate['templateType']): EventTemplate => ({

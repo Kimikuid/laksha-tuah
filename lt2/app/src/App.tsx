@@ -1,4 +1,5 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import type { ReactNode } from 'react'
 import { StoreProvider, useStore } from './store/store'
 import { ToastProvider } from './components/ui'
 import { Layout, roleHome } from './components/Layout'
@@ -33,6 +34,46 @@ import { Konten } from './features/owner/Konten'
 import { Ekspor } from './features/owner/Ekspor'
 import { LaporanUji } from './features/owner/LaporanUji'
 
+/**
+ * Gerbang halaman staf: hanya pengguna staf yang masuk lewat login yang
+ * punya entri di state.sessions — lokal lewat loginStaff (kata sandi
+ * terverifikasi), mode GAS lewat gasLogin (server). Pindah peran demo
+ * (setRole / RoleSwitcher) TIDAK membuat sesi, jadi tamu yang membuka
+ * /admin/* atau /owner/* langsung — lewat URL maupun pengalih peran —
+ * dilempar ke /login dan tidak melihat konten staf. Berlaku di kedua mode
+ * karena kedua jalur login sama-sama mencatat sesi.
+ */
+export function RequireStaff({ children }: { children: ReactNode }) {
+  const { state } = useStore()
+  const user = state.currentUser
+  const hasSession = user !== null && (state.sessions ?? []).some((s) => s.userId === user.id)
+  if (!hasSession) return <Navigate to="/login" replace />
+  return <>{children}</>
+}
+
+/**
+ * Gerbang hidrasi GAS level-aplikasi: dalam mode GAS, jangan pernah
+ * menampilkan state lokal (seed/cache) sebelum hidrasi pertama selesai —
+ * tampilkan layar loading sampai `gasStatus` menjadi `ready`/`error`.
+ * Tanpa ini, Beranda dan halaman publik lain sempat menampilkan data seed
+ * lokal sekilas saat load pertama (dulu Event Ke-3 demo; kini seed lokal
+ * Event Ke-1 yang bisa berbeda dari data Sheets). Bila hidrasi gagal,
+ * rute tetap dirender (halaman masing-masing menampilkan layar error +
+ * tombol coba lagi, mis. Daftar).
+ */
+export function GasHydrationGate({ children }: { children: ReactNode }) {
+  const { gasEnabled, gasStatus } = useStore()
+  if (gasEnabled && gasStatus === 'loading') {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center gap-3 bg-[#FAF6EF] px-6 text-center">
+        <div className="text-lg font-bold text-[#7C1D3E]">Laksha Tuah Photo Contest</div>
+        <p className="text-sm text-[#5E142E]/70">Memuat data dari Google Sheets…</p>
+      </div>
+    )
+  }
+  return <>{children}</>
+}
+
 function RoleRoutes() {
   const { state } = useStore()
   const role = state.currentRole
@@ -47,9 +88,9 @@ function RoleRoutes() {
         <Route path="galeri" element={<Galeri />} />
         <Route path="pemenang" element={<Pemenang />} />
         <Route path="testimoni" element={<Testimoni />} />
-        <Route path="*" element={<Navigate to="daftar" replace />} />
+        <Route path="*" element={<Navigate to="beranda" replace />} />
       </Routes></Layout>} />
-      <Route path="/admin/*" element={<Layout><Routes>
+      <Route path="/admin/*" element={<RequireStaff><Layout><Routes>
         <Route path="dashboard" element={<AdminDashboard />} />
         <Route path="verifikasi" element={<Verifikasi />} />
         <Route path="manual" element={<Manual />} />
@@ -59,8 +100,8 @@ function RoleRoutes() {
         <Route path="publikasi" element={<Publikasi />} />
         <Route path="pengiriman" element={<Pengiriman />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
-      </Routes></Layout>} />
-      <Route path="/owner/*" element={<Layout><Routes>
+      </Routes></Layout></RequireStaff>} />
+      <Route path="/owner/*" element={<RequireStaff><Layout><Routes>
         <Route path="dashboard" element={<OwnerDashboard />} />
         <Route path="event" element={<Event />} />
         <Route path="template" element={<Template />} />
@@ -77,7 +118,7 @@ function RoleRoutes() {
         <Route path="ekspor" element={<Ekspor />} />
         <Route path="laporan-uji" element={<LaporanUji />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
-      </Routes></Layout>} />
+      </Routes></Layout></RequireStaff>} />
       <Route path="*" element={<Navigate to={roleHome[role]} replace />} />
     </Routes>
   )
@@ -88,7 +129,9 @@ export default function App() {
     <StoreProvider>
       <ToastProvider>
         <HashRouter>
-          <RoleRoutes />
+          <GasHydrationGate>
+            <RoleRoutes />
+          </GasHydrationGate>
         </HashRouter>
       </ToastProvider>
     </StoreProvider>
