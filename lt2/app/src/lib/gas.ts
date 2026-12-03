@@ -25,6 +25,9 @@ export const GAS_JPEG_QUALITY = 0.8
 /** Batas Bot API Telegram: 20 MB per foto. */
 export const GAS_MAX_PHOTO_BYTES = 20 * 1024 * 1024
 
+/** Batas waktu satu panggilan GAS (M10): tanpa ini layar loading bisa menggantung selamanya bila koneksi menggantung. */
+export const GAS_REQUEST_TIMEOUT_MS = 30_000
+
 const readEnv = (key: string): string => {
   try {
     const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -148,14 +151,22 @@ export async function gas<T>(
     throw new GasError('Sesi login staf tidak ditemukan. Silakan login dulu.')
   }
   let res: Response
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), GAS_REQUEST_TIMEOUT_MS)
   try {
     res = await fetch(cfg.url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain' },
       body: JSON.stringify(buildGasPayload(action, params, cfg.token, session)),
+      signal: controller.signal,
     })
-  } catch {
+  } catch (e) {
+    if (e instanceof Error && e.name === 'AbortError') {
+      throw new GasError('Backend tidak merespons dalam 30 detik. Periksa koneksi internet Anda lalu coba lagi.')
+    }
     throw new GasError('Tidak bisa menghubungi backend Google Apps Script. Periksa koneksi internet Anda.')
+  } finally {
+    clearTimeout(timeoutId)
   }
   let json: unknown
   try {
