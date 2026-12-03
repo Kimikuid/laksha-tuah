@@ -99,16 +99,11 @@ export function Event() {
                     size="sm"
                     variant="ghost"
                     disabled={duplicatingId === e.id}
-                    onClick={() => {
+                    onClick={async () => {
                       setDuplicatingId(e.id)
-                      // ADAPTASI KOLISI: duplicateEvent lt2 sinkron dan
-                      // mengembalikan id event baru (number | null), bukan
-                      // Promise<{ ok, eventNumber, message }> seperti live.
-                      // Nomor event baru = max+1 (sama seperti hitungan di
-                      // dalam duplicateEvent); setActiveEvent sudah ikut
-                      // diatur oleh store, dipanggil ulang di sini agar
-                      // eksplisit.
-                      const newId = duplicateEvent(e.id)
+                      // duplicateEvent kini async di mode GAS (menunggu
+                      // server membuat event + seluruh salinannya).
+                      const newId = await duplicateEvent(e.id)
                       setDuplicatingId(null)
                       if (newId == null) { toast('Gagal menduplikasi event.', 'error'); return }
                       const newNumber = state.events.reduce((m, x) => Math.max(m, x.eventNumber), 0) + 1

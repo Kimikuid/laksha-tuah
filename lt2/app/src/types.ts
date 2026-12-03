@@ -244,6 +244,15 @@ export interface ContestEvent {
   totalRegistrations?: number
   pendingCount?: number
   approvedCount?: number
+  /** OC-5 — total tunai yang diumumkan per slot pemenang (dari getEvent:
+   *  tiap hadiah × jumlah slot kategori; ALL = 2 slot, Baby/Kids = 1). */
+  totalCashPrizes?: number
+  /** Rincian total tunai per predikat (dari getEvent: prizeCashBreakdown). */
+  prizeCashBreakdown?: { prizeId: string | number; name: string; cashPerSlot: number; slots: number; totalCash: number }[]
+  /** OC-6 — nilai kupon REDEEMED event ini (dari getEvent: couponCost). */
+  couponCost?: number
+  /** Total nilai hadiah = tunai per slot + nilai kupon (dari getEvent). */
+  totalPrizeValue?: number
 }
 
 export interface RegistrationPhoto {
@@ -284,6 +293,9 @@ export interface Registration {
      menyimpan paymentMethodId di Registrations). Live memakai number
      (PaymentMethodItem.id) — tipe digabung agar kedua sisi lolos. */
   paymentMethodId?: number | string | null
+  /** Id foto bukti bayar di RegistrationPhotos (server: paymentProofPhotoId;
+   *  paymentProofUrl selalu kosong — konten diambil lewat getPhoto). */
+  paymentProofPhotoId?: string
   paymentProofUrl?: string
   intakeSource: 'SELF_SERVICE' | 'ADMIN_MANUAL'
   status: RegistrationStatus
@@ -353,6 +365,9 @@ export interface Winner {
   shippingSubmittedBy?: 'WINNER' | 'ADMIN' | null
   /** Waktu alamat terakhir dikirim/diubah (ISO), bila tercatat. */
   shippingSubmittedAt?: string | null
+  /** Metode bayar transfer hadiah tunai pemenang ini (Transfer/E-Wallet/dll. —
+   *  updateFulfillment server). */
+  paymentMethod?: string
   paymentAccount: string
   createdAt: string
   /* LT2 (opsional): field alamat terstruktur (diisi pemenang lewat
@@ -688,7 +703,10 @@ export interface EventCoupon {
   eventId: number
   kind: EventCouponKind
   code: string
-  discountType: 'fixed' | 'percent'
+  /** 'full' = Golden Ticket menutup harga paket penuh (C5/OC-7 — server
+   *  couponDiscount_ mengembalikan pkg.price; klien meniru di
+   *  eventCouponDiscount). */
+  discountType: 'fixed' | 'percent' | 'full'
   discountValue: number
   /** Id paket katalog (string) yang berlaku; kosong = semua paket. */
   appliesToPackageIds: string[]

@@ -9,22 +9,22 @@
  *   default, sisanya dikosongkan saat hydrate agar tidak menunjuk ke id GAS).
  * - GAS tidak menyimpan `paymentMethodId` di Registrations (hanya kind +
  *   label) — setelah hydrate nilainya null.
- * - Kupon GAS `discountType: 'full'` (warisan Golden Ticket) tidak punya
- *   padanan di `EventCoupon` lokal — dipetakan ke `fixed` dengan nilai 0;
- *   validasi diskon yang benar tetap di GAS (`validateCoupon`).
+ * - Kupon GAS `discountType: 'full'` (Golden Ticket) dipetakan ke
+ *   `EventCoupon.discountType: 'full'` (C5/OC-7) — diskon penuh = harga
+ *   paket (lihat eventCouponDiscount di lib/utils.ts).
  * - Foto Galeri publik tidak membawa status — dipetakan sebagai PUBLISHED.
  * - Pemenang dari `listWinners` (publik) tidak membawa registrationId —
  *   dicocokkan ke pendaftaran Galeri lewat nomor peserta.
  */
 import type {
   Announcement, AppState, CatalogPackage, CertificateKind, ContestEvent, CostCategory, CostItem, CostStatus,
-  EventCoupon, EventPackage, FaqItem, HomeSlide, PaymentMethodItem, Prize, PrizeType,
-  Registration, RegistrationPhoto, StaffUser, TestimonialItem, TrophyType, Winner,
+  EventCoupon, EventPackage, EventTemplate, FaqItem, GeneratedDesign, HomeSlide, LayoutConfig, PaymentMethodItem,
+  Prize, PrizeType, Registration, RegistrationPhoto, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
 } from '../types'
 import { makeHomeSlides, makeTemplates } from '../data/seed'
-import {
-  CRITERIA, OFFICIAL_IG, OFFICIAL_WA, REQUIREMENTS, defaultHomeConfig,
-} from './utils'
+import { defaultHomeConfig } from './utils'
+import { loadGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
+import { costItemTotal } from './finance'
 import { gas, getGasSession, isGasEnabled, resizeImageToJpeg, uploadPhotoToGas } from './gas'
 
 /** Satu baris Sheet apa adanya (nilai sel sudah di-JSON-kan Apps Script). */
@@ -104,17 +104,32 @@ const registerGasId = (table: string, sheetId: unknown, numericId: number): void
  * atau string-nya), atau id apa adanya bila tidak ada entri. Input yang
  * bukan angka murni (mis. `'prz-best'`, `'cost-1'`) tidak pernah cocok
  * dengan kunci numerik sehingga dikembalikan apa adanya — itu sudah
- * berupa id Sheet. BATAS (jujur): baris BARU lokal tidak punya entri,
- * jadi mirror-nya tetap mengirim id numerik — dan `actionUpsertRow` GAS
- * mengembalikan error `'Baris tidak ditemukan.'` bila id yang dikirim
- * belum ada di Sheet (upsert GAS hanya membuat baris baru bila `row.id`
- * kosong). Artinya baris baru saat ini tetap lokal saja sampai ada alur
- * pembuatan yang memakai id balikan GAS; mengubah itu butuh keputusan
- * koordinator (risiko duplikat bila id dihilangkan di setiap edit).
+ * berupa id Sheet. BATAS (jujur): baris BARU lokal tidak punya entri —
+ * untuk CREATE pakai `createGasRow` di bawah (kirim tanpa id, pakai id
+ * balikan GAS); `resolveGasId` hanya untuk UPDATE baris hasil hydrate.
  */
 export const resolveGasId = (table: string, id: number | string): number | string => {
   const hit = gasIdByTable.get(`${table}:${Number(id)}`)
   return hit ?? id
+}
+
+/**
+ * Buat baris BARU di Sheet lewat upsertRow CREATE (M16/OC-8): kirim
+ * TANPA id — server membuat id (Events: numerik max+1) dan
+ * mengembalikannya. Pemanggil WAJIB memakai id balikan untuk state
+ * lokal (bukan id lokal sementara), supaya edit/hapus berikutnya
+ * menargetkan baris Sheet yang benar.
+ */
+export const createGasRow = async (
+  table: string,
+  row: GasRow,
+): Promise<{ id: string | number; created: boolean }> => {
+  const { id: _ignored, ...rowWithoutId } = row
+  return gas<{ id: string | number; created: boolean }>(
+    'upsertRow',
+    { table, row: rowWithoutId },
+    { withSession: true },
+  )
 }
 
 /**
@@ -133,6 +148,22 @@ export const registerGasRegistrationId = (localId: string, gasId: string): void 
 
 export const resolveGasRegistrationId = (localId: string): string =>
   gasRegistrationIdByLocalId.get(localId) ?? localId
+
+/**
+ * Peta id pemenang GAS (MA-10 — cermin registerGasRegistrationId):
+ * `setWinner` mengembalikan winnerId Sheet; pemetaan dipakai
+ * `updateWinner`/`deleteWinner`/`updateFulfillment` supaya menargetkan
+ * baris Winner Sheet yang benar. Pemenang hasil hidrasi sudah memakai
+ * id GAS sebagai id lokal, jadi tanpa entri id dikembalikan apa adanya.
+ */
+const gasWinnerIdByLocalId = new Map<string, string>()
+
+export const registerGasWinnerId = (localId: string, gasId: string): void => {
+  if (localId && gasId) gasWinnerIdByLocalId.set(localId, gasId)
+}
+
+export const resolveGasWinnerId = (localId: string): string =>
+  gasWinnerIdByLocalId.get(localId) ?? localId
 
 /** 'Piala' | 'Medali' | ... (kolom `kind` Sheet Prizes) → `PrizeType` live. */
 const prizeTypeFromGasKind = (kind: string): PrizeType => {
@@ -168,6 +199,8 @@ const gasCertificateFromLive = (c: CertificateKind): string =>
 const costCategoryFromGas = (v: unknown): CostCategory => {
   switch (toStr(v)) {
     case 'Piala': return 'PIALA'
+    case 'Medali': return 'MEDALI'
+    case 'Emas': return 'EMAS'
     case 'Piala Anti Zonk': return 'PIALA_ANTI_ZONK'
     case 'Sertifikat': return 'SERTIFIKAT'
     case 'Voucher': return 'VOUCHER'
@@ -177,13 +210,13 @@ const costCategoryFromGas = (v: unknown): CostCategory => {
   }
 }
 
-/** `CostCategory` live → label Sheet CostItems (Sheet tak punya Medali/
- *  Emas: Medali → 'Piala', Emas → 'Lainnya'; `notes` tetap terbawa). */
+/** `CostCategory` live → label Sheet CostItems (OM-2: Sheet kini punya
+ *  kolom 'Emas'/'Medali'; `notes` tetap terbawa). */
 const gasCategoryFromCostCategory = (c: CostCategory): string => {
   switch (c) {
     case 'PIALA': return 'Piala'
-    case 'MEDALI': return 'Piala'
-    case 'EMAS': return 'Lainnya'
+    case 'MEDALI': return 'Medali'
+    case 'EMAS': return 'Emas'
     case 'PIALA_ANTI_ZONK': return 'Piala Anti Zonk'
     case 'SERTIFIKAT': return 'Sertifikat'
     case 'VOUCHER': return 'Voucher'
@@ -338,11 +371,11 @@ export const mapGasPaymentMethodToLocal = (row: GasRow): PaymentMethodItem => {
   }
 }
 
-/** Baris Sheet CostItems → `CostItem` live. Sheet tidak punya kolom
- *  `unitBasis`/`totalCost`/`gramsPerUnit`: basis default 'PER_UNIT',
- *  `totalCost` dihitung quantity × unitCost (× gramsPerUnit bila
- *  'PER_GRAM'); `purchaseLink` → `purchaseUrl`; `prizeId` string GAS →
- *  number lewat `gasIdToNumber` yang sama dengan hadiah. */
+/** Baris Sheet CostItems → `CostItem` live. Sheet kini punya kolom
+ *  `unitBasis`/`totalCost`/`gramsPerUnit` (OM-2): PER_GRAM dihitung ulang
+ *  quantity × gram × harga/gram (total tersimpan bisa basi), PER_UNIT
+ *  memakai `totalCost` tersimpan bila ada. `purchaseLink` → `purchaseUrl`;
+ *  `prizeId` string GAS → number lewat `gasIdToNumber`. */
 export const mapGasCostItemToLocal = (row: GasRow): CostItem => {
   const id = gasIdToNumber(row.id)
   registerGasId('CostItems', row.id, id)
@@ -352,6 +385,9 @@ export const mapGasCostItemToLocal = (row: GasRow): CostItem => {
   const gramsPerUnit = row.gramsPerUnit === '' || row.gramsPerUnit === null || row.gramsPerUnit === undefined
     ? undefined
     : toNum(row.gramsPerUnit)
+  const storedTotal = row.totalCost === '' || row.totalCost === null || row.totalCost === undefined
+    ? undefined
+    : toNum(row.totalCost)
   return {
     id,
     eventId: toNum(row.eventId),
@@ -361,7 +397,9 @@ export const mapGasCostItemToLocal = (row: GasRow): CostItem => {
     unitCost,
     unitBasis,
     gramsPerUnit,
-    totalCost: quantity * unitCost * (unitBasis === 'PER_GRAM' ? (gramsPerUnit ?? 1) : 1),
+    totalCost: unitBasis === 'PER_GRAM'
+      ? quantity * unitCost * (gramsPerUnit ?? 1)
+      : (storedTotal ?? quantity * unitCost),
     status: costStatusFromGas(row.status),
     purchaseUrl: optStr(row.purchaseLink),
     notes: optStr(row.notes),
@@ -376,9 +414,10 @@ export const mapGasCouponToLocal = (row: GasRow): EventCoupon => {
     eventId: toNum(row.eventId),
     kind: castOr(row.kind, ['Golden Ticket', 'Voucher'] as const, 'Voucher'),
     code: toStr(row.code),
-    // 'full' (warisan Golden Ticket) tidak ada padanannya di tipe lokal —
-    // dipetakan ke fixed 0; diskon yang benar tetap dihitung GAS.
-    discountType: discountType === 'percent' ? 'percent' : 'fixed',
+    // C5/OC-7: 'full' (Golden Ticket) dipetakan apa adanya — discountValue
+    // 0 + discountType 'full' berarti menutup harga paket penuh (server
+    // couponDiscount_ mengembalikan pkg.price; eventCouponDiscount meniru).
+    discountType: discountType === 'percent' ? 'percent' : discountType === 'full' ? 'full' : 'fixed',
     discountValue: discountType === 'full' ? 0 : toNum(row.discountValue),
     appliesToPackageIds: splitList(row.appliesToPackageIds),
     limit: toNum(row.limit),
@@ -458,11 +497,14 @@ export const mapGasStaffUserToLocal = (row: GasRow): StaffUser => ({
   recoveryLockedUntil: null,
 })
 
-/** Satu foto dari baris RegistrationPhotos / Galeri (mendukung `url` dan `telegramFileUrl`). */
+/** Satu foto dari baris RegistrationPhotos / Galeri (C3): server HANYA
+ *  mengembalikan referensi `{id, photoIndex}` — TIDAK ADA LAGI URL
+ *  Telegram. `rawPhotoUrl` selalu kosong; konten diambil lewat proksi
+ *  getPhoto (lib/gasPhoto.ts) saat foto ditampilkan. */
 export const mapGasPhotoToLocal = (row: GasRow): RegistrationPhoto => ({
   id: toStr(row.id),
   photoIndex: toNum(row.photoIndex, 1),
-  rawPhotoUrl: toStr(row.telegramFileUrl ?? row.url),
+  rawPhotoUrl: '',
   isShortlisted: toBool(row.isShortlisted),
 })
 
@@ -492,7 +534,10 @@ export const mapGasRegistrationToLocal = (
   paymentMethod: optStr(row.paymentMethod),
   paymentMethodId: null,
   paymentMethodLabel: optStr(row.paymentMethodLabel) ?? 'Lainnya',
-  paymentProofUrl: optStr(row.paymentProofUrl),
+  // Server selalu mengosongkan paymentProofUrl (C3) — konten bukti bayar
+  // diambil lewat getPhoto dengan paymentProofPhotoId.
+  paymentProofPhotoId: optStr(row.paymentProofPhotoId),
+  paymentProofUrl: '',
   intakeSource: row.intakeSource === 'ADMIN_MANUAL' ? 'ADMIN_MANUAL' : 'SELF_SERVICE',
   status: castOr(
     row.status,
@@ -590,7 +635,10 @@ export const mapGasWinnerListItemToLocal = (
     id: toStr(item.id),
     eventId,
     registrationId: reg?.id ?? '',
-    selectedPhotoId: null,
+    // C10: id foto pemenang (dipakai PhotoImg via getPhoto; fallback =
+    // foto pertama pendaftaran bila selectedPhotoId kosong).
+    selectedPhotoId: optStr(item.selectedPhotoId) ?? optStr(item.photoId) ?? null,
+    selectedPhotoUrl: '',
     prizeId: null,
     awardGroup: castOr(
       item.awardGroup,
@@ -601,9 +649,6 @@ export const mapGasWinnerListItemToLocal = (
     awardTitle: toStr(item.awardTitle),
     cashPrize: toNum(item.cashPrize),
     trophyType: item.trophyType ? (toStr(item.trophyType) as TrophyType) : undefined,
-    // URL foto pemenang disimpan di posterUrl (dipakai halaman Pemenang
-    // sebagai fallback bila foto peserta tidak ditemukan).
-    posterUrl: optStr(item.photoUrl),
     fulfillmentStatus: 'PENDING',
     trackingNumber: '',
     shippingAddress: '',
@@ -614,6 +659,9 @@ export const mapGasWinnerListItemToLocal = (
 
 // --- Lokal → GAS (untuk upsertRow / aksi tulis) ----------------------------
 
+/** `ContestEvent` live → baris Sheet Events (OM-20: kirim nilai form
+ *  apa adanya — waNumber/igHandle/termsText/criteriaText dari event,
+ *  BUKAN konstanta OFFICIAL_WA/REQUIREMENTS). */
 export const eventToGasRow = (e: ContestEvent): GasRow => ({
   id: e.id,
   eventNumber: e.eventNumber,
@@ -628,10 +676,10 @@ export const eventToGasRow = (e: ContestEvent): GasRow => ({
   isGiveawayActive: e.isGiveawayActive,
   giveawayTitle: e.giveawayTitle,
   paymentInfo: e.paymentInfo ?? '',
-  waNumber: OFFICIAL_WA,
-  igHandle: OFFICIAL_IG,
-  termsText: REQUIREMENTS.join('\n'),
-  criteriaText: CRITERIA.join('\n'),
+  waNumber: e.waNumber ?? '',
+  igHandle: e.igHandle ?? '',
+  termsText: (e.termsText ?? []).join('\n'),
+  criteriaText: (e.criteriaText ?? []).join('\n'),
   createdAt: e.createdAt,
 })
 
@@ -700,8 +748,8 @@ export const paymentMethodToGasRow = (m: PaymentMethodItem): GasRow => ({
 /** `CostItem` live → baris Sheet CostItems (`id` + `prizeId` dikembalikan
  *  ke id Sheet asli lewat `resolveGasId` — `prizeId` menunjuk hadiah
  *  Sheet, bukan hash live; enum → label Sheet,
- *  `purchaseUrl` → `purchaseLink`; `unitBasis`/`gramsPerUnit`/`totalCost`
- *  tidak punya kolom di Sheet — dihitung ulang saat baca). */
+ *  `purchaseUrl` → `purchaseLink`; OM-2: kolom `unitBasis`/`gramsPerUnit`
+ *  /`totalCost` kini dikirim (server menyimpan ketiganya). */
 export const costItemToGasRow = (c: CostItem): GasRow => ({
   id: resolveGasId('CostItems', c.id),
   eventId: c.eventId,
@@ -709,6 +757,9 @@ export const costItemToGasRow = (c: CostItem): GasRow => ({
   category: gasCategoryFromCostCategory(c.category),
   quantity: c.quantity,
   unitCost: c.unitCost,
+  unitBasis: c.unitBasis ?? 'PER_UNIT',
+  gramsPerUnit: c.gramsPerUnit ?? '',
+  totalCost: costItemTotal(c),
   status: gasStatusFromCostStatus(c.status),
   purchaseLink: c.purchaseUrl ?? '',
   notes: c.notes ?? '',
@@ -739,6 +790,8 @@ export const announcementToGasRow = (a: Announcement): GasRow => ({
   kind: a.kind === 'CLOSING' ? 'penutupan' : a.kind === 'WINNER' ? 'pemenang' : a.kind === 'URGENT' ? 'urgent' : 'info',
   startAt: a.startsAt ?? a.startAt ?? '',
   endAt: a.endsAt ?? a.endAt ?? '',
+  // OC-13: status aktif ikut dikirim (server menyimpannya di kolom isActive).
+  isActive: a.isActive,
 })
 
 export const faqItemToGasRow = (f: FaqItem): GasRow => ({
@@ -747,6 +800,8 @@ export const faqItemToGasRow = (f: FaqItem): GasRow => ({
   question: f.question,
   answer: f.answer,
   sortOrder: f.sortOrder,
+  // OM-37: status aktif ikut dikirim (server menyimpannya di kolom isActive).
+  isActive: f.isActive,
 })
 
 /** `TestimonialItem` live → baris Sheet Testimonials (`quote` → `body`).
@@ -772,6 +827,50 @@ export const homeSlideToGasRow = (s: HomeSlide): GasRow => ({
   alt: s.alt,
   sortOrder: s.sortOrder,
   visible: s.visible,
+  // OC-9: status aktif ikut dikirim (server menyimpannya di kolom isActive).
+  isActive: s.isActive,
+})
+
+/**
+ * Baris Sheet Templates → `EventTemplate` live (A2): `layoutConfig`
+ * disimpan sebagai JSON di kolom layoutConfig (photoBox + texts +
+ * gridArea — termasuk layer photopea bila ada). Baris tanpa layoutConfig
+ * yang bisa diparse dilewati (null) supaya template rusak tidak merusak
+ * seluruh hidrasi.
+ */
+export const mapGasTemplateToLocal = (row: GasRow): EventTemplate | null => {
+  let layoutConfig: LayoutConfig | null = null
+  try {
+    const parsed: unknown = JSON.parse(toStr(row.layoutConfig))
+    if (parsed && typeof parsed === 'object') layoutConfig = parsed as LayoutConfig
+  } catch {
+    layoutConfig = null
+  }
+  if (!layoutConfig) return null
+  return {
+    id: toStr(row.id),
+    eventId: toNum(row.eventId),
+    templateType: castOr(
+      row.templateType,
+      ['PARTICIPANT_FRAME', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER', 'E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS', 'TEASER_OPENING', 'MAIN_BANNER', 'TERMS_SLIDE', 'CRITERIA_SLIDE', 'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER'] as const,
+      'PARTICIPANT_FRAME',
+    ),
+    canvasWidth: toNum(row.canvasWidth, 1254) || 1254,
+    canvasHeight: toNum(row.canvasHeight, 1254) || 1254,
+    layoutConfig,
+    updatedAt: '',
+  }
+}
+
+/** `EventTemplate` live → baris Sheet Templates (A2): layoutConfig
+ *  diserialisasi ke JSON (satu-satunya kolom penyimpanan desain). */
+export const templateToGasRow = (t: EventTemplate): GasRow => ({
+  id: t.id,
+  eventId: t.eventId,
+  templateType: t.templateType,
+  canvasWidth: t.canvasWidth,
+  canvasHeight: t.canvasHeight,
+  layoutConfig: JSON.stringify(t.layoutConfig),
 })
 
 // --- Peta id paket ----------------------------------------------------------
@@ -821,9 +920,22 @@ interface GasEventDetail {
   paymentMethods: GasRow[]
   faqItems: GasRow[]
   homeSlides: GasRow[]
+  /** M8 — ringkasan server (top-level getEvent, bukan di dalam event). */
+  stats?: { totalRegistrations?: unknown; approvedCount?: unknown }
+  totalCashPrizes?: unknown
+  prizeCashBreakdown?: unknown
+  couponCost?: unknown
+  totalPrizeValue?: unknown
 }
 
-export async function loadGasState(): Promise<GasHydration> {
+/**
+ * Muat seluruh state dari GAS.
+ * @param role peran staf yang sedang masuk (null/undefined = publik) —
+ *   MA-1/OM-36: tabel OWNER-only (Users, CostItems, Coupons) HANYA
+ *   dimuat bila role === 'OWNER'; Admin yang memanggil listTable
+ *   OWNER-only ditolak server dan menggagalkan seluruh hidrasi.
+ */
+export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<GasHydration> {
   // Peta id Sheet dibangun ulang dari nol setiap hydrate supaya entri
   // baris yang sudah dihapus di Sheet tidak tertinggal dan mirror tidak
   // menargetkan id basi.
@@ -846,7 +958,7 @@ export async function loadGasState(): Promise<GasHydration> {
   const catalogPackages: CatalogPackage[] = []
   const prizes: Prize[] = []
   const paymentMethods: PaymentMethodItem[] = []
-  const faqItems: FaqItem[] = []
+  let faqItems: FaqItem[] = []
   const homeSlides: HomeSlide[] = []
   const packageIdMap = new Map<string, number>()
   for (const detail of detailRows) {
@@ -856,7 +968,25 @@ export async function loadGasState(): Promise<GasHydration> {
       packageIdMap.set(toStr(p.id), numericId)
       return mapGasPackageToLegacy(p, numericId)
     })
-    events.push({ ...mapGasEventToLocal(detail.event), packages: legacyPackages, templates: [] })
+    const mappedEvent = mapGasEventToLocal(detail.event)
+    // M8: ringkasan server (stats + total tunai + nilai kupon) menempel ke
+    // event — dipakai Beranda + Keuangan tanpa memuat tabel staf.
+    const stats = (detail.stats ?? {}) as Record<string, unknown>
+    if (stats.totalRegistrations !== undefined) mappedEvent.totalRegistrations = toNum(stats.totalRegistrations)
+    if (stats.approvedCount !== undefined) mappedEvent.approvedCount = toNum(stats.approvedCount)
+    if (detail.totalCashPrizes !== undefined) mappedEvent.totalCashPrizes = toNum(detail.totalCashPrizes)
+    if (Array.isArray(detail.prizeCashBreakdown)) {
+      mappedEvent.prizeCashBreakdown = (detail.prizeCashBreakdown as GasRow[]).map((b) => ({
+        prizeId: b.prizeId as string | number,
+        name: toStr(b.name),
+        cashPerSlot: toNum(b.cashPerSlot),
+        slots: toNum(b.slots),
+        totalCash: toNum(b.totalCash),
+      }))
+    }
+    if (detail.couponCost !== undefined) mappedEvent.couponCost = toNum(detail.couponCost)
+    if (detail.totalPrizeValue !== undefined) mappedEvent.totalPrizeValue = toNum(detail.totalPrizeValue)
+    events.push({ ...mappedEvent, packages: legacyPackages, templates: [] })
     catalogPackages.push(...(detail.packages ?? []).map(mapGasPackageToCatalog))
     prizes.push(...(detail.prizes ?? []).map(mapGasPrizeToLocal))
     paymentMethods.push(...(detail.paymentMethods ?? []).map(mapGasPaymentMethodToLocal))
@@ -873,12 +1003,16 @@ export async function loadGasState(): Promise<GasHydration> {
   // Bila GAS sudah berisi slide, yang dipakai tetap data GAS.
   if (homeSlides.length === 0 && eventId > 0) homeSlides.push(...makeHomeSlides(eventId))
 
-  const [gallery, testimonials, winnersRes, announcements] = await Promise.all([
+  const [gallery, listTestimonialsRes, winnersRes, listAnnouncementsRes] = await Promise.all([
     gas<{ items: GasRow[] }>('listGallery', { eventId }),
     gas<{ items: GasRow[] }>('listTestimonials', { eventId }),
     gas<{ winners: GasRow[]; announced: boolean }>('listWinners', { eventId }),
     gas<{ items: GasRow[] }>('listAnnouncements', { eventId }),
   ])
+  // Baseline publik (hanya APPROVED / aktif / terlihat). Staf di bawah
+  // menimpa ketiganya dengan isi listTable lengkap bila sesi staf ada.
+  let testimonials = (listTestimonialsRes.items ?? []).map(mapGasTestimonialToLocal)
+  let announcements = (listAnnouncementsRes.items ?? []).map(mapGasAnnouncementToLocal)
 
   let registrations: Registration[] = (gallery.items ?? []).map((g) =>
     mapGasGalleryItemToLocal(g, packageIdMap, eventId),
@@ -904,22 +1038,66 @@ export async function loadGasState(): Promise<GasHydration> {
       }
     }
     registrations = allRegs
-    const [winRows, userRows, costRows, couponRows] = await Promise.all([
-      gas<{ items: GasRow[] }>('listTable', { table: 'Winners' }, { withSession: true }),
-      gas<{ items: GasRow[] }>('listTable', { table: 'Users' }, { withSession: true }),
-      gas<{ items: GasRow[] }>('listTable', { table: 'CostItems' }, { withSession: true }),
-      gas<{ items: GasRow[] }>('listTable', { table: 'Coupons' }, { withSession: true }),
-    ])
-    winners = (winRows.items ?? []).map(mapGasWinnerToLocal)
-    staffUsers = (userRows.items ?? []).map(mapGasStaffUserToLocal)
-    costItems = (costRows.items ?? []).map(mapGasCostItemToLocal)
-    eventCoupons = (couponRows.items ?? []).map(mapGasCouponToLocal)
-    // Kaitan hadiah↔biaya dihitung dari CostItems (server live menghitung
-    // hal yang sama); jalur publik tanpa CostItems membiarkannya 0.
-    for (const p of prizes) {
-      const linked = costItems.filter((c) => c.prizeId === p.id)
-      p.linkedCostCount = linked.length
-      p.linkedCostTotal = linked.reduce((sum, c) => sum + c.totalCost, 0)
+    // Tabel staf lengkap (semua status — termasuk slide tersembunyi,
+    // testimoni PENDING, pengumuman/FAQ tidak aktif) — OC-9/OC-10/
+    // OC-12/OC-13: lewat listTable, bukan aksi publik yang menyaring.
+    // Templates ikut (A2). Kegagalan satu tabel di sini tidak boleh
+    // meruntuhkan hidrasi — baseline publik di atas tetap dipakai.
+    try {
+      const [winRows, slideRows, testiRows, annRows, faqRows, templateRows] = await Promise.all([
+        gas<{ items: GasRow[] }>('listTable', { table: 'Winners' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'HomeSlides' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'Testimonials' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'Announcements' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'FaqItems' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'Templates' }, { withSession: true }),
+      ])
+      winners = (winRows.items ?? []).map(mapGasWinnerToLocal)
+      // OM-3: usageCount hadiah dihitung dari Winners (bukan kolom Sheet
+      // yang selalu 0 setelah hydrate) — dipakai guard hapus hadiah.
+      for (const p of prizes) {
+        p.usageCount = winners.filter((w) => w.prizeId === p.id).length
+      }
+      const staffSlides = (slideRows.items ?? []).map(mapGasHomeSlideToLocal)
+      if (staffSlides.length > 0) {
+        homeSlides.length = 0
+        homeSlides.push(...staffSlides)
+      }
+      testimonials = (testiRows.items ?? []).map(mapGasTestimonialToLocal)
+      announcements = (annRows.items ?? []).map(mapGasAnnouncementToLocal)
+      faqItems = (faqRows.items ?? []).map(mapGasFaqItemToLocal)
+      // A2: template dari GAS (layoutConfig JSON) menempel ke event-nya.
+      const gasTemplates = (templateRows.items ?? [])
+        .map(mapGasTemplateToLocal)
+        .filter((t): t is EventTemplate => t !== null)
+      for (const ev of events) {
+        const mine = gasTemplates.filter((t) => t.eventId === ev.id)
+        if (mine.length > 0) ev.templates = mine
+      }
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.warn('[gas] gagal memuat tabel staf lengkap, memakai baseline publik:', e)
+    }
+    // MA-1/OM-36 — RBAC hidrasi: tabel OWNER-only (Users, CostItems,
+    // Coupons) HANYA dimuat bila peran yang masuk adalah OWNER. Admin
+    // yang memanggil listTable OWNER-only ditolak server dan menggagalkan
+    // seluruh hidrasi — karena itu jangan pernah dipanggil untuk Admin.
+    if (role === 'OWNER') {
+      const [userRows, costRows, couponRows] = await Promise.all([
+        gas<{ items: GasRow[] }>('listTable', { table: 'Users' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'CostItems' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'Coupons' }, { withSession: true }),
+      ])
+      staffUsers = (userRows.items ?? []).map(mapGasStaffUserToLocal)
+      costItems = (costRows.items ?? []).map(mapGasCostItemToLocal)
+      eventCoupons = (couponRows.items ?? []).map(mapGasCouponToLocal)
+      // Kaitan hadiah↔biaya dihitung dari CostItems (server live menghitung
+      // hal yang sama); jalur publik tanpa CostItems membiarkannya 0.
+      for (const p of prizes) {
+        const linked = costItems.filter((c) => c.prizeId === p.id)
+        p.linkedCostCount = linked.length
+        p.linkedCostTotal = linked.reduce((sum, c) => sum + c.totalCost, 0)
+      }
     }
   }
 
@@ -934,12 +1112,12 @@ export async function loadGasState(): Promise<GasHydration> {
       paymentMethods,
       costItems,
       eventCoupons,
-      announcements: (announcements.items ?? []).map(mapGasAnnouncementToLocal),
+      announcements,
       faqItems,
       // Hotfix Beranda blank: Beranda live membaca `state.faqs`, bukan
       // `faqItems` — sinkronkan keduanya supaya FAQ GAS tampil di Beranda.
       faqs: faqItems,
-      testimonials: (testimonials.items ?? []).map(mapGasTestimonialToLocal),
+      testimonials,
       homeSlides,
       staffUsers,
       // GAS tidak pernah mengirim hash kata sandi (publicUser_) sehingga
@@ -956,16 +1134,57 @@ export async function loadGasState(): Promise<GasHydration> {
 }
 
 /**
+ * Pulihkan `GeneratedDesign[]` dari metadata tahan-hidrasi (A3):
+ * metadata disimpan per file (png + psd terpisah) di assetStore — di sini
+ * digabung kembali per desain (templateType + registrationId + variant).
+ * Entri yang event-nya tidak ada lagi dilewati; entri tanpa PNG dilewati.
+ * Blob yang hilang dibersihkan malas oleh `cleanupOrphanArtwork` di
+ * halaman Aset (pemeriksaan IndexedDB bersifat async, tidak bisa di sini).
+ */
+const restoreGeneratedDesignsFromMeta = (
+  metas: GeneratedDesignMeta[],
+  events: ContestEvent[],
+): GeneratedDesign[] => {
+  const byKey = new Map<string, GeneratedDesign>()
+  for (const m of metas) {
+    if (!events.some((e) => e.id === m.eventId)) continue
+    const dedupeKey = `${m.templateType}|${m.registrationId ?? ''}|${m.variant ?? ''}`
+    const existing = byKey.get(dedupeKey)
+    if (existing) {
+      if (m.kind === 'png') existing.pngKey = m.key
+      else existing.psdKey = m.key
+      if (existing.pngKey && existing.psdKey) existing.psdStatus = 'ready'
+      continue
+    }
+    byKey.set(dedupeKey, {
+      id: m.key,
+      eventId: m.eventId,
+      registrationId: m.registrationId,
+      templateType: m.templateType as TemplateType,
+      variant: m.variant,
+      title: m.title,
+      pngKey: m.kind === 'png' ? m.key : '',
+      psdKey: m.kind === 'psd' ? m.key : undefined,
+      psdStatus: m.kind === 'psd' ? 'ready' : 'pending',
+      createdAt: m.createdAt,
+    })
+  }
+  return [...byKey.values()].filter((d) => d.pngKey)
+}
+
+/**
  * Terapkan hasil hydrate ke state lokal. Slice yang hanya ada di GAS
- * diganti; Template & HomeConfig tidak ada di GAS (dipertahankan dari
- * state lokal, atau dibuat default); notifikasi / laporan uji / desain
- * yang digenerate dikosongkan karena menunjuk ke id lokal yang tidak
- * lagi berlaku setelah hydrate.
+ * diganti; Template dari GAS dipertahankan bila ada (A2) — bila tidak,
+ * template lokal / default seed dipakai; notifikasi / laporan uji
+ * dikosongkan karena menunjuk ke id lokal yang tidak lagi berlaku setelah
+ * hydrate; hasil generate dipulihkan dari metadata lokal (A3).
  */
 export const applyGasHydration = (current: AppState, hydrated: GasHydration): AppState => {
   const events = (hydrated.patch.events ?? current.events).map((e) => ({
     ...e,
-    templates: current.events.find((x) => x.id === e.id)?.templates ?? makeTemplates(e.id),
+    templates: e.templates && e.templates.length > 0
+      ? e.templates
+      : current.events.find((x) => x.id === e.id)?.templates ?? makeTemplates(e.id),
   }))
   return {
     ...current,
@@ -979,7 +1198,7 @@ export const applyGasHydration = (current: AppState, hydrated: GasHydration): Ap
     faqs: hydrated.patch.faqs ?? hydrated.patch.faqItems ?? current.faqs ?? current.faqItems ?? [],
     notifications: [],
     testReports: [],
-    generatedDesigns: [],
+    generatedDesigns: restoreGeneratedDesignsFromMeta(loadGeneratedDesignMeta(), events),
     sessions: current.sessions ?? [],
     appMeta: current.appMeta ?? { lastExportAt: null },
   }
@@ -992,19 +1211,30 @@ export interface MirrorRegistrationOptions {
   reversePkgMap: Map<number, string>
   /** Kode kupon event yang diklaim (bila ada). */
   couponCode?: string
-  onError: (message: string) => void
+  onError?: (message: string) => void
+}
+
+export interface MirrorRegistrationResult {
+  ok: boolean
+  registrationId?: string
+  message?: string
 }
 
 /**
  * Unggah foto-foto pendaftaran lokal (data URL) ke Telegram via GAS, lalu
  * kirim `submitRegistration`. Tidak melakukan apa-apa bila mode GAS mati.
- * Kegagalan dilaporkan lewat `onError` — pendaftaran lokal tetap tersimpan.
+ * C7/C8: validasi sudah dilakukan pemanggil SEBELUM foto diunggah; bila
+ * submit gagal, foto yatim dibersihkan lewat `cleanupOrphanPhotos`
+ * (best-effort — aksi itu staf-only di server, jadi untuk publik
+ * pembersihan gagal diam-diam dan foto tetap bisa dibersihkan staf).
+ * Mengembalikan hasil (bukan fire-and-forget) supaya pemanggil hanya
+ * menampilkan sukses bila server menjawab ok:true.
  */
 export const mirrorRegistrationToGas = async (
   reg: Registration,
   opts: MirrorRegistrationOptions,
-): Promise<void> => {
-  if (!isGasEnabled()) return
+): Promise<MirrorRegistrationResult> => {
+  if (!isGasEnabled()) return { ok: true }
   try {
     const photoIds: string[] = []
     for (const photo of reg.photos) {
@@ -1053,7 +1283,80 @@ export const mirrorRegistrationToGas = async (
     // berikutnya menargetkan baris Sheet yang benar (tanpa menunggu
     // hidrasi ulang).
     if (submitted?.registrationId) registerGasRegistrationId(reg.id, submitted.registrationId)
+    return { ok: true, registrationId: submitted?.registrationId }
   } catch (e) {
-    opts.onError(e instanceof Error ? e.message : 'Gagal menyinkronkan pendaftaran ke Google Sheets.')
+    const message = e instanceof Error ? e.message : 'Gagal menyinkronkan pendaftaran ke Google Sheets.'
+    // C8: submit gagal → bersihkan foto yatim (best-effort, staf-only).
+    try {
+      await gas('cleanupOrphanPhotos', { draftId: reg.id }, { withSession: true })
+    } catch {
+      // Abaikan — publik tidak punya sesi; staf bisa membersihkan manual.
+    }
+    opts.onError?.(message)
+    return { ok: false, message }
+  }
+}
+
+/**
+ * Intake manual staf (MA-13/14): sama seperti mirrorRegistrationToGas,
+ * tetapi memakai aksi server `submitManualRegistration` (intakeSource
+ * ADMIN_MANUAL) + `paymentMethodKind` ('QRIS' | 'Bank' | 'E-Wallet').
+ */
+export const mirrorManualRegistrationToGas = async (
+  reg: Registration,
+  opts: MirrorRegistrationOptions & { paymentMethodKind?: string },
+): Promise<MirrorRegistrationResult> => {
+  if (!isGasEnabled()) return { ok: true }
+  try {
+    const photoIds: string[] = []
+    for (const photo of reg.photos) {
+      if (typeof photo.rawPhotoUrl === 'string' && photo.rawPhotoUrl.indexOf('data:') === 0) {
+        const resized = await resizeImageToJpeg(photo.rawPhotoUrl)
+        const uploaded = await uploadPhotoToGas(resized, {
+          caption: `Foto peserta ${reg.childFullName}`,
+          photoIndex: photo.photoIndex,
+          draftId: reg.id,
+          childName: reg.childFullName,
+        })
+        photoIds.push(uploaded.photoId)
+      }
+    }
+    let paymentProofPhotoId: string | undefined
+    if (typeof reg.paymentProofUrl === 'string' && reg.paymentProofUrl.indexOf('data:') === 0) {
+      const resized = await resizeImageToJpeg(reg.paymentProofUrl)
+      const uploaded = await uploadPhotoToGas(resized, {
+        caption: `Bukti bayar ${reg.childFullName}`,
+        draftId: reg.id,
+        childName: reg.childFullName,
+      })
+      paymentProofPhotoId = uploaded.photoId
+    }
+    const submitted = await gas<{ registrationId: string }>('submitManualRegistration', {
+      eventId: reg.eventId,
+      packageId: opts.reversePkgMap.get(reg.packageId) ?? reg.packageId,
+      childFullName: reg.childFullName,
+      twinName: reg.twinName ?? '',
+      isTwin: !!reg.isTwin,
+      birthDate: reg.birthDate,
+      domicile: reg.domicile,
+      instagramHandle: reg.instagramHandle,
+      whatsappNumber: reg.whatsappNumber,
+      photoIds,
+      couponCode: opts.couponCode ?? '',
+      paymentMethodKind: opts.paymentMethodKind ?? '',
+      paymentProofPhotoId: paymentProofPhotoId ?? '',
+      draftId: reg.id,
+    }, { withSession: true })
+    if (submitted?.registrationId) registerGasRegistrationId(reg.id, submitted.registrationId)
+    return { ok: true, registrationId: submitted?.registrationId }
+  } catch (e) {
+    const message = e instanceof Error ? e.message : 'Gagal menyimpan pendaftaran manual ke Google Sheets.'
+    try {
+      await gas('cleanupOrphanPhotos', { draftId: reg.id }, { withSession: true })
+    } catch {
+      // Abaikan — pembersihan foto yatim bersifat best-effort.
+    }
+    opts.onError?.(message)
+    return { ok: false, message }
   }
 }

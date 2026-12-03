@@ -3,13 +3,13 @@ import { ImagePlus, UserPlus, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Button, Card, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { checkCooldown, classifyAge, normalizeHandle, readFileAsDataURL, rupiah, uid } from '../../lib/utils'
+import { checkCooldown, classifyAge, normalizeHandle, readFileAsDataURL, rupiah, uid, validateBirthDate, validateWaNumber } from '../../lib/utils'
 import type { Registration, RegistrationPhoto } from '../../types'
 
 const PAYMENT_METHODS: Registration['paymentMethod'][] = ['QRIS', 'TRANSFER', 'EWALLET']
 
 export function Manual() {
-  const { state, addRegistration } = useStore()
+  const { state, submitManualRegistrationAsync } = useStore()
   const toast = useToast()
   const event = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
@@ -21,7 +21,9 @@ export function Manual() {
   const [birth, setBirth] = useState('')
   const [domicile, setDomicile] = useState('')
   const [handle, setHandle] = useState('')
-  const [whatsapp, setWhatsapp] = useState('081234567890')
+  // MA-15: nomor WhatsApp default KOSONG — jangan isi nomor contoh yang
+  // bisa terkirim sebagai data asli bila Admin lupa menggantinya.
+  const [whatsapp, setWhatsapp] = useState('')
   const [packageId, setPackageId] = useState<number>(event?.packages[1]?.id ?? 0)
   const [paymentMethod, setPaymentMethod] = useState<Registration['paymentMethod']>('QRIS')
   const [photos, setPhotos] = useState<string[]>([])
@@ -32,7 +34,8 @@ export function Manual() {
   const activePackages = event.packages.filter((p) => p.isActive)
   const pkg = activePackages.find((p) => p.id === packageId) ?? activePackages.find((p) => p.isFeatured) ?? activePackages[0]
   if (!pkg) return <Card><p className="text-sm text-slate-500">Paket pendaftaran belum tersedia untuk event ini.</p></Card>
-  const age = birth ? classifyAge(birth, undefined, { babyMaxMonths: event.babyMaxMonths, kidsMaxMonths: event.kidsMaxMonths }) : null
+  // M20: klasifikasi usia memakai tanggal BUKA event (bukan hari ini).
+  const age = birth ? classifyAge(birth, new Date(event.openDate), { babyMaxMonths: event.babyMaxMonths, kidsMaxMonths: event.kidsMaxMonths }) : null
 
   const onFiles = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
@@ -48,28 +51,40 @@ export function Manual() {
 
   const displayName = isTwin && twinName.trim() ? `${name.trim()} & ${twinName.trim()} (Kembar)` : name.trim()
 
+  const [submitting, setSubmitting] = useState(false)
+
   const submit = async () => {
+    if (submitting) return
+    // MA-13: validasi sama seperti server (WA, tanggal lahir, usia).
     if (!name.trim() || !birth || !domicile.trim() || !normalizeHandle(handle) || !whatsapp.trim()) { toast('Lengkapi biodata wajib.', 'error'); return }
+    const waCheck = validateWaNumber(whatsapp)
+    if (!waCheck.ok) { toast(waCheck.message ?? 'Nomor WhatsApp tidak valid.', 'error'); return }
+    const birthCheck = validateBirthDate(birth)
+    if (!birthCheck.ok) { toast(birthCheck.message ?? 'Tanggal lahir tidak valid.', 'error'); return }
     if (isTwin && !twinName.trim()) { toast('Nama anak kembar kedua wajib diisi.', 'error'); return }
     if (age && !age.eligible) { toast('Usia di luar rentang lomba (Baby 0–2,5 tahun / Kids 2,6–13 tahun).', 'error'); return }
     const cooldown = checkCooldown(name, handle, event.eventNumber, state.winners, state.events, state.registrations)
     if (cooldown.blocked) { toast(cooldown.message ?? 'Pendaftar sedang menjalani masa jeda.', 'error'); return }
-    if (photos.length === 0) { toast('Unggah minimal satu foto peserta.', 'error'); return }
+    // Server mewajibkan jumlah foto TEPAT sama dengan kuota paket.
+    if (photos.length !== pkg.photoQuota) { toast(`Unggah tepat ${pkg.photoQuota} foto sesuai kuota paket.`, 'error'); return }
     const regPhotos: RegistrationPhoto[] = photos.map((url, i) => ({ id: uid('photo'), photoIndex: i + 1, rawPhotoUrl: url, isShortlisted: false }))
-    // ADAPTASI PORT (kolisi store, di luar daftar KOLISI tugas): addRegistration
-    // live = Promise<{ok,message}>, lt2 = boolean sinkron. Perilaku sama:
-    // false = kupon tidak ACTIVE → gagal simpan.
-    const ok = await addRegistration({
+    setSubmitting(true)
+    // MA-13/14: intake manual async via submitManualRegistrationAsync —
+    // sukses hanya bila server menjawab ok; paymentMethodKind dipetakan
+    // ke bentuk server (QRIS/Bank/E-Wallet).
+    const paymentMethodKind = paymentMethod === 'TRANSFER' ? 'Bank' : paymentMethod === 'EWALLET' ? 'E-Wallet' : 'QRIS'
+    const res = await submitManualRegistrationAsync({
       id: uid('reg'), eventId: event.id, childFullName: displayName, birthDate: birth,
       ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
       domicile: domicile.trim(), instagramHandle: `@${normalizeHandle(handle)}`, whatsappNumber: whatsapp.trim(),
       packageId, originalAmount: pkg.price, discountAmount: 0, finalAmount: pkg.price, paymentMethod,
       paymentProofUrl: proof || undefined, intakeSource: 'ADMIN_MANUAL', status: 'PENDING_VERIFY', isPostedToIg: false,
       createdAt: new Date().toISOString(), photos: regPhotos,
-    })
-    if (!ok) { toast('Pendaftaran gagal disimpan.', 'error'); return }
+    }, paymentMethodKind)
+    setSubmitting(false)
+    if (!res.ok) { toast(res.message, 'error'); return }
     toast('Pendaftar manual ditambahkan ke antrean verifikasi.')
-    setName(''); setIsTwin(false); setTwinName(''); setBirth(''); setDomicile(''); setHandle(''); setPhotos([]); setProof('')
+    setName(''); setIsTwin(false); setTwinName(''); setBirth(''); setDomicile(''); setHandle(''); setWhatsapp(''); setPhotos([]); setProof('')
   }
 
   return (
@@ -124,7 +139,7 @@ export function Manual() {
         </div>
       </Card>
 
-      <div className="flex justify-end"><Button onClick={submit} className="px-8"><UserPlus size={16} /> Tambah Pendaftar</Button></div>
+      <div className="flex justify-end"><Button onClick={() => void submit()} disabled={submitting} className="px-8"><UserPlus size={16} /> {submitting ? 'Menyimpan…' : 'Tambah Pendaftar'}</Button></div>
     </div>
   )
 }

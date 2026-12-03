@@ -46,7 +46,7 @@ export const buildSectionCsv = (state: AppState, section: ExportSection, eventId
       // OM-4 (bagian CSV emas saja): Total memakai costItemTotal (PER_GRAM =
       // quantity × gram × harga/gram), + kolom Basis & Gram per Unit —
       // sama seperti ekspor "Keuangan & Buku Biaya" di Ekspor.tsx.
-      // Seksi 'finance' di bawah TIDAK diubah (definisi laba DITUNDA).
+      // Seksi 'finance' di bawah memakai definisi laba tunggal OC-6.
       content: toCsv(
         ['Nama Biaya', 'Kategori', 'Jumlah', 'Harga Satuan', 'Basis', 'Gram per Unit', 'Total', 'Status', 'Hadiah Terkait'],
         rows.map((c) => {
@@ -57,23 +57,32 @@ export const buildSectionCsv = (state: AppState, section: ExportSection, eventId
     }
   }
   const f = buildFinance(state, eventId)
+  // OC-6: seksi keuangan memakai definisi laba TUNGGAL yang sama dengan
+  // server (buildFinance_) dan halaman Keuangan — pemasukan KOTOR,
+  // biaya kupon REDEEMED sebagai baris hadiah, hadiah tunai per baris
+  // Winner, laba prakiraan/aktual. Field deprecated (profit/prizeCash/
+  // margin/breakEvenRegistrations) tidak lagi diekspor.
   return {
     filename: `keuangan-${suffix}.csv`,
     content: toCsv(
       ['Keterangan', 'Nilai'],
       [
         ['Mode laporan', f.mode],
-        ['Omzet kotor', f.gross],
-        ['Diskon kupon', f.discount],
-        ['Omzet bersih', f.net],
-        ['Biaya buku biaya (tanpa Voucher/Golden Ticket)', f.costItemsTotal],
-        ['Hadiah tunai (hanya bila ada pemenang)', f.prizeCash],
-        ['Total biaya', f.totalCosts],
-        ['Laba/rugi', f.profit],
+        ['Pendapatan kotor (Σ harga paket pendaftar belum ditolak)', f.grossIncome],
+        ['Biaya kupon REDEEMED (GT = harga paket penuh, Voucher = diskon)', f.couponCost],
+        ['Pendapatan setelah biaya kupon', f.netIncome],
+        ['Hadiah tunai (per baris Winner)', f.cashPrizes],
+        ['Total nilai hadiah (tunai + kupon)', f.totalPrizeValue],
+        ['Biaya barang prakiraan (tanpa Voucher/Golden Ticket)', f.goodsCostForecast],
+        ['Biaya barang aktual (tanpa Voucher/Golden Ticket)', f.goodsCostActual],
+        ['Laba/rugi prakiraan', f.profitForecast],
+        ['Laba/rugi aktual', f.profitActual],
+        ['Margin prakiraan (%)', f.marginForecast],
         ['Verdict', f.verdict],
-        ['Margin (%)', f.margin],
-        ['Rata-rata order', f.avgOrder],
-        ['Break-even (pendaftar)', f.breakEvenRegistrations],
+        ['Omzet bersih disetujui (untuk rincian paket/metode)', f.net],
+        ['Diskon kupon pendaftar disetujui', f.discount],
+        ['Rata-rata order disetujui', f.avgOrder],
+        ['Pendaftar dihitung (belum ditolak)', f.counted.length],
         ['Pendaftar disetujui', f.approved.length],
         ['Pendaftar menunggu', f.pending.length],
         ['Nilai menunggu', f.pendingValue],

@@ -8,7 +8,7 @@ import { resolveArtwork } from '../../lib/assetStore'
 import { handleImgError } from './imgFallback'
 import { catalogPackageCode } from '../../lib/gasMap'
 import { packageIconFor } from '../../lib/packageIcons'
-import { checkCooldown, classifyAge, couponDiscount, eventCouponClaimError, eventCouponDiscount, mainPrizes, normalizeHandle, readFileAsDataURL, rupiah, uid } from '../../lib/utils'
+import { checkCooldown, classifyAge, couponDiscount, eventCouponClaimError, eventCouponDiscount, mainPrizes, normalizeHandle, readFileAsDataURL, rupiah, uid, validateWaNumber } from '../../lib/utils'
 import type { CatalogPackage, ContestEvent, Coupon, EventCoupon, EventPackage, RegistrationPhoto } from '../../types'
 
 interface PickedPhoto { id: string; name: string; size: number; dataUrl: string }
@@ -120,7 +120,7 @@ export function Daftar() {
   // — kupon event (Golden Ticket/Voucher kelolaan Owner) hanya ada di
   // state.eventCoupons (GAS Coupons tidak mengisi state.coupons), dan
   // guard hidrasi GAS mencegah seed lokal tampil saat memuat.
-  const { state, gasEnabled, gasStatus, gasError, gasRefresh, addRegistration, claimCoupon, claimEventCoupon, releaseEventCoupon } = useStore()
+  const { state, gasEnabled, gasStatus, gasError, gasRefresh, submitRegistrationAsync, gasValidateCoupon, claimCoupon, claimEventCoupon } = useStore()
   const toast = useToast()
   const event = state.events.find((e) => e.status === 'OPEN')
   const photoInput = useRef<HTMLInputElement>(null)
@@ -194,11 +194,9 @@ export function Daftar() {
   const minBirthDate = new Date(today)
   minBirthDate.setMonth(minBirthDate.getMonth() - (event?.kidsMaxMonths ?? 156))
   const minBirth = minBirthDate.toISOString().slice(0, 10)
-  // ADAPTASI PORT (W3) — kolisi classifyAge: live menerima argumen ke-3
-  // { babyMaxMonths, kidsMaxMonths }; lt2 hanya (birthDate, reference?)
-  // dengan batas hardcode 30/156 bulan = nilai baku live (dan nilai event
-  // seed). Argumen ke-3 dibuang.
-  const age = birthDate ? classifyAge(birthDate) : null
+  // M20: klasifikasi usia memakai tanggal BUKA event (bukan hari ini) —
+  // sama seperti server (eligible 0–13 tahun dari openDate).
+  const age = birthDate ? classifyAge(birthDate, event ? new Date(event.openDate) : undefined) : null
   const cooldown = useMemo(
     () => checkCooldown(childName, handle, event?.eventNumber ?? 0, state.winners, state.events, state.registrations),
     [childName, handle, event, state.winners, state.events, state.registrations],
@@ -393,10 +391,9 @@ export function Daftar() {
       if (!normalizeHandle(handle)) errs.handle = 'Akun Instagram wajib diisi.'
       if (!whatsapp.trim()) errs.whatsapp = 'Nomor WhatsApp wajib diisi.'
       else {
-        // Selaras validasi server: nomor HP Indonesia (08…/62…/+62…).
-        let digits = whatsapp.replace(/\D/g, '')
-        if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
-        if (!/^628\d{7,11}$/.test(digits)) errs.whatsapp = 'Gunakan nomor HP Indonesia yang benar, contoh 081234567890.'
+        // M21: validasi WA disamakan dengan server (satu helper + satu pesan).
+        const waCheck = validateWaNumber(whatsapp)
+        if (!waCheck.ok) errs.whatsapp = waCheck.message ?? 'Nomor WhatsApp tidak valid.'
       }
       if (age && !age.eligible) errs.birthDate = 'Usia di luar rentang lomba (0–13 tahun).'
       if (isTwin && !twinName.trim()) errs.twinName = 'Nama anak kembar kedua wajib diisi.'
@@ -463,10 +460,36 @@ export function Daftar() {
     } finally { setClaiming(false) }
   }
 
-  /** ADAPTASI PORT (W3): validasi kupon event (tanpa mengunci dulu); klaim dilakukan saat submit — dari Daftar lt2. */
-  const onCheckEventCoupon = () => {
+  /** C4: validasi kupon event (tanpa mengunci dulu); klaim dilakukan saat
+   *  submit. Mode GAS memvalidasi ke server (validateCoupon) — kupon event
+   *  tidak dihidrasi ke browser publik (tabel Coupons OWNER-only) sehingga
+   *  pencarian lokal saja tidak cukup. */
+  const onCheckEventCoupon = async () => {
     const code = eventCouponCode.trim()
     if (!code) { setEventCoupon(null); setEventCouponError('Masukkan kode kupon event.'); return }
+    if (gasEnabled && event) {
+      const res = await gasValidateCoupon(code, catalogPkgId)
+      if (!res.ok) { setEventCoupon(null); setEventCouponError(res.message); return }
+      // Jenis disimpulkan dari hasil server (server tidak mengembalikan
+      // kind): diskon = harga paket penuh → Golden Ticket ('full'),
+      // selain itu Voucher ('fixed').
+      const isFull = (pkg?.price ?? 0) > 0 && res.discount >= (pkg?.price ?? 0)
+      setEventCoupon({
+        id: res.couponId ?? `gas-${code.toUpperCase()}`,
+        eventId: event.id,
+        kind: isFull ? 'Golden Ticket' : 'Voucher',
+        code: code.toUpperCase(),
+        discountType: isFull ? 'full' : 'fixed',
+        discountValue: isFull ? 0 : res.discount,
+        appliesToPackageIds: [],
+        limit: 0,
+        usedCount: 0,
+        status: 'ACTIVE',
+      })
+      setEventCouponError('')
+      toast('Kupon event valid — diskon akan diterapkan saat pendaftaran dikirim.')
+      return
+    }
     const found = (state.eventCoupons ?? []).find((c) => c.code.trim().toLowerCase() === code.toLowerCase())
     const err = eventCouponClaimError(found, catalogPkgId)
     if (err) { setEventCoupon(null); setEventCouponError(err); return }
@@ -483,7 +506,7 @@ export function Daftar() {
     setDraftPhotoNames([])
   }
 
-  const submit = () => {
+  const submit = async () => {
     // M7: cegah double-submit — guard `submitted` + ref `submittingRef`
     // yang berlaku seketika. `setSubmitting(true)` saja tidak cukup:
     // React membatch sehingga `disabled={submitting}` baru berlaku setelah
@@ -493,11 +516,11 @@ export function Daftar() {
     setSubmitting(true)
     try {
       for (let s = 0; s < STEPS.length; s++) if (!validate(s)) { setStep(s); return }
-      // ADAPTASI PORT (W3): klaim kupon event saat submit (bila ada yang
-      // sudah divalidasi) — dari Daftar lt2.
+      // C6/C7: validasi sudah lolos di atas SEBELUM foto diunggah; klaim
+      // kupon event saat submit (bila ada yang sudah divalidasi).
       let claimedEventCouponId: string | undefined
       if (eventCoupon) {
-        const claimed = claimEventCoupon(eventCoupon.code, catalogPkgId)
+        const claimed = await claimEventCoupon(eventCoupon.code, catalogPkgId)
         if (!claimed.ok) {
           setEventCoupon(null)
           setEventCouponError(claimed.message)
@@ -509,13 +532,10 @@ export function Daftar() {
       const regPhotos: RegistrationPhoto[] = photos.map((p, i) => ({
         id: uid('photo'), photoIndex: i + 1, rawPhotoUrl: p.dataUrl, isShortlisted: false,
       }))
-      // ADAPTASI PORT (W3) — kolisi addRegistration: live async mengembalikan
-      // { ok, message }; lt2 sinkron mengembalikan boolean (false bila kupon
-      // tidak ACTIVE). couponId hanya dikirim bila memberi diskon — bila
-      // tidak, addRegistration lt2 menolak pendaftaran karena kuponnya tidak
-      // ACTIVE. isTwin/twinName/eventCouponId/paymentMethodLabel adalah
-      // field opsional lt2 yang dipertahankan dari Daftar lt2.
-      const ok = addRegistration({
+      // C6: sukses HANYA bila server menjawab ok — submitRegistrationAsync
+      // menunggu unggah foto + submitRegistration; pesan server dipakai
+      // apa adanya. couponId hanya dikirim bila memberi diskon.
+      const res = await submitRegistrationAsync({
         id: uid('reg'), eventId: event.id,
         childFullName: displayChildName, birthDate,
         ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
@@ -532,11 +552,12 @@ export function Daftar() {
         isTwin: isTwin || undefined,
         twinName: isTwin ? twinName.trim() : undefined,
         createdAt: new Date().toISOString(), photos: regPhotos,
-      })
-      if (!ok) {
-        if (claimedEventCouponId) releaseEventCoupon(claimedEventCouponId)
+      }, eventCoupon?.code)
+      if (!res.ok) {
+        // Klaim kupon dilepas store bila submit gagal (M6); di sini
+        // cukup tampilkan pesan server dan reset kupon legacy.
         setCoupon(null)
-        toast('Kupon sudah tidak aktif. Hapus kupon lalu kirim ulang pendaftaran.', 'error')
+        toast(res.message, 'error')
         return
       }
       clearDraft()
@@ -953,7 +974,8 @@ export function Daftar() {
                 </div>
                 {eventCoupon && (
                   <p className="mt-2 flex items-center gap-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[10px] text-emerald-700">
-                    <CheckCircle2 size={13} /> <strong>{eventCoupon.code}</strong> · {eventCoupon.kind} · diskon {eventCoupon.discountType === 'percent' ? `${eventCoupon.discountValue}%` : rupiah(eventCoupon.discountValue)}
+                    {/* C5: Golden Ticket ('full') menutup harga paket penuh — tampilkan "Gratis penuh", bukan Rp 0. */}
+                    <CheckCircle2 size={13} /> <strong>{eventCoupon.code}</strong> · {eventCoupon.kind} · diskon {eventCoupon.discountType === 'full' ? 'Gratis penuh' : eventCoupon.discountType === 'percent' ? `${eventCoupon.discountValue}%` : rupiah(eventCoupon.discountValue)}
                     <button onClick={() => { setEventCoupon(null); setEventCouponCode('') }} className="ml-auto text-emerald-500"><X size={12} /></button>
                   </p>
                 )}

@@ -1,4 +1,4 @@
-import type { AppState, EventPackage, Registration } from '../types'
+import type { AppState, EventCoupon, EventPackage, Registration } from '../types'
 import { isApprovedStatus } from './utils'
 
 export const isAntiZonk = (pkg?: EventPackage) => !!pkg?.includesTrophy
@@ -40,91 +40,139 @@ const isSpentStatus = (status: string) =>
   status === 'DIBELI' || status === 'DIBAYAR'
   || status === 'Sudah dibeli' || status === 'Sudah dibayar'
 const isPlannedStatus = (status: string) => status === 'RENCANA' || status === 'Rencana'
-const prizeTitle = (p: { title?: string; name?: string }) => p.title ?? p.name ?? ''
-const prizeCashAmount = (p: { cashAmount?: number; cash?: number }) => p.cashAmount ?? p.cash ?? 0
 
 export interface FinanceSummary {
   registrations: Registration[]
+  /** Pendaftar yang dihitung pemasukannya: semua status KECUALI REJECTED
+   *  (definisi server buildFinance_: PENDING_VERIFY ikut dihitung). */
+  counted: Registration[]
   approved: Registration[]
   pending: Registration[]
+  /** Pendapatan KOTOR = Σ originalAmount pendaftar belum ditolak
+   *  (server: grossIncome). */
   gross: number
+  /** Alias gross (nama server). */
+  grossIncome: number
   discount: number
   net: number
-  /** Jumlah cashPrize pemenang (legacy) — total hadiah tunai yang tercatat di Winner. */
+  /** Pendapatan setelah biaya kupon = grossIncome − couponCost (server: net). */
+  netIncome: number
+  /** Biaya kupon = Σ discountAmount pendaftar belum ditolak yang kuponnya
+   *  REDEEMED (GT = harga paket penuh, Voucher = jumlah diskon; LOCKED
+   *  belum dihitung; server: couponCostForEvent_). */
+  couponCost: number
+  /** Jumlah cashPrize pemenang — PER BARIS Winner (OM-23). */
   prizes: number
+  /** Alias prizes (nama server: cashPrizes). */
+  cashPrizes: number
+  /** Total nilai hadiah = cashPrizes + couponCost (server: totalPrizeValue). */
+  totalPrizeValue: number
   /** Total biaya buku biaya yang sudah dibeli/dibayar, TANPA kategori Voucher/Golden Ticket. */
   costItemsTotal: number
   /** Nilai baris Voucher/Golden Ticket yang dikecualikan dari P&L (transparansi). */
   excludedCosts: number
-  /** Hadiah tunai hadiah (Prize) yang sudah ada pemenangnya — tanpa hitung ganda. */
+  /** @deprecated — alias cashPrizes (per baris Winner, OM-23). Dulu
+   *  dihitung sekali per prizeId; jangan dipakai untuk tampilan baru. */
   prizeCash: number
-  /** Total biaya P&L = costItemsTotal + prizeCash. */
+  /** @deprecated — total biaya P&L lama = goodsCostActual + cashPrizes.
+   *  Jangan dipakai untuk tampilan baru. */
   totalCosts: number
-  /** Laba bersih P&L = omzet bersih − total biaya. */
+  /** @deprecated — alias profitActual (server juga mempertahankannya
+   *  sebagai alias). Satu-satunya definisi laba adalah
+   *  profitForecast/profitActual di bawah. */
   profit: number
   pendingValue: number
   coupons: AppState['coupons']
   redeemed: number
+  /** Kupon event (Golden Ticket / Voucher) pada cakupan ini. */
+  eventCoupons: EventCoupon[]
+  /** Kupon event yang sudah REDEEMED. */
+  eventRedeemed: number
   redemptionRate: number
   byPayment: { method: string; count: number; total: number; share: number }[]
   byPackage: { code: string; name: string; count: number; gross: number; discount: number; total: number; share: number }[]
   monthly: { month: string; income: number; count: number }[]
   avgOrder: number
+  /** @deprecated — margin dari profitActual / netIncome (cermin server
+   *  marginPct). Jangan dipakai untuk tampilan baru. */
   margin: number
-  /** Jumlah pendaftar (pada rata-rata order saat ini) agar biaya tertutup. */
+  /** @deprecated — selalu 0 (server menetapkan 0; titik impas tidak lagi
+   *  ditampilkan di halaman Keuangan, OC-6). */
   breakEvenRegistrations: number
   /** 'Aktual' bila event sudah final (CLOSED_JUDGING/ANNOUNCED/ARCHIVED), 'Prakiraan' bila masih berjalan. */
   mode: 'Aktual' | 'Prakiraan'
-  /** 'Untung' | 'Impas' | 'Rugi' dari profit. */
+  /** 'Untung' | 'Impas' | 'Rugi' dari profitActual. */
   verdict: 'Untung' | 'Impas' | 'Rugi'
   antiZonk: { count: number; total: number }
   regular: { count: number; total: number }
-  /* --- Field live (dipakai Keuangan.tsx live; tambahan, bukan pengganti
-   *  field lt2 di atas) --- */
   /** Total biaya modal non-Voucher/Golden-Ticket SEMUA status (prakiraan). */
   costForecast: number
   /** Total biaya modal non-Voucher/Golden-Ticket status DIBELI/DIBAYAR. */
   costActual: number
-  /** Nilai baris Voucher/Golden Ticket (semua status) — sudah tercermin
-   *  sebagai diskon di pemasukan, dikecualikan dari P&L. */
+  /** Alias costForecast / costActual (nama server: goodsCostForecast /
+   *  goodsCostActual). */
+  goodsCostForecast: number
+  goodsCostActual: number
+  /** Nilai baris Voucher/Golden Ticket (semua status) — hanya catatan,
+   *  SUDAH tercermin sebagai biaya kupon dari pendaftaran REDEEMED;
+   *  menghitungnya lagi = double-count. */
   couponCostExcluded: number
-  /** Laba prakiraan = omzet bersih − hadiah tunai − costForecast. */
+  /** Laba prakiraan = grossIncome − couponCost − cashPrizes − goodsCostForecast. */
   profitForecast: number
-  /** Laba aktual = omzet bersih − hadiah tunai − costActual. */
+  /** Laba aktual = grossIncome − couponCost − cashPrizes − goodsCostActual. */
   profitActual: number
-  /** Margin prakiraan (%) = profitForecast / net. */
+  /** Margin prakiraan (%) = profitForecast / netIncome. */
   marginForecast: number
 }
 
 /**
  * Laba/rugi per event — SATU-SATUNYA sumber perhitungan keuangan (dipakai
- * Keuangan + Histori). Aturan (bentuk live, CostItem/Prize tipe live):
- * - Pemasukan = omzet bersih pendaftar disetujui (kotor − diskon kupon).
- * - Biaya = baris buku biaya berstatus DIBELI/DIBAYAR, KECUALI kategori
- *   VOUCHER dan GOLDEN_TICKET (nilai promo itu sudah tercermin sebagai
- *   diskon di pemasukan — jangan dihitung dua kali).
- * - Hadiah tunai (Prize.cashAmount) dihitung sebagai biaya HANYA bila
- *   sudah ada pemenang untuk hadiah itu; satu hadiah dihitung maksimal
- *   sekali meski ada beberapa pemenang dengan nama hadiah sama. Pemenang
- *   lama tanpa baris Prize memakai Winner.cashPrize-nya.
- * - Baris biaya yang terkait hadiah (prizeId) dihitung sekali sebagai
- *   biayanya sendiri; tidak ada penjumlahan ganda dengan hadiah tunai.
- * - Field live: profitForecast/profitActual dihitung dari costForecast /
- *   costActual (bukan dari prizeCash); field lt2 `profit` di atas
- *   memakai definisi lt2 (net − costItemsTotal − prizeCash) — BEDA dari
- *   `profit` live (= profitForecast). Lihat laporan F2.
+ * Keuangan + Histori + CSV). Definisi TUNGGAL, sama PERSIS dengan server
+ * (`buildFinance_` di Code.gs, OC-5/OC-6/OM-23):
+ * - Pendapatan = Σ originalAmount pendaftar BELUM DITOLAK (termasuk
+ *   PENDING_VERIFY) — cara KOTOR, bukan bersih.
+ * - Biaya kupon = Σ discountAmount pendaftar belum ditolak yang kuponnya
+ *   REDEEMED (GT = harga paket penuh, Voucher = jumlah diskon). Kupon
+ *   LOCKED belum dihitung; kupon retensi dihitung saat REDEEMED.
+ * - Hadiah tunai = Σ cashPrize PER BARIS Winner (bukan per prizeId —
+ *   satu peserta boleh menang dua predikat, OM-23).
+ * - Biaya barang = Σ totalCost CostItems kecuali kategori Voucher /
+ *   Golden Ticket (baris itu hanya catatan — nilainya sudah dihitung
+ *   sebagai biaya kupon di atas); prakiraan = semua status, aktual =
+ *   status DIBELI/DIBAYAR saja.
+ * - totalPrizeValue = cashPrizes + couponCost.
+ * - profitForecast = grossIncome − couponCost − cashPrizes − goodsCostForecast.
+ * - profitActual = grossIncome − couponCost − cashPrizes − goodsCostActual.
+ * Contoh yang harus lolos: GT Rp 30.000 + pemenang Rp 200.000 +
+ * operasional Rp 50.000 → laba −Rp 250.000.
  */
 export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const registrations = state.registrations.filter((r) => !eventId || r.eventId === eventId)
+  const counted = registrations.filter((r) => r.status !== 'REJECTED')
   const approved = registrations.filter((r) => isApprovedStatus(r.status))
   const pending = registrations.filter((r) => r.status === 'PENDING_VERIFY')
   const winners = state.winners.filter((w) => !eventId || w.eventId === eventId)
   const coupons = state.coupons.filter((c) => !eventId || c.issuedFromEventId === eventId)
-  const gross = approved.reduce((s, r) => s + r.originalAmount, 0)
+  const eventCoupons = (state.eventCoupons ?? []).filter((c) => !eventId || c.eventId === eventId)
+  const grossIncome = counted.reduce((s, r) => s + r.originalAmount, 0)
   const discount = approved.reduce((s, r) => s + r.discountAmount, 0)
   const net = approved.reduce((s, r) => s + r.finalAmount, 0)
-  const prizes = winners.reduce((s, w) => s + w.cashPrize, 0)
+  // Biaya kupon: hanya pendaftaran belum ditolak yang kuponnya REDEEMED.
+  // Cari di kupon event (eventCouponId) dulu, lalu kupon legacy (couponId).
+  const eventCouponById = new Map(eventCoupons.map((c) => [c.id, c]))
+  const legacyCouponById = new Map(coupons.map((c) => [c.id, c]))
+  const couponCost = counted.reduce((s, r) => {
+    const eventCoupon = r.eventCouponId ? eventCouponById.get(r.eventCouponId) : undefined
+    if (eventCoupon?.status === 'REDEEMED') return s + r.discountAmount
+    const legacy = r.couponId ? legacyCouponById.get(r.couponId) : undefined
+    if (legacy?.status === 'REDEEMED') return s + r.discountAmount
+    return s
+  }, 0)
+  const netIncome = grossIncome - couponCost
+  const cashPrizes = winners.reduce((s, w) => s + w.cashPrize, 0)
+  const totalPrizeValue = cashPrizes + couponCost
   const redeemed = coupons.filter((c) => c.status === 'REDEEMED').length
+  const eventRedeemed = eventCoupons.filter((c) => c.status === 'REDEEMED').length
 
   const costItems = (state.costItems ?? []).filter((c) => !eventId || c.eventId === eventId)
   const spent = costItems.filter((c) => isSpentStatus(c.status))
@@ -134,7 +182,6 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const excludedCosts = spent
     .filter((c) => isPromoCategory(c.category))
     .reduce((s, c) => s + costTotal(c), 0)
-  // Field live (semua status untuk prakiraan; DIBELI/DIBAYAR untuk aktual).
   const plCosts = costItems.filter((c) => !isPromoCategory(c.category))
   const costForecast = plCosts.reduce((s, c) => s + costTotal(c), 0)
   const costActual = plCosts
@@ -143,34 +190,16 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const couponCostExcluded = costItems
     .filter((c) => isPromoCategory(c.category))
     .reduce((s, c) => s + costTotal(c), 0)
-  const profitForecast = net - prizes - costForecast
-  const profitActual = net - prizes - costActual
+  const profitForecast = grossIncome - couponCost - cashPrizes - costForecast
+  const profitActual = grossIncome - couponCost - cashPrizes - costActual
 
-  const prizesForEvent = (state.prizes ?? []).filter((p) => !eventId || p.eventId === eventId)
-  const countedPrizeIds = new Set<string>()
-  let prizeCash = 0
-  for (const w of winners) {
-    const prize = prizesForEvent.find((p) => String(p.id) === String(w.prizeId))
-      ?? prizesForEvent.find((p) => prizeTitle(p) === w.awardTitle)
-    if (prize) {
-      const key = String(prize.id)
-      if (!countedPrizeIds.has(key)) {
-        countedPrizeIds.add(key)
-        prizeCash += prizeCashAmount(prize)
-      }
-    } else {
-      prizeCash += w.cashPrize
-    }
-  }
-  const totalCosts = costItemsTotal + prizeCash
-  const profit = net - totalCosts
   const avgOrder = approved.length ? Math.round(net / approved.length) : 0
   const scopedEvent = eventId ? state.events.find((e) => e.id === eventId) : undefined
   const isFinal = (status: string) => status === 'CLOSED_JUDGING' || status === 'ANNOUNCED' || status === 'ARCHIVED'
   const mode: 'Aktual' | 'Prakiraan' = scopedEvent
     ? (isFinal(scopedEvent.status) ? 'Aktual' : 'Prakiraan')
     : (state.events.length > 0 && state.events.every((e) => isFinal(e.status)) ? 'Aktual' : 'Prakiraan')
-  const verdict: 'Untung' | 'Impas' | 'Rugi' = profit > 0 ? 'Untung' : profit < 0 ? 'Rugi' : 'Impas'
+  const verdict: 'Untung' | 'Impas' | 'Rugi' = profitActual > 0 ? 'Untung' : profitActual < 0 ? 'Rugi' : 'Impas'
 
   // Live: metode bayar tak dikenal masuk 'Lainnya'; baris kosong disaring.
   const byPayment = ['QRIS', 'TRANSFER', 'EWALLET', 'Lainnya'].map((method) => {
@@ -204,23 +233,30 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
 
   const antiItems = approved.filter((r) => isAntiZonk(packageOf(state, r)))
   const regularItems = approved.filter((r) => !isAntiZonk(packageOf(state, r)))
+  const allCouponCount = coupons.length + eventCoupons.length
+  const allRedeemed = redeemed + eventRedeemed
 
   return {
-    registrations, approved, pending, gross, discount, net, prizes,
-    costItemsTotal, excludedCosts, prizeCash, totalCosts,
-    profit,
+    registrations, counted, approved, pending,
+    gross: grossIncome, grossIncome, discount, net, netIncome, couponCost,
+    prizes: cashPrizes, cashPrizes, totalPrizeValue,
+    costItemsTotal, excludedCosts,
+    prizeCash: cashPrizes,
+    totalCosts: costActual + cashPrizes,
+    profit: profitActual,
     pendingValue: pending.reduce((s, r) => s + r.finalAmount, 0),
-    coupons, redeemed,
-    redemptionRate: coupons.length ? Math.round((redeemed / coupons.length) * 100) : 0,
+    coupons, redeemed, eventCoupons, eventRedeemed,
+    redemptionRate: allCouponCount ? Math.round((allRedeemed / allCouponCount) * 100) : 0,
     byPayment, byPackage, monthly,
     avgOrder,
-    margin: net ? Math.round((profit / net) * 100) : 0,
-    breakEvenRegistrations: avgOrder > 0 ? Math.ceil(totalCosts / avgOrder) : 0,
+    margin: netIncome ? Math.round((profitActual / netIncome) * 100) : 0,
+    breakEvenRegistrations: 0,
     mode, verdict,
     antiZonk: { count: antiItems.length, total: antiItems.reduce((s, r) => s + r.finalAmount, 0) },
     regular: { count: regularItems.length, total: regularItems.reduce((s, r) => s + r.finalAmount, 0) },
-    costForecast, costActual, couponCostExcluded, profitForecast, profitActual,
-    marginForecast: net ? Math.round((profitForecast / net) * 100) : 0,
+    costForecast, costActual, goodsCostForecast: costForecast, goodsCostActual: costActual,
+    couponCostExcluded, profitForecast, profitActual,
+    marginForecast: netIncome ? Math.round((profitForecast / netIncome) * 100) : 0,
   }
 }
 

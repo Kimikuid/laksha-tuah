@@ -32,19 +32,23 @@ export function Dashboard() {
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <StatCard animate label="Menunggu Verifikasi" value={pending} sub="Perlu tindak lanjut" icon={<Clock3 size={20} />} />
           <StatCard animate label="Peserta Disetujui" value={approved} sub={`${rejected} ditolak`} icon={<CheckCircle2 size={20} />} />
-          <StatCard animate label="Foto Terdaftar" value={regs.reduce((s, r) => s + r.photos.length, 0)} sub="Siap di-render" icon={<Camera size={20} />} />
+          {/* mA-1: "Foto Terdaftar" hanya menghitung foto peserta yang
+              sudah disetujui (REGISTERED ke atas) — bukan semua pendaftar
+              termasuk yang masih menunggu/ditolak. */}
+          <StatCard animate label="Foto Terdaftar" value={regs.filter((r) => isApprovedStatus(r.status)).reduce((s, r) => s + r.photos.length, 0)} sub="Siap di-render" icon={<Camera size={20} />} />
           <StatCard animate label="Pemenang" value={winners} sub="Event berjalan" icon={<Award size={20} />} />
         </div>
         <div className="mt-3 flex flex-wrap gap-1.5 text-xs sm:mt-4 sm:gap-2">
           <span className="mr-1 self-center text-[11px] font-semibold text-slate-400">Tahap SOP — ketuk untuk membuka antreannya:</span>
           {[
-            { label: 'Menunggu', value: pending },
-            { label: 'Terdaftar', value: regs.filter((r) => r.status === 'REGISTERED').length },
-            { label: 'Sudah Diposting', value: published },
-            { label: 'Dinilai', value: judged },
-            { label: 'Selesai', value: fulfilled },
+            { label: 'Menunggu', value: pending, tab: 'PENDING_VERIFY' },
+            { label: 'Terdaftar', value: regs.filter((r) => r.status === 'REGISTERED').length, tab: 'REGISTERED' },
+            { label: 'Sudah Diposting', value: published, tab: 'PUBLISHED' },
+            { label: 'Dinilai', value: judged, tab: 'JUDGED' },
+            { label: 'Selesai', value: fulfilled, tab: 'FULFILLED' },
           ].map((s) => (
-            <Link key={s.label} to="/admin/verifikasi" className="chip app-press bg-slate-100 text-slate-600 transition hover:bg-brand-100 hover:text-brand-800">
+            // mA-5: chip SOP membuka tab yang sesuai di Verifikasi (?tab=).
+            <Link key={s.label} to={`/admin/verifikasi?tab=${s.tab}`} className="chip app-press bg-slate-100 text-slate-600 transition hover:bg-brand-100 hover:text-brand-800">
               {s.label} <strong className="text-slate-800">{s.value}</strong>
             </Link>
           ))}

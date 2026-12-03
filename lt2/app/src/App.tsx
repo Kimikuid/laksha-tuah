@@ -1,6 +1,8 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
+import { useEffect } from 'react'
 import { StoreProvider, useStore } from './store/store'
+import { isGasSessionValid } from './lib/gas'
 import { ToastProvider } from './components/ui'
 import { Layout, roleHome } from './components/Layout'
 import { Login } from './features/Login'
@@ -50,10 +52,18 @@ import { Akun } from './features/owner/Akun'
  * kedua jalur login sama-sama mencatat sesi.
  */
 export function RequireStaff({ role, children }: { role: 'ADMIN' | 'OWNER'; children: ReactNode }) {
-  const { state } = useStore()
+  const { state, gasEnabled, gasLogout } = useStore()
   const user = state.currentUser
   const hasSession = user !== null && (state.sessions ?? []).some((s) => s.userId === user.id)
-  if (!hasSession) return <Navigate to="/login" replace />
+  // MA-3: di mode GAS, token sesi 24 jam juga harus belum kedaluwarsa —
+  // layar staf tidak boleh dirender dari cache bila token sudah mati.
+  // Sesi kedaluwarsa dibersihkan supaya Login tidak menampilkan
+  // "Anda sudah masuk" dari state lokal yang basi.
+  const gasSessionOk = !gasEnabled || isGasSessionValid()
+  useEffect(() => {
+    if (gasEnabled && !gasSessionOk && hasSession) gasLogout()
+  }, [gasEnabled, gasSessionOk, hasSession, gasLogout])
+  if (!hasSession || !gasSessionOk) return <Navigate to="/login" replace />
   if (role === 'OWNER' && user?.role !== 'OWNER') return <Navigate to="/admin/dashboard" replace />
   return <>{children}</>
 }

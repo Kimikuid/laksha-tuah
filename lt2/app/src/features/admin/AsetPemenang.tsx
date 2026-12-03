@@ -3,15 +3,19 @@ import { Award, Download, Grid3X3, Loader2, Sticker } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
+import { PhotoImg } from '../../components/PhotoImg'
 import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../lib/utils'
-import { downloadZip, renderGrid20, renderTemplate } from '../../lib/canvasEngine'
+import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderGrid20Detailed, renderTemplateDetailed } from '../../lib/canvasEngine'
+import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
+import { buildRowsDetailed, downloadTypeZip, generateType } from '../../lib/assetGenerator'
 import type { Registration, Winner } from '../../types'
 
 export function AsetPemenang() {
-  const { state } = useStore()
+  const { state, saveGeneratedDesign } = useStore()
   const toast = useToast()
   const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0)
   const [busy, setBusy] = useState('')
+  const [summary, setSummary] = useState('')
   const event = getEvent(state.events, eventId)
   const winners = state.winners.filter((w) => w.eventId === eventId)
   const antiZonk = state.registrations.filter((r) => {
@@ -19,11 +23,18 @@ export function AsetPemenang() {
     return event?.packages.find((p) => p.id === r.packageId)?.includesTrophy === true
   })
 
-  const tpl = (type: Parameters<typeof renderTemplate>[0]['template']['templateType']) => event?.templates.find((t) => t.templateType === type)
+  const tpl = (type: Parameters<typeof renderTemplateDetailed>[0]['template']['templateType']) => event?.templates.find((t) => t.templateType === type)
   const regOf = (w: Winner) => state.registrations.find((r) => r.id === w.registrationId)
+  // C3: foto pemenang sebagai OBJEK (bukan URL mentah) agar render memakai
+  // PhotoImg / proksi getPhoto; URL di-resolve saat generate/unduh.
   const photoOf = (w: Winner) => {
     const reg = regOf(w)
-    return reg?.photos.find((p) => p.id === w.selectedPhotoId)?.rawPhotoUrl ?? reg?.photos[0]?.rawPhotoUrl
+    return reg?.photos.find((p) => p.id === w.selectedPhotoId) ?? reg?.photos[0]
+  }
+  const resolvePhotoUrl = async (p: { id: string; rawPhotoUrl?: string } | undefined) => {
+    if (!p) return undefined
+    if (p.rawPhotoUrl) return p.rawPhotoUrl
+    return fetchPhotoDataUrl(p.id) ?? undefined
   }
   const dataOf = (w: Winner) => {
     const reg = regOf(w)
@@ -43,17 +54,35 @@ export function AsetPemenang() {
     setBusy('')
   }
 
+  // A7/A8: batch per baris — bukan Promise.all all-or-nothing. Baris
+  // gagal (foto hilang, render gagal) TIDAK masuk ZIP; ringkasan per
+  // baris ditampilkan di bawah tombol. A1: foto di-resolve dulu lewat
+  // getPhoto (mode GAS: rawPhotoUrl kosong).
   const batch = async (type: 'WINNER_SINGLE_FRAME' | 'E_CERTIFICATE', name: string) => {
     const template = tpl(type)
     if (!template) { toast('Template tidak tersedia.', 'error'); return }
-    const files = await Promise.all(winners.map(async (w) => ({
-      name: `${w.awardTitle.replace(/[^a-z0-9]/gi, '-').toLowerCase()}-${(regOf(w)?.childFullName ?? '').replace(/\s+/g, '-')}.png`,
-      dataUrl: await renderTemplate({
-        template, photoUrl: photoOf(w), data: dataOf(w),
-        ...(type === 'E_CERTIFICATE' ? { dpi: 300 } : {}),
-      }),
-    })))
-    await downloadZip(files, `${name}-event-${event?.eventNumber}.zip`)
+    if (!template.photopea?.assetKey) { toast('Master PSD belum terpasang — pasang master di halaman Template dulu.', 'error'); return }
+    const resolvedRegs = await resolveRegistrationPhotos(state.registrations.filter((r) => r.eventId === eventId))
+    const resolvedState = {
+      ...state,
+      registrations: state.registrations.map((r) => resolvedRegs.find((x) => x.id === r.id) ?? r),
+    }
+    const { rows, skipped } = buildRowsDetailed(resolvedState, eventId, type)
+    if (!rows.length) {
+      setSummary(skipped.length ? `Tidak ada yang bisa dibuat — dilewati: ${skipped.map((s) => `${s.title} (${s.reason})`).join('; ')}` : 'Belum ada pemenang.')
+      toast('Tidak ada yang bisa dibuat.', 'info')
+      return
+    }
+    const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, () => {}, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf' })
+    if (files.length) await downloadTypeZip(type, files)
+    const parts = [
+      `${files.length}/${rows.length} berhasil`,
+      failed.length ? `gagal: ${failed.join(', ')}` : '',
+      skipped.length ? `dilewati: ${skipped.map((s) => `${s.title} (${s.reason})`).join('; ')}` : '',
+      warnings.length ? `peringatan: ${warnings.join('; ')}` : '',
+    ].filter(Boolean)
+    setSummary(parts.join(' · '))
+    if (!files.length) throw new Error(parts.join(' · ') || 'Gagal generate.')
   }
 
   const registrationData = (reg: Registration) => ({
@@ -64,42 +93,72 @@ export function AsetPemenang() {
     tema_event: event?.theme ?? '',
   })
 
+  // A8: stiker dirender per item dengan try/catch — satu stiker gagal
+  // tidak menggagalkan semuanya; foto gagal tidak masuk ZIP.
   const addSticker = async (
     files: { name: string; dataUrl: string }[],
+    failed: string[],
     trophyType: Winner['trophyType'],
     name: string,
-    photoUrl: string | undefined,
+    photo: { id: string; rawPhotoUrl?: string } | undefined,
     data: Record<string, string>,
   ) => {
     if (!trophyType) return
-    const template = tpl(`TROPHY_STICKER_${trophyType}` as Parameters<typeof renderTemplate>[0]['template']['templateType'])
+    const template = tpl(`TROPHY_STICKER_${trophyType}` as Parameters<typeof renderTemplateDetailed>[0]['template']['templateType'])
     if (!template) return
-    files.push({
-      name: `stiker-${trophyType}-${name.replace(/\s+/g, '-')}.png`,
-      dataUrl: await renderTemplate({ template, photoUrl, data, dpi: 300 }),
-    })
+    try {
+      const photoUrl = await resolvePhotoUrl(photo)
+      if (!photoUrl) { failed.push(`Stiker ${trophyType} — ${name}: foto tidak ditemukan.`); return }
+      const r = await renderTemplateDetailed({ template, photoUrl, data, dpi: 300 })
+      if (r.photoFailed) { failed.push(`Stiker ${trophyType} — ${name}: foto gagal dimuat.`); return }
+      files.push({
+        name: `stiker-${trophyType}-${name.replace(/\s+/g, '-')}.png`,
+        dataUrl: r.dataUrl,
+      })
+    } catch (err) {
+      failed.push(`Stiker ${trophyType} — ${name}: ${err instanceof Error ? err.message : 'gagal render.'}`)
+    }
   }
 
   const downloadStickers = async () => {
     const files: { name: string; dataUrl: string }[] = []
+    const failed: string[] = []
     for (const w of winners.filter((x) => x.trophyType)) {
-      await addSticker(files, w.trophyType, regOf(w)?.childFullName ?? w.awardTitle, photoOf(w), dataOf(w))
+      await addSticker(files, failed, w.trophyType, regOf(w)?.childFullName ?? w.awardTitle, photoOf(w), dataOf(w))
     }
     for (const reg of antiZonk) {
       const trophyType = event?.packages.find((p) => p.id === reg.packageId)?.trophyType
-      await addSticker(files, trophyType, reg.childFullName, reg.photos[0]?.rawPhotoUrl, registrationData(reg))
+      await addSticker(files, failed, trophyType, reg.childFullName, reg.photos[0], registrationData(reg))
     }
-    if (!files.length) { toast('Template stiker belum tersedia.', 'info'); return }
+    if (!files.length) {
+      setSummary(failed.length ? `Stiker gagal: ${failed.join('; ')}` : 'Template stiker belum tersedia.')
+      toast('Template stiker belum tersedia atau semua stiker gagal.', 'info')
+      return
+    }
     await downloadZip(files, `stiker-piala-event-${event?.eventNumber}.zip`)
+    setSummary(`${files.length} stiker berhasil${failed.length ? ` · gagal: ${failed.join('; ')}` : ''}`)
   }
 
   const downloadGrid = async (group: 'GOLDEN_TICKET' | 'VOUCHER_EXTRA') => {
     const template = tpl(group === 'GOLDEN_TICKET' ? 'GRID_20_GOLDEN_TICKET' : 'GRID_20_VOUCHER')
     if (!template) { toast('Template grid tidak tersedia.', 'error'); return }
-    const urls = winners.filter((w) => w.awardGroup === group).map(photoOf).filter((u): u is string => !!u).slice(0, 20)
-    if (!urls.length) { toast('Belum ada pemenang pada kategori ini.', 'info'); return }
-    const url = await renderGrid20(template, urls, group === 'GOLDEN_TICKET' ? '20 GOLDEN TICKET' : '20 JUARA TAMBAHAN', event?.theme ?? '')
-    downloadDataUrl(url, `grid-20-${group.toLowerCase()}-event-${event?.eventNumber}.png`)
+    // A8: foto yang tidak bisa di-resolve dikeluarkan dari grid sebelum
+    // render; indeks yang gagal dilaporkan eksplisit.
+    const candidates = winners.filter((w) => w.awardGroup === group).slice(0, 20)
+    const urls: string[] = []
+    const failedNames: string[] = []
+    for (const w of candidates) {
+      const url = await resolvePhotoUrl(photoOf(w))
+      if (url) urls.push(url)
+      else failedNames.push(regOf(w)?.childFullName ?? w.awardTitle)
+    }
+    if (!urls.length) { toast('Belum ada pemenang pada kategori ini atau semua fotonya gagal dimuat.', 'info'); return }
+    const { dataUrl, failedIndexes } = await renderGrid20Detailed(template, urls, group === 'GOLDEN_TICKET' ? '20 GOLDEN TICKET' : '20 JUARA TAMBAHAN', event?.theme ?? '')
+    if (failedIndexes.length) {
+      setSummary(`Grid ${group === 'GOLDEN_TICKET' ? 'Golden Ticket' : 'Voucher'}: ${failedIndexes.length} foto gagal dimuat (posisi ${failedIndexes.map((i) => i + 1).join(', ')}) — selnya kosong di gambar.${failedNames.length ? ` Foto tidak ditemukan: ${failedNames.join(', ')}.` : ''}`)
+      toast(`${failedIndexes.length} foto gagal dimuat di grid.`, 'error')
+    }
+    downloadDataUrl(dataUrl, `grid-20-${group.toLowerCase()}-event-${event?.eventNumber}.png`)
   }
 
   return (

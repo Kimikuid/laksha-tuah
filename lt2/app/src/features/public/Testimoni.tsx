@@ -27,7 +27,7 @@ export function Testimoni() {
       ? { to: '/public/pemenang', label: 'Lihat Pemenang' }
       : { to: '/public/status', label: 'Cek Status' }
   const [name, setName] = useState('')
-  const [role, setRole] = useState('Orang tua peserta Baby')
+  const [role, setRole] = useState('Orang tua peserta')
   const [eventLabel, setEventLabel] = useState('')
   const [quote, setQuote] = useState('')
   const [sending, setSending] = useState(false)
@@ -124,12 +124,14 @@ export function Testimoni() {
         <form onSubmit={(e) => void submit(e)} className="mt-3 grid gap-2.5 sm:grid-cols-2">
           <Input label="Nama Anda" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Ibu Rina" />
           <Input label="Event yang diikuti" value={eventLabel} onChange={(e) => setEventLabel(e.target.value)} placeholder="Contoh: Event Ke-1" />
+          {/* Pilihan peran disamakan dengan whitelist server (submitTestimonial):
+              peran di luar daftar ini akan dinormalisasi server menjadi
+              'Orang tua peserta' — tampilkan langsung yang aslinya. */}
           <Select label="Sebagai" value={role} onChange={(e) => setRole(e.target.value)}>
-            <option>Orang tua peserta Baby</option>
-            <option>Orang tua peserta Kids</option>
-            <option>Pemenang lomba</option>
-            <option>Penerima Golden Ticket / Voucher</option>
-            <option>Peserta lomba</option>
+            <option>Orang tua peserta</option>
+            <option>Peserta</option>
+            <option>Keluarga peserta</option>
+            <option>Penonton</option>
           </Select>
           <div className="sm:col-span-2">
             <Textarea label="Cerita Anda" value={quote} onChange={(e) => setQuote(e.target.value)} placeholder="Tulis pengalaman Anda di sini…" rows={3} />

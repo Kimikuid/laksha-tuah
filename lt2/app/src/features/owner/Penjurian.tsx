@@ -3,6 +3,7 @@ import { Award, Camera, Check, Gavel, Heart, Images, MessageCircle, Pencil, Plus
 import { useStore, type WinnerSelection } from '../../store/store'
 import { Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs, Toggle } from '../../components/ui'
 import { useToast } from '../../components/ui'
+import { PhotoImg } from '../../components/PhotoImg'
 import { certificateLabel, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
 import type { Category, Prize, TrophyType, Winner } from '../../types'
 
@@ -122,7 +123,7 @@ export function Penjurian() {
   const pickedCount = Object.keys(selections).length
   const tabFilled = slots.filter((s) => selections[s.id]).length
 
-  const doPublish = () => {
+  const doPublish = async () => {
     const all: Slot[] = [...mainSlots, ...luckySlots, ...gtSlots, ...voSlots]
     const chosen: WinnerSelection[] = all.flatMap((slot) => {
       const picked = selections[slot.id]
@@ -134,9 +135,13 @@ export function Penjurian() {
       }]
     })
     if (!chosen.length) { toast('Belum ada pemenang yang ditetapkan.', 'error'); return }
-    publishWinners(eventId, chosen)
+    // OM-22: publish async + gate CLOSED_JUDGING (dijaga store); sukses
+    // hanya bila server menjawab ok. TIDAK ada kupon retensi yang dibuat
+    // — server tidak punya aksi itu, jadi klaimnya dihapus dari UI.
+    const res = await publishWinners(eventId, chosen)
+    if (!res.ok) { toast(res.message, 'error'); return }
     setSelections({}); setActiveSlot(null)
-    toast(`${chosen.length} pemenang diterbitkan. Kupon retensi otomatis dibuat.`)
+    toast(`${chosen.length} pemenang diterbitkan.`)
   }
 
   const eventWinners = state.winners.filter((w) => w.eventId === eventId)
@@ -309,7 +314,8 @@ export function Penjurian() {
                   return (
                     <div key={photo.id} className={`group relative aspect-[4/5] overflow-hidden rounded-xl border ${isActivePick ? 'border-brand-500 ring-2 ring-brand-300' : pickedFor ? 'border-gold-300 ring-2 ring-gold-200' : photo.isShortlisted ? 'border-amber-300' : 'border-slate-200'}`}>
                       <button className="h-full w-full" onClick={() => pick(reg.id, photo.id, photo.rawPhotoUrl, reg.childFullName)} aria-label={`Pilih foto ${reg.childFullName} untuk slot aktif`}>
-                        <img src={photo.rawPhotoUrl} alt={reg.childFullName} className="h-full w-full object-cover" />
+                        {/* C3: foto lewat proksi getPhoto (PhotoImg). */}
+                        <PhotoImg photoId={photo.id} src={photo.rawPhotoUrl} alt={reg.childFullName} className="h-full w-full object-cover" />
                         <span className="absolute inset-x-0 bottom-0 bg-slate-900/75 px-1.5 pb-1 pt-5 text-left text-[10px] text-white">
                           <span className="block truncate font-semibold">{reg.childFullName}</span>
                           <span className="mt-0.5 flex items-center gap-1.5 text-slate-200">
@@ -364,7 +370,7 @@ export function Penjurian() {
                     const isSel = (customPhotoId || customReg.photos[0]?.id) === p.id
                     return (
                       <button key={p.id} type="button" onClick={() => setCustomPhotoId(p.id)} aria-pressed={isSel} aria-label={`Jadikan foto ke-${p.photoIndex} sebagai foto pemenang`} className={`app-press relative overflow-hidden rounded-lg ${isSel ? 'ring-2 ring-brand-500 ring-offset-1' : 'opacity-70 hover:opacity-100'}`}>
-                        <img src={p.rawPhotoUrl} alt={`Foto ke-${p.photoIndex} ${customReg.childFullName}`} className="h-16 w-14 object-cover" />
+                        <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ke-${p.photoIndex} ${customReg.childFullName}`} className="h-16 w-14 object-cover" />
                         {isSel && <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-600 text-white"><Check size={10} strokeWidth={3.5} /></span>}
                       </button>
                     )
@@ -402,10 +408,11 @@ export function Penjurian() {
           <div className="space-y-1.5">
             {eventWinners.map((w) => {
               const reg = state.registrations.find((r) => r.id === w.registrationId)
-              // Foto kemenangan selalu tampil di baris pemenang: URL
-              // terpilih dari server, dengan cadangan foto terpilih /
-              // foto pertama dari data pendaftaran staf.
-              const winPhoto = w.selectedPhotoUrl ?? reg?.photos.find((p) => p.id === w.selectedPhotoId)?.rawPhotoUrl ?? reg?.photos[0]?.rawPhotoUrl
+              // Foto kemenangan selalu tampil di baris pemenang: id foto
+              // terpilih dipakai PhotoImg (getPhoto); selectedPhotoUrl
+              // kosong di mode GAS.
+              const winPhotoObj = reg?.photos.find((p) => p.id === w.selectedPhotoId) ?? reg?.photos[0]
+              const winPhoto = winPhotoObj?.rawPhotoUrl ?? w.selectedPhotoUrl
               // Detail hadiah dirender sebagai segmen yang membungkus utuh
               // per frasa (bukan satu kalimat panjang yang terpotong di
               // tengah frasa). Judul hadiah yang sudah termuat di predikat
@@ -426,7 +433,7 @@ export function Penjurian() {
                       baris seperti sebelumnya. */}
                   <div className="flex min-w-0 flex-1 items-start gap-2.5">
                     {winPhoto ? (
-                      <img src={winPhoto} alt={`Foto pemenang ${reg?.childFullName ?? w.awardTitle}`} className="photo-frame-sm h-16 w-[52px] shrink-0 object-cover sm:h-[72px] sm:w-14" />
+                      <PhotoImg photoId={winPhotoObj?.id} src={winPhoto} alt={`Foto pemenang ${reg?.childFullName ?? w.awardTitle}`} className="photo-frame-sm h-16 w-[52px] shrink-0 object-cover sm:h-[72px] sm:w-14" />
                     ) : (
                       <span className="flex h-16 w-[52px] shrink-0 items-center justify-center rounded-lg bg-gold-50 text-gold-600 ring-1 ring-gold-200 sm:h-[72px] sm:w-14"><Trophy size={17} /></span>
                     )}
@@ -474,7 +481,7 @@ export function Penjurian() {
                     const isSel = editPhotoId === p.id
                     return (
                       <button key={p.id} type="button" onClick={() => setEditPhotoId(p.id)} aria-pressed={isSel} aria-label={`Jadikan foto ke-${p.photoIndex} sebagai foto pemenang`} className={`app-press relative overflow-hidden rounded-lg ${isSel ? 'ring-2 ring-brand-500 ring-offset-1' : 'opacity-70 hover:opacity-100'}`}>
-                        <img src={p.rawPhotoUrl} alt={`Foto ke-${p.photoIndex} ${editReg.childFullName}`} className="h-20 w-16 object-cover" />
+                        <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ke-${p.photoIndex} ${editReg.childFullName}`} className="h-20 w-16 object-cover" />
                         {isSel && <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-600 text-white"><Check size={10} strokeWidth={3.5} /></span>}
                       </button>
                     )
@@ -512,14 +519,19 @@ export function Penjurian() {
         message={deleteWinnerTarget ? `Penetapan "${deleteWinnerTarget.awardTitle}" untuk ${state.registrations.find((r) => r.id === deleteWinnerTarget.registrationId)?.childFullName ?? 'peserta ini'} akan dihapus. Pendaftaran peserta tetap tersimpan.` : ''}
         confirmLabel="Ya, hapus"
         danger
-        onConfirm={() => { if (deleteWinnerTarget) { deleteWinner(deleteWinnerTarget.id); toast('Pemenang dihapus.') } }}
+        onConfirm={async () => {
+          if (!deleteWinnerTarget) return
+          const res = await deleteWinner(deleteWinnerTarget.id)
+          toast(res.message, res.ok ? 'success' : 'error')
+          if (res.ok) setDeleteWinnerTarget(null)
+        }}
       />
 
       <ConfirmDialog
         open={publishOpen}
         onClose={() => setPublishOpen(false)}
         title="Terbitkan pemenang?"
-        message="Hasil penjurian akan dikunci, status event berubah menjadi ANNOUNCED, dan kupon retensi akan dibuat ulang untuk pemenang yang dipilih."
+        message="Hasil penjurian akan dikunci dan status event berubah menjadi ANNOUNCED. Penerbitan hanya bisa dilakukan saat event berstatus CLOSED_JUDGING."
         confirmLabel="Ya, terbitkan"
         onConfirm={doPublish}
       />

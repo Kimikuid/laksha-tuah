@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react'
-import { ArrowDownWideNarrow, Check, Eye, Heart, MessageCircle, Search, Send, TicketX, Trash2, X } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { ArrowDownWideNarrow, Check, Eye, Heart, MessageCircle, RefreshCw, Search, Send, TicketX, Trash2, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Lightbox, Modal, SectionTitle, Select, Tabs } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { formatDate, getEvent, isApprovedStatus, padNumber, participantWaLink, rupiah, SOP_STATUS_LABELS, totalEngagement } from '../../lib/utils'
+import { PhotoImg } from '../../components/PhotoImg'
+import { fetchPhotoDataUrl, resolvePhotoUrls } from '../../lib/gasPhoto'
+import { formatDate, getEvent, isApprovedStatus, normalizeHandle, padNumber, participantWaLink, rupiah, SOP_STATUS_LABELS, totalEngagement } from '../../lib/utils'
 import type { Registration } from '../../types'
 
 const STATUS_TABS = [
@@ -38,9 +41,12 @@ function waMessageFor(r: Registration): string {
 }
 
 export function Verifikasi() {
-  const { state, approveRegistration, rejectRegistration, markPosted, setRegistrationStatus, updateEngagement, releaseCoupon, deleteRegistration } = useStore()
+  const { state, gasError, gasRefresh, approveRegistration, rejectRegistration, markPosted, setRegistrationStatus, updateEngagement, releaseCoupon, deleteRegistration } = useStore()
   const toast = useToast()
-  const [tab, setTab] = useState('PENDING_VERIFY')
+  const [searchParams] = useSearchParams()
+  // mA-5: tab awal bisa dibuka lewat ?tab= (dipakai chip SOP Dashboard).
+  const initialTab = STATUS_TABS.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab')! : 'PENDING_VERIFY'
+  const [tab, setTab] = useState(initialTab)
   const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
   const [detail, setDetail] = useState<Registration | null>(null)
   const [reason, setReason] = useState('')
@@ -51,6 +57,12 @@ export function Verifikasi() {
   const [photoIdx, setPhotoIdx] = useState<number | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  // mA-3: kunci aksi per pendaftaran selama aksi async berjalan (cegah klik ganda).
+  const [busyId, setBusyId] = useState<string | null>(null)
+  // C3: salinan foto detail yang URL-nya sudah di-resolve via getPhoto
+  // (dipakai Lightbox); null = pakai URL lokal apa adanya.
+  const [lbPhotos, setLbPhotos] = useState<Registration['photos'] | null>(null)
+  const [lbProof, setLbProof] = useState<string | null>(null)
 
   const eventRegs = useMemo(() => state.registrations.filter((r) => r.eventId === eventId), [state.registrations, eventId])
   const counts = useMemo(() => {
@@ -72,8 +84,14 @@ export function Verifikasi() {
   const event = getEvent(state.events, eventId)
   const currentUser = state.currentUser?.id
 
-  const approve = (r: Registration) => {
-    approveRegistration(r.id, currentUser)
+  // CA-1/CA-2: SEMUA aksi tulis staf async — sukses lokal hanya setelah
+  // server menjawab ok; gagal → toast berisi pesan server + gasError.
+  const approve = async (r: Registration) => {
+    if (busyId) return
+    setBusyId(r.id)
+    const res = await approveRegistration(r.id, currentUser)
+    setBusyId(null)
+    if (!res.ok) { toast(res.message, 'error'); return }
     setDetail(null)
     toast(`${r.childFullName} disetujui dan mendapat nomor peserta.`)
   }
@@ -83,48 +101,94 @@ export function Verifikasi() {
     setLikes(r.likes ?? 0)
     setComments(r.comments ?? 0)
     setPhotoIdx(null)
+    setLbPhotos(null)
+    setLbProof(null)
+    // C3: resolve URL foto + bukti bayar lewat getPhoto (mode GAS).
+    void resolvePhotoUrls(r.photos).then(setLbPhotos)
+    if (r.paymentProofPhotoId) void fetchPhotoDataUrl(r.paymentProofPhotoId).then((u) => setLbProof(u))
+    else if (r.paymentProofUrl) setLbProof(r.paymentProofUrl)
   }
 
-  const saveEngagement = () => {
-    if (!detail) return
-    updateEngagement(detail.id, likes, comments)
-    toast(`Interaksi ${detail.childFullName} disimpan: ${likes} like, ${comments} komentar.`)
+  const saveEngagement = async () => {
+    if (!detail || busyId) return
+    // CA-1: clamp 0–1.000.000 (sama seperti server) sebelum dikirim.
+    const l = Math.min(1000000, Math.max(0, Math.floor(likes) || 0))
+    const c = Math.min(1000000, Math.max(0, Math.floor(comments) || 0))
+    setLikes(l); setComments(c)
+    setBusyId(detail.id)
+    const res = await updateEngagement(detail.id, l, c)
+    setBusyId(null)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    toast(`Interaksi ${detail.childFullName} disimpan: ${l} like, ${c} komentar.`)
   }
 
-  const advance = (r: Registration) => {
+  const advance = async (r: Registration) => {
+    if (busyId) return
+    setBusyId(r.id)
+    let res
     if (r.status === 'REGISTERED') {
-      markPosted(r.id)
+      res = await markPosted(r.id)
+      setBusyId(null)
+      if (!res.ok) { toast(res.message, 'error'); return }
       toast(`${r.childFullName} ditandai sudah diposting.`)
     } else if (r.status === 'PUBLISHED') {
-      setRegistrationStatus(r.id, 'JUDGED')
+      res = await setRegistrationStatus(r.id, 'JUDGED')
+      setBusyId(null)
+      if (!res.ok) { toast(res.message, 'error'); return }
       toast(`${r.childFullName} masuk tahap dinilai.`)
     } else if (r.status === 'JUDGED') {
-      setRegistrationStatus(r.id, 'FULFILLED')
+      res = await setRegistrationStatus(r.id, 'FULFILLED')
+      setBusyId(null)
+      if (!res.ok) { toast(res.message, 'error'); return }
       toast(`${r.childFullName} ditandai selesai / hadiah terkirim.`)
+    } else {
+      setBusyId(null)
     }
   }
-  const reject = () => {
-    if (!detail) return
-    rejectRegistration(detail.id, reason.trim() || 'Tidak memenuhi ketentuan lomba.')
+  const reject = async () => {
+    if (!detail || busyId) return
+    setBusyId(detail.id)
+    const res = await rejectRegistration(detail.id, reason.trim() || 'Tidak memenuhi ketentuan lomba.')
+    setBusyId(null)
+    if (!res.ok) { toast(res.message, 'error'); return }
     setDetail(null); setReason('')
+    toast('Pendaftaran ditolak.')
   }
+
+  // MA-19: peringatan duplikat nama+IG di event yang sama (server juga
+  // menolak duplikat saat daftar; ini pengingat saat verifikasi manual).
+  const detailDupes = detail
+    ? state.registrations.filter((x) => x.id !== detail.id && x.eventId === detail.eventId && x.status !== 'REJECTED'
+      && x.childFullName.trim().toLowerCase() === detail.childFullName.trim().toLowerCase()
+      && normalizeHandle(x.instagramHandle) === normalizeHandle(detail.instagramHandle))
+    : []
 
   const rowActions = (r: Registration) => (
     <>
       <Button size="sm" variant="ghost" onClick={() => openDetail(r)}><Eye size={14} /> Detail</Button>
       {tab === 'PENDING_VERIFY' && <>
-        <Button size="sm" variant="danger" onClick={() => { openDetail(r); setReason('') }} aria-label={`Tolak ${r.childFullName}`}><X size={14} /></Button>
-        <Button size="sm" onClick={() => approve(r)}><Check size={14} /> Approve</Button>
+        <Button size="sm" variant="danger" disabled={busyId === r.id} onClick={() => { openDetail(r); setReason('') }} aria-label={`Tolak ${r.childFullName}`}><X size={14} /></Button>
+        <Button size="sm" disabled={busyId === r.id} onClick={() => void approve(r)}><Check size={14} /> {busyId === r.id ? 'Memproses…' : 'Approve'}</Button>
       </>}
-      {r.status === 'REGISTERED' && <Button size="sm" variant="ghost" onClick={() => advance(r)}><Send size={14} /> Tandai Diposting</Button>}
-      {r.status === 'PUBLISHED' && <Button size="sm" variant="ghost" onClick={() => advance(r)}>Masuk Penjurian</Button>}
-      {r.status === 'JUDGED' && <Button size="sm" variant="ghost" onClick={() => advance(r)}>Tandai Selesai</Button>}
+      {r.status === 'REGISTERED' && <Button size="sm" variant="ghost" disabled={busyId === r.id} onClick={() => void advance(r)}><Send size={14} /> Tandai Diposting</Button>}
+      {r.status === 'PUBLISHED' && <Button size="sm" variant="ghost" disabled={busyId === r.id} onClick={() => void advance(r)}>Masuk Penjurian</Button>}
+      {r.status === 'JUDGED' && <Button size="sm" variant="ghost" disabled={busyId === r.id} onClick={() => void advance(r)}>Tandai Selesai</Button>}
       {isApprovedStatus(r.status) && <Badge tone="green">#{padNumber(r.participantNumber ?? 0)}</Badge>}
     </>
   )
 
   return (
     <div className="space-y-3">
+      {/* CA-2: banner error server + tombol muat ulang — aksi staf yang
+          gagal tidak lagi diam-diam sukses lokal. */}
+      {gasError && (
+        <Card className="border-rose-200 bg-rose-50 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 flex-1 text-xs leading-relaxed text-rose-800"><strong>Gagal sinkron ke server:</strong> {gasError}</p>
+            <Button size="sm" variant="ghost" onClick={() => void gasRefresh()}><RefreshCw size={13} /> Muat ulang data</Button>
+          </div>
+        </Card>
+      )}
       <Card>
         <SectionTitle title="Antrean Verifikasi" subtitle="Periksa foto, bukti transfer, dan klaim kupon sebelum menyetujui" action={
           <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48" aria-label="Pilih event verifikasi">
@@ -163,7 +227,7 @@ export function Verifikasi() {
                   <article key={r.id} className="rounded-2xl border border-[var(--line)] bg-white p-3">
                     <div className="flex items-start gap-2.5">
                       {r.photos[0]
-                        ? <button onClick={() => openDetail(r)} aria-label={`Lihat detail ${r.childFullName}`} className="shrink-0 overflow-hidden rounded-xl border border-slate-200"><img src={r.photos[0].rawPhotoUrl} alt={`Foto pertama ${r.childFullName}`} className="h-12 w-10 object-cover" /></button>
+                        ? <button onClick={() => openDetail(r)} aria-label={`Lihat detail ${r.childFullName}`} className="shrink-0 overflow-hidden rounded-xl border border-slate-200"><PhotoImg photoId={r.photos[0].id} src={r.photos[0].rawPhotoUrl} alt={`Foto pertama ${r.childFullName}`} className="h-12 w-10 object-cover" /></button>
                         : <span className="flex h-12 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 font-display text-base font-bold text-brand-700">{r.childFullName.charAt(0)}</span>}
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-bold text-slate-900">{r.childFullName}</p>
@@ -224,8 +288,18 @@ export function Verifikasi() {
               <p><span className="text-slate-500">Instagram:</span> {detail.instagramHandle}</p>
               <p><span className="text-slate-500">WhatsApp:</span> {detail.whatsappNumber}</p>
               <p><span className="text-slate-500">Status:</span> {SOP_STATUS_LABELS[detail.status] ?? detail.status.replace(/_/g, ' ')}</p>
+              {/* MA-12: rincian pembayaran — paket, metode, dan jumlah. */}
+              <p><span className="text-slate-500">Paket:</span> {event?.packages.find((p) => p.id === detail.packageId)?.packageName ?? '-'}</p>
+              <p><span className="text-slate-500">Metode bayar:</span> {detail.paymentMethodLabel ?? detail.paymentMethod ?? '-'}</p>
+              <p><span className="text-slate-500">Tagihan:</span> {rupiah(detail.originalAmount)}{detail.discountAmount > 0 ? ` − diskon ${rupiah(detail.discountAmount)}` : ''} = <strong>{rupiah(detail.finalAmount)}</strong></p>
               <p className="col-span-2"><span className="text-slate-500">Interaksi IG:</span> {detail.likes ?? 0} like · {detail.comments ?? 0} komentar (total {totalEngagement(detail)})</p>
             </div>
+            {/* MA-19: peringatan bila nama+IG sama sudah terdaftar di event ini. */}
+            {detailDupes.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-relaxed text-amber-900 sm:text-xs">
+                <strong>Kemungkinan duplikat:</strong> {detailDupes.map((d) => `${d.childFullName} (#${padNumber(d.participantNumber ?? 0)} · ${SOP_STATUS_LABELS[d.status] ?? d.status})`).join(', ')} sudah terdaftar di event ini dengan nama dan Instagram yang sama. Periksa sebelum menyetujui.
+              </div>
+            )}
             {/* Kabari peserta lewat WhatsApp: pesan sudah terisi sesuai
                 status terakhirnya — Admin tinggal ketuk & kirim. Tidak ada
                 pengiriman otomatis. */}
@@ -248,7 +322,8 @@ export function Verifikasi() {
               <div className="flex flex-wrap gap-1.5">
                 {detail.photos.map((p, i) => (
                   <button key={p.id} onClick={() => setPhotoIdx(i)} aria-label={`Lihat besar foto ${p.photoIndex}`} className="app-press overflow-hidden rounded-lg border border-slate-200">
-                    <img src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-16 w-13 object-cover sm:h-20 sm:w-16" />
+                    {/* C3: foto lewat proksi getPhoto (PhotoImg). */}
+                    <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-16 w-13 object-cover sm:h-20 sm:w-16" />
                   </button>
                 ))}
               </div>
@@ -264,11 +339,12 @@ export function Verifikasi() {
                 </div>
               </div>
             )}
-            {detail.paymentProofUrl && (
+            {(detail.paymentProofUrl || detail.paymentProofPhotoId) && (
               <div>
                 <p className="label">Bukti Transfer — ketuk untuk memperbesar</p>
                 <button onClick={() => setPhotoIdx(detail.photos.length)} aria-label="Lihat besar bukti transfer" className="app-press overflow-hidden rounded-lg border border-slate-200">
-                  <img src={detail.paymentProofUrl} alt="Bukti transfer" className="h-28 object-cover sm:h-36" />
+                  {/* C3: bukti bayar lewat proksi getPhoto (paymentProofPhotoId). */}
+                  <PhotoImg photoId={detail.paymentProofPhotoId} src={detail.paymentProofUrl} alt="Bukti transfer" className="h-28 object-cover sm:h-36" />
                 </button>
               </div>
             )}
@@ -297,7 +373,7 @@ export function Verifikasi() {
             {detail.status === 'PENDING_VERIFY' && (
               <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-3 sm:flex-row sm:items-end">
                 <Input className="flex-1" label="Alasan Penolakan" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Isi jika menolak pendaftar" />
-                <div className="flex gap-2"><Button variant="ghost" onClick={() => setDetail(null)}>Batal</Button><Button variant="danger" onClick={reject}>Tolak</Button><Button onClick={() => approve(detail)}><Check size={14} /> Approve</Button></div>
+                <div className="flex gap-2"><Button variant="ghost" onClick={() => setDetail(null)}>Batal</Button><Button variant="danger" disabled={busyId === detail.id} onClick={() => void reject()}>Tolak</Button><Button disabled={busyId === detail.id} onClick={() => void approve(detail)}><Check size={14} /> {busyId === detail.id ? 'Memproses…' : 'Approve'}</Button></div>
               </div>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
@@ -332,8 +408,8 @@ export function Verifikasi() {
 
       <Lightbox
         images={detail ? [
-          ...detail.photos.map((p) => ({ src: p.rawPhotoUrl, alt: `Foto ${p.photoIndex} ${detail.childFullName}`, caption: `${detail.childFullName} · Foto ke-${p.photoIndex}` })),
-          ...(detail.paymentProofUrl ? [{ src: detail.paymentProofUrl, alt: 'Bukti transfer', caption: `Bukti transfer · ${detail.childFullName}` }] : []),
+          ...(lbPhotos ?? detail.photos).map((p) => ({ src: p.rawPhotoUrl, alt: `Foto ${p.photoIndex} ${detail.childFullName}`, caption: `${detail.childFullName} · Foto ke-${p.photoIndex}` })),
+          ...(lbProof ? [{ src: lbProof, alt: 'Bukti transfer', caption: `Bukti transfer · ${detail.childFullName}` }] : []),
         ] : []}
         index={photoIdx}
         onClose={() => setPhotoIdx(null)}

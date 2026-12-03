@@ -43,8 +43,11 @@ export function Publikasi() {
   const event = state.events.find((e) => e.id === eventId) ?? state.events[0]
   const posters = useMemo(() => (event ? getSopPosters(event, state.prizes) : []), [event, state.prizes])
   const catalog = useMemo(() => (event ? getCaptionCatalog(event, state.prizes) : []), [event, state.prizes])
+  // mA-8: contoh caption hanya dari peserta yang fotonya SUDAH DIPOSTING
+  // (PUBLISHED ke atas) — peserta REGISTERED yang belum diposting tidak
+  // boleh jadi contoh caption publikasi.
   const sampleRegs = useMemo(
-    () => state.registrations.filter((r) => r.eventId === eventId && r.participantNumber != null).slice(0, 3),
+    () => state.registrations.filter((r) => r.eventId === eventId && r.status !== 'PENDING_VERIFY' && r.status !== 'REGISTERED' && r.status !== 'REJECTED' && r.participantNumber != null).slice(0, 3),
     [state.registrations, eventId],
   )
 

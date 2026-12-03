@@ -76,11 +76,14 @@ export const couponDiscount = (coupon: Coupon | null | undefined, pkg: EventPack
  * `pkg` boleh paket katalog (id string) atau paket legacy (id number).
  */
 export const eventCouponDiscount = (
-  coupon: { discountType: 'fixed' | 'percent'; discountValue: number; appliesToPackageIds: string[] } | null | undefined,
+  coupon: { discountType: 'fixed' | 'percent' | 'full'; discountValue: number; appliesToPackageIds: string[] } | null | undefined,
   pkg: { id: number | string; price: number } | undefined,
 ): number => {
   if (!coupon || !pkg) return 0
   if (coupon.appliesToPackageIds.length > 0 && !coupon.appliesToPackageIds.includes(String(pkg.id))) return 0
+  // C5/OC-7: 'full' (Golden Ticket) menutup harga paket penuh — sama
+  // seperti server couponDiscount_ (Code.gs) yang mengembalikan pkg.price.
+  if (coupon.discountType === 'full') return pkg.price
   if (coupon.discountType === 'percent') {
     const pct = Math.max(0, Math.min(100, coupon.discountValue))
     return Math.min(pkg.price, Math.round((pkg.price * pct) / 100))
@@ -267,17 +270,31 @@ export const normalizeWa = (wa: string): string => {
 export interface WaValidation { ok: boolean; message?: string }
 
 /**
- * Validasi nomor WA Indonesia: diawali 08 atau +62/62, total 9–14 digit.
- * Contoh valid: 081234567890, +6281234567890, 6281234567890.
+ * Validasi nomor WA Indonesia — SATU regex + SATU pesan dengan server
+ * (M21; Code.gs validateWa_): setelah normalisasi 08/+62 → 62, nomor
+ * harus `62[89]` diikuti 7–12 digit. Pesan error identik dengan server.
  */
 export const validateWaNumber = (wa: string): WaValidation => {
-  const raw = wa.trim().replace(/[\s\-.]/g, '')
-  if (!/^(08\d+|\+62\d+|62\d+)$/.test(raw)) {
-    return { ok: false, message: 'Nomor WhatsApp harus diawali 08 atau +62/62 dan hanya berisi angka.' }
+  const normalized = normalizeWa(wa)
+  if (!normalized || !/^62[89]\d{7,12}$/.test(normalized)) {
+    return { ok: false, message: 'Nomor WhatsApp tidak valid. Gunakan nomor Indonesia yang diawali 08 atau +62.' }
   }
-  const digits = raw.replace(/^\+/, '')
-  if (digits.length < 9 || digits.length > 14) {
-    return { ok: false, message: 'Nomor WhatsApp harus 9–14 digit.' }
+  return { ok: true }
+}
+
+/** Validasi tanggal lahir (M14 — sama seperti server classifyAge_):
+ *  tanggal harus valid dan tidak di masa depan. ageInMonths sendiri tetap
+ *  meng-clamp ke 0 (dipakai test utilitas) — penolakan dilakukan di sini,
+ *  di titik validasi formulir, sebelum submit. */
+export const validateBirthDate = (birthDate: string): { ok: boolean; message?: string } => {
+  const d = new Date(birthDate)
+  if (!birthDate || Number.isNaN(d.getTime())) {
+    return { ok: false, message: 'Tanggal lahir tidak valid.' }
+  }
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  if (d.getTime() > today.getTime()) {
+    return { ok: false, message: 'Tanggal lahir tidak valid atau masih di masa depan.' }
   }
   return { ok: true }
 }
@@ -558,9 +575,27 @@ export const eventPrizes = (eventId: number, prizes: Prize[]): Prize[] =>
 export const mainPrizes = (eventId: number, prizes: Prize[]): Prize[] =>
   eventPrizes(eventId, prizes).filter((p) => p.awardGroup === 'MAIN_CATEGORY')
 
-/** Total uang tunai hadiah utama — dihitung dari daftar hadiah, bukan angka tetap. */
+/**
+ * Jumlah slot pemenang satu hadiah (OC-5 — sama seperti server
+ * prizeSlotCount_): predikat Baby/Kids = 1 slot, ALL/kosong = 2 slot
+ * (dua pemenang per predikat, Baby + Kids).
+ */
+export const prizeSlotCount = (prize: Pick<Prize, 'categoryScope'>): number =>
+  prize.categoryScope === 'BABY' || prize.categoryScope === 'KIDS' ? 1 : 2
+
+/** Rincian total tunai per predikat (OC-5 — cermin server prizeCashBreakdown_). */
+export const prizeCashBreakdown = (prizes: Prize[]): { prizeId: Prize['id']; name: string; cashPerSlot: number; slots: number; totalCash: number }[] =>
+  prizes
+    .filter((p) => p.awardGroup === 'MAIN_CATEGORY')
+    .map((p) => {
+      const slots = prizeSlotCount(p)
+      return { prizeId: p.id, name: p.title, cashPerSlot: p.cashAmount, slots, totalCash: p.cashAmount * slots }
+    })
+
+/** Total uang tunai hadiah utama — per SLOT pemenang (OC-5), bukan sekali
+ *  per hadiah: 4 hadiah tunai SOP × 2 slot = Rp 850.000. */
 export const totalPrizeCash = (prizes: Prize[]): number =>
-  prizes.filter((p) => p.awardGroup === 'MAIN_CATEGORY').reduce((s, p) => s + p.cashAmount, 0)
+  prizes.filter((p) => p.awardGroup === 'MAIN_CATEGORY').reduce((s, p) => s + p.cashAmount * prizeSlotCount(p), 0)
 
 export const certificateLabel = (c?: string | null): string =>
   c === 'PIAGAM' ? 'Piagam' : c === 'NONE' ? 'Tanpa sertifikat' : 'E-Piagam'

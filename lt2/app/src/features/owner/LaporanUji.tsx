@@ -66,12 +66,11 @@ export function LaporanUji() {
     toast(`Event TEST dibuat sebagai DRAFT (Event Ke-${created.eventNumber}). Isi data ujinya dari daftar di bawah.`)
   }, [pendingTestTitle, state.events])
 
-  const createTestEvent = (source: ContestEvent) => {
+  const createTestEvent = async (source: ContestEvent) => {
     setBusy(`dup-${source.id}`)
-    // ADAPTASI: duplicateEvent lt2 sinkron (eventId) => id baru | null
-    // dan tidak menerima judul; judul TEST diterapkan oleh useEffect di
-    // atas begitu event hasil duplikat muncul di state.
-    const newId = duplicateEvent(source.id)
+    // duplicateEvent kini async (mode GAS menunggu server); judul TEST
+    // diterapkan oleh useEffect di atas begitu event hasil duplikat muncul.
+    const newId = await duplicateEvent(source.id)
     if (newId == null) {
       toast('Gagal membuat event TEST.', 'error')
       setBusy('')
@@ -81,12 +80,11 @@ export function LaporanUji() {
     setBusy('')
   }
 
-  const seed = (ev: ContestEvent) => {
+  const seed = async (ev: ContestEvent) => {
     setBusy(`seed-${ev.id}`)
-    // ADAPTASI: seedTestData lt2 sinkron (eventId) => { ok, message,
-    // adminPassword? } — tanpa hitungan peserta/pemenang seperti live;
-    // pesannya dipakai apa adanya.
-    const res = seedTestData(ev.id)
+    // seedTestData kini async — mode GAS memakai aksi server
+    // seedTestEvent, mode lokal mengisi dataset dummy lokal.
+    const res = await seedTestData(ev.id)
     if (!res.ok) {
       toast(res.message, 'error')
     } else {
@@ -96,12 +94,12 @@ export function LaporanUji() {
     setBusy('')
   }
 
-  const removeTestEvent = () => {
+  const removeTestEvent = async () => {
     if (!deleteTarget) return
     setBusy(`del-${deleteTarget.id}`)
-    // ADAPTASI: deleteTestEvent lt2 sinkron (eventId) => ActionResult —
-    // tanpa rincian jumlah baris terhapus seperti live.
-    const res = deleteTestEvent(deleteTarget.id)
+    // deleteTestEvent kini async — mode GAS memakai aksi server
+    // deleteTestEvent (tanpa rincian jumlah baris terhapus seperti live).
+    const res = await deleteTestEvent(deleteTarget.id)
     toast(res.message, res.ok ? 'success' : 'error')
     if (res.ok) setDeleteTarget(null)
     setBusy('')

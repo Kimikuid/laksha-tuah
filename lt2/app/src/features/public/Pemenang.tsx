@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { Award, Download, Trophy } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
+import { PhotoImg } from '../../components/PhotoImg'
 import { certificateLabel, getEvent, rupiah, winnerTrophyLabel } from '../../lib/utils'
 import { downloadCertificate } from '../../lib/certificate'
-import { handleImgError } from './imgFallback'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration, Winner } from '../../types'
 
@@ -74,8 +74,10 @@ export function Pemenang() {
                     {/* m26: foto lebih besar di HP (sebelumnya hanya 56 px);
                         m35: pemenang tanpa foto mendapat placeholder
                         berbingkai, bukan kartu tanpa foto. */}
-                    {photoUrl ? (
-                      <img src={photoUrl} alt={w.childFullName} onError={handleImgError} className="photo-frame-sm h-20 w-16 shrink-0 object-cover sm:h-24 sm:w-20" />
+                    {/* C3/C10: foto pemenang lewat proksi getPhoto
+                        (selectedPhotoId); selectedPhotoUrl kosong di mode GAS. */}
+                    {(w.selectedPhotoId || photoUrl) ? (
+                      <PhotoImg photoId={w.selectedPhotoId} src={photoUrl || undefined} alt={w.childFullName ?? 'Pemenang'} className="photo-frame-sm h-20 w-16 shrink-0 object-cover sm:h-24 sm:w-20" />
                     ) : (
                       <span className="flex h-20 w-16 shrink-0 flex-col items-center justify-center rounded-lg border-2 border-dashed border-gold-300 bg-gold-50 text-gold-500 sm:h-24 sm:w-20" aria-label="Foto pemenang belum tersedia">
                         <Trophy size={18} />

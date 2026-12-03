@@ -5,9 +5,11 @@ import { Badge, Button, Card, EmptyState, Input, SectionTitle, Select } from '..
 import { useToast } from '../../components/ui'
 import { downloadDataUrl, getEvent, isApprovedStatus, padNumber, totalEngagement } from '../../lib/utils'
 import { buildParticipantCaption } from '../../lib/publication'
-import { downloadZip, renderTemplate } from '../../lib/canvasEngine'
+import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderTemplateDetailed } from '../../lib/canvasEngine'
 import { resolveArtwork } from '../../lib/assetStore'
-import { buildRows, downloadTypeZip, generateType } from '../../lib/assetGenerator'
+import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
+import { PhotoImg } from '../../components/PhotoImg'
+import { buildRowsDetailed, downloadTypeZip, generateType } from '../../lib/assetGenerator'
 import type { GeneratedDesign, Registration } from '../../types'
 
 export function AsetPeserta() {
@@ -26,7 +28,14 @@ export function AsetPeserta() {
 
   if (!template) return <Card><p className="text-sm text-slate-500">Template frame peserta belum tersedia.</p></Card>
 
-  const renderOne = async (reg: Registration, photoUrl: string) => renderTemplate({
+  // A1/C3: foto peserta di mode GAS tidak punya URL (rawPhotoUrl '') —
+  // resolve dulu lewat proksi getPhoto sebelum render/generate.
+  const resolvePhotoUrl = async (p: { id: string; rawPhotoUrl?: string }) => {
+    if (p.rawPhotoUrl) return p.rawPhotoUrl
+    return fetchPhotoDataUrl(p.id)
+  }
+
+  const renderOne = async (reg: Registration, photoUrl: string) => renderTemplateDetailed({
     template, photoUrl,
     data: {
       nama_anak: reg.childFullName,
@@ -39,23 +48,40 @@ export function AsetPeserta() {
   const downloadAll = async (reg: Registration) => {
     setBusy(reg.id)
     try {
-      const files = await Promise.all(reg.photos.map(async (p, i) => ({
-        name: `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + i)}.png`,
-        dataUrl: await renderOne(reg, p.rawPhotoUrl),
-      })))
+      const files: { name: string; dataUrl: string }[] = []
+      const failedPhotos: string[] = []
+      let usedFallback = false
+      for (let i = 0; i < reg.photos.length; i++) {
+        const p = reg.photos[i]!
+        const url = await resolvePhotoUrl(p)
+        if (!url) { failedPhotos.push(`foto ke-${p.photoIndex}`); continue }
+        const r = await renderOne(reg, url)
+        if (r.photoFailed) { failedPhotos.push(`foto ke-${p.photoIndex}`); continue }
+        if (r.usedGenericFallback) usedFallback = true
+        files.push({
+          name: `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + i)}.png`,
+          dataUrl: r.dataUrl,
+        })
+      }
+      if (!files.length) { toast('Semua foto gagal dimuat — frame tidak dibuat.', 'error'); return }
       await downloadZip(files, `frame-${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}.zip`)
-      toast(`${files.length} frame berhasil diunduh.`)
+      toast(`${files.length} frame berhasil diunduh.${failedPhotos.length ? ` Gagal: ${failedPhotos.join(', ')}.` : ''}${usedFallback ? ` ${GENERIC_FALLBACK_LABEL}.` : ''}`, failedPhotos.length || usedFallback ? 'error' : 'success')
     } catch { toast('Gagal merender frame.', 'error') }
-    setBusy(null)
+    finally { setBusy(null) }
   }
 
-  const downloadOne = async (reg: Registration, url: string, index: number) => {
+  const downloadOne = async (reg: Registration, photo: Registration['photos'][number], index: number) => {
     setBusy(`${reg.id}-${index}`)
     try {
-      const dataUrl = await renderOne(reg, url)
-      downloadDataUrl(dataUrl, `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + index)}.png`)
+      const url = await resolvePhotoUrl(photo)
+      if (!url) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
+      // A8: renderTemplateDetailed melaporkan foto gagal + fallback generik.
+      const r = await renderOne(reg, url)
+      if (r.photoFailed) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
+      downloadDataUrl(r.dataUrl, `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + index)}.png`)
+      if (r.usedGenericFallback) toast(GENERIC_FALLBACK_LABEL, 'info')
     } catch { toast('Gagal merender frame.', 'error') }
-    setBusy(null)
+    finally { setBusy(null) }
   }
 
   const generateAll = async () => {
@@ -64,12 +90,26 @@ export function AsetPeserta() {
     setGenerating(true)
     setSummary('')
     try {
-      const rows = buildRows(state, eventId, 'PARTICIPANT_FRAME')
-      const { files, failed } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
+      // A1: foto di-resolve dulu (mode GAS: rawPhotoUrl kosong) agar
+      // buildRows tidak memakai URL kosong.
+      const resolvedRegs = await resolveRegistrationPhotos(approved)
+      const resolvedState = {
+        ...state,
+        registrations: state.registrations.map((r) => resolvedRegs.find((x) => x.id === r.id) ?? r),
+      }
+      const { rows, skipped } = buildRowsDetailed(resolvedState, eventId, 'PARTICIPANT_FRAME')
+      // A11: actor diteruskan agar generatedBy berisi nama pelaku.
+      const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
         setProgress(`${d}/${t} · ${title}`)
-      })
+      }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf' })
       if (files.length) await downloadTypeZip('PARTICIPANT_FRAME', files)
-      setSummary(`${files.length}/${rows.length} berhasil${failed.length ? ` · gagal: ${failed.join(', ')}` : ''}`)
+      const parts = [
+        `${files.length}/${rows.length} berhasil`,
+        failed.length ? `gagal: ${failed.join(', ')}` : '',
+        skipped.length ? `dilewati: ${skipped.map((s) => s.title).join(', ')}` : '',
+        warnings.length ? `peringatan: ${warnings.join('; ')}` : '',
+      ].filter(Boolean)
+      setSummary(parts.join(' · '))
       toast(`${files.length} desain berhasil digenerate.`, failed.length ? 'error' : 'success')
     } catch (error) {
       setSummary(error instanceof Error ? error.message : 'Gagal generate.')
@@ -119,6 +159,11 @@ export function AsetPeserta() {
             {summary && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{summary}</p>}
           </div>
         )}
+        {/* A6: label jujur bila template memakai fallback generik (master
+            PSD tidak termuat) — hasil unduhan bukan desain master. */}
+        {isGenericFallbackTemplate(template) && (
+          <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">{GENERIC_FALLBACK_LABEL} — unduh frame memakai desain sederhana sampai master PSD dipasang di halaman Template.</p>
+        )}
         {approved.length === 0 ? (
           <EmptyState icon={<ImageIcon size={28} />} title="Belum ada peserta disetujui" description="Approve pendaftar di halaman Verifikasi untuk menghasilkan aset." />
         ) : (
@@ -135,7 +180,7 @@ export function AsetPeserta() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" variant="ghost" onClick={() => copyCaption(reg)}><ClipboardCopy size={14} /> Caption</Button>
-                    <Button size="sm" variant="ghost" onClick={() => { markPosted(reg.id); toast('Ditandai sudah diposting.') }} disabled={reg.isPostedToIg}>
+                    <Button size="sm" variant="ghost" onClick={async () => { const res = await markPosted(reg.id); toast(res.message, res.ok ? 'success' : 'error') }} disabled={reg.isPostedToIg}>
                       {reg.isPostedToIg ? <><Check size={14} /> Diposting</> : 'Tandai Posted'}
                     </Button>
                     <Button size="sm" onClick={() => downloadAll(reg)} disabled={busy === reg.id}>
@@ -147,14 +192,15 @@ export function AsetPeserta() {
                   <span className="flex items-center gap-1 text-xs font-semibold text-slate-600"><Heart size={13} className="text-rose-500" /> Interaksi IG (Best Popular)</span>
                   <Input label="Like" type="number" min={0} className="w-24" value={engagementOf(reg).likes} onChange={(e) => setEngagement((prev) => ({ ...prev, [reg.id]: { ...engagementOf(reg), likes: Number(e.target.value) } }))} />
                   <Input label="Komentar" type="number" min={0} className="w-24" value={engagementOf(reg).comments} onChange={(e) => setEngagement((prev) => ({ ...prev, [reg.id]: { ...engagementOf(reg), comments: Number(e.target.value) } }))} />
-                  <Button size="sm" variant="ghost" onClick={() => { const v = engagementOf(reg); updateEngagement(reg.id, v.likes, v.comments); toast(`Interaksi ${reg.childFullName} disimpan.`) }}>Simpan</Button>
+                  <Button size="sm" variant="ghost" onClick={async () => { const v = engagementOf(reg); const res = await updateEngagement(reg.id, v.likes, v.comments); toast(res.message, res.ok ? 'success' : 'error') }}>Simpan</Button>
                   <span className="flex items-center gap-1 text-xs text-slate-500"><MessageCircle size={13} /> Total {totalEngagement(engagementOf(reg))}</span>
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
                   {reg.photos.map((p, i) => (
                     <div key={p.id} className="group relative">
-                      <img src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-24 w-20 rounded-lg border border-slate-200 object-cover" />
-                      <button title="Download frame ini" onClick={() => downloadOne(reg, p.rawPhotoUrl, i)} className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-900/60 text-white opacity-0 transition group-hover:opacity-100">
+                      {/* C3: thumbnail lewat proksi getPhoto. */}
+                      <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-24 w-20 rounded-lg border border-slate-200 object-cover" />
+                      <button title="Download frame ini" onClick={() => downloadOne(reg, p, i)} className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-900/60 text-white opacity-0 transition group-hover:opacity-100">
                         {busy === `${reg.id}-${i}` ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
                       </button>
                     </div>
@@ -171,6 +217,11 @@ export function AsetPeserta() {
               {generated.map((design) => (
                 <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{design.templateType}</Badge></span>
+                  {/* A11: status PSD per desain (pending/ready/failed). */}
+                  <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
+                    PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
+                  </Badge>
+                  {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
                   <Button size="sm" variant="ghost" onClick={() => downloadDesign(design)}><Download size={14} /> PNG</Button>
                   {design.psdKey && <Button size="sm" variant="ghost" onClick={() => downloadPsd(design)}><Download size={14} /> PSD</Button>}
                   <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={14} /></Button>

@@ -5,8 +5,9 @@ import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../.
 import { Badge, Button, Card, EmptyState, Input, Lightbox, Textarea, useToast, type LightboxImage } from '../../components/ui'
 import { downloadCertificate } from '../../lib/certificate'
 import { resolveArtwork } from '../../lib/assetStore'
-import { eventIg, eventWa, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, SOP_STATUS_LABELS, stageIndex, totalEngagement } from '../../lib/utils'
-import { handleImgError } from './imgFallback'
+import { PhotoImg } from '../../components/PhotoImg'
+import { resolvePhotoUrls } from '../../lib/gasPhoto'
+import { eventIg, eventWa, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateWaNumber } from '../../lib/utils'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration } from '../../types'
 
@@ -29,11 +30,9 @@ const timeline = REGISTRATION_STAGES.map((s) => s.label)
 
 const emptyAddress: WinnerAddressInput = { recipientName: '', streetAddress: '', districtCity: '', postalCode: '', recipientPhone: '' }
 
-/** Validasi nomor HP Indonesia yang sama polanya dengan server (normWaId). */
+/** Validasi nomor HP Indonesia — satu helper + satu pesan dengan server (M21). */
 function isValidIdPhone(v: string): boolean {
-  let digits = v.replace(/\D/g, '')
-  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
-  return /^628\d{7,11}$/.test(digits)
+  return validateWaNumber(v).ok
 }
 
 /**
@@ -89,7 +88,7 @@ function WinnerSection({ res, query: _query, onRefresh }: { res: StatusLookupRes
       setError('Data pemenang tidak ditemukan.')
       return
     }
-    const result = submitWinnerAddress(winner.id, res.registration.whatsappNumber, {
+    const result = await submitWinnerAddress(winner.id, res.registration.whatsappNumber, {
       recipientName: f.recipientName,
       addressLine: f.streetAddress,
       districtCity: f.districtCity,
@@ -103,12 +102,9 @@ function WinnerSection({ res, query: _query, onRefresh }: { res: StatusLookupRes
     }
     setJustSaved(true)
     setEditing(false)
-    // m24: JANGAN toast sukses seolah server sudah mengonfirmasi — simpan
-    // alamat di store masih sinkron-lokal + mirror fire-and-forget (lihat
-    // FIX-SPEC-PUBLIK.md M24). Toast jujur: tersimpan di perangkat, sedang
-    // disinkronkan; panel "Alamat tersimpan" hanya muncul setelah lookup
-    // ulang mengonfirmasi addressSubmitted dari server.
-    toast('Alamat tersimpan di perangkat — sedang disinkronkan ke server.', 'info')
+    // M24: submitWinnerAddress kini async dan menunggu jawaban server —
+    // toast sukses berarti server sudah mengonfirmasi alamat tersimpan.
+    toast(result.message || 'Alamat pengiriman tersimpan.')
     await onRefresh()
   }
 
@@ -123,7 +119,7 @@ function WinnerSection({ res, query: _query, onRefresh }: { res: StatusLookupRes
     <div className="mt-3 space-y-2.5">
       {/* Spanduk pemenang: foto kemenangan selalu tampil bersama predikatnya. */}
       <div className="flex items-center gap-3 rounded-xl border border-gold-300 bg-gold-50 px-3 py-3 sm:px-4">
-        {winPhoto && <img src={winPhoto.rawPhotoUrl} alt={`Foto pemenang ${res.registration.childFullName}`} onError={handleImgError} className="photo-frame-sm h-16 w-[52px] shrink-0 object-cover sm:h-20 sm:w-16" />}
+        {winPhoto && <PhotoImg photoId={winPhoto.id} src={winPhoto.rawPhotoUrl} alt={`Foto pemenang ${res.registration.childFullName}`} className="photo-frame-sm h-16 w-[52px] shrink-0 object-cover sm:h-20 sm:w-16" />}
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-gold-600"><Sparkles size={12} /> Selamat, Anda pemenang!</p>
           <p className="mt-0.5 break-words font-display text-sm font-bold leading-snug text-slate-900 sm:text-base">{info.awardTitle}</p>
@@ -444,8 +440,14 @@ export function Status() {
                     // foto mana yang menang.
                     const isWinningPhoto = !!res.winnerInfo && res.winnerInfo.selectedPhotoId === p.id
                     return (
-                      <button key={p.id} onClick={() => setLightbox({ images: r.photos.map((x) => ({ src: x.rawPhotoUrl, alt: `${r.childFullName} foto ${x.photoIndex}`, caption: `${r.childFullName} · Foto ke-${x.photoIndex}${res.winnerInfo && res.winnerInfo.selectedPhotoId === x.id ? ' · Foto pemenang' : ''}` })), index: i })} aria-label={`Lihat besar foto ${p.photoIndex} milik ${r.childFullName}${isWinningPhoto ? ' (foto pemenang)' : ''}`} className={`app-press relative overflow-hidden ${isWinningPhoto ? 'photo-frame-sm' : 'rounded-lg border border-[var(--line)]'}`}>
-                        <img src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} onError={handleImgError} className="h-14 w-11 object-cover sm:h-[4.5rem] sm:w-14" />
+                      <button key={p.id} onClick={async () => {
+                        // C3: Lightbox butuh URL mentah — di mode GAS diisi
+                        // lewat getPhoto saat dibuka.
+                        const resolved = await resolvePhotoUrls(r.photos)
+                        setLightbox({ images: resolved.map((x) => ({ src: x.rawPhotoUrl, alt: `${r.childFullName} foto ${x.photoIndex}`, caption: `${r.childFullName} · Foto ke-${x.photoIndex}${res.winnerInfo && res.winnerInfo.selectedPhotoId === x.id ? ' · Foto pemenang' : ''}` })), index: i })
+                      }} aria-label={`Lihat besar foto ${p.photoIndex} milik ${r.childFullName}${isWinningPhoto ? ' (foto pemenang)' : ''}`} className={`app-press relative overflow-hidden ${isWinningPhoto ? 'photo-frame-sm' : 'rounded-lg border border-[var(--line)]'}`}>
+                        {/* C3: foto lewat proksi getPhoto (PhotoImg). */}
+                        <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-14 w-11 object-cover sm:h-[4.5rem] sm:w-14" />
                         {isWinningPhoto && <span className="absolute inset-x-0 bottom-0 bg-gold-400 py-px text-center text-[8px] font-bold tracking-wide text-gold-900">PEMENANG</span>}
                       </button>
                     )

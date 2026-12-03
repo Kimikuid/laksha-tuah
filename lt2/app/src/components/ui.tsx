@@ -1,6 +1,7 @@
 import { Children, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type ChangeEvent as ReactChangeEvent, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Copy, Info, KeyRound, X, XCircle } from 'lucide-react'
+import { handleImgError } from '../features/public/imgFallback'
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'dark' | 'ghost' | 'danger'
@@ -490,7 +491,8 @@ export function Lightbox({ images, index, onClose, onIndex }: { images: Lightbox
         <button onClick={onClose} aria-label="Tutup pratinjau" className="app-press flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><X size={18} /></button>
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-2" onClick={(e) => e.stopPropagation()}>
-        <img key={current.src} src={current.src} alt={current.alt} className="animate-zoom max-h-full max-w-full rounded-xl object-contain shadow-2xl" />
+        {/* m8: foto gagal muat di Lightbox menampilkan placeholder, bukan rusak. */}
+        <img key={current.src} src={current.src} alt={current.alt} onError={handleImgError} className="animate-zoom max-h-full max-w-full rounded-xl object-contain shadow-2xl" />
         {count > 1 && (
           <>
             <button onClick={() => go(-1)} aria-label="Foto sebelumnya" className="app-press absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/25"><ChevronLeft size={20} /></button>

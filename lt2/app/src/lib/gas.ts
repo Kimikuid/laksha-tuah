@@ -79,7 +79,10 @@ export const unwrapGasResponse = <T>(json: unknown): T => {
 }
 
 // --- Sesi staf GAS (token dari staffLogin, berlaku 24 jam) ---
+// Masa kedaluwarsa dicatat di localStorage berdampingan dengan token
+// (MA-3: RequireStaff menolak sesi kedaluwarsa tanpa menunggu server).
 let sessionMemory: string | null = null
+const GAS_SESSION_EXPIRY_KEY = 'laksha-gas-session-expires-at'
 
 export const getGasSession = (): string | null => {
   if (sessionMemory) return sessionMemory
@@ -91,11 +94,31 @@ export const getGasSession = (): string | null => {
   return sessionMemory
 }
 
-export const setGasSession = (token: string | null): void => {
+/** Masa kedaluwarsa token GAS (ISO) — null bila tidak tercatat. */
+export const getGasSessionExpiry = (): string | null => {
+  try {
+    return localStorage.getItem(GAS_SESSION_EXPIRY_KEY)
+  } catch {
+    return null
+  }
+}
+
+/** Token GAS ada DAN belum kedaluwarsa (bila expiry tercatat). Token lama
+ *  tanpa expiry tercatat dibiarkan lolos — server yang akan menolaknya. */
+export const isGasSessionValid = (): boolean => {
+  if (!getGasSession()) return false
+  const exp = getGasSessionExpiry()
+  if (!exp) return true
+  return new Date(exp).getTime() > Date.now()
+}
+
+export const setGasSession = (token: string | null, expiresAt?: string | null): void => {
   sessionMemory = token
   try {
     if (token) localStorage.setItem(GAS_SESSION_KEY, token)
     else localStorage.removeItem(GAS_SESSION_KEY)
+    if (expiresAt) localStorage.setItem(GAS_SESSION_EXPIRY_KEY, expiresAt)
+    else if (!token) localStorage.removeItem(GAS_SESSION_EXPIRY_KEY)
   } catch {
     // Penyimpanan tidak tersedia — sesi hanya di memori.
   }
@@ -204,14 +227,17 @@ export const resizeImageToJpeg = async (source: Blob | string): Promise<string> 
  * pendaftaran) → GAS membuat/memakai SATU topik Telegram per peserta;
  * `childName` = judul topik sebelum approve. Tanpa keduanya, foto masuk
  * channel lama seperti dulu (kompatibel mundur).
+ * C3: server TIDAK PERNAH lagi mengembalikan URL Telegram — respons hanya
+ * `{photoId, ...}`; `url` dipertahankan opsional demi kompatibilitas
+ * pemanggil lama (selalu undefined di mode GAS).
  */
 export const uploadPhotoToGas = async (
   dataUrlOrBase64: string,
   opts: { caption?: string; registrationId?: string; photoIndex?: number; draftId?: string; childName?: string } = {},
-): Promise<{ photoId: string; url: string; topicId?: number | null; messageId?: number; chatId?: number | string }> => {
+): Promise<{ photoId: string; url?: string; topicId?: number | null; messageId?: number; chatId?: number | string }> => {
   const base64 = dataUrlToBase64(dataUrlOrBase64)
   if (!base64) throw new GasError('Data foto tidak ditemukan.')
-  return gas<{ photoId: string; url: string; topicId?: number | null; messageId?: number; chatId?: number | string }>('uploadPhoto', {
+  return gas<{ photoId: string; url?: string; topicId?: number | null; messageId?: number; chatId?: number | string }>('uploadPhoto', {
     base64,
     caption: opts.caption ?? 'Foto peserta Laksha',
     registrationId: opts.registrationId ?? '',

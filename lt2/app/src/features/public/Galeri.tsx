@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react'
 import { GalleryVerticalEnd, Search } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Card, EmptyState, Input, Lightbox, SectionTitle, Select, Tabs } from '../../components/ui'
+import { PhotoImg } from '../../components/PhotoImg'
 import { isApprovedStatus, padNumber } from '../../lib/utils'
-import { handleImgError } from './imgFallback'
+import { resolvePhotoUrls } from '../../lib/gasPhoto'
 import { OfflineBanner } from './OfflineBanner'
 
 /**
@@ -23,6 +24,15 @@ export function Galeri() {
   const [category, setCategory] = useState('ALL')
   const [query, setQuery] = useState('')
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
+  // C3: Lightbox butuh URL mentah — di mode GAS URL diisi lewat getPhoto
+  // saat dibuka (bukan URL Telegram). `lbImages` null = pakai URL lokal
+  // apa adanya (mode lokal / sebelum resolve selesai).
+  const [lbImages, setLbImages] = useState<{ src: string; alt: string; caption: string }[] | null>(null)
+  const openLightbox = async (i: number) => {
+    setLightboxIdx(i)
+    const resolved = await resolvePhotoUrls(items.map((it) => ({ id: it.photo.id, photoIndex: it.photo.photoIndex, rawPhotoUrl: it.photo.url, isShortlisted: false })))
+    setLbImages(resolved.map((p, j) => ({ src: p.rawPhotoUrl, alt: items[j].name, caption: `${items[j].name} · No. Peserta ${padNumber(items[j].number ?? 0)} · Foto ke-${p.photoIndex}` })))
+  }
 
   // m28: galeri publik hanya menampilkan peserta yang sudah diposting
   // (PUBLISHED ke atas) — peserta REGISTERED yang belum diposting tidak
@@ -84,9 +94,10 @@ export function Galeri() {
         ) : (
           <div key={`${category}-${query}`} className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5">
             {items.map((item, i) => (
-              <button key={item.photo.id} onClick={() => setLightboxIdx(i)} aria-label={`Lihat foto ${item.name} nomor ${padNumber(item.number ?? 0)}`} className="group overflow-hidden rounded-2xl border border-[var(--line)] bg-white text-left transition-colors duration-200 hover:border-brand-200">
+              <button key={item.photo.id} onClick={() => void openLightbox(i)} aria-label={`Lihat foto ${item.name} nomor ${padNumber(item.number ?? 0)}`} className="group overflow-hidden rounded-2xl border border-[var(--line)] bg-white text-left transition-colors duration-200 hover:border-brand-200">
                 <span className="block aspect-square overflow-hidden bg-[var(--surface-alt)]">
-                  <img src={item.photo.url} alt={item.name} loading="lazy" onError={handleImgError} className="h-full w-full object-contain" />
+                  {/* C3: foto lewat proksi getPhoto (PhotoImg), bukan URL mentah. */}
+                  <PhotoImg photoId={item.photo.id} src={item.photo.url} alt={item.name} className="h-full w-full object-contain" />
                 </span>
                 <span className="block px-2 py-1.5">
                   <span className="block truncate text-xs font-semibold text-slate-800">{item.name}</span>
@@ -99,9 +110,9 @@ export function Galeri() {
       </Card>
 
       <Lightbox
-        images={items.map((item) => ({ src: item.photo.url, alt: item.name, caption: `${item.name} · No. Peserta ${padNumber(item.number ?? 0)} · Foto ke-${item.photo.photoIndex}` }))}
+        images={lbImages ?? items.map((item) => ({ src: item.photo.url, alt: item.name, caption: `${item.name} · No. Peserta ${padNumber(item.number ?? 0)} · Foto ke-${item.photo.photoIndex}` }))}
         index={lightboxIdx}
-        onClose={() => setLightboxIdx(null)}
+        onClose={() => { setLightboxIdx(null); setLbImages(null) }}
         onIndex={setLightboxIdx}
       />
     </div>

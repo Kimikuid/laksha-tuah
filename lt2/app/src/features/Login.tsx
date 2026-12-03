@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Camera, Crown, KeyRound, Loader2, LogIn, ShieldCheck, UserRound } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
@@ -19,20 +19,28 @@ import { Button, Input, RecoveryCodeDisplay, useToast } from '../components/ui'
  * Portal publik selalu terbuka tanpa login.
  */
 export function Login() {
-  const { state, gasEnabled, session, signIn, setupOwner, recoverWithCode } = useStore()
+  const { state, gasEnabled, session, signIn, setupOwner, recoverWithCode, gasAuthStatus } = useStore()
   const navigate = useNavigate()
   const toast = useToast()
-  // ADAPTASI PORT (W3): live memakai api.getAuthStatus() (react-query)
-  // untuk needsSetup; lt2 tidak punya api itu — diturunkan dari state
-  // seperti Login lt2 sebelumnya: tanpa sesi GAS, daftar staf tidak
-  // terkirim server sehingga "belum ada akun staf sama sekali" adalah
-  // satu-satunya sinyal setup; lokal: Owner utama belum punya hash kata
-  // sandi. BATAS: di mode GAS tanpa sesi, setup bisa tampil walau Owner
-  // sudah ada (server menolak setupOwner bila Owner sudah ada — errornya
-  // ditampilkan di form); tidak ada aksi getAuthStatus di GAS.
+  // OM-16/C1: di mode GAS, ada/tidaknya Owner ditanyakan langsung ke
+  // server (getAuthStatus, publik) — form setup pertama DISEMBUNYIKAN
+  // bila Owner sudah ada. Tanpa ini, tamu selalu melihat form setup
+  // walau Owner sudah dibuat (server lalu menolak setupOwner).
+  // null = pengecekan masih berjalan (form belum ditampilkan).
+  const [ownerExists, setOwnerExists] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!gasEnabled) return
+    let cancelled = false
+    void gasAuthStatus()
+      .then((r) => { if (!cancelled) setOwnerExists(r.ownerExists) })
+      .catch(() => { if (!cancelled) setOwnerExists(false) })
+    return () => { cancelled = true }
+  }, [gasEnabled, gasAuthStatus])
   const staffUsers = state.staffUsers ?? []
   const primaryOwner = staffUsers.find((u) => u.isPrimaryOwner) ?? staffUsers.find((u) => u.role === 'OWNER')
-  const needsSetup = gasEnabled ? staffUsers.length === 0 : (!primaryOwner || !primaryOwner.passwordHash)
+  const needsSetup = gasEnabled
+    ? ownerExists === false
+    : (!primaryOwner || !primaryOwner.passwordHash)
 
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -50,7 +58,8 @@ export function Login() {
   const submitSetup = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
-    if (password.length < 4) { setError('Password/PIN minimal 4 karakter.'); return }
+    // OM-16: minimum kata sandi disamakan dengan server (8 karakter).
+    if (password.length < 8) { setError('Password/PIN minimal 8 karakter.'); return }
     if (password !== confirm) { setError('Konfirmasi password tidak sama.'); return }
     setBusy(true)
     const res = await setupOwner(name, email, password)
@@ -89,7 +98,8 @@ export function Login() {
   const submitRecover = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
-    if (recNewPw.length < 4) { setError('Password baru minimal 4 karakter.'); return }
+    // OM-16: minimum kata sandi disamakan dengan server (8 karakter).
+    if (recNewPw.length < 8) { setError('Password baru minimal 8 karakter.'); return }
     if (recNewPw !== recConfirm) { setError('Konfirmasi password baru tidak sama.'); return }
     setBusy(true)
     const res = await recoverWithCode(recEmail, recCode, recNewPw)
@@ -137,6 +147,11 @@ export function Login() {
             </Button>
             <Link to="/public/beranda" className="btn btn-ghost mt-2 w-full">Ke portal publik</Link>
           </div>
+        ) : gasEnabled && ownerExists === null ? (
+          <div className="card text-center">
+            <Loader2 size={20} className="mx-auto animate-spin text-brand-600" />
+            <p className="mt-2 text-sm text-slate-500">Memeriksa status akun…</p>
+          </div>
         ) : mode === 'setupCode' ? (
           <div className="card">
             <h2 className="font-display text-base font-bold text-slate-900">Akun Owner siap — simpan kode pemulihan ini</h2>
@@ -174,7 +189,7 @@ export function Login() {
             </p>
             <Input label="Nama Owner" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nama Anda" autoComplete="name" />
             <Input label="Email Owner" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@anda.id" autoComplete="email" />
-            <Input label="Password / PIN baru" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Minimal 4 karakter" autoComplete="new-password" />
+            <Input label="Password / PIN baru" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Minimal 8 karakter" autoComplete="new-password" />
             <Input label="Ulangi password / PIN" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Ketik ulang password" autoComplete="new-password" />
             {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
             <Button type="submit" className="w-full" disabled={busy || !name.trim() || !email.trim() || !password}>
@@ -189,7 +204,7 @@ export function Login() {
             </p>
             <Input label="Email akun Owner" type="email" value={recEmail} onChange={(e) => setRecEmail(e.target.value)} placeholder="email@anda.id" autoComplete="email" />
             <Input label="Kode pemulihan" value={recCode} onChange={(e) => setRecCode(e.target.value.toUpperCase())} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="one-time-code" />
-            <Input label="Password / PIN baru" type="password" value={recNewPw} onChange={(e) => setRecNewPw(e.target.value)} placeholder="Minimal 4 karakter" autoComplete="new-password" />
+            <Input label="Password / PIN baru" type="password" value={recNewPw} onChange={(e) => setRecNewPw(e.target.value)} placeholder="Minimal 8 karakter" autoComplete="new-password" />
             <Input label="Ulangi password / PIN baru" type="password" value={recConfirm} onChange={(e) => setRecConfirm(e.target.value)} placeholder="Ketik ulang password baru" autoComplete="new-password" />
             {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
             <Button type="submit" className="w-full" disabled={busy || !recEmail.trim() || !recCode.trim() || !recNewPw}>
