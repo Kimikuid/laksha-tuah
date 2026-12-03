@@ -1,213 +1,305 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { CreditCard, ImagePlus, Pencil, Plus, QrCode, Trash2, Wallet } from 'lucide-react'
-import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Toggle } from '../../components/ui'
-import { useToast } from '../../components/ui'
-import { deleteArtwork, resolveArtwork, saveArtwork } from '../../lib/assetStore'
-import { readFileAsDataURL, uid } from '../../lib/utils'
-import type { PaymentMethod } from '../../types'
+import { CreditCard, ImagePlus, Landmark, Pencil, Plus, QrCode, Trash2, Wallet } from 'lucide-react'
+import { useStore, type PaymentMethodInput } from '../../store/store'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Toggle, useToast } from '../../components/ui'
+import { resolveArtwork, saveArtwork } from '../../lib/assetStore'
+import { readFileAsDataURL } from '../../lib/utils'
+import type { PaymentMethodItem, PaymentMethodType } from '../../types'
 
-const kindIcon = (kind: PaymentMethod['kind']) =>
-  kind === 'QRIS' ? QrCode : kind === 'Bank' ? CreditCard : Wallet
-
-interface MethodForm {
-  id: string
-  kind: PaymentMethod['kind']
-  label: string
-  accountNumber: string
-  accountName: string
-  qrisImageKey?: string
-  active: boolean
+export const METHOD_META: Record<PaymentMethodType, { label: string; desc: string; icon: typeof QrCode }> = {
+  QRIS: { label: 'QRIS', desc: 'Scan kode QRIS panitia', icon: QrCode },
+  TRANSFER: { label: 'Transfer Bank', desc: 'Transfer ke rekening bank', icon: Landmark },
+  EWALLET: { label: 'E-Wallet', desc: 'DANA, OVO, GoPay, ShopeePay', icon: Wallet },
 }
 
-const blankForm = (): MethodForm => ({
-  id: uid('pay'), kind: 'QRIS', label: '', accountNumber: '', accountName: '', qrisImageKey: undefined, active: true,
-})
+interface MethodForm {
+  methodType: PaymentMethodType
+  label: string
+  detail: string
+  accountName: string
+  qrisKey: string | null
+  qrisPreview: string
+  isActive: boolean
+}
+
+const emptyForm: MethodForm = {
+  methodType: 'QRIS', label: '', detail: '', accountName: '', qrisKey: null, qrisPreview: '', isActive: true,
+}
 
 export function Pembayaran() {
-  const { state, savePaymentMethod, deletePaymentMethod, setPaymentMethodActive } = useStore()
+  const { state, createPaymentMethod, updatePaymentMethod, setPaymentMethodActive, deletePaymentMethod } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
-  const [form, setForm] = useState<MethodForm | null>(null)
-  const [editing, setEditing] = useState<PaymentMethod | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<PaymentMethod | null>(null)
-  const [qrisUrl, setQrisUrl] = useState('')
+  const activeEvent = state.events.find((e) => e.id === state.activeEventId)
+    ?? state.events.find((e) => e.status === 'OPEN')
+    ?? state.events[state.events.length - 1]
+  const [eventId, setEventId] = useState(0)
+  const event = state.events.find((e) => e.id === eventId) ?? activeEvent
+  const [formOpen, setFormOpen] = useState(false)
+  const [editing, setEditing] = useState<PaymentMethodItem | null>(null)
+  const [form, setForm] = useState<MethodForm>(emptyForm)
+  const [saving, setSaving] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<PaymentMethodItem | null>(null)
+  const [busyId, setBusyId] = useState<number | null>(null)
   const qrisRef = useRef<HTMLInputElement>(null)
-  const [previews, setPreviews] = useState<Record<string, string>>({})
 
-  const methods = (state.paymentMethods ?? []).filter((m) => m.eventId === eventId)
-  const event = state.events.find((e) => e.id === eventId)
-
-  useEffect(() => {
-    let alive = true
-    void resolveArtwork(form?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
-    return () => { alive = false }
-  }, [form?.qrisImageKey])
+  const methods = event
+    ? state.paymentMethods.filter((m) => m.eventId === event.id)
+    : []
+  const activeCount = methods.filter((m) => m.isActive).length
 
   useEffect(() => {
+    if (!formOpen || !editing?.qrisImageKey) return
     let alive = true
-    const load = async () => {
-      const next: Record<string, string> = {}
-      for (const m of methods.filter((x) => x.qrisImageKey)) {
-        const url = await resolveArtwork(m.qrisImageKey)
-        if (url) next[m.id] = url
-      }
-      if (alive) setPreviews(next)
-    }
-    void load()
+    void resolveArtwork(editing.qrisImageKey).then((url) => {
+      if (alive && url) setForm((f) => ({ ...f, qrisPreview: f.qrisPreview || url }))
+    })
     return () => { alive = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.paymentMethods, eventId])
+  }, [formOpen, editing])
 
-  const onQris = async (e: ChangeEvent<HTMLInputElement>) => {
+  if (!event) return null
+
+  const openCreate = (type: PaymentMethodType = 'QRIS') => {
+    setEditing(null)
+    setForm({ ...emptyForm, methodType: type })
+    setFormOpen(true)
+  }
+
+  const openEdit = (m: PaymentMethodItem) => {
+    setEditing(m)
+    setForm({
+      methodType: m.methodType,
+      label: m.label,
+      detail: m.detail ?? '',
+      accountName: m.accountName ?? '',
+      qrisKey: m.qrisImageKey ?? null,
+      qrisPreview: m.qrisUrl ?? '',
+      isActive: m.isActive,
+    })
+    setFormOpen(true)
+  }
+
+  const onQrisFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
-    if (!file || !form) return
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { toast('Gunakan PNG, JPG, atau WEBP.', 'error'); return }
-    const dataUrl = await readFileAsDataURL(file)
-    const previous = form.qrisImageKey
-    const key = await saveArtwork(file, dataUrl)
-    setForm({ ...form, qrisImageKey: key })
-    setQrisUrl(dataUrl)
-    if (previous && previous !== key) void deleteArtwork(previous)
-  }
-
-  const openNew = () => { setEditing(null); setForm(blankForm()); setQrisUrl('') }
-  const openEdit = (m: PaymentMethod) => {
-    setEditing(m)
-    setForm({ id: m.id, kind: m.kind, label: m.label, accountNumber: m.accountNumber ?? '', accountName: m.accountName ?? '', qrisImageKey: m.qrisImageKey, active: m.active })
-  }
-
-  const save = () => {
-    if (!form) return
-    if (!form.label.trim()) { toast('Label metode wajib diisi.', 'error'); return }
-    if (form.kind !== 'QRIS' && !form.accountNumber.trim()) { toast('Nomor rekening / akun wajib diisi untuk bank & e-wallet.', 'error'); return }
-    const method: PaymentMethod = {
-      id: form.id, eventId, kind: form.kind, label: form.label.trim(),
-      accountNumber: form.accountNumber.trim() || undefined,
-      accountName: form.accountName.trim() || undefined,
-      qrisImageKey: form.qrisImageKey, active: form.active,
+    if (!file) return
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      toast('Gambar QRIS harus PNG, JPG, atau WEBP.', 'error')
+      return
     }
-    savePaymentMethod(method)
-    setForm(null); setEditing(null); setQrisUrl('')
-    toast(`Metode bayar "${method.label}" disimpan.`)
+    const dataUrl = await readFileAsDataURL(file)
+    const key = await saveArtwork(file, dataUrl)
+    setForm((f) => ({ ...f, qrisKey: key, qrisPreview: dataUrl }))
+    toast('Gambar QRIS terunggah — jangan lupa simpan.')
   }
 
-  const toggleActive = (m: PaymentMethod) => {
-    const res = setPaymentMethodActive(m.id, !m.active)
+  const save = async () => {
+    if (!form.label.trim()) { toast('Label metode wajib diisi, misalnya "QRIS Laksha" atau "BCA 1234567890".', 'error'); return }
+    setSaving(true)
+    const input: PaymentMethodInput = {
+      eventId: event.id,
+      methodType: form.methodType,
+      label: form.label.trim(),
+      detail: form.detail.trim(),
+      accountName: form.accountName.trim(),
+      qrisKey: form.methodType === 'QRIS' ? form.qrisKey : null,
+      isActive: form.isActive,
+    }
+    const res = editing
+      ? await updatePaymentMethod({ ...input, id: editing.id })
+      : await createPaymentMethod(input)
+    setSaving(false)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    // Metode baru yang dibuat nonaktif, atau edit yang mengubah status lewat
+    // form, diselaraskan lewat aksi aktif/nonaktif agar aturan metode aktif
+    // terakhir tetap ditegakkan server.
+    toast(res.message)
+    setFormOpen(false)
+    setEditing(null)
+  }
+
+  const toggleActive = async (m: PaymentMethodItem) => {
+    setBusyId(m.id)
+    // ADAPTASI: setPaymentMethodActive lt2 bertipe (id: string, …) sementara
+    // PaymentMethodItem.id live bertipe number.
+    const res = await setPaymentMethodActive(String(m.id), !m.isActive)
+    setBusyId(null)
     toast(res.message, res.ok ? 'success' : 'error')
   }
 
-  const doDelete = () => {
-    if (!pendingDelete) return
-    const res = deletePaymentMethod(pendingDelete.id)
+  const confirmDelete = async () => {
+    if (!deleteTarget) return
+    const target = deleteTarget
+    setDeleteTarget(null)
+    setBusyId(target.id)
+    // ADAPTASI: deletePaymentMethod lt2 bertipe (id: string); lihat catatan
+    // di atas (id numerik → String).
+    const res = await deletePaymentMethod(String(target.id))
+    setBusyId(null)
     toast(res.message, res.ok ? 'success' : 'error')
-    setPendingDelete(null)
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <Card>
         <SectionTitle
           title="Metode Pembayaran"
-          subtitle="QRIS, transfer bank, dan e-wallet per event — tampil di langkah pembayaran pendaftar"
-          action={<div className="flex flex-wrap items-center gap-2">
-            <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-44" aria-label="Pilih event">
-              {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
-            </Select>
-            <Button onClick={openNew}><Plus size={16} /> Tambah Metode</Button>
-          </div>}
+          subtitle="Metode aktif tampil di langkah Pembayaran saat peserta mendaftar — termasuk gambar QRIS"
+          action={
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <Select value={event.id} onChange={(e) => setEventId(Number(e.target.value))} className="w-40" aria-label="Pilih event">
+                {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
+              </Select>
+              <Button onClick={() => openCreate()}><Plus size={15} /> Tambah Metode</Button>
+            </div>
+          }
         />
-        {state.currentRole !== 'OWNER' && (
-          <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">Anda masuk sebagai {state.currentRole}. Halaman ini khusus Owner; aksi sensitif memerlukan sesi Owner.</p>
-        )}
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <Badge tone={activeCount > 0 ? 'green' : 'amber'}>{activeCount} metode aktif</Badge>
+          <span>Minimal satu metode harus tetap aktif. Metode yang sudah dipakai pendaftaran tidak bisa dihapus permanen — hanya dinonaktifkan agar riwayat pembayaran tetap utuh.</span>
+        </div>
+
         {methods.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 px-6 py-8 text-center">
-            <p className="font-semibold text-slate-700">Belum ada metode pembayaran untuk {event ? `Event Ke-${event.eventNumber}` : 'event ini'}</p>
-            <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">Daftar sengaja dibiarkan kosong — jangan isi data palsu. Tambah QRIS, rekening bank, atau e-wallet asli panitia agar pendaftar bisa membayar.</p>
-            <Button className="mt-4" onClick={openNew}><Plus size={16} /> Tambah Metode Bayar</Button>
+          <div className="rounded-2xl border border-dashed border-brand-200 bg-brand-50/50 px-4 py-6 text-center">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-700 text-white"><QrCode size={22} /></span>
+            <p className="mt-3 font-display text-base font-bold text-slate-900">Belum ada metode pembayaran untuk Event Ke-{event.eventNumber}</p>
+            <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+              Tambahkan metode pertama agar peserta bisa membayar. Paling cepat: unggah gambar QRIS panitia — setelah aktif, QRIS langsung tampil di halaman pendaftaran.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Button onClick={() => openCreate('QRIS')}><QrCode size={15} /> Tambah QRIS & Unggah Gambar</Button>
+              <Button variant="ghost" onClick={() => openCreate('TRANSFER')}><Landmark size={15} /> Transfer Bank</Button>
+              <Button variant="ghost" onClick={() => openCreate('EWALLET')}><Wallet size={15} /> E-Wallet</Button>
+            </div>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2">
             {methods.map((m) => {
-              const Icon = kindIcon(m.kind)
-              const used = state.registrations.some((r) => r.eventId === eventId && r.paymentMethodId === m.id)
+              const Meta = METHOD_META[m.methodType]
               return (
-                <Card key={m.id} className="!p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex min-w-0 flex-1 items-start gap-3">
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600"><Icon size={20} /></span>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="font-display text-base font-bold text-slate-900">{m.label}</h3>
-                          <Badge tone={m.kind === 'QRIS' ? 'purple' : m.kind === 'Bank' ? 'blue' : 'green'}>{m.kind}</Badge>
-                          {!m.active && <Badge tone="slate">Nonaktif</Badge>}
-                          {used && <Badge tone="amber">Dipakai pendaftar</Badge>}
-                        </div>
-                        {m.accountNumber && <p className="mt-1 text-sm text-slate-600">{m.accountNumber}{m.accountName ? ` · a.n. ${m.accountName}` : ''}</p>}
-                        {m.qrisImageKey && previews[m.id] && <img src={previews[m.id]} alt={`QRIS ${m.label}`} className="mt-2 h-20 w-20 rounded-lg border border-slate-200 object-contain" />}
+                <div key={m.id} className={`rounded-2xl border p-3 transition-colors duration-200 sm:p-4 ${m.isActive ? 'border-[var(--line)] bg-white' : 'border-[var(--line)] bg-slate-50/70 opacity-80'}`}>
+                  <div className="flex items-start gap-3">
+                    {m.methodType === 'QRIS' && m.qrisUrl
+                      ? <img src={m.qrisUrl} alt={`QRIS ${m.label}`} className="h-14 w-14 shrink-0 rounded-xl border border-slate-200 bg-white object-contain" />
+                      : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-brand-100"><Meta.icon size={19} /></span>}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="break-words text-sm font-bold text-slate-900">{m.label}</p>
+                        <Badge tone="slate">{Meta.label}</Badge>
+                        <Badge tone={m.isActive ? 'green' : 'slate'}>{m.isActive ? 'Aktif' : 'Nonaktif'}</Badge>
+                        {m.usageCount > 0 && <Badge tone="amber">Dipakai {m.usageCount} pendaftaran</Badge>}
                       </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Toggle checked={m.active} onChange={() => toggleActive(m)} label={m.active ? 'Aktif' : 'Nonaktif'} />
-                      <Button size="sm" variant="ghost" onClick={() => openEdit(m)}><Pencil size={14} /> Edit</Button>
-                      <Button size="sm" variant="ghost" onClick={() => setPendingDelete(m)} aria-label={`Hapus ${m.label}`}><Trash2 size={14} /></Button>
+                      <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
+                        {m.detail || (m.methodType === 'QRIS' ? (m.qrisUrl ? 'Gambar QRIS terunggah' : 'Gambar QRIS belum diunggah') : 'Detail belum diisi')}
+                        {m.accountName ? ` · a.n. ${m.accountName}` : ''}
+                      </p>
+                      {m.usageCount > 0 && (
+                        <p className="mt-1 text-[11px] leading-relaxed text-amber-700">Sudah dipakai pendaftaran — metode ini hanya bisa dinonaktifkan, tidak dihapus, supaya riwayat pembayaran tetap utuh.</p>
+                      )}
                     </div>
                   </div>
-                </Card>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-2.5">
+                    <Toggle checked={m.isActive} onChange={() => void toggleActive(m)} label={m.isActive ? 'Aktif' : 'Nonaktif'} />
+                    <span className="flex-1" />
+                    <Button size="sm" variant="ghost" onClick={() => openEdit(m)} disabled={busyId === m.id}><Pencil size={13} /> Edit</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(m)} disabled={busyId === m.id} className="text-rose-600 hover:text-rose-700">
+                      <Trash2 size={13} /> Hapus
+                    </Button>
+                  </div>
+                </div>
               )
             })}
           </div>
         )}
-        <p className="mt-4 text-xs text-slate-400">Metode yang sudah dipakai pendaftar tidak bisa dihapus — nonaktifkan saja. Metode aktif terakhir tidak bisa dinonaktifkan atau dihapus.</p>
       </Card>
 
-      <Modal open={!!form} onClose={() => { setForm(null); setEditing(null); setQrisUrl('') }} title={editing ? `Edit Metode — ${editing.label}` : 'Tambah Metode Bayar'} width="max-w-lg">
-        {form && (
-          <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Select label="Jenis" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as PaymentMethod['kind'] })}>
-                <option value="QRIS">QRIS</option>
-                <option value="Bank">Bank</option>
-                <option value="E-Wallet">E-Wallet</option>
-              </Select>
-              <Input label="Label" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder={form.kind === 'QRIS' ? 'QRIS Laksha Tuah' : form.kind === 'Bank' ? 'Transfer BCA' : 'DANA / GoPay'} />
+      <Modal open={formOpen} onClose={() => { setFormOpen(false); setEditing(null) }} title={editing ? 'Edit Metode Pembayaran' : 'Tambah Metode Pembayaran'}>
+        <div className="space-y-3">
+          <div>
+            <span className="label">Jenis metode</span>
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Jenis metode pembayaran">
+              {(Object.keys(METHOD_META) as PaymentMethodType[]).map((t) => {
+                const Meta = METHOD_META[t]
+                const active = form.methodType === t
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={!!editing}
+                    onClick={() => setForm((f) => ({ ...f, methodType: t }))}
+                    className={`app-press flex flex-col items-center gap-1 rounded-xl border-2 px-2 py-2.5 text-center transition-colors duration-200 disabled:opacity-60 ${active ? 'border-brand-700 bg-brand-50' : 'border-[var(--line)] hover:border-brand-200'}`}
+                  >
+                    <Meta.icon size={17} className={active ? 'text-brand-700' : 'text-slate-400'} />
+                    <span className="text-[11px] font-bold leading-tight text-slate-800">{Meta.label}</span>
+                  </button>
+                )
+              })}
             </div>
-            {form.kind !== 'QRIS' && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Input label="Nomor rekening / akun" value={form.accountNumber} onChange={(e) => setForm({ ...form, accountNumber: e.target.value })} placeholder="Nomor asli panitia" />
-                <Input label="Atas nama" value={form.accountName} onChange={(e) => setForm({ ...form, accountName: e.target.value })} placeholder="Nama pemilik rekening" />
-              </div>
-            )}
-            {form.kind === 'QRIS' && (
-              <div className="rounded-xl border border-slate-200 p-4">
-                <p className="label">Gambar QRIS</p>
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <Button size="sm" variant="ghost" onClick={() => qrisRef.current?.click()}><ImagePlus size={14} /> Upload QRIS</Button>
-                  <input ref={qrisRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onQris} />
-                  {qrisUrl && <img src={qrisUrl} alt="QRIS" className="h-20 w-20 rounded-lg border border-slate-200 object-contain" />}
-                  {qrisUrl && <button onClick={() => { if (form.qrisImageKey) void deleteArtwork(form.qrisImageKey); setForm({ ...form, qrisImageKey: undefined }); setQrisUrl('') }} className="text-xs font-semibold text-rose-500 hover:text-rose-700"><Trash2 size={13} className="inline" /> Hapus</button>}
-                </div>
-                <p className="mt-2 text-[11px] text-slate-400">Unggah gambar QRIS asli panitia. Disimpan di penyimpanan aset perangkat, bukan di localStorage.</p>
-              </div>
-            )}
-            <Toggle checked={form.active} onChange={(v) => setForm({ ...form, active: v })} label="Aktif — tampil di langkah pembayaran" />
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => { setForm(null); setEditing(null); setQrisUrl('') }}>Batal</Button>
-              <Button onClick={save}>Simpan Metode</Button>
-            </div>
+            {editing && <p className="mt-1 text-[11px] text-slate-400">Jenis metode tidak bisa diubah setelah dibuat — buat metode baru bila jenisnya berbeda.</p>}
           </div>
-        )}
+
+          <Input
+            label="Label / nama metode *"
+            value={form.label}
+            onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
+            placeholder={form.methodType === 'QRIS' ? 'Contoh: QRIS Laksha Tuah' : form.methodType === 'TRANSFER' ? 'Contoh: BCA Laksha Tuah' : 'Contoh: DANA Panitia'}
+          />
+          <Input
+            label={form.methodType === 'QRIS' ? 'Keterangan (opsional)' : form.methodType === 'TRANSFER' ? 'Nomor rekening' : 'Nomor e-wallet'}
+            value={form.detail}
+            onChange={(e) => setForm((f) => ({ ...f, detail: e.target.value }))}
+            placeholder={form.methodType === 'QRIS' ? 'Contoh: QRIS semua e-wallet & m-banking' : form.methodType === 'TRANSFER' ? 'Contoh: 1234567890' : 'Contoh: 085113742889'}
+          />
+          <Input
+            label="Nama pemilik (a.n.)"
+            value={form.accountName}
+            onChange={(e) => setForm((f) => ({ ...f, accountName: e.target.value }))}
+            placeholder="Contoh: Laksha Tuah Photo Contest"
+          />
+
+          {form.methodType === 'QRIS' && (
+            <div className="rounded-xl border border-slate-200 p-3">
+              <p className="label">Gambar QRIS</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                <Button size="sm" variant="ghost" onClick={() => qrisRef.current?.click()}><ImagePlus size={14} /> {form.qrisPreview ? 'Ganti Gambar QRIS' : 'Unggah Gambar QRIS'}</Button>
+                <input ref={qrisRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onQrisFile} aria-label="Unggah gambar QRIS" />
+                {form.qrisPreview && <img src={form.qrisPreview} alt="Pratinjau QRIS" className="h-20 w-20 rounded-lg border border-slate-200 bg-white object-contain" />}
+                {form.qrisPreview && (
+                  <button type="button" onClick={() => setForm((f) => ({ ...f, qrisKey: null, qrisPreview: '' }))} className="text-xs font-semibold text-rose-500 hover:text-rose-700">
+                    <Trash2 size={13} className="inline" /> Hapus gambar
+                  </button>
+                )}
+              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Gambar QRIS asli milik panitia. Gambar ini yang akan di-scan peserta pada langkah Pembayaran.</p>
+            </div>
+          )}
+
+          {!editing && (
+            <Toggle checked={form.isActive} onChange={(v) => setForm((f) => ({ ...f, isActive: v }))} label="Langsung aktifkan metode ini" />
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => { setFormOpen(false); setEditing(null) }}>Batal</Button>
+            <Button onClick={save} disabled={saving}><CreditCard size={15} /> {saving ? 'Menyimpan…' : editing ? 'Simpan Perubahan' : 'Tambah Metode'}</Button>
+          </div>
+        </div>
       </Modal>
 
       <ConfirmDialog
-        open={!!pendingDelete}
-        onClose={() => setPendingDelete(null)}
-        title="Hapus metode bayar?"
-        message={pendingDelete ? `Metode "${pendingDelete.label}" akan dihapus. Metode yang sudah dipakai pendaftar tidak bisa dihapus.` : ''}
-        confirmLabel="Ya, hapus"
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Hapus metode pembayaran?"
+        message={
+          deleteTarget
+            ? deleteTarget.usageCount > 0
+              ? `Metode "${deleteTarget.label}" sudah dipakai oleh ${deleteTarget.usageCount} pendaftaran, jadi tidak bisa dihapus permanen. Nonaktifkan saja agar riwayat pembayaran tetap utuh.`
+              : `Metode "${deleteTarget.label}" akan dihapus permanen dari Event Ke-${event.eventNumber}. Metode yang terhapus tidak tampil lagi di pendaftaran.`
+            : ''
+        }
+        confirmLabel={deleteTarget && deleteTarget.usageCount > 0 ? 'Tetap coba hapus' : 'Ya, hapus'}
         danger
-        onConfirm={doDelete}
+        onConfirm={confirmDelete}
       />
     </div>
   )

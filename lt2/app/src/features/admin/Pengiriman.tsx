@@ -1,241 +1,188 @@
 import { useState } from 'react'
-import { Check, MessageCircle, Truck, X } from 'lucide-react'
+import { Send, Truck } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, EmptyState, Input, Modal, SectionTitle, Select } from '../../components/ui'
+import { Badge, Button, Card, EmptyState, Input, Modal, SectionTitle, Select, Textarea } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { formatDate, formatWinnerAddress, getEvent, resolveWinnerPhoto, validateWinnerAddress, type WinnerAddressInput } from '../../lib/utils'
-import type { FulfillmentStatus, Registration, Winner } from '../../types'
-import { waLink } from './Verifikasi'
+import { formatDate, getEvent, participantWaLink, winnerTrophyLabel } from '../../lib/utils'
+import type { FulfillmentStatus, Winner } from '../../types'
 
-const statuses: { id: FulfillmentStatus; label: string }[] = [
-  { id: 'PENDING', label: 'Menunggu' },
-  { id: 'TRANSFERRED', label: 'Sudah ditransfer' },
-  { id: 'SHIPPED', label: 'Sudah dikirim' },
-  { id: 'COMPLETED', label: 'Selesai' },
-]
+const statuses: FulfillmentStatus[] = ['PENDING', 'TRANSFERRED', 'SHIPPED', 'COMPLETED']
 const tone: Record<FulfillmentStatus, 'amber' | 'blue' | 'purple' | 'green'> = {
   PENDING: 'amber', TRANSFERRED: 'blue', SHIPPED: 'purple', COMPLETED: 'green',
 }
 
-/** Foto pemenang dalam bingkai resmi Laksha: rim marun + pita emas. */
-export const FramedPhoto = ({ src, alt, className = '' }: { src?: string; alt: string; className?: string }) => (
-  <span className={`inline-block shrink-0 rounded-xl border-[3px] border-[#7C1D3E] bg-[#BD8A24] p-[2px] ${className}`}>
-    {src
-      ? <img src={src} alt={alt} className="block h-full w-full rounded-[9px] object-cover" />
-      : <span className="flex h-full w-full items-center justify-center rounded-[9px] bg-slate-100 text-[10px] text-slate-400">Tanpa foto</span>}
-  </span>
-)
+/** Sekilas status alamat kirim pemenang agar Admin tahu siapa yang masih
+ *  perlu dihubungi: kosong / diisi pemenang / diisi Admin. */
+function addressState(w: Winner): { label: string; tone: 'red' | 'green' | 'blue' | 'slate' } {
+  if (!w.shippingAddress.trim()) return { label: 'Alamat belum diisi', tone: 'red' }
+  if (w.shippingSubmittedBy === 'WINNER') return { label: 'Diisi pemenang', tone: 'green' }
+  if (w.shippingSubmittedBy === 'ADMIN') return { label: 'Diisi Admin', tone: 'blue' }
+  return { label: 'Alamat terisi', tone: 'slate' }
+}
 
-export const addressRequestMessage = (reg: Registration, winner: Winner, eventNumber: number): string =>
-  `Halo, selamat! ${reg.childFullName} memenangkan ${winner.awardTitle} pada Laksha Tuah Photo Contest Event Ke-${eventNumber}. Untuk pengiriman hadiah, mohon kirimkan alamat lengkap: nama penerima, alamat, kecamatan/kota, kode pos, dan nomor HP penerima. Bisa juga diisi sendiri lewat menu Cek Status di aplikasi. Terima kasih.`
-
-const ADDRESS_FIELDS: { key: keyof WinnerAddressInput; label: string; placeholder: string }[] = [
-  { key: 'recipientName', label: 'Nama penerima', placeholder: 'Nama penerima hadiah' },
-  { key: 'addressLine', label: 'Alamat lengkap', placeholder: 'Jalan, RT/RW, kelurahan/desa' },
-  { key: 'districtCity', label: 'Kecamatan / Kota', placeholder: 'Kecamatan, Kota/Kabupaten' },
-  { key: 'postalCode', label: 'Kode pos', placeholder: '5 digit' },
-  { key: 'recipientPhone', label: 'No. HP penerima', placeholder: '08xxxxxxxxxx' },
-]
+/** Template pesan WA permintaan alamat — hanya membuka chat (sekali ketuk,
+ *  sama seperti tombol Kirim WA di Verifikasi), tidak mengirim otomatis. */
+function waAddressRequest(eventNumber: number, w: Winner, childName: string): string {
+  return `Halo, selamat dari Laksha Tuah Photo Contest! ${childName} terpilih sebagai pemenang "${w.awardTitle}" pada Event Ke-${eventNumber}. Agar hadiahnya bisa kami kirim, mohon lengkapi alamat pengiriman berikut: nama penerima, alamat lengkap (jalan, nomor rumah, RT/RW, kelurahan), kecamatan & kota/kabupaten, kode pos, dan nomor HP penerima. Alamat juga bisa diisi langsung lewat menu Cek Status di aplikasi Laksha Tuah Photo Contest memakai nomor WhatsApp ini. Terima kasih!`
+}
 
 export function Pengiriman() {
-  const { state, updateWinner, updateFulfillment } = useStore()
+  const { state, updateWinner } = useStore()
   const toast = useToast()
   const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0)
   const [edit, setEdit] = useState<Winner | null>(null)
-  const [form, setForm] = useState<WinnerAddressInput & { paymentAccount: string; trackingNumber: string; fulfillmentStatus: FulfillmentStatus }>({
-    recipientName: '', addressLine: '', districtCity: '', postalCode: '', recipientPhone: '',
-    paymentAccount: '', trackingNumber: '', fulfillmentStatus: 'PENDING',
-  })
-  const [errors, setErrors] = useState<Partial<Record<keyof WinnerAddressInput, string>>>({})
+  const [form, setForm] = useState({ shippingAddress: '', paymentAccount: '', trackingNumber: '', fulfillmentStatus: 'PENDING' as FulfillmentStatus })
   const winners = state.winners.filter((w) => w.eventId === eventId)
   const event = getEvent(state.events, eventId)
 
-  const regOf = (w: Winner) => state.registrations.find((r) => r.id === w.registrationId)
-
   const open = (w: Winner) => {
     setEdit(w)
-    setErrors({})
     setForm({
-      recipientName: w.recipientName ?? '',
-      addressLine: w.addressLine ?? (w.shippingAddress && !w.recipientName ? w.shippingAddress : ''),
-      districtCity: w.districtCity ?? '',
-      postalCode: w.postalCode ?? '',
-      recipientPhone: w.recipientPhone ?? '',
-      paymentAccount: w.paymentAccount,
-      trackingNumber: w.trackingNumber,
-      fulfillmentStatus: w.fulfillmentStatus,
+      shippingAddress: w.shippingAddress, paymentAccount: w.paymentAccount,
+      trackingNumber: w.trackingNumber, fulfillmentStatus: w.fulfillmentStatus,
     })
   }
-
   const save = () => {
     if (!edit) return
-    const input: WinnerAddressInput = {
-      recipientName: form.recipientName.trim(),
-      addressLine: form.addressLine.trim(),
-      districtCity: form.districtCity.trim(),
-      postalCode: form.postalCode.trim(),
-      recipientPhone: form.recipientPhone.trim(),
-    }
-    const filled = Object.values(input).some((v) => v)
-    const patch: Partial<Winner> = { paymentAccount: form.paymentAccount.trim() }
-    if (filled) {
-      const check = validateWinnerAddress(input)
-      if (!check.ok) { setErrors(check.errors); toast('Periksa alamat pengiriman.', 'error'); return }
-      Object.assign(patch, {
-        ...input,
-        shippingAddress: formatWinnerAddress(input),
-        shippingSubmittedBy: 'ADMIN' as const,
-        shippingSubmittedAt: new Date().toISOString(),
-      })
-    }
-    updateWinner(edit.id, patch)
-    updateFulfillment(edit.id, form.fulfillmentStatus, form.trackingNumber.trim() || undefined)
+    updateWinner(edit.id, form)
     setEdit(null)
-    toast(form.fulfillmentStatus === 'COMPLETED'
-      ? 'Disimpan — status Selesai, pendaftaran pemenang pindah ke tahap Selesai.'
-      : 'Data pengiriman diperbarui.')
-  }
-
-  const addressFilled = (w: Winner) =>
-    [w.recipientName, w.addressLine, w.districtCity, w.postalCode, w.recipientPhone].filter((v) => v?.trim()).length
-
-  const winnerCard = (w: Winner) => {
-    const reg = regOf(w)
-    const photo = resolveWinnerPhoto(state.registrations, w.registrationId, w.selectedPhotoId ?? undefined)
-    return (
-      <div key={w.id} className="rounded-xl border border-[var(--line)] bg-white p-3">
-        <div className="flex items-start gap-3">
-          <FramedPhoto src={photo || undefined} alt={reg?.childFullName ?? w.awardTitle} className="h-20 w-16" />
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold leading-snug text-slate-800">{w.awardTitle}</p>
-            <p className="font-medium leading-snug text-slate-700">{reg?.childFullName ?? '-'}</p>
-            <p className="mt-1 text-xs text-slate-500">
-              <Badge tone={tone[w.fulfillmentStatus]}>{statuses.find((s) => s.id === w.fulfillmentStatus)?.label}</Badge>
-              {w.trackingNumber ? <span className="ml-2">Resi: {w.trackingNumber}</span> : <span className="ml-2 text-slate-400">Belum ada resi</span>}
-            </p>
-            <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-500">
-              {w.shippingSubmittedBy === 'WINNER'
-                ? <span className="inline-flex items-center gap-1 font-medium text-emerald-700"><Check size={12} /> Diisi pemenang{ w.shippingSubmittedAt ? ` · ${formatDate(w.shippingSubmittedAt, true)}` : ''}</span>
-                : <span className="inline-flex items-center gap-1 text-slate-400"><X size={12} /> Alamat belum diisi</span>}
-              <span className="text-slate-400">· Alamat {addressFilled(w)}/5 terisi</span>
-            </p>
-          </div>
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" variant="ghost" onClick={() => open(w)}>Kelola</Button>
-          {reg && (
-            <a className="btn btn-ghost !px-3 !py-1.5 !text-xs" href={waLink(reg.whatsappNumber, addressRequestMessage(reg, w, event?.eventNumber ?? 0))} target="_blank" rel="noreferrer">
-              <MessageCircle size={14} /> Kirim WA
-            </a>
-          )}
-        </div>
-      </div>
-    )
+    toast('Data pengiriman diperbarui.')
   }
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <SectionTitle title="Pengiriman Hadiah" subtitle="Catat alamat, rekening, status transfer, dan nomor resi piala" action={
-          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48">
+    <div className="space-y-3">
+      <Card dense>
+        <SectionTitle dense title="Pengiriman Hadiah" subtitle="Catat alamat, rekening, status transfer, dan nomor resi piala" action={
+          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-40">
             {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
           </Select>
         } />
-        <p className="mb-4 rounded-xl border border-gold-200 bg-gold-50 px-3 py-2 text-xs leading-relaxed text-slate-600">
-          Transfer/pengiriman dilakukan di luar aplikasi; halaman ini hanya mencatat alamat, rekening, resi, dan statusnya.
-          Alamat bisa diisi pemenang lewat Cek Status, atau diminta lewat WA lalu diketik di sini.
-        </p>
         {winners.length === 0 ? (
           <EmptyState icon={<Truck size={28} />} title="Belum ada pemenang" description="Data pemenang akan muncul setelah penjurian diterbitkan." />
         ) : (
           <>
-            <div className="space-y-3 md:hidden">{winners.map(winnerCard)}</div>
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                  <tr><th className="py-3">Pemenang</th><th>Hadiah</th><th>Alamat</th><th>Resi</th><th>Status</th><th></th></tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {winners.map((w) => {
-                    const reg = regOf(w)
-                    const photo = resolveWinnerPhoto(state.registrations, w.registrationId, w.selectedPhotoId ?? undefined)
-                    return (
-                      <tr key={w.id} className="hover:bg-slate-50/60">
-                        <td className="py-3">
-                          <div className="flex items-center gap-3">
-                            <FramedPhoto src={photo || undefined} alt={reg?.childFullName ?? w.awardTitle} className="h-16 w-14" />
-                            <div className="min-w-0">
-                              <p className="font-semibold leading-snug text-slate-800">{w.awardTitle}</p>
-                              <p className="font-medium leading-snug text-slate-700">{reg?.childFullName ?? '-'}</p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="text-xs text-slate-600">{w.cashPrize > 0 ? `Tunai + ${w.trophyType ? `Piala ${w.trophyType.replace(/_/g, ' ')}` : 'Piagam'}` : (w.trophyType ? `Piala ${w.trophyType.replace(/_/g, ' ')}` : 'Piagam')}</td>
-                        <td className="text-xs text-slate-500">
-                          {w.shippingSubmittedBy === 'WINNER'
-                            ? <span className="font-medium text-emerald-700">Diisi pemenang · {addressFilled(w)}/5</span>
-                            : <span className="text-slate-400">Belum diisi · {addressFilled(w)}/5</span>}
-                        </td>
-                        <td className="text-xs text-slate-500">{w.trackingNumber || '-'}</td>
-                        <td><Badge tone={tone[w.fulfillmentStatus]}>{statuses.find((s) => s.id === w.fulfillmentStatus)?.label}</Badge></td>
-                        <td className="text-right">
-                          <div className="flex justify-end gap-2">
-                            {reg && (
-                              <a className="btn btn-ghost !px-3 !py-1.5 !text-xs" href={waLink(reg.whatsappNumber, addressRequestMessage(reg, w, event?.eventNumber ?? 0))} target="_blank" rel="noreferrer">
-                                <MessageCircle size={14} /> Kirim WA
-                              </a>
-                            )}
-                            <Button size="sm" variant="ghost" onClick={() => open(w)}>Kelola</Button>
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+            {/* HP: kartu ringkas per pemenang — tanpa tabel geser samping */}
+            <div className="space-y-1.5 lg:hidden">
+              {winners.map((w) => {
+                const reg = state.registrations.find((r) => r.id === w.registrationId)
+                const addr = addressState(w)
+                // Foto kemenangan tampil di kartu pengiriman agar Admin
+                // langsung mengenali pemenangnya.
+                const winPhoto = w.selectedPhotoUrl ?? reg?.photos.find((p) => p.id === w.selectedPhotoId)?.rawPhotoUrl ?? reg?.photos[0]?.rawPhotoUrl
+                return (
+                  <article key={w.id} className="rounded-xl border border-[var(--line)] p-2.5">
+                    <div className="flex items-start gap-2.5">
+                      {winPhoto && <img src={winPhoto} alt={`Foto pemenang ${reg?.childFullName ?? w.childFullName ?? ''}`} className="photo-frame-sm h-14 w-11 shrink-0 object-cover" />}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="break-words text-[13px] font-bold leading-snug text-slate-900">{reg?.childFullName ?? w.childFullName}</p>
+                          <Badge tone={tone[w.fulfillmentStatus]}>{w.fulfillmentStatus}</Badge>
+                        </div>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-slate-400">
+                          <span className="break-words font-medium text-slate-500">{w.awardTitle}</span>
+                          <span aria-hidden="true" className="text-slate-300">•</span>
+                          <span className="whitespace-nowrap">{w.cashPrize > 0 ? `Tunai + ${winnerTrophyLabel(w) ? winnerTrophyLabel(w) : 'Piagam'}` : (winnerTrophyLabel(w) || 'Piagam')}</span>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <Badge tone={addr.tone}>{addr.label}</Badge>
+                      <span className="text-[11px] text-slate-400">Resi: {w.trackingNumber || '-'}</span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-end gap-1.5 border-t border-[var(--line)] pt-2">
+                      {reg?.whatsappNumber && (
+                        <a
+                          className="btn bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-[0_8px_18px_-10px_rgba(5,150,105,0.7)] transition hover:bg-emerald-700"
+                          href={participantWaLink(reg.whatsappNumber, waAddressRequest(event?.eventNumber ?? 0, w, reg.childFullName))}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`Kirim WA minta alamat ke ${reg.childFullName}`}
+                        >
+                          <Send size={13} /> Kirim WA
+                        </a>
+                      )}
+                      <Button size="sm" variant="ghost" onClick={() => open(w)}>Kelola</Button>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+            {/* Desktop: tabel penuh */}
+            <div className="hidden overflow-x-auto lg:block">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                <tr><th className="py-2">Pemenang</th><th>Hadiah</th><th>Alamat</th><th>Resi</th><th>Status</th><th></th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {winners.map((w) => {
+                  const reg = state.registrations.find((r) => r.id === w.registrationId)
+                  const addr = addressState(w)
+                  const winPhoto = w.selectedPhotoUrl ?? reg?.photos.find((p) => p.id === w.selectedPhotoId)?.rawPhotoUrl ?? reg?.photos[0]?.rawPhotoUrl
+                  return (
+                    <tr key={w.id} className="hover:bg-slate-50/60">
+                      <td className="py-2">
+                        <div className="flex items-center gap-2.5">
+                          {winPhoto && <img src={winPhoto} alt={`Foto pemenang ${reg?.childFullName ?? w.childFullName ?? ''}`} className="photo-frame-sm h-12 w-10 shrink-0 object-cover" />}
+                          <div><p className="font-semibold text-slate-800">{reg?.childFullName ?? w.childFullName}</p><p className="text-xs text-slate-400">{w.awardTitle}</p></div>
+                        </div>
+                      </td>
+                      <td className="text-xs text-slate-600">{w.cashPrize > 0 ? `Tunai + ${winnerTrophyLabel(w) ? winnerTrophyLabel(w) : 'Piagam'}` : (winnerTrophyLabel(w) || 'Piagam')}</td>
+                      <td><Badge tone={addr.tone}>{addr.label}</Badge></td>
+                      <td className="text-xs text-slate-500">{w.trackingNumber || '-'}</td>
+                      <td><Badge tone={tone[w.fulfillmentStatus]}>{w.fulfillmentStatus}</Badge></td>
+                      <td className="text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {reg?.whatsappNumber && (
+                            <a
+                              className="btn bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-[0_8px_18px_-10px_rgba(5,150,105,0.7)] transition hover:bg-emerald-700"
+                              href={participantWaLink(reg.whatsappNumber, waAddressRequest(event?.eventNumber ?? 0, w, reg.childFullName))}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Kirim WA minta alamat ke ${reg.childFullName}`}
+                            >
+                              <Send size={13} /> Kirim WA
+                            </a>
+                          )}
+                          <Button size="sm" variant="ghost" onClick={() => open(w)}>Kelola</Button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
             </div>
           </>
         )}
       </Card>
 
       <Modal open={!!edit} onClose={() => setEdit(null)} title={`Pengiriman · ${edit?.awardTitle ?? ''}`}>
-        {edit && (
-          <div className="space-y-4">
-            {edit.shippingSubmittedBy === 'WINNER' && (
-              <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
-                Diisi pemenang{edit.shippingSubmittedAt ? ` · ${formatDate(edit.shippingSubmittedAt, true)}` : ''} — alamat di bawah sudah terisi dari kiriman pemenang, periksa sebelum mengubah.
+        <div className="space-y-3">
+          <p className="rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-3 py-2.5 text-xs leading-relaxed text-slate-500">
+            Transfer/pengiriman dilakukan di luar aplikasi; halaman ini hanya mencatat alamat, rekening, resi, dan statusnya. Alamat bisa diisi pemenang lewat Cek Status, atau diminta lewat WA lalu diketik di sini.
+          </p>
+          <div>
+            <Textarea label="Alamat Pengiriman" value={form.shippingAddress} onChange={(e) => setForm({ ...form, shippingAddress: e.target.value })} placeholder="Alamat lengkap penerima" rows={4} />
+            {edit && (
+              <p className="mt-1 text-xs text-slate-400">
+                {edit.shippingSubmittedBy === 'WINNER'
+                  ? `Diisi pemenang lewat Cek Status${edit.shippingSubmittedAt ? ` pada ${formatDate(edit.shippingSubmittedAt, true)}` : ''} — sudah terisi otomatis di atas, silakan ditinjau atau diubah bila perlu.`
+                  : edit.shippingSubmittedBy === 'ADMIN'
+                    ? `Terakhir diisi/diubah oleh Admin${edit.shippingSubmittedAt ? ` pada ${formatDate(edit.shippingSubmittedAt, true)}` : ''}.`
+                    : edit.shippingAddress.trim()
+                      ? 'Alamat sudah terisi.'
+                      : 'Belum diisi — pemenang bisa mengisinya lewat Cek Status, atau minta lewat tombol Kirim WA lalu ketik di sini.'}
               </p>
             )}
-            <div>
-              <p className="label">Alamat Pengiriman</p>
-              <div className="space-y-3 rounded-xl border border-slate-100 p-3">
-                {ADDRESS_FIELDS.map((f) => (
-                  <div key={f.key}>
-                    <Input
-                      label={f.label}
-                      value={form[f.key]}
-                      onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
-                      placeholder={f.placeholder}
-                      error={errors[f.key]}
-                    />
-                    {form[f.key].trim() && <p className="mt-0.5 flex items-center gap-1 text-[11px] text-emerald-700"><Check size={11} /> Terisi</p>}
-                  </div>
-                ))}
-              </div>
-            </div>
-            <Input label="Rekening / E-Wallet" value={form.paymentAccount} onChange={(e) => setForm({ ...form, paymentAccount: e.target.value })} placeholder="Contoh: BCA 1234567890 a.n. Nama" />
-            <Input label="Nomor Resi Ekspedisi" value={form.trackingNumber} onChange={(e) => setForm({ ...form, trackingNumber: e.target.value })} placeholder="Contoh: JNE1234567890" />
-            <Select label="Status" value={form.fulfillmentStatus} onChange={(e) => setForm({ ...form, fulfillmentStatus: e.target.value as FulfillmentStatus })}>
-              {statuses.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </Select>
-            <p className="text-xs leading-relaxed text-slate-400">
-              Transfer/pengiriman dilakukan di luar aplikasi; halaman ini hanya mencatat alamat, rekening, resi, dan statusnya.
-              Status Selesai memindahkan pendaftaran pemenang ke tahap Selesai / Hadiah Terkirim.
-            </p>
-            <p className="text-xs text-slate-400">Event Ke-{event?.eventNumber ?? '-'} · {state.registrations.find((r) => r.id === edit?.registrationId)?.childFullName ?? '-'}</p>
-            <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setEdit(null)}>Batal</Button><Button onClick={save}>Simpan</Button></div>
           </div>
-        )}
+          <Input label="Rekening / E-Wallet" value={form.paymentAccount} onChange={(e) => setForm({ ...form, paymentAccount: e.target.value })} placeholder="Contoh: BCA 1234567890" />
+          <Input label="Nomor Resi Ekspedisi" value={form.trackingNumber} onChange={(e) => setForm({ ...form, trackingNumber: e.target.value })} placeholder="Contoh: JNE1234567890" />
+          <Select label="Status" value={form.fulfillmentStatus} onChange={(e) => setForm({ ...form, fulfillmentStatus: e.target.value as FulfillmentStatus })}>
+            {statuses.map((s) => <option key={s} value={s}>{s}</option>)}
+          </Select>
+          <p className="text-xs text-slate-400">Event Ke-{event?.eventNumber ?? '-'} · {state.registrations.find((r) => r.id === edit?.registrationId)?.childFullName ?? edit?.childFullName ?? '-'}</p>
+          <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => setEdit(null)}>Batal</Button><Button onClick={save}>Simpan</Button></div>
+        </div>
       </Modal>
     </div>
   )

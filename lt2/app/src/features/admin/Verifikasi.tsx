@@ -1,96 +1,94 @@
 import { useMemo, useState } from 'react'
-import { Bell, Check, Eye, Heart, MessageCircle, Search, Send, TicketX, X } from 'lucide-react'
+import { ArrowDownWideNarrow, Check, Eye, Heart, MessageCircle, Search, Send, TicketX, Trash2, X } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Lightbox, type LightboxPhoto } from '../../components/Lightbox'
-import { Badge, Button, Card, EmptyState, Input, Modal, SectionTitle, Select, Tabs } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Lightbox, Modal, SectionTitle, Select, Tabs } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { formatDate, getEvent, isApprovedStatus, nextParticipantNumber, normalizeWa, padNumber, rupiah, SOP_STATUS_LABELS, totalEngagement } from '../../lib/utils'
-import type { Registration, RegistrationStatus } from '../../types'
+import { formatDate, getEvent, isApprovedStatus, padNumber, participantWaLink, rupiah, SOP_STATUS_LABELS, totalEngagement } from '../../lib/utils'
+import type { Registration } from '../../types'
 
-const STATUS_TABS: { id: RegistrationStatus; label: string }[] = [
+const STATUS_TABS = [
   { id: 'PENDING_VERIFY', label: 'Menunggu' },
   { id: 'REGISTERED', label: 'Terdaftar' },
   { id: 'PUBLISHED', label: 'Diposting' },
   { id: 'JUDGED', label: 'Dinilai' },
   { id: 'FULFILLED', label: 'Selesai' },
   { id: 'REJECTED', label: 'Ditolak' },
-]
+] as const
 
-/** Tautan wa.me — hanya membuka chat, tidak mengirim otomatis. */
-export const waLink = (wa: string, message: string) =>
-  `https://wa.me/${normalizeWa(wa)}?text=${encodeURIComponent(message)}`
-
-export const statusWaMessage = (reg: Registration, eventNumber: number): string => {
-  const num = reg.participantNumber != null ? ` #${padNumber(reg.participantNumber)}` : ''
-  switch (reg.status) {
+/** Teks WhatsApp siap kirim mengikuti status terakhir peserta. */
+function waMessageFor(r: Registration): string {
+  const nama = r.childFullName
+  const nomor = r.participantNumber ? ` Nomor peserta: #${padNumber(r.participantNumber)}.` : ''
+  switch (r.status) {
     case 'PENDING_VERIFY':
-      return `Halo, pendaftaran ${reg.childFullName} untuk Laksha Tuah Photo Contest Event Ke-${eventNumber} sedang kami verifikasi. Kami kabari lagi setelah foto dan bukti pembayaran diperiksa. Terima kasih.`
+      return `Halo, kami dari Laksha Tuah Photo Contest. Pendaftaran ${nama} sudah kami terima dan sedang menunggu verifikasi admin. Mohon ditunggu ya — statusnya juga bisa dicek kapan saja di halaman Cek Status aplikasi kami. Terima kasih!`
     case 'REGISTERED':
-      return `Halo, selamat! Pendaftaran ${reg.childFullName} sudah disetujui. Nomor peserta:${num}. Foto akan segera kami posting ke Instagram @lakshaphotocontest. Terima kasih.`
+      return `Halo, kabar baik dari Laksha Tuah Photo Contest! Pendaftaran ${nama} sudah TERVERIFIKASI dan resmi terdaftar.${nomor} Foto akan diposting di Instagram @lakshaphotocontest sesuai jadwal. Terima kasih sudah ikut!`
     case 'PUBLISHED':
-      return `Halo, foto ${reg.childFullName} (${num.trim()}) sudah diposting ke Instagram @lakshaphotocontest. Ajak keluarga untuk like dan komentar — pemenang Best Popular ditentukan dari interaksi terbanyak. Terima kasih.`
+      return `Halo, foto ${nama} sudah DIPOSTING di Instagram @lakshaphotocontest.${nomor} Ajak keluarga memberi like & komentar ya — like + komentar terbanyak berpeluang jadi Best Popular!`
     case 'JUDGED':
-      return `Halo, foto ${reg.childFullName} sudah masuk tahap penjurian Laksha Tuah Photo Contest Event Ke-${eventNumber}. Pengumuman pemenang akan kami kabari. Terima kasih.`
+      return `Halo, foto ${nama} sudah selesai DINILAI juri Laksha Tuah Photo Contest.${nomor} Pemenang diumumkan sesuai jadwal pengumuman event. Pantau halaman Pemenang di aplikasi kami ya!`
     case 'FULFILLED':
-      return `Halo, hadiah ${reg.childFullName} sudah selesai dikirim. Terima kasih sudah ikut Laksha Tuah Photo Contest Event Ke-${eventNumber}.`
+      return `Halo, selamat! Proses untuk ${nama} di Laksha Tuah Photo Contest sudah SELESAI dan hadiah sudah terkirim.${nomor} Terima kasih sudah berpartisipasi!`
     case 'REJECTED':
-      return `Halo, mohon maaf pendaftaran ${reg.childFullName} belum bisa kami setujui${reg.rejectionReason ? `: ${reg.rejectionReason}` : ''}. Silakan daftar ulang dengan berkas yang sudah diperbaiki. Terima kasih.`
+      return `Halo, kami dari Laksha Tuah Photo Contest. Mohon maaf, pendaftaran ${nama} belum dapat kami setujui${r.rejectionReason ? ` — alasan: ${r.rejectionReason}` : ''}. Silakan perbaiki dan daftar kembali, atau balas pesan ini bila butuh bantuan. Terima kasih.`
     default:
-      return `Halo, ada kabar tentang pendaftaran ${reg.childFullName} di Laksha Tuah Photo Contest Event Ke-${eventNumber}.`
+      return `Halo, ini kabar dari Laksha Tuah Photo Contest tentang pendaftaran ${nama}.${nomor}`
   }
 }
 
 export function Verifikasi() {
-  const { state, approveRegistration, rejectRegistration, markPosted, setRegistrationStatus, updateEngagement, releaseEventCoupon, releaseCoupon: releaseLegacyCoupon, markNotificationRead } = useStore()
+  const { state, approveRegistration, rejectRegistration, markPosted, setRegistrationStatus, updateEngagement, releaseCoupon, deleteRegistration } = useStore()
   const toast = useToast()
-  const [tab, setTab] = useState<RegistrationStatus>('PENDING_VERIFY')
+  const [tab, setTab] = useState('PENDING_VERIFY')
   const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
-  const [query, setQuery] = useState('')
-  const [sort, setSort] = useState<'old' | 'new'>('old')
   const [detail, setDetail] = useState<Registration | null>(null)
   const [reason, setReason] = useState('')
   const [likes, setLikes] = useState(0)
   const [comments, setComments] = useState(0)
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
+  const [query, setQuery] = useState('')
+  const [sortNewest, setSortNewest] = useState(false)
+  const [photoIdx, setPhotoIdx] = useState<number | null>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+
+  const eventRegs = useMemo(() => state.registrations.filter((r) => r.eventId === eventId), [state.registrations, eventId])
+  const counts = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const t of STATUS_TABS) map[t.id] = eventRegs.filter((r) => r.status === t.id).length
+    return map
+  }, [eventRegs])
+
+  const regs = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const filtered = eventRegs
+      .filter((r) => r.status === tab)
+      .filter((r) => !q || r.childFullName.toLowerCase().includes(q) || r.instagramHandle.toLowerCase().includes(q) || r.domicile.toLowerCase().includes(q))
+    return [...filtered].sort((a, b) => (sortNewest
+      ? new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      : new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()))
+  }, [eventRegs, tab, query, sortNewest])
 
   const event = getEvent(state.events, eventId)
   const currentUser = state.currentUser?.id
 
-  const counts = useMemo(() => {
-    const map = {} as Record<RegistrationStatus, number>
-    for (const t of STATUS_TABS) map[t.id] = 0
-    for (const r of state.registrations) {
-      if (r.eventId === eventId) map[r.status] = (map[r.status] ?? 0) + 1
-    }
-    return map
-  }, [state.registrations, eventId])
-
-  const regs = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    const list = state.registrations.filter((r) => r.eventId === eventId && r.status === tab)
-      .filter((r) => !q || r.childFullName.toLowerCase().includes(q) || r.instagramHandle.toLowerCase().includes(q) || r.domicile.toLowerCase().includes(q))
-    return list.sort((a, b) => sort === 'old'
-      ? a.createdAt.localeCompare(b.createdAt)
-      : b.createdAt.localeCompare(a.createdAt))
-  }, [state.registrations, eventId, tab, query, sort])
-
   const approve = (r: Registration) => {
-    const number = r.participantNumber ?? nextParticipantNumber(state.registrations, eventId)
     approveRegistration(r.id, currentUser)
-    toast(`Disetujui — nomor peserta #${padNumber(number)}. Kupon ditebus.`)
     setDetail(null)
+    toast(`${r.childFullName} disetujui dan mendapat nomor peserta.`)
   }
 
   const openDetail = (r: Registration) => {
     setDetail(r)
     setLikes(r.likes ?? 0)
     setComments(r.comments ?? 0)
+    setPhotoIdx(null)
   }
 
   const saveEngagement = () => {
     if (!detail) return
-    updateEngagement(detail.id, Math.max(0, likes), Math.max(0, comments))
-    toast(`Interaksi ${detail.childFullName} disimpan: ${Math.max(0, likes)} like, ${Math.max(0, comments)} komentar.`)
+    updateEngagement(detail.id, likes, comments)
+    toast(`Interaksi ${detail.childFullName} disimpan: ${likes} like, ${comments} komentar.`)
   }
 
   const advance = (r: Registration) => {
@@ -105,135 +103,106 @@ export function Verifikasi() {
       toast(`${r.childFullName} ditandai selesai / hadiah terkirim.`)
     }
   }
-
   const reject = () => {
     if (!detail) return
-    const hadCoupon = !!detail.couponId
     rejectRegistration(detail.id, reason.trim() || 'Tidak memenuhi ketentuan lomba.')
-    toast(`Pendaftar ditolak.${hadCoupon ? ' Kupon dikembalikan ke ACTIVE.' : ''}`)
     setDetail(null); setReason('')
   }
 
-  const releaseCoupon = (couponId: string) => {
-    const result = releaseEventCoupon(couponId)
-    toast(result.message, result.ok ? 'success' : 'error')
-  }
-
-  const releaseLegacy = (couponId: string) => {
-    const result = releaseLegacyCoupon(couponId)
-    toast(result.message, result.ok ? 'success' : 'error')
-  }
-
-  const lightboxPhotos = (r: Registration): LightboxPhoto[] => [
-    ...r.photos.map((p, i) => ({ src: p.rawPhotoUrl, alt: `Foto ${i + 1} — ${r.childFullName}`, caption: `Foto ${i + 1} dari ${r.photos.length}` })),
-    ...(r.paymentProofUrl ? [{ src: r.paymentProofUrl, alt: 'Bukti transfer', caption: 'Bukti transfer' }] : []),
-  ]
-
-  const detailCoupon = detail ? state.coupons.find((c) => c.id === detail.couponId) : undefined
-  const detailLockedEventCoupons = detail
-    ? state.eventCoupons.filter((c) => c.id === detail.eventCouponId && c.status === 'LOCKED')
-    : []
-  const detailNotes = detail
-    ? state.notifications.filter((n) => n.registrationId === detail.id).slice(-5).reverse()
-    : []
-
-  const cardActions = (r: Registration) => (
-    <div className="flex flex-wrap gap-2">
+  const rowActions = (r: Registration) => (
+    <>
       <Button size="sm" variant="ghost" onClick={() => openDetail(r)}><Eye size={14} /> Detail</Button>
-      {r.status === 'PENDING_VERIFY' && <>
-        <Button size="sm" variant="danger" onClick={() => { openDetail(r); setReason('') }}><X size={14} /> Tolak</Button>
+      {tab === 'PENDING_VERIFY' && <>
+        <Button size="sm" variant="danger" onClick={() => { openDetail(r); setReason('') }} aria-label={`Tolak ${r.childFullName}`}><X size={14} /></Button>
         <Button size="sm" onClick={() => approve(r)}><Check size={14} /> Approve</Button>
       </>}
       {r.status === 'REGISTERED' && <Button size="sm" variant="ghost" onClick={() => advance(r)}><Send size={14} /> Tandai Diposting</Button>}
       {r.status === 'PUBLISHED' && <Button size="sm" variant="ghost" onClick={() => advance(r)}>Masuk Penjurian</Button>}
       {r.status === 'JUDGED' && <Button size="sm" variant="ghost" onClick={() => advance(r)}>Tandai Selesai</Button>}
-    </div>
+      {isApprovedStatus(r.status) && <Badge tone="green">#{padNumber(r.participantNumber ?? 0)}</Badge>}
+    </>
   )
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <Card>
         <SectionTitle title="Antrean Verifikasi" subtitle="Periksa foto, bukti transfer, dan klaim kupon sebelum menyetujui" action={
-          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48">
+          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48" aria-label="Pilih event verifikasi">
             {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
           </Select>
         } />
         <Tabs
-          tabs={STATUS_TABS.map((t) => ({ id: t.id, label: `${t.label} (${counts[t.id] ?? 0})` }))}
+          tabs={STATUS_TABS.map((t) => ({ ...t, count: counts[t.id] ?? 0 }))}
           active={tab}
-          onChange={(id) => setTab(id as RegistrationStatus)}
+          onChange={setTab}
         />
-        <div className="mt-3 flex flex-wrap gap-2">
-          <div className="relative min-w-0 flex-1">
+        <div className="mb-3 flex items-center gap-2">
+          <div className="relative flex-1">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari nama, IG, atau domisili..."
-              className="input w-full !pl-9"
-              aria-label="Cari pendaftar"
-            />
+            <Input className="pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama, Instagram, atau domisili…" aria-label="Cari pendaftar" />
           </div>
-          <Select value={sort} onChange={(e) => setSort(e.target.value as 'old' | 'new')} className="w-36">
-            <option value="old">Terlama dulu</option>
-            <option value="new">Terbaru dulu</option>
-          </Select>
+          <button
+            type="button"
+            onClick={() => setSortNewest((v) => !v)}
+            aria-pressed={sortNewest}
+            className={`app-press flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition ${sortNewest ? 'border-brand-300 bg-brand-50 text-brand-700' : 'border-[var(--line)] bg-white text-slate-500 hover:border-brand-200 hover:text-brand-700'}`}
+          >
+            <ArrowDownWideNarrow size={14} /> {sortNewest ? 'Terbaru' : 'Terlama'}
+          </button>
         </div>
         {regs.length === 0 ? (
-          <EmptyState title="Tidak ada pendaftar" description="Antrean pada status ini kosong untuk event yang dipilih." />
+          <EmptyState title="Tidak ada pendaftar" description={query ? `Tidak ada pendaftar yang cocok dengan “${query}” pada status ini.` : 'Antrean pada status ini kosong untuk event yang dipilih.'} />
         ) : (
           <>
-            {/* Kartu ringkas — mobile */}
-            <div className="mt-4 space-y-3 md:hidden">
+            {/* HP: kartu ringkas — tidak ada lagi tabel yang meluber ke samping */}
+            <div key={`${tab}-${query}-${sortNewest}`} className="space-y-2 lg:hidden">
               {regs.map((r) => {
                 const pkg = event?.packages.find((p) => p.id === r.packageId)
                 const coupon = state.coupons.find((c) => c.id === r.couponId)
                 return (
-                  <div key={r.id} className="rounded-xl border border-[var(--line)] bg-white p-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-slate-800">{r.childFullName}</p>
-                        <p className="truncate text-xs text-slate-400">{r.instagramHandle} · {r.domicile}</p>
+                  <article key={r.id} className="rounded-2xl border border-[var(--line)] bg-white p-3">
+                    <div className="flex items-start gap-2.5">
+                      {r.photos[0]
+                        ? <button onClick={() => openDetail(r)} aria-label={`Lihat detail ${r.childFullName}`} className="shrink-0 overflow-hidden rounded-xl border border-slate-200"><img src={r.photos[0].rawPhotoUrl} alt={`Foto pertama ${r.childFullName}`} className="h-12 w-10 object-cover" /></button>
+                        : <span className="flex h-12 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 font-display text-base font-bold text-brand-700">{r.childFullName.charAt(0)}</span>}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-bold text-slate-900">{r.childFullName}</p>
+                        <p className="truncate text-[11px] text-slate-400">{r.instagramHandle} · {r.domicile} · {formatDate(r.createdAt)}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge>
+                          {coupon && <Badge tone="amber">{coupon.couponCode}</Badge>}
+                          <span className="text-[11px] font-semibold text-slate-600">{rupiah(r.finalAmount)}</span>
+                        </div>
                       </div>
-                      {isApprovedStatus(r.status) && <Badge tone="green">#{padNumber(r.participantNumber ?? 0)}</Badge>}
                     </div>
-                    <p className="mt-2 text-xs text-slate-600">{pkg?.packageName ?? '-'} · {r.photos.length} foto · {rupiah(r.finalAmount)}</p>
-                    <p className="mt-0.5 text-xs text-slate-400">{formatDate(r.createdAt)}{coupon ? ` · Kupon ${coupon.couponCode}` : ''}{r.isTwin ? ' · Kembar (1 entri)' : ''}</p>
-                    <div className="mt-3">{cardActions(r)}</div>
-                  </div>
+                    <p className="mt-2 text-[11px] leading-snug text-slate-500">{pkg?.packageName ?? '-'} · {r.photos.length} foto · {r.intakeSource === 'ADMIN_MANUAL' ? 'Input manual' : 'Portal'}</p>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--line)] pt-2.5">
+                      {rowActions(r)}
+                    </div>
+                  </article>
                 )
               })}
             </div>
-            {/* Tabel — desktop */}
-            <div className="mt-4 hidden overflow-x-auto md:block">
+            {/* Desktop: tabel penuh */}
+            <div className="hidden overflow-x-auto lg:block">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                  <tr><th className="py-3">Anak</th><th>Kategori</th><th>Paket</th><th>Total</th><th>Kupon</th><th>Masuk</th><th></th></tr>
+                <thead className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                  <tr><th className="py-2">Anak</th><th>Kategori</th><th>Paket</th><th>Total</th><th>Kupon</th><th>Masuk</th><th></th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {regs.map((r) => {
                     const pkg = event?.packages.find((p) => p.id === r.packageId)
                     const coupon = state.coupons.find((c) => c.id === r.couponId)
                     return (
-                      <tr key={r.id} className="hover:bg-slate-50/60">
-                        <td className="py-3"><p className="font-semibold text-slate-800">{r.childFullName}</p><p className="text-xs text-slate-400">{r.instagramHandle} · {r.domicile}</p></td>
+                      <tr key={r.id} className="transition-colors hover:bg-brand-50/50">
+                        <td className="py-2"><p className="font-semibold text-slate-800">{r.childFullName}</p><p className="text-xs text-slate-400">{r.instagramHandle} · {r.domicile}</p></td>
                         <td><Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge></td>
-                        <td className="text-xs text-slate-600">{pkg?.packageName ?? '-'}<br /><span className="text-slate-400">{r.photos.length} foto · {r.intakeSource === 'ADMIN_MANUAL' ? 'Manual' : 'Portal'}{r.isTwin ? ' · Kembar' : ''}</span></td>
+                        <td className="text-xs text-slate-600">{pkg?.packageName ?? '-'}<br /><span className="text-slate-400">{r.photos.length} foto · {r.intakeSource === 'ADMIN_MANUAL' ? 'Manual' : 'Portal'}</span></td>
                         <td className="font-semibold text-slate-700">{rupiah(r.finalAmount)}</td>
                         <td>{coupon ? <Badge tone="amber">{coupon.couponCode}</Badge> : <span className="text-slate-300">-</span>}</td>
                         <td className="text-xs text-slate-500">{formatDate(r.createdAt)}</td>
                         <td className="text-right">
-                          <div className="flex justify-end gap-2">
-                            <Button size="sm" variant="ghost" onClick={() => openDetail(r)}><Eye size={14} /> Detail</Button>
-                            {tab === 'PENDING_VERIFY' && <>
-                              <Button size="sm" variant="danger" onClick={() => { openDetail(r); setReason('') }}><X size={14} /></Button>
-                              <Button size="sm" onClick={() => approve(r)}><Check size={14} /> Approve</Button>
-                            </>}
-                            {r.status === 'REGISTERED' && <Button size="sm" variant="ghost" onClick={() => advance(r)}><Send size={14} /> Tandai Diposting</Button>}
-                            {r.status === 'PUBLISHED' && <Button size="sm" variant="ghost" onClick={() => advance(r)}>Masuk Penjurian</Button>}
-                            {r.status === 'JUDGED' && <Button size="sm" variant="ghost" onClick={() => advance(r)}>Tandai Selesai</Button>}
-                            {isApprovedStatus(r.status) && <Badge tone="green">#{padNumber(r.participantNumber ?? 0)}</Badge>}
-                          </div>
+                          <div className="flex justify-end gap-2">{rowActions(r)}</div>
                         </td>
                       </tr>
                     )
@@ -247,122 +216,129 @@ export function Verifikasi() {
 
       <Modal open={!!detail} onClose={() => setDetail(null)} title={`Detail Pendaftar · ${detail?.childFullName ?? ''}`} width="max-w-2xl">
         {detail && (
-          <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2 text-sm">
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs leading-snug sm:text-[13px]">
               <p><span className="text-slate-500">Tanggal lahir:</span> {detail.birthDate} ({detail.ageDisplay})</p>
               <p><span className="text-slate-500">Kategori:</span> {detail.category}</p>
               <p><span className="text-slate-500">Domisili:</span> {detail.domicile}</p>
               <p><span className="text-slate-500">Instagram:</span> {detail.instagramHandle}</p>
               <p><span className="text-slate-500">WhatsApp:</span> {detail.whatsappNumber}</p>
               <p><span className="text-slate-500">Status:</span> {SOP_STATUS_LABELS[detail.status] ?? detail.status.replace(/_/g, ' ')}</p>
-              <p><span className="text-slate-500">Interaksi IG:</span> {detail.likes ?? 0} like · {detail.comments ?? 0} komentar (total {totalEngagement(detail)})</p>
-              {detail.isTwin && <p><span className="text-slate-500">Kembar:</span> satu entri dengan {detail.twinName ?? 'saudara kembar'}</p>}
-              {detailCoupon && (
-                <p>
-                  <span className="text-slate-500">Kupon:</span> {detailCoupon.couponCode} · {detailCoupon.status}
-                  {detailCoupon.status === 'LOCKED' && (
-                    <> (dilepas otomatis bila ditolak){' '}
-                      <button type="button" onClick={() => releaseLegacy(detailCoupon.id)} className="ml-1 inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700 hover:bg-amber-100">
-                        <TicketX size={12} /> Lepas kupon
-                      </button>
-                    </>
-                  )}
-                </p>
-              )}
+              <p className="col-span-2"><span className="text-slate-500">Interaksi IG:</span> {detail.likes ?? 0} like · {detail.comments ?? 0} komentar (total {totalEngagement(detail)})</p>
             </div>
-
+            {/* Kabari peserta lewat WhatsApp: pesan sudah terisi sesuai
+                status terakhirnya — Admin tinggal ketuk & kirim. Tidak ada
+                pengiriman otomatis. */}
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-emerald-50 p-2.5 sm:p-3">
+              <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-emerald-900 sm:text-xs">
+                <span className="font-bold">Kabari peserta via WhatsApp</span> — pesan terisi otomatis sesuai status terakhir ({SOP_STATUS_LABELS[detail.status] ?? detail.status.replace(/_/g, ' ')}). Notifikasi yang sama juga tercatat di halaman Cek Status peserta.
+              </p>
+              <a
+                className="btn bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-[0_8px_18px_-10px_rgba(5,150,105,0.7)] transition hover:bg-emerald-700"
+                href={participantWaLink(detail.whatsappNumber, waMessageFor(detail))}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Kirim WhatsApp ke ${detail.childFullName}`}
+              >
+                <Send size={13} /> Kirim WA
+              </a>
+            </div>
             <div>
-              <p className="label">Foto Peserta ({detail.photos.length}) — ketuk untuk layar penuh</p>
-              <div className="flex flex-wrap gap-2">
+              <p className="label">Foto Peserta ({detail.photos.length}) — ketuk untuk melihat besar</p>
+              <div className="flex flex-wrap gap-1.5">
                 {detail.photos.map((p, i) => (
-                  <button key={p.id} onClick={() => setLightboxIndex(i)} className="overflow-hidden rounded-xl border-2 border-brand-500 outline outline-2 outline-gold-500/70">
-                    <img src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-24 w-20 object-cover" />
+                  <button key={p.id} onClick={() => setPhotoIdx(i)} aria-label={`Lihat besar foto ${p.photoIndex}`} className="app-press overflow-hidden rounded-lg border border-slate-200">
+                    <img src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-16 w-13 object-cover sm:h-20 sm:w-16" />
                   </button>
                 ))}
               </div>
             </div>
-
-            {detailLockedEventCoupons.length > 0 && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-                <p className="label">Kupon event terkunci oleh pendaftar ini</p>
-                {detailLockedEventCoupons.map((c) => (
-                  <div key={c.id} className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <span className="font-medium text-slate-700">{c.code} · {c.kind} (LOCKED)</span>
-                    <Button size="sm" variant="ghost" onClick={() => releaseCoupon(c.id)}><TicketX size={14} /> Lepas kupon</Button>
-                  </div>
-                ))}
-              </div>
-            )}
-
             {isApprovedStatus(detail.status) && (
-              <div className="rounded-xl border border-slate-100 p-3">
+              <div className="rounded-xl border border-slate-100 p-2.5 sm:p-3">
                 <p className="label">Interaksi Instagram (Best Popular)</p>
-                <div className="flex flex-wrap items-end gap-3">
-                  <Input label="Like" type="number" min={0} value={likes} onChange={(e) => setLikes(Math.max(0, Number(e.target.value) || 0))} className="w-28" />
-                  <Input label="Komentar" type="number" min={0} value={comments} onChange={(e) => setComments(Math.max(0, Number(e.target.value) || 0))} className="w-28" />
+                <div className="flex flex-wrap items-end gap-2 sm:gap-3">
+                  <Input label="Like" type="number" min={0} value={likes} onChange={(e) => setLikes(Number(e.target.value))} className="w-24" />
+                  <Input label="Komentar" type="number" min={0} value={comments} onChange={(e) => setComments(Number(e.target.value))} className="w-24" />
                   <Button size="sm" onClick={saveEngagement}><Heart size={14} /> Simpan Interaksi</Button>
-                  <span className="flex items-center gap-1 text-xs text-slate-500"><MessageCircle size={13} /> Total {Math.max(0, likes) + Math.max(0, comments)}</span>
+                  <span className="flex items-center gap-1 text-xs text-slate-500"><MessageCircle size={13} /> Total {likes + comments}</span>
                 </div>
               </div>
             )}
-
             {detail.paymentProofUrl && (
               <div>
-                <p className="label">Bukti Transfer — ketuk untuk layar penuh</p>
-                <button onClick={() => setLightboxIndex(detail.photos.length)} className="overflow-hidden rounded-xl border border-slate-200">
-                  <img src={detail.paymentProofUrl} alt="Bukti transfer" className="h-40 object-contain" />
+                <p className="label">Bukti Transfer — ketuk untuk memperbesar</p>
+                <button onClick={() => setPhotoIdx(detail.photos.length)} aria-label="Lihat besar bukti transfer" className="app-press overflow-hidden rounded-lg border border-slate-200">
+                  <img src={detail.paymentProofUrl} alt="Bukti transfer" className="h-28 object-cover sm:h-36" />
                 </button>
               </div>
             )}
-
-            {detailNotes.length > 0 && (
-              <div className="rounded-xl border border-slate-100 p-3">
-                <p className="label flex items-center gap-1"><Bell size={13} /> Notifikasi peserta</p>
-                <ul className="space-y-2">
-                  {detailNotes.map((n) => (
-                    <li key={n.id} className="flex items-start justify-between gap-2 text-sm">
-                      <span className={n.read ? 'text-slate-500' : 'font-medium text-slate-800'}>
-                        {!n.read && <span className="mr-1 inline-block h-2 w-2 rounded-full bg-brand-500" />}
-                        {n.message}
-                      </span>
-                      <span className="shrink-0 text-xs text-slate-400">{formatDate(n.createdAt, true)}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-2 text-right">
-                  <button className="text-xs font-semibold text-brand-600 underline" onClick={() => detailNotes.filter((n) => !n.read).forEach((n) => markNotificationRead(n.id))}>
-                    Tandai semua dibaca
-                  </button>
-                </div>
+            {detail.status === 'PENDING_VERIFY' && detail.couponId && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold-200 bg-gold-50/70 px-3 py-2.5">
+                <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-gold-900">
+                  Pendaftaran ini mengklaim kupon <strong>{state.coupons.find((c) => c.id === detail.couponId)?.couponCode ?? ''}</strong> — kupon terkunci selama pendaftaran menunggu verifikasi (maks. 48 jam, lalu lepas otomatis). Lepas sekarang bila pendaftar batal.
+                </p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
+                    // ADAPTASI PORT (kolisi store, di luar daftar KOLISI tugas):
+                    // live releaseCoupon(registrationId) → Promise; lt2
+                    // releaseCoupon(couponId) → ActionResult sinkron. Tombol ini
+                    // hanya tampil bila detail.couponId ada (guard JSX di atas).
+                    const res = await releaseCoupon(detail.couponId ?? '')
+                    if (res.ok) { toast('Kupon dilepas — bisa dipakai pendaftaran lain.'); setDetail(null) }
+                    else toast(res.message, 'error')
+                  }}
+                >
+                  <TicketX size={14} /> Lepas kupon
+                </Button>
               </div>
             )}
-
-            <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-              <a
-                className="btn btn-ghost"
-                href={waLink(detail.whatsappNumber, statusWaMessage(detail, event?.eventNumber ?? 0))}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <MessageCircle size={14} /> Kirim WA
-              </a>
-              <span className="self-center text-xs text-slate-400">Membuka chat WhatsApp dengan pesan status — tidak mengirim otomatis.</span>
-            </div>
-
             {detail.status === 'PENDING_VERIFY' && (
-              <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-end">
+              <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-3 sm:flex-row sm:items-end">
                 <Input className="flex-1" label="Alasan Penolakan" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Isi jika menolak pendaftar" />
                 <div className="flex gap-2"><Button variant="ghost" onClick={() => setDetail(null)}>Batal</Button><Button variant="danger" onClick={reject}>Tolak</Button><Button onClick={() => approve(detail)}><Check size={14} /> Approve</Button></div>
               </div>
             )}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+              <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-slate-500">
+                Hapus pendaftaran ini secara permanen beserta foto &amp; notifikasinya. Klaim kupon yang masih dipegang akan dilepas. Pendaftaran yang tercatat sebagai pemenang tidak bisa dihapus — hapus penetapan pemenangnya dulu di Panel Penjurian.
+              </p>
+              <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)} aria-label={`Hapus pendaftaran ${detail.childFullName}`}>
+                <Trash2 size={14} /> Hapus pendaftaran
+              </Button>
+            </div>
           </div>
         )}
       </Modal>
 
-      {/* Penampil foto layar penuh (komponen Lightbox bersama) — swipe / tombol / keyboard. */}
-      {detail && lightboxIndex !== null && (
-        <Lightbox photos={lightboxPhotos(detail)} index={lightboxIndex} onClose={() => setLightboxIndex(null)} onIndexChange={setLightboxIndex} />
-      )}
+      <ConfirmDialog
+        open={deleteOpen && !!detail}
+        title="Hapus pendaftaran ini?"
+        message={detail ? `${detail.childFullName}${detail.participantNumber ? ` (#${padNumber(detail.participantNumber)})` : ''} akan dihapus permanen dari event ini beserta seluruh foto, bukti bayar, dan notifikasinya. Tindakan ini tidak bisa dibatalkan.` : ''}
+        confirmLabel={deleting ? 'Menghapus…' : 'Ya, hapus permanen'}
+        danger
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={async () => {
+          if (!detail || deleting) return
+          setDeleting(true)
+          const res = await deleteRegistration(detail.id)
+          setDeleting(false)
+          setDeleteOpen(false)
+          if (res.ok) { toast(res.message); setDetail(null) }
+          else toast(res.message, 'error')
+        }}
+      />
+
+      <Lightbox
+        images={detail ? [
+          ...detail.photos.map((p) => ({ src: p.rawPhotoUrl, alt: `Foto ${p.photoIndex} ${detail.childFullName}`, caption: `${detail.childFullName} · Foto ke-${p.photoIndex}` })),
+          ...(detail.paymentProofUrl ? [{ src: detail.paymentProofUrl, alt: 'Bukti transfer', caption: `Bukti transfer · ${detail.childFullName}` }] : []),
+        ] : []}
+        index={photoIdx}
+        onClose={() => setPhotoIdx(null)}
+        onIndex={setPhotoIdx}
+      />
     </div>
   )
 }

@@ -115,6 +115,19 @@ const photoSlots = (template: EventTemplate) => {
     .map((key) => ({ key, layer: layers[key] }))
 }
 
+/** Muat byte master PSD (cache per kunci) — verbatim dari live.
+ *  Dipakai generateType di bawah dan preview/uji Template Designer. */
+const masterBytesCache = new Map<string, ArrayBuffer>()
+export const loadMasterBytes = async (masterKey: string): Promise<ArrayBuffer> => {
+  const cached = masterBytesCache.get(masterKey)
+  if (cached) return cached
+  const masterUrl = await resolveArtwork(masterKey)
+  if (!masterUrl) throw new Error('Master PSD tidak ditemukan.')
+  const bytes = await (await fetch(masterUrl)).arrayBuffer()
+  masterBytesCache.set(masterKey, bytes)
+  return bytes
+}
+
 export const generateType = async (
   template: EventTemplate,
   rows: AssetRow[],
@@ -123,9 +136,7 @@ export const generateType = async (
 ): Promise<{ files: { name: string; dataUrl: string }[]; failed: string[]; psdPending: boolean }> => {
   const masterKey = template.photopea?.assetKey
   if (!masterKey) throw new Error('Master PSD belum tersedia.')
-  const masterUrl = await resolveArtwork(masterKey)
-  if (!masterUrl) throw new Error('Master PSD tidak ditemukan.')
-  const masterBytes = await (await fetch(masterUrl)).arrayBuffer()
+  const masterBytes = await loadMasterBytes(masterKey)
   // Master di-parse SEKALI (composite + layer teks); semua baris memakai hasil parse ini.
   const master = loadMasterPsd(masterBytes)
   const mapping = template.photopea?.layers ?? {}

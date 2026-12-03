@@ -1,4 +1,4 @@
-import type { Category, ContestEvent, Coupon, EventPackage, EventTemplate, HomeConfig, Registration, TemplateType, Winner } from '../types'
+import type { Category, ContestEvent, Coupon, EventPackage, EventTemplate, HomeConfig, Prize, Registration, TemplateType, TrophyType, Winner } from '../types'
 
 export const uid = (prefix = 'id') => `${prefix}_${Math.random().toString(36).slice(2, 9)}${Date.now().toString(36).slice(-4)}`
 
@@ -24,12 +24,18 @@ export const ageInMonths = (birthDate: string, reference = new Date()) => {
   return Math.max(0, months)
 }
 
-export const classifyAge = (birthDate: string, reference = new Date()): { category: Category; ageDisplay: string; eligible: boolean } => {
+export const classifyAge = (
+  birthDate: string,
+  reference = new Date(),
+  limits?: { babyMaxMonths?: number; kidsMaxMonths?: number },
+): { category: Category; ageDisplay: string; eligible: boolean } => {
   const months = ageInMonths(birthDate, reference)
   const years = Math.floor(months / 12)
   const rest = months % 12
   const ageDisplay = years > 0 ? `${years} tahun${rest ? ` ${rest} bulan` : ''}` : `${rest} bulan`
-  return { category: months <= 30 ? 'BABY' : 'KIDS', ageDisplay, eligible: months <= 156 }
+  const babyMax = limits?.babyMaxMonths ?? 30
+  const kidsMax = limits?.kidsMaxMonths ?? 156
+  return { category: months <= babyMax ? 'BABY' : 'KIDS', ageDisplay, eligible: months <= kidsMax }
 }
 
 export const normalizeHandle = (handle: string) =>
@@ -467,4 +473,161 @@ export const eventCouponClaimError = (
     return 'Kupon ini tidak berlaku untuk paket yang dipilih.'
   }
   return null
+}
+
+/* ============================================================================
+ * PORT LITERAL DARI LIVE (2026-12-03)
+ * Fungsi-fungsi di bawah ini disalin VERBATIM dari
+ * ~/workspace/laksha-live-source/client/src/lib/utils.ts — tidak ada yang
+ * diubah kecuali: helper pendukung live `waLink`/`igLink`/`legacyTrophyLabel`
+ * (bukan bagian dari 21 ekspor yang diminta, dan tidak diimpor file lain)
+ * disimpan TANPA `export` di sini; konstanta `REQUIREMENTS`/`CRITERIA`/
+ * `OFFICIAL_WA`/`OFFICIAL_IG`/`OFFICIAL_WA_LINK` TIDAK disalin ulang karena
+ * sudah ada di file ini dengan isi yang identik (verbatim) dengan live.
+ * ========================================================================== */
+
+/** Pilihan jenis hadiah untuk formulir Owner. */
+export const PRIZE_TYPES: { id: Prize['prizeType']; label: string }[] = [
+  { id: 'PIALA', label: 'Piala' },
+  { id: 'MEDALI', label: 'Medali' },
+  { id: 'EMAS', label: 'Emas' },
+  { id: 'UANG_TUNAI', label: 'Uang Tunai' },
+  { id: 'PIAGAM', label: 'Piagam / Sertifikat' },
+  { id: 'LAINNYA', label: 'Lainnya (teks bebas)' },
+]
+
+export const prizeTypeLabel = (t?: string | null): string =>
+  PRIZE_TYPES.find((x) => x.id === t)?.label ?? 'Piala'
+
+/** Format berat emas: 1 → "1", 0.5 → "0,5" (koma desimal Indonesia). */
+export const formatGrams = (g: number): string => g.toLocaleString('id-ID', { maximumFractionDigits: 3 })
+
+/**
+ * Label bentuk hadiah sesuai jenisnya — satu-satunya cara menampilkan
+ * "hadiah fisik" hadiah, agar tidak ada asumsi semua hadiah adalah piala:
+ * PIALA → teks pialanya; MEDALI → bahan/finishing ("Medali emas");
+ * EMAS → "Emas 1 gram"; PIAGAM → jenis sertifikat; LAINNYA → teks bebas;
+ * UANG_TUNAI → kosong (nilainya tampil sebagai uang tunai).
+ */
+export const prizeGiftLabel = (
+  p: Pick<Prize, 'prizeType' | 'trophyText' | 'typeDetail' | 'goldGrams' | 'certificate'>,
+): string => {
+  switch (p.prizeType) {
+    case 'MEDALI':
+      return p.typeDetail?.trim() ? p.typeDetail.trim() : 'Medali'
+    case 'EMAS':
+      return p.goldGrams != null && p.goldGrams > 0 ? `Emas ${formatGrams(p.goldGrams)} gram` : 'Emas'
+    case 'UANG_TUNAI':
+      return ''
+    case 'PIAGAM':
+      return certificateLabel(p.certificate) === 'Tanpa sertifikat' ? '' : certificateLabel(p.certificate)
+    case 'LAINNYA':
+      return p.typeDetail?.trim() ? p.typeDetail.trim() : 'Hadiah'
+    case 'PIALA':
+    default:
+      return p.trophyText?.trim() ? p.trophyText.trim() : ''
+  }
+}
+
+/** Baris detail hadiah untuk tabel publik: bentuk hadiah + sertifikat, tanpa duplikat. */
+export const prizeDetailLine = (p: Prize): string => {
+  const gift = prizeGiftLabel(p)
+  const parts = [gift]
+  if (p.prizeType !== 'PIAGAM') parts.push(certificateLabel(p.certificate))
+  return parts.filter((x, i, arr) => !!x && arr.indexOf(x) === i).join(' · ')
+}
+
+/** Hadiah satu event, terurut; kosong bila belum termuat (pemanggil memakai fallback baku). */
+export const eventPrizes = (eventId: number, prizes: Prize[]): Prize[] =>
+  prizes.filter((p) => p.eventId === eventId).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+
+/**
+ * Hadiah utama (di luar giveaway) satu event — HANYA dari daftar hadiah
+ * server milik Owner. TIDAK ada fallback daftar baku: bila Owner menghapus
+ * semua hadiah, hasilnya memang kosong dan permukaan publik menampilkan
+ * keadaan kosong yang jujur (bukan hadiah hardcode + total tetap).
+ */
+export const mainPrizes = (eventId: number, prizes: Prize[]): Prize[] =>
+  eventPrizes(eventId, prizes).filter((p) => p.awardGroup === 'MAIN_CATEGORY')
+
+/** Total uang tunai hadiah utama — dihitung dari daftar hadiah, bukan angka tetap. */
+export const totalPrizeCash = (prizes: Prize[]): number =>
+  prizes.filter((p) => p.awardGroup === 'MAIN_CATEGORY').reduce((s, p) => s + p.cashAmount, 0)
+
+export const certificateLabel = (c?: string | null): string =>
+  c === 'PIAGAM' ? 'Piagam' : c === 'NONE' ? 'Tanpa sertifikat' : 'E-Piagam'
+
+/** Label piala dari kode lama (1_LEG/2_LEGS/4_LEGS/MARBLE) — dipakai tampilan pemenang lama. */
+const legacyTrophyLabel = (code?: string | null): string => {
+  if (!code) return ''
+  if (code === 'MARBLE') return 'Piala Marmer'
+  return `Piala ${code.replace('_LEGS', ' Kaki').replace('1_LEG', '1 Kaki')}`
+}
+
+/** Teks piala bebas ("Piala 4 Kaki", "Piala Marmer") → kode lama pemenang (cerminan server). */
+export const trophyTextToCode = (trophyText?: string | null): TrophyType | undefined => {
+  if (!trophyText) return undefined
+  const t = trophyText.toLowerCase()
+  if (/marmer/.test(t)) return 'MARBLE'
+  if (/4\s*kaki/.test(t)) return '4_LEGS'
+  if (/2\s*kaki/.test(t)) return '2_LEGS'
+  if (/1\s*kaki/.test(t)) return '1_LEG'
+  return undefined
+}
+
+/** Teks hadiah pemenang: utamakan label bentuk hadiah sesuai jenisnya
+ *  (medali/emas/piala), lalu teks piala hadiah, lalu kode lama. */
+export const winnerTrophyLabel = (w: Pick<Winner, 'prizeGiftLabel' | 'prizeTrophyText' | 'trophyType'>): string =>
+  w.prizeGiftLabel ?? w.prizeTrophyText ?? legacyTrophyLabel(w.trophyType)
+
+/** Nomor WA event (atau baku), dan tautan wa.me-nya. */
+export const eventWa = (event?: ContestEvent | null): string => event?.waNumber?.trim() || OFFICIAL_WA
+export const eventIg = (event?: ContestEvent | null): string =>
+  event?.igHandle?.trim() ? `@${event.igHandle.trim().replace(/^@+/, '')}` : OFFICIAL_IG
+const waLink = (wa: string): string => {
+  const digits = wa.replace(/\D/g, '')
+  const normalized = digits.startsWith('0') ? `62${digits.slice(1)}` : digits
+  return `https://wa.me/${normalized}`
+}
+export const eventWaLink = (event?: ContestEvent | null): string => waLink(eventWa(event))
+const igLink = (handle: string): string => `https://www.instagram.com/${handle.replace(/^@+/, '')}`
+export const eventIgLink = (event?: ContestEvent | null): string => igLink(eventIg(event))
+
+/** "30 bulan" → "2,5 tahun"; "156 bulan" → "13 tahun". */
+export const monthsToYearsLabel = (months: number): string => {
+  if (months % 12 === 0) return `${months / 12} tahun`
+  return `${(months / 12).toFixed(1).replace('.', ',')} tahun`
+}
+
+/** Label rentang kategori dari pengaturan event, mis. "Usia 0 – 2,5 tahun (0–30 bulan)". */
+export const categoryRangeLabel = (event: ContestEvent, category: Category): string => {
+  if (category === 'BABY') return `Usia 0 – ${monthsToYearsLabel(event.babyMaxMonths)} (0–${event.babyMaxMonths} bulan)`
+  return `Usia ${monthsToYearsLabel(event.babyMaxMonths + 1)} – ${monthsToYearsLabel(event.kidsMaxMonths)} (${event.babyMaxMonths + 1}–${event.kidsMaxMonths} bulan)`
+}
+
+/** Syarat event (per baris) — pakai pengaturan event bila ada, kalau tidak teks baku SOP. */
+export const eventTerms = (event?: ContestEvent | null): string[] => event?.termsText?.length ? event.termsText : REQUIREMENTS
+/** Kriteria event (per baris) — pakai pengaturan event bila ada, kalau tidak teks baku SOP. */
+export const eventCriteria = (event?: ContestEvent | null): string[] => event?.criteriaText?.length ? event.criteriaText : CRITERIA
+
+/** Label nilai kupon untuk tampilan — diturunkan dari data kupon itu
+ *  sendiri, tidak pernah menyebut nominal/cakupan tetap. */
+export const couponValueLabel = (coupon: Coupon): string => {
+  if (coupon.kind === 'GOLDEN_TICKET') {
+    if (coupon.discountKind === 'PERCENT') return `Golden Ticket — potongan ${coupon.discountValue}% untuk paket yang berlaku`
+    if (coupon.discountValue > 0) return `Golden Ticket — potongan ${rupiah(coupon.discountValue)} untuk paket yang berlaku`
+    return 'Golden Ticket — gratis paket yang berlaku untuk kupon ini'
+  }
+  if (coupon.kind === 'LEGACY' && coupon.couponType === 'FREE_3_PHOTO') {
+    return 'Gratis paket Reguler 3 Foto (Rp 0)'
+  }
+  if (coupon.kind === 'VOUCHER' && coupon.discountKind === 'PERCENT') return `Potongan ${coupon.discountValue}%`
+  return `Potongan ${rupiah(coupon.discountValue)}`
+}
+
+/** Nomor WA peserta → tautan wa.me (format internasional 62…). */
+export const participantWaLink = (whatsappNumber: string, text: string): string => {
+  let digits = whatsappNumber.replace(/\D/g, '')
+  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
 }

@@ -1,108 +1,109 @@
-import { useState } from 'react'
-import { ArrowRight, Camera, Heart, MessageSquareQuote, Quote, Search, Send, Sparkles, Star } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { ArrowRight, Camera, Heart, MessageSquareQuote, PenLine, Quote, Search, Sparkles, Star } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, EmptyState, Input, Textarea, useToast } from '../../components/ui'
-import { uid, validateTestimonial } from '../../lib/utils'
+import { Badge, Button, Card, Input, Select, Textarea, useToast } from '../../components/ui'
 
 export function Testimoni() {
-  const { state, saveTestimonial } = useStore()
+  const { state, submitTestimonial } = useStore()
   const toast = useToast()
-  const [name, setName] = useState('')
-  const [role, setRole] = useState('')
-  const [body, setBody] = useState('')
-  const [formError, setFormError] = useState('')
-  const [sent, setSent] = useState(false)
-
-  const approved = state.testimonials.filter((t) => t.status === 'APPROVED')
-  const totalPendaftar = state.registrations.length
+  const totalPendaftar = state.events.reduce((s, e) => s + (e.totalRegistrations ?? 0), 0)
   const totalEvent = state.events.length
   const totalPemenang = state.winners.length
+  const approved = state.testimonials
+  // CTA mengikuti status event: "Daftar" hanya ditawarkan saat ada event
+  // yang pendaftarannya benar-benar terbuka; selain itu arahkan ke
+  // halaman pemenang / cek status yang relevan.
+  const openEvent = state.events.find((e) => e.status === 'OPEN')
+  const announcedEvent = state.events.find((e) => e.status === 'ANNOUNCED' || e.status === 'ARCHIVED')
+  const cta = openEvent
+    ? { to: '/public/daftar', label: 'Daftar Sekarang' }
+    : announcedEvent
+      ? { to: '/public/pemenang', label: 'Lihat Pemenang' }
+      : { to: '/public/status', label: 'Cek Status' }
+  const [name, setName] = useState('')
+  const [role, setRole] = useState('Orang tua peserta Baby')
+  const [eventLabel, setEventLabel] = useState('')
+  const [quote, setQuote] = useState('')
+  const [sending, setSending] = useState(false)
 
-  const onSubmit = () => {
-    if (!name.trim()) { setFormError('Nama wajib diisi.'); return }
-    const check = validateTestimonial(body)
-    if (!check.ok) { setFormError(check.message ?? 'Testimoni tidak valid.'); return }
-    const event = state.events.find((e) => e.status === 'OPEN') ?? state.events[state.events.length - 1]
-    const result = saveTestimonial({
-      id: uid('tst'),
-      eventId: event?.id ?? 0,
-      name: name.trim(),
-      role: role.trim() || 'Orang tua peserta',
-      eventLabel: event ? `Event Ke-${event.eventNumber}` : '',
-      body: body.trim(),
-      status: 'PENDING',
-    })
-    if (!result.ok) { setFormError(result.message); toast(result.message, 'error'); return }
-    setFormError('')
-    setSent(true)
-    setName(''); setRole(''); setBody('')
-    toast('Testimoni terkirim dan menunggu moderasi panitia.')
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const wordCount = quote.trim().split(/\s+/).filter(Boolean).length
+    if (!name.trim() || !eventLabel.trim() || wordCount < 4 || quote.trim().length < 30) {
+      toast('Isi nama, event, dan cerita (minimal 4 kata / 30 karakter) dulu ya.', 'error')
+      return
+    }
+    setSending(true)
+    const res = await submitTestimonial({ name: name.trim(), role, eventLabel: eventLabel.trim(), quote: quote.trim() })
+    setSending(false)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    toast(res.message)
+    setName(''); setEventLabel(''); setQuote('')
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      <div className="rounded-2xl border border-[var(--line)] bg-white px-6 py-8 sm:px-9">
+    <div className="mx-auto max-w-5xl space-y-3">
+      <div className="rounded-2xl border border-[var(--line)] bg-white px-4 py-3.5 sm:px-7 sm:py-5">
         <Badge tone="amber"><Sparkles size={12} /> Kata Mereka</Badge>
-        <h1 className="mt-4 max-w-2xl font-display text-3xl font-bold leading-tight text-slate-900 sm:text-4xl">
+        <h1 className="mt-2 max-w-2xl font-display text-xl font-bold leading-tight text-slate-900 sm:mt-3 sm:text-3xl">
           Cerita bahagia keluarga Laksha Tuah
         </h1>
-        <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-500">
-          Dari pendaftaran sampai sertifikat, semua jadi lebih sederhana. Ini pengalaman para orang tua dan pemenang kita.
+        <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-slate-500 sm:mt-2 sm:text-sm">
+          Semua testimoni di halaman ini dikirim langsung oleh peserta lewat formulir di bawah dan diterbitkan setelah disetujui Owner.
         </p>
-        <div className="mt-6 flex flex-wrap gap-3">
-          <Link to="/public/daftar" className="btn-primary">Daftar Sekarang <ArrowRight size={16} /></Link>
+        <div className="mt-3 flex flex-wrap items-center gap-2 sm:mt-4 sm:gap-2.5">
+          <Link to={cta.to} className="btn-primary">{cta.label} <ArrowRight size={16} /></Link>
           <Link to="/public/status" className="btn-ghost"><Search size={16} /> Cek Status</Link>
-        </div>
-        <div className="mt-5 inline-flex items-center gap-2 rounded-full bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
-          <Heart size={13} fill="currentColor" /> Dibuat untuk keluarga, oleh keluarga.
+          <span className="inline-flex items-center gap-2 rounded-full bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
+            <Heart size={13} fill="currentColor" /> Dibuat untuk keluarga, oleh keluarga.
+          </span>
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
         {[
           { label: 'Pendaftar', value: totalPendaftar, icon: Camera, tone: 'text-brand-600 bg-brand-50' },
           { label: 'Seri Event', value: totalEvent, icon: Sparkles, tone: 'text-violet-600 bg-violet-50' },
           { label: 'Pemenang', value: totalPemenang, icon: Heart, tone: 'text-emerald-600 bg-emerald-50' },
         ].map((s) => (
-          <Card key={s.label} className="!p-4 text-center">
-            <span className={`mx-auto flex h-9 w-9 items-center justify-center rounded-xl ${s.tone}`}><s.icon size={17} /></span>
-            <p className="mt-2 font-display text-2xl font-bold text-slate-900">{s.value}</p>
+          <Card key={s.label} className="p-3 text-center sm:p-4">
+            <span className={`mx-auto flex h-8 w-8 items-center justify-center rounded-xl sm:h-9 sm:w-9 ${s.tone}`}><s.icon size={16} /></span>
+            <p className="mt-1.5 font-display text-xl font-bold text-slate-900 sm:text-2xl">{s.value}</p>
             <p className="text-[11px] font-medium text-slate-500">{s.label}</p>
           </Card>
         ))}
       </div>
 
       <div>
-        <div className="mb-4 flex items-end justify-between gap-3">
-          <div>
-            <h2 className="font-display text-xl font-bold text-slate-900 sm:text-2xl">Testimoni Peserta</h2>
-            <p className="mt-1 text-sm text-slate-500">Testimoni asli dari orang tua dan pemenang yang sudah dimoderasi panitia.</p>
-          </div>
-          <Badge tone="slate">{approved.length} testimoni</Badge>
+        <div className="mb-2.5">
+          <h2 className="font-display text-lg font-bold text-slate-900 sm:text-2xl">Testimoni Peserta</h2>
+          <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">Dikirim peserta lewat formulir di bawah dan sudah disetujui Owner.</p>
         </div>
         {approved.length === 0 ? (
-          <EmptyState
-            icon={<MessageSquareQuote size={28} />}
-            title="Belum ada testimoni"
-            description="Belum ada testimoni yang disetujui panitia. Jadilah yang pertama membagikan pengalaman Anda di bawah ini."
-          />
+          <Card className="p-4 text-center sm:p-5">
+            <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl bg-brand-50 text-brand-600"><MessageSquareQuote size={19} /></span>
+            <p className="mt-2 text-sm font-semibold text-slate-800">Belum ada testimoni yang diterbitkan</p>
+            <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500 sm:text-sm">
+              Jadilah yang pertama membagikan pengalaman keluarga Anda lewat formulir di bawah — testimoni tampil di sini setelah disetujui Owner.
+            </p>
+          </Card>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
             {approved.map((t) => (
-              <Card key={t.id} className="relative flex flex-col !p-5 transition duration-300 hover:-translate-y-1 hover:shadow-[0_16px_40px_-20px_rgba(15,23,42,0.4)]">
+              <Card key={t.id} className="relative flex flex-col p-3.5 md:p-4">
                 <Quote size={26} className="absolute right-4 top-4 text-brand-100" />
                 <div className="flex items-center gap-1 text-amber-400">
                   {Array.from({ length: 5 }, (_, i) => <Star key={i} size={12} fill="currentColor" />)}
                 </div>
-                <p className="mt-3 flex-1 text-sm leading-relaxed text-slate-600">“{t.body}”</p>
-                <div className="mt-5 flex items-center gap-3 border-t border-slate-100 pt-4">
+                <p className="mt-3 flex-1 text-sm leading-relaxed text-slate-600">“{t.quote}”</p>
+                <div className="mt-4 flex items-center gap-2.5 border-t border-slate-100 pt-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-bold text-brand-700">
                     {t.name.charAt(0)}
                   </span>
                   <div className="min-w-0">
                     <p className="truncate text-sm font-bold text-slate-800">{t.name}</p>
-                    <p className="truncate text-[11px] text-slate-500">{t.role}{t.eventLabel ? ` · ${t.eventLabel}` : ''}</p>
+                    <p className="truncate text-[11px] text-slate-500">{t.role} · {t.eventLabel}</p>
                   </div>
                 </div>
               </Card>
@@ -111,27 +112,33 @@ export function Testimoni() {
         )}
       </div>
 
-      <Card>
-        <h2 className="font-display text-xl font-bold text-slate-900">Bagikan pengalaman Anda</h2>
-        <p className="mt-1 text-sm text-slate-500">Testimoni Anda tampil di sini setelah disetujui panitia. Tulis minimal 4 kata yang bermakna tentang pengalaman Anda.</p>
-        {sent && (
-          <p className="mt-3 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700">Terima kasih! Testimoni Anda terkirim dan menunggu moderasi panitia.</p>
-        )}
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <Input label="Nama *" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Nama Anda" />
-          <Input label="Peran" value={role} onChange={(e) => setRole(e.target.value)} placeholder="Contoh: Orang tua peserta Baby" />
-        </div>
-        <div className="mt-3">
-          <Textarea label="Testimoni *" value={body} onChange={(e) => setBody(e.target.value)} placeholder="Ceritakan pengalaman Anda mengikuti Laksha Tuah Photo Contest..." />
-        </div>
-        {formError && <p className="mt-2 text-[11px] font-medium text-rose-600" role="alert">{formError}</p>}
-        <Button className="mt-3" onClick={onSubmit}><Send size={14} /> Kirim testimoni</Button>
+      <Card className="p-3.5 sm:p-4">
+        <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900 sm:text-lg"><PenLine size={17} className="text-brand-600" /> Bagikan pengalaman Anda</h2>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500 sm:text-sm">Ceritakan pengalaman keluarga Anda mengikuti Laksha Tuah Photo Contest. Testimoni tampil di halaman ini setelah disetujui Owner.</p>
+        <form onSubmit={(e) => void submit(e)} className="mt-3 grid gap-2.5 sm:grid-cols-2">
+          <Input label="Nama Anda" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Ibu Rina" />
+          <Input label="Event yang diikuti" value={eventLabel} onChange={(e) => setEventLabel(e.target.value)} placeholder="Contoh: Event Ke-1" />
+          <Select label="Sebagai" value={role} onChange={(e) => setRole(e.target.value)}>
+            <option>Orang tua peserta Baby</option>
+            <option>Orang tua peserta Kids</option>
+            <option>Pemenang lomba</option>
+            <option>Penerima Golden Ticket / Voucher</option>
+            <option>Peserta lomba</option>
+          </Select>
+          <div className="sm:col-span-2">
+            <Textarea label="Cerita Anda" value={quote} onChange={(e) => setQuote(e.target.value)} placeholder="Tulis pengalaman Anda di sini…" rows={3} />
+          </div>
+          <div className="sm:col-span-2">
+            <Button type="submit" disabled={sending} className="w-full sm:w-auto">{sending ? 'Mengirim…' : 'Kirim testimoni'}</Button>
+            <span className="ml-2 text-[11px] text-slate-400">Minimal 4 kata (30 karakter) · Status awal: menunggu persetujuan Owner.</span>
+          </div>
+        </form>
       </Card>
 
-      <div className="rounded-2xl border border-brand-100 bg-brand-50/60 px-6 py-8 text-center sm:px-10">
-        <h2 className="font-display text-2xl font-bold text-slate-900">Siap jadi bagian dari cerita ini?</h2>
-        <p className="mt-2 text-sm text-slate-600">Daftar sekarang, semua langkahnya sudah disiapkan untuk Anda.</p>
-        <Link to="/public/daftar" className="btn-primary mt-5 inline-flex">Mulai Pendaftaran <ArrowRight size={16} /></Link>
+      <div className="rounded-2xl border border-brand-100 bg-brand-50/60 px-4 py-4 text-center sm:px-8 sm:py-5">
+        <h2 className="font-display text-lg font-bold text-slate-900 sm:text-xl">{openEvent ? 'Siap jadi bagian dari cerita ini?' : 'Sudah pernah ikut Laksha Tuah?'}</h2>
+        <p className="mt-1 text-xs text-slate-600 sm:text-sm">{openEvent ? 'Daftar sekarang, semua langkahnya sudah disiapkan untuk Anda.' : 'Bagikan pengalaman keluarga Anda lewat formulir testimoni di atas, atau lihat hasil event terakhir.'}</p>
+        <Link to={cta.to} className="btn-primary mt-3 inline-flex sm:mt-4">{openEvent ? 'Mulai Pendaftaran' : cta.label} <ArrowRight size={16} /></Link>
       </div>
     </div>
   )

@@ -2,85 +2,90 @@ import { useState } from 'react'
 import { Award, Download, Trophy } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
-import { getEvent, resolveWinnerPhoto, rupiah } from '../../lib/utils'
+import { certificateLabel, getEvent, rupiah, winnerTrophyLabel } from '../../lib/utils'
 import { downloadCertificate } from '../../lib/certificate'
-
-/** Bingkai resmi Laksha: persegi panjang membulat, rim marun + pita emas. */
-export function WinnerFrame({ photoUrl, name, children }: { photoUrl?: string; name: string; children?: React.ReactNode }) {
-  return (
-    <div className="rounded-2xl border-[3px] border-[#7C1D3E] bg-[#7C1D3E] p-1.5">
-      <div className="rounded-xl border-2 border-[#BD8A24] bg-[#EAD9A8] p-1.5">
-        <div className="overflow-hidden rounded-lg bg-white">
-          {photoUrl ? (
-            <img src={photoUrl} alt={name} className="aspect-[4/5] w-full object-cover" />
-          ) : (
-            <div className="flex aspect-[4/5] w-full items-center justify-center bg-slate-100 text-slate-400">
-              <Trophy size={32} />
-            </div>
-          )}
-        </div>
-        {children}
-      </div>
-    </div>
-  )
-}
+import type { Registration } from '../../types'
 
 export function Pemenang() {
   const { state } = useStore()
   const announced = state.events.filter((e) => e.status === 'ANNOUNCED' || e.status === 'ARCHIVED')
-  const [eventId, setEventId] = useState<number>(announced.find((e) => e.status === 'ANNOUNCED')?.id ?? announced[0]?.id ?? 0)
+  const [eventId, setEventId] = useState<number>(announced[0]?.id ?? 0)
   const event = getEvent(state.events, eventId)
   const winners = state.winners.filter((w) => w.eventId === eventId)
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <Card>
-        <SectionTitle title="Pengumuman Pemenang" subtitle="E-Sertifikat siap cetak 300 DPI — unduh sendiri, tanpa menunggu panitia" action={
-          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48">
+    <div className="mx-auto max-w-5xl space-y-2.5">
+      <Card dense>
+        <SectionTitle dense title="Pengumuman Pemenang" subtitle="E-Sertifikat siap cetak 300 DPI — unduh sendiri, tanpa menunggu panitia" action={
+          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-40">
             {announced.length ? announced.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>) : <option value={0}>Belum ada</option>}
           </Select>
         } />
         {winners.length === 0 ? (
           <EmptyState icon={<Award size={28} />} title="Belum ada pemenang diumumkan" description="Hasil penjurian akan tampil di sini setelah Owner menerbitkan pemenang." />
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-2 md:grid-cols-2">
             {winners.map((w) => {
-              const reg = state.registrations.find((r) => r.id === w.registrationId)
-              const photoId = resolveWinnerPhoto(state.registrations, w.registrationId, w.selectedPhotoId)
-              const photo = reg?.photos.find((p) => p.id === photoId) ?? reg?.photos[0]
-              const prize = w.prizeId ? state.prizes.find((p) => p.id === w.prizeId) : undefined
-              const prizeName = prize?.name ?? w.awardTitle
-              const prizeDetail = [
-                prize?.trophyText ?? (w.trophyType ? `Piala ${w.trophyType.replace(/_/g, ' ')}` : null),
-                prize?.certificate,
-                prize?.kind === 'Medali' && prize.medalMaterial ? `${prize.medalMaterial}${prize.medalFinish ? ` ${prize.medalFinish}` : ''}` : null,
-                prize?.kind === 'Emas' && prize.goldGrams ? `Emas ${prize.goldGrams} gram` : null,
-              ].filter(Boolean).join(' · ')
-              const cash = prize && prize.cash > 0 ? prize.cash : w.cashPrize
+              // Data peserta datang tergabung di baris pemenang dari server
+              // (nama, IG, foto terpilih) — halaman publik tidak lagi membaca
+              // daftar pendaftaran lengkap yang khusus staf.
+              // ADAPTASI PORT (W3): Winner.selectedPhotoId lt2 boleh null
+              // (live: string) — `?? ''` agar cocok ke RegistrationPhoto.id.
+              const photoUrl = w.selectedPhotoUrl
+              const reg: Registration = {
+                id: w.registrationId,
+                eventId: w.eventId,
+                participantNumber: w.participantNumber,
+                childFullName: w.childFullName ?? '',
+                birthDate: '',
+                ageDisplay: w.ageDisplay ?? '',
+                category: w.category ?? 'BABY',
+                domicile: w.domicile ?? '',
+                instagramHandle: w.instagramHandle ?? '',
+                whatsappNumber: '',
+                packageId: 0,
+                originalAmount: 0,
+                discountAmount: 0,
+                finalAmount: 0,
+                intakeSource: 'SELF_SERVICE',
+                status: 'FULFILLED',
+                isPostedToIg: true,
+                createdAt: '',
+                photos: photoUrl ? [{ id: w.selectedPhotoId ?? '', photoIndex: 1, rawPhotoUrl: photoUrl, isShortlisted: false }] : [],
+              }
+              const prizeSegments = [
+                w.cashPrize > 0 ? `Hadiah ${rupiah(w.cashPrize)}` : null,
+                winnerTrophyLabel(w) || null,
+                w.prizeCertificate ? certificateLabel(w.prizeCertificate) : null,
+              ].filter((s): s is string => !!s)
               return (
-                <div key={w.id} className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
-                  <WinnerFrame photoUrl={photo?.rawPhotoUrl} name={reg?.childFullName ?? 'Pemenang'}>
-                    <div className="bg-white px-3 pb-1 pt-2 text-center">
+                <Card key={w.id} className="border-gold-200 border-t-[3px] border-t-gold-400 p-2.5">
+                  <div className="flex items-start gap-2.5">
+                    {photoUrl && <img src={photoUrl} alt={w.childFullName} className="photo-frame-sm h-16 w-14 shrink-0 object-cover sm:h-20 sm:w-16" />}
+                    <div className="min-w-0 flex-1">
                       <Badge tone={w.awardGroup === 'MAIN_CATEGORY' ? 'amber' : w.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'blue'}>{w.awardGroup.replace(/_/g, ' ')}</Badge>
-                      <h3 className="mt-2 font-display text-lg font-bold leading-snug text-slate-900">{w.awardTitle}</h3>
-                    </div>
-                  </WinnerFrame>
-                  <div className="p-4">
-                    <p className="text-sm font-bold text-slate-900">{reg?.childFullName}</p>
-                    <p className="text-sm text-slate-500">{reg?.instagramHandle}</p>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                      Hadiah: <strong className="text-slate-800">{prizeName}</strong>
-                      {cash > 0 && <span> · {rupiah(cash)}</span>}
-                      {prizeDetail && <span> · {prizeDetail}</span>}
-                      {!cash && !prizeDetail && <span> · E-Piagam</span>}
-                    </p>
-                    {reg?.category && <p className="mt-1 text-xs text-slate-500">Kategori {reg.category} · No. peserta {reg.participantNumber ?? '-'}</p>}
-                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-                      <span className="flex items-center gap-1 text-xs text-slate-400"><Trophy size={13} /> {event?.theme}</span>
-                      <Button size="sm" variant="ghost" onClick={() => reg && downloadCertificate(state, reg, w.awardTitle, photo?.rawPhotoUrl)}><Download size={14} /> E-Sertifikat</Button>
+                      <h3 className="mt-1 break-words font-display text-sm font-bold leading-snug text-slate-900 sm:text-base">{w.awardTitle}</h3>
+                      <p className="mt-0.5 break-words text-xs leading-snug text-slate-600 sm:text-[13px]">{w.childFullName}</p>
+                      {w.instagramHandle && <p className="break-words text-[11px] leading-snug text-slate-400">{w.instagramHandle}</p>}
+                      {/* Detail hadiah per segmen utuh: tiap frasa (nominal,
+                          piala, sertifikat) membungkus sebagai satu kesatuan,
+                          tidak terpotong di tengah frasa. */}
+                      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-slate-500">
+                        {(prizeSegments.length ? prizeSegments : ['E-Piagam']).map((seg, i) => (
+                          <span key={seg} className="inline-flex items-center gap-1.5">
+                            {i > 0 && <span aria-hidden="true" className="text-slate-300">•</span>}
+                            <span className="whitespace-nowrap">{seg}</span>
+                          </span>
+                        ))}
+                      </p>
+                      {w.notes && <p className="mt-0.5 break-words text-[11px] italic leading-snug text-slate-400">{w.notes}</p>}
                     </div>
                   </div>
-                </div>
+                  <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                    <span className="flex min-w-0 items-center gap-1 text-[11px] text-slate-400"><Trophy size={12} className="shrink-0" /> <span className="truncate">Tema: {event?.theme}</span></span>
+                    <Button size="sm" variant="ghost" className="shrink-0" onClick={() => void downloadCertificate(state, reg, w.awardTitle, photoUrl)}><Download size={14} /> E-Sertifikat</Button>
+                  </div>
+                </Card>
               )
             })}
           </div>

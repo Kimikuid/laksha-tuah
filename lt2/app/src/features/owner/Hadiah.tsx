@@ -1,288 +1,487 @@
-import { useMemo, useState } from 'react'
-import { Award, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { Award, Banknote, Coins, Gem, Gift, Link2, Medal, Pencil, Plus, Trash2, Trophy, Unlink } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Toggle } from '../../components/ui'
-import { useToast } from '../../components/ui'
-import { uid, rupiah } from '../../lib/utils'
-import type { CostItem, Prize, PrizeKind } from '../../types'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
+import { PRIZE_TYPES, certificateLabel, eventPrizes, formatGrams, prizeGiftLabel, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import type { CostItem, Prize, PrizeType } from '../../types'
 
-const KINDS: PrizeKind[] = ['Piala', 'Medali', 'Emas', 'Uang Tunai', 'Piagam/Sertifikat', 'Lainnya']
-const CATEGORIES: CostItem['category'][] = ['Piala', 'Sertifikat', 'Piala Anti Zonk', 'Voucher', 'Golden Ticket', 'Operasional', 'Lainnya']
+const TROPHY_CHIPS = ['Piala 1 Kaki', 'Piala 2 Kaki', 'Piala 4 Kaki', 'Piala Marmer']
+
+/** Ikon per jenis hadiah — medali/emas tidak lagi ditampilkan sebagai piala. */
+export const prizeTypeIcon = (t: PrizeType) =>
+  t === 'MEDALI' ? Medal : t === 'EMAS' ? Gem : t === 'UANG_TUNAI' ? Banknote : t === 'PIAGAM' ? Award : t === 'LAINNYA' ? Gift : Trophy
 
 interface PrizeForm {
-  id: string
-  name: string
-  kind: PrizeKind
-  cash: number
+  title: string
+  cashAmount: number
+  prizeType: PrizeType
   trophyText: string
-  certificate: 'Piagam' | 'E-Piagam' | ''
-  scope: Prize['scope']
-  group: Prize['group']
+  typeDetail: string
+  goldGrams: string
+  certificate: Prize['certificate']
+  categoryScope: Prize['categoryScope']
+  awardGroup: Prize['awardGroup']
   sortOrder: number
-  medalMaterial: string
-  medalFinish: string
-  goldGrams: number
-  pricePerGram: number
-  createLinkedCost: boolean
-  linkedCostName: string
-  linkedCostQty: number
+  createCostItem: boolean
 }
 
-const blankForm = (sortOrder: number): PrizeForm => ({
-  id: uid('prz'), name: '', kind: 'Piala', cash: 0, trophyText: '', certificate: '',
-  scope: 'Semua', group: 'Utama', sortOrder,
-  medalMaterial: '', medalFinish: '', goldGrams: 1, pricePerGram: 0,
-  createLinkedCost: true, linkedCostName: '', linkedCostQty: 1,
+const emptyForm = (sortOrder: number): PrizeForm => ({
+  title: '', cashAmount: 0, prizeType: 'PIALA', trophyText: '', typeDetail: '', goldGrams: '',
+  certificate: 'E_PIAGAM', categoryScope: 'ALL', awardGroup: 'MAIN_CATEGORY', sortOrder,
+  createCostItem: true,
 })
 
 export function Hadiah() {
-  const { state, savePrize, deletePrize, saveCostItem, deleteCostItem, linkPrizeCost, unlinkPrizeCost } = useStore()
+  const { state, savePrize, deletePrize, saveCostItem, deleteCostItem, linkPrizeCost } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
-  const [form, setForm] = useState<PrizeForm | null>(null)
+  const activeEvent = state.events.find((e) => e.id === state.activeEventId)
+    ?? state.events.find((e) => e.status === 'OPEN')
+    ?? state.events[state.events.length - 1]
+  const [eventId, setEventId] = useState(0)
+  const event = state.events.find((e) => e.id === eventId) ?? activeEvent
+  const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Prize | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<Prize | null>(null)
-  const [deleteChoice, setDeleteChoice] = useState<'ask' | 'delete-cost' | 'unlink'>('ask')
+  const [form, setForm] = useState<PrizeForm>(emptyForm(1))
+  const [saving, setSaving] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<Prize | null>(null)
+  const [busyId, setBusyId] = useState<number | null>(null)
 
-  const prizes = useMemo(
-    () => (state.prizes ?? []).filter((p) => p.eventId === eventId).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
-    [state.prizes, eventId],
-  )
-  const totalCash = prizes.reduce((s, p) => s + (p.cash || 0), 0)
-  const costs = useMemo(() => (state.costItems ?? []).filter((c) => c.eventId === eventId), [state.costItems, eventId])
-  const linkedCost = (p: Prize) => costs.find((c) => c.id === p.linkedCostId) ?? costs.find((c) => c.prizeId === p.id)
-  const winnerUsing = (p: Prize) =>
-    state.winners.find((w) => w.eventId === eventId && (w.prizeId === p.id || w.awardTitle === p.name))
+  const prizes = event ? eventPrizes(event.id, state.prizes) : []
+  const totalCash = totalPrizeCash(prizes)
+  const linkedCostsOf = (prizeId: number) => state.costItems.filter((c) => c.eventId === event?.id && c.prizeId === prizeId)
 
-  const openNew = () => {
+  if (!event) return null
+
+  const openCreate = () => {
     setEditing(null)
-    setForm(blankForm(prizes.length + 1))
+    setForm(emptyForm(prizes.length + 1))
+    setFormOpen(true)
   }
+
   const openEdit = (p: Prize) => {
-    const cost = linkedCost(p)
     setEditing(p)
     setForm({
-      id: p.id, name: p.name, kind: p.kind, cash: p.cash, trophyText: p.trophyText ?? '',
-      certificate: p.certificate ?? '', scope: p.scope, group: p.group, sortOrder: p.sortOrder,
-      medalMaterial: p.medalMaterial ?? '', medalFinish: p.medalFinish ?? '',
-      goldGrams: p.goldGrams ?? 1,
-      pricePerGram: p.kind === 'Emas' && cost && p.goldGrams ? Math.round(cost.unitCost / p.goldGrams) : 0,
-      createLinkedCost: false, linkedCostName: '', linkedCostQty: cost?.quantity ?? 1,
+      title: p.title,
+      cashAmount: p.cashAmount,
+      prizeType: p.prizeType,
+      trophyText: p.trophyText ?? '',
+      typeDetail: p.typeDetail ?? '',
+      goldGrams: p.goldGrams != null ? String(p.goldGrams) : '',
+      certificate: p.certificate,
+      categoryScope: p.categoryScope,
+      awardGroup: p.awardGroup,
+      sortOrder: p.sortOrder,
+      createCostItem: false,
     })
+    setFormOpen(true)
   }
 
   const save = () => {
-    if (!form) return
-    if (!form.name.trim()) { toast('Nama hadiah wajib diisi.', 'error'); return }
-    if (form.kind === 'Emas' && (!form.goldGrams || form.goldGrams <= 0)) { toast('Berat emas (gram) wajib lebih dari 0.', 'error'); return }
+    if (!form.title.trim()) { toast('Nama hadiah wajib diisi, misalnya "Best Kostum".', 'error'); return }
+    if (!Number.isFinite(form.cashAmount) || form.cashAmount < 0) { toast('Uang tunai tidak boleh negatif.', 'error'); return }
+    const grams = form.goldGrams.trim() ? Number(form.goldGrams.replace(',', '.')) : null
+    if (form.prizeType === 'EMAS' && (grams == null || !Number.isFinite(grams) || grams <= 0)) {
+      toast('Berat emas (gram) wajib diisi untuk hadiah jenis Emas — misalnya 1.', 'error'); return
+    }
+    setSaving(true)
+    // ADAPTASI KOLISI: lt2 tidak punya PrizeInput dan savePrize lt2
+    // sinkron (prize: Prize) => void — bukan Promise<ActionResult>.
+    // Dibangun Prize lengkap dari formulir; id baru = max id numerik + 1.
+    const numericPrizeIds = state.prizes.map((p) => Number(p.id)).filter((n) => Number.isFinite(n))
+    const prizeId = editing?.id ?? (numericPrizeIds.length ? Math.max(...numericPrizeIds) + 1 : event.id * 100 + 1)
     const prize: Prize = {
-      id: form.id, eventId, name: form.name.trim(), kind: form.kind,
-      cash: Math.max(0, form.cash || 0), trophyText: form.trophyText.trim(),
-      certificate: form.certificate || null, scope: form.scope, group: form.group,
-      sortOrder: form.sortOrder || 1,
-      medalMaterial: form.kind === 'Medali' ? form.medalMaterial.trim() || undefined : undefined,
-      medalFinish: form.kind === 'Medali' ? form.medalFinish.trim() || undefined : undefined,
-      goldGrams: form.kind === 'Emas' ? form.goldGrams : undefined,
-      linkedCostId: editing?.linkedCostId ?? null,
+      id: prizeId,
+      eventId: event.id,
+      title: form.title.trim(),
+      cashAmount: Math.round(form.cashAmount),
+      prizeType: form.prizeType,
+      trophyText: form.trophyText.trim() || undefined,
+      typeDetail: form.typeDetail.trim() || undefined,
+      goldGrams: form.prizeType === 'EMAS' ? (grams ?? undefined) : undefined,
+      certificate: form.certificate,
+      categoryScope: form.categoryScope,
+      awardGroup: form.awardGroup,
+      sortOrder: Math.round(form.sortOrder) || 1,
+      usageCount: editing?.usageCount ?? 0,
+      linkedCostCount: editing?.linkedCostCount ?? 0,
+      linkedCostTotal: editing?.linkedCostTotal ?? 0,
     }
     savePrize(prize)
-    const cost = linkedCost(prize)
-    // Emas: harga terkait = jumlah × gram × harga/gram — perbarui baris biaya terkait.
-    if (form.kind === 'Emas' && cost && form.pricePerGram > 0) {
-      saveCostItem({ ...cost, unitCost: Math.round(form.goldGrams * form.pricePerGram), quantity: form.linkedCostQty || cost.quantity })
-    }
-    if (!editing && form.createLinkedCost) {
+    // ADAPTASI: checkbox "sekalian buat baris biaya" — live server
+    // membuatnya (Rp 0 / RENCANA, per-gram untuk emas); savePrize lt2
+    // tidak melakukannya, jadi dibuat di sini lewat saveCostItem +
+    // linkPrizeCost dengan konvensi yang sama seperti server live.
+    if (!editing && form.createCostItem && form.prizeType !== 'UANG_TUNAI') {
+      const gift = prizeGiftLabel(prize)
+      const costCategory = form.prizeType === 'PIALA' ? 'PIALA' as const
+        : form.prizeType === 'MEDALI' ? 'MEDALI' as const
+        : form.prizeType === 'EMAS' ? 'EMAS' as const
+        : form.prizeType === 'PIAGAM' ? 'SERTIFIKAT' as const : 'LAINNYA' as const
+      const numericCostIds = state.costItems.map((c) => Number(c.id)).filter((n) => Number.isFinite(n))
+      const costId = numericCostIds.length ? Math.max(...numericCostIds) + 1 : event.id * 100 + 1
       const costItem: CostItem = {
-        id: uid('cost'), eventId,
-        name: form.linkedCostName.trim() || `Biaya ${prize.name}`,
-        category: prize.kind === 'Emas' ? 'Lainnya' : prize.kind === 'Piagam/Sertifikat' ? 'Sertifikat' : 'Piala',
-        quantity: form.kind === 'Emas' ? (form.linkedCostQty || 1) : 1,
-        unitCost: form.kind === 'Emas' ? Math.round(form.goldGrams * (form.pricePerGram || 0)) : 0,
-        status: 'Rencana', prizeId: prize.id,
+        id: costId,
+        eventId: event.id,
+        name: gift ? `${prize.title} — ${gift}` : prize.title,
+        category: costCategory,
+        prizeId: typeof prizeId === 'number' ? prizeId : undefined,
+        quantity: form.categoryScope === 'ALL' ? 2 : 1,
+        unitCost: 0,
+        unitBasis: form.prizeType === 'EMAS' ? 'PER_GRAM' : 'PER_UNIT',
+        gramsPerUnit: form.prizeType === 'EMAS' ? (grams ?? undefined) : undefined,
+        totalCost: 0,
+        status: 'RENCANA',
+        notes: form.prizeType === 'EMAS'
+          ? `Baris biaya otomatis dari hadiah "${prize.title}" — isi harga modal per gram di sini; total = jumlah × gram × harga per gram.`
+          : `Baris biaya otomatis dari hadiah "${prize.title}" — isi harga modalnya di Keuangan.`,
       }
       saveCostItem(costItem)
-      linkPrizeCost(prize.id, costItem.id)
+      linkPrizeCost(String(prizeId), String(costId))
     }
-    setForm(null); setEditing(null)
-    toast(`Hadiah "${prize.name}" disimpan.`)
+    setSaving(false)
+    toast(editing ? 'Hadiah diperbarui.' : 'Hadiah ditambahkan.')
+    setFormOpen(false)
+    setEditing(null)
   }
 
-  const doDelete = () => {
-    if (!pendingDelete) return
-    if (deleteChoice === 'delete-cost' && pendingDelete.linkedCostId) deleteCostItem(pendingDelete.linkedCostId)
-    if (deleteChoice === 'unlink' && pendingDelete.linkedCostId) unlinkPrizeCost(pendingDelete.id)
-    deletePrize(pendingDelete.id)
-    toast(`Hadiah "${pendingDelete.name}" dihapus.`)
-    setPendingDelete(null); setDeleteChoice('ask')
+  const confirmDelete = () => {
+    if (!deleteTarget) return
+    const target = deleteTarget
+    setDeleteTarget(null)
+    setBusyId(target.id)
+    // ADAPTASI KOLISI: deletePrize lt2 sinkron (id: string) => void.
+    // Guard "dipakai pemenang" sudah ditegakkan view (deleteBlocked);
+    // String(id) karena Prize.id live bertipe number.
+    deletePrize(String(target.id))
+    setBusyId(null)
+    toast('Hadiah dihapus.')
   }
 
-  const askDelete = (p: Prize) => {
-    const w = winnerUsing(p)
-    if (w) {
-      const reg = state.registrations.find((r) => r.id === w.registrationId)
-      toast(`Hadiah tidak bisa dihapus: sudah dipakai pemenang ${reg?.childFullName ?? ''} (${w.awardTitle}). Cabut pemenang terlebih dahulu.`, 'error')
-      return
+  const deleteWithCosts = (handling: 'UNLINK' | 'DELETE') => {
+    if (!deleteTarget) return
+    const target = deleteTarget
+    setDeleteTarget(null)
+    setBusyId(target.id)
+    // ADAPTASI KOLISI: deletePrize lt2 selalu melepas tautan biaya
+    // (tidak menghapus barisnya). Untuk 'DELETE', baris tertaut dihapus
+    // dulu lewat deleteCostItem — perilaku yang sama seperti server live.
+    if (handling === 'DELETE') {
+      for (const c of linkedCostsOf(target.id)) deleteCostItem(String(c.id))
     }
-    setPendingDelete(p); setDeleteChoice('ask')
+    deletePrize(String(target.id))
+    setBusyId(null)
+    toast('Hadiah dihapus.')
   }
+
+  const deleteLinked = deleteTarget ? linkedCostsOf(deleteTarget.id) : []
+  const deleteBlocked = !!deleteTarget && deleteTarget.usageCount > 0
+  const deleteNeedsChoice = !!deleteTarget && !deleteBlocked && deleteLinked.length > 0
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <Card>
         <SectionTitle
           title="Daftar Hadiah"
-          subtitle="Hadiah per event — tunai dihitung sebagai biaya P&L hanya bila sudah ada pemenang"
-          action={<div className="flex flex-wrap items-center gap-2">
-            <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-44" aria-label="Pilih event">
-              {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
-            </Select>
-            <Button onClick={openNew}><Plus size={16} /> Tambah Hadiah</Button>
-          </div>}
+          subtitle="Hadiah yang tampil di Beranda, Detail Paket, poster SOP, dan Panel Penjurian — semua membaca daftar ini"
+          action={
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <Select value={event.id} onChange={(e) => setEventId(Number(e.target.value))} className="w-40" aria-label="Pilih event">
+                {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
+              </Select>
+              <Button onClick={openCreate}><Plus size={15} /> Tambah Hadiah</Button>
+            </div>
+          }
         />
-        {state.currentRole !== 'OWNER' && (
-          <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">Anda masuk sebagai {state.currentRole}. Halaman ini khusus Owner; aksi sensitif memerlukan sesi Owner.</p>
-        )}
-        <div className="mb-4 flex flex-wrap gap-3 rounded-xl bg-brand-50 px-4 py-3 text-sm">
-          <span>Total hadiah tunai (dihitung dari daftar): <strong className="text-brand-800">{rupiah(totalCash)}</strong></span>
-          <span className="text-slate-500">{prizes.length} hadiah · {prizes.filter((p) => p.group === 'Utama').length} utama · {prizes.filter((p) => p.group === 'Giveaway').length} giveaway</span>
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <Badge tone="amber">Total hadiah uang tunai: {rupiah(totalCash)}</Badge>
+          <span>Dihitung otomatis dari hadiah utama di daftar ini. Jenis hadiah tidak harus piala — medali, emas, uang tunai, piagam, atau lainnya. Modal barangnya tercatat di Buku Biaya (Keuangan) lewat item biaya yang tertaut ke tiap hadiah.</span>
         </div>
+
         {prizes.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-500">Belum ada hadiah untuk event ini. Tambah hadiah pertama.</p>
+          <div className="rounded-2xl border border-dashed border-brand-200 bg-brand-50/50 px-4 py-6 text-center">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-700 text-white"><Gift size={22} /></span>
+            <p className="mt-3 font-display text-base font-bold text-slate-900">Belum ada hadiah untuk Event Ke-{event.eventNumber}</p>
+            <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+              Tambahkan hadiah pertama — misalnya "Best of the Best" Rp 200.000 + Piala 4 Kaki + Piagam.
+            </p>
+            <div className="mt-4 flex justify-center">
+              <Button onClick={openCreate}><Plus size={15} /> Tambah Hadiah</Button>
+            </div>
+          </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2">
             {prizes.map((p) => {
-              const cost = linkedCost(p)
-              const w = winnerUsing(p)
+              const Icon = prizeTypeIcon(p.prizeType)
+              const gift = prizeGiftLabel(p)
+              const linked = linkedCostsOf(p.id)
+              const modalBarang = linked.reduce((s, c) => s + c.totalCost, 0)
               return (
-                <Card key={p.id} className="!p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                <div key={p.id} className="rounded-2xl border border-[var(--line)] bg-white p-3 sm:p-4">
+                  <div className="flex items-start gap-3">
+                    <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ring-1 ${p.awardGroup === 'GIVEAWAY_LUCKY' ? 'bg-violet-50 text-violet-600 ring-violet-100' : 'bg-gold-50 text-gold-600 ring-gold-200'}`}>
+                      <Icon size={19} />
+                    </span>
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Award size={16} className="shrink-0 text-brand-600" />
-                        <h3 className="font-display text-base font-bold text-slate-900">{p.name}</h3>
-                        <Badge tone={p.group === 'Giveaway' ? 'purple' : 'amber'}>{p.group}</Badge>
-                        <Badge tone="slate">{p.kind}</Badge>
-                        <Badge tone="blue">{p.scope}</Badge>
-                        {w && <Badge tone="green">Dipakai pemenang</Badge>}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="break-words text-sm font-bold text-slate-900">{p.title}</p>
+                        <Badge tone={p.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'amber'}>{p.awardGroup === 'GIVEAWAY_LUCKY' ? 'Giveaway' : 'Utama'}</Badge>
+                        <Badge tone="slate">{prizeTypeLabel(p.prizeType)}</Badge>
+                        <Badge tone="slate">{p.categoryScope === 'ALL' ? 'Semua kategori' : p.categoryScope === 'BABY' ? 'Baby' : 'Kids'}</Badge>
+                        {p.usageCount > 0 && <Badge tone="amber">Dipakai {p.usageCount} pemenang</Badge>}
                       </div>
-                      <p className="mt-1 text-sm text-slate-600">
-                        {p.cash > 0 && <span>Tunai {rupiah(p.cash)} · </span>}
-                        {p.trophyText && <span>{p.trophyText} · </span>}
-                        {p.certificate ? <span>{p.certificate} · </span> : <span>Tanpa sertifikat · </span>}
-                        <span>Urutan {p.sortOrder}</span>
+                      <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
+                        {p.cashAmount > 0 ? rupiah(p.cashAmount) : 'Tanpa uang tunai'}
+                        {gift ? ` · ${gift}` : ''}
+                        {` · ${certificateLabel(p.certificate)}`}
                       </p>
-                      {p.kind === 'Medali' && (p.medalMaterial || p.medalFinish) && (
-                        <p className="mt-1 text-xs text-slate-500">Medali: {p.medalMaterial ?? '-'} · {p.medalFinish ?? '-'}</p>
+                      {p.usageCount > 0 && (
+                        <p className="mt-1 text-[11px] leading-relaxed text-amber-700">Sudah dipakai pemenang — hadiah ini tidak bisa dihapus sampai pemenangnya dihapus atau dipindahkan.</p>
                       )}
-                      {p.kind === 'Emas' && (
-                        <p className="mt-1 text-xs text-slate-500">Emas {p.goldGrams ?? 0} gram{cost ? ` · biaya terkait ${rupiah(cost.unitCost)} / gram × ${cost.quantity} = ${rupiah(cost.quantity * cost.unitCost)}` : ''}</p>
-                      )}
-                      <p className="mt-1 text-xs text-slate-500">
-                        {cost
-                          ? <>Biaya terkait: <strong className="text-slate-700">{cost.name}</strong> — {cost.quantity} × {rupiah(cost.unitCost)} = <strong className="text-slate-700">{rupiah(cost.quantity * cost.unitCost)}</strong> ({cost.status}) · total modal hadiah ini {rupiah(cost.quantity * cost.unitCost)}</>
-                          : 'Belum ada baris buku biaya terkait.'}
-                      </p>
-                      {w && <p className="mt-1 text-xs text-emerald-700">Pemenang: {state.registrations.find((r) => r.id === w.registrationId)?.childFullName} — {w.awardTitle}</p>}
+                      <div className="mt-2 rounded-xl bg-slate-50 px-3 py-2">
+                        {linked.length > 0 ? (
+                          <>
+                            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600"><Link2 size={11} /> Biaya tertaut di Buku Biaya</p>
+                            <ul className="mt-1 space-y-0.5">
+                              {linked.map((c) => (
+                                <li key={c.id} className="flex items-baseline justify-between gap-2 text-[11px] leading-relaxed text-slate-500">
+                                  <span className="min-w-0 break-words">{c.name}</span>
+                                  <span className="shrink-0 font-semibold text-slate-700">{rupiah(c.totalCost)}</span>
+                                </li>
+                              ))}
+                            </ul>
+                            <div className="mt-1.5 space-y-0.5 border-t border-slate-200 pt-1.5 text-[11px] leading-relaxed text-slate-500">
+                              <p className="flex justify-between gap-2"><span>Modal barang tertaut</span><strong className="text-slate-800">{rupiah(modalBarang)}</strong></p>
+                              <p className="flex justify-between gap-2">
+                                <span>Uang tunai hadiah{p.usageCount > 0 ? ' (pemenang sudah ditetapkan — terhitung biaya)' : ' (jadi biaya bila pemenang ditetapkan)'}</span>
+                                <strong className="text-slate-800">{rupiah(p.cashAmount)}</strong>
+                              </p>
+                              <p className="flex justify-between gap-2"><span>Total modal hadiah ini</span><strong className="text-brand-700">{rupiah(modalBarang + p.cashAmount)}</strong></p>
+                            </div>
+                          </>
+                        ) : (
+                          <p className="text-[11px] leading-relaxed text-slate-500">
+                            Belum ada biaya tertaut. Modal barang hadiah ini: <strong className="text-slate-700">{rupiah(0)}</strong>
+                            {p.cashAmount > 0 && <> · uang tunai {rupiah(p.cashAmount)} menjadi biaya bila pemenang ditetapkan</>}.
+                            Tautkan item biayanya dari Owner → Keuangan → Buku Biaya Modal.
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => openEdit(p)}><Pencil size={14} /> Edit</Button>
-                      <Button size="sm" variant="ghost" onClick={() => askDelete(p)} aria-label={`Hapus ${p.name}`}><Trash2 size={14} /></Button>
-                    </div>
+                    <span className="shrink-0 text-[11px] font-semibold text-slate-400">#{p.sortOrder}</span>
                   </div>
-                </Card>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-2.5">
+                    <span className="flex-1" />
+                    <Button size="sm" variant="ghost" onClick={() => openEdit(p)} disabled={busyId === p.id}><Pencil size={13} /> Edit</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(p)} disabled={busyId === p.id} className="text-rose-600 hover:text-rose-700">
+                      <Trash2 size={13} /> Hapus
+                    </Button>
+                  </div>
+                </div>
               )
             })}
           </div>
         )}
       </Card>
 
-      <Modal open={!!form} onClose={() => { setForm(null); setEditing(null) }} title={editing ? `Edit Hadiah — ${editing.name}` : 'Tambah Hadiah'} width="max-w-xl">
-        {form && (
-          <div className="space-y-4">
-            <Input label="Nama hadiah" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Contoh: Best of the Best" />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Select label="Jenis hadiah" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as PrizeKind })}>
-                {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
-              </Select>
-              <Input label="Hadiah tunai (Rp)" type="number" min={0} value={form.cash} onChange={(e) => setForm({ ...form, cash: Number(e.target.value) })} />
-              <Input label="Teks piala" value={form.trophyText} onChange={(e) => setForm({ ...form, trophyText: e.target.value })} placeholder="Contoh: Piala 4 Kaki" />
-              <Select label="Sertifikat" value={form.certificate} onChange={(e) => setForm({ ...form, certificate: e.target.value as PrizeForm['certificate'] })}>
-                <option value="">Tanpa sertifikat</option>
-                <option value="Piagam">Piagam</option>
-                <option value="E-Piagam">E-Piagam</option>
-              </Select>
-              <Select label="Cakupan" value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value as Prize['scope'] })}>
-                <option value="Semua">Semua</option>
-                <option value="Baby">Baby</option>
-                <option value="Kids">Kids</option>
-              </Select>
-              <Select label="Kelompok" value={form.group} onChange={(e) => setForm({ ...form, group: e.target.value as Prize['group'] })}>
-                <option value="Utama">Utama</option>
-                <option value="Giveaway">Giveaway</option>
-              </Select>
-              <Input label="Urutan tampil" type="number" min={1} value={form.sortOrder} onChange={(e) => setForm({ ...form, sortOrder: Number(e.target.value) })} />
+      <Modal open={formOpen} onClose={() => { setFormOpen(false); setEditing(null) }} title={editing ? 'Edit Hadiah' : 'Tambah Hadiah'}>
+        <div className="space-y-3">
+          <Input
+            label="Nama hadiah *"
+            value={form.title}
+            onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+            placeholder='Contoh: Best Kostum, Juara Favorit Juri'
+          />
+          <Select label="Jenis hadiah" value={form.prizeType} onChange={(e) => setForm((f) => ({ ...f, prizeType: e.target.value as PrizeType }))}>
+            {PRIZE_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </Select>
+
+          {form.prizeType === 'PIALA' && (
+            <div>
+              <Input
+                label="Piala"
+                value={form.trophyText}
+                onChange={(e) => setForm((f) => ({ ...f, trophyText: e.target.value }))}
+                placeholder='Contoh: Piala 4 Kaki, Piala Marmer'
+                hint="Kosong = tanpa piala."
+              />
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {TROPHY_CHIPS.map((c) => (
+                  <button key={c} type="button" onClick={() => setForm((f) => ({ ...f, trophyText: c }))} className={`app-press rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${form.trophyText === c ? 'border-brand-700 bg-brand-50 text-brand-700' : 'border-[var(--line)] text-slate-500 hover:border-brand-300'}`}>{c}</button>
+                ))}
+                <button type="button" onClick={() => setForm((f) => ({ ...f, trophyText: '' }))} className="app-press rounded-full border border-[var(--line)] px-2.5 py-1 text-[11px] font-semibold text-slate-500 hover:border-brand-300">Tanpa piala</button>
+              </div>
             </div>
-            {form.kind === 'Medali' && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Input label="Bahan medali" value={form.medalMaterial} onChange={(e) => setForm({ ...form, medalMaterial: e.target.value })} placeholder="Contoh: Kuningan" />
-                <Input label="Finishing" value={form.medalFinish} onChange={(e) => setForm({ ...form, medalFinish: e.target.value })} placeholder="Contoh: Emas" />
-              </div>
-            )}
-            {form.kind === 'Emas' && (
-              <div className="rounded-xl border border-slate-200 p-4">
-                <p className="label">Emas — biaya terkait = jumlah × gram × harga/gram</p>
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <Input label="Berat (gram)" type="number" min={0.1} step={0.1} value={form.goldGrams} onChange={(e) => setForm({ ...form, goldGrams: Number(e.target.value) })} />
-                  <Input label="Harga per gram (Rp)" type="number" min={0} value={form.pricePerGram} onChange={(e) => setForm({ ...form, pricePerGram: Number(e.target.value) })} />
-                  <Input label="Jumlah hadiah" type="number" min={1} value={form.linkedCostQty} onChange={(e) => setForm({ ...form, linkedCostQty: Number(e.target.value) })} />
-                </div>
-                <p className="mt-2 text-xs text-slate-500">Biaya terkait per hadiah: {rupiah(form.goldGrams * (form.pricePerGram || 0))} · total {rupiah(form.goldGrams * (form.pricePerGram || 0) * (form.linkedCostQty || 1))}. Harga per gram bisa diubah kapan saja; total dihitung ulang.</p>
-              </div>
-            )}
-            {!editing && (
-              <div className="rounded-xl bg-slate-50 p-4">
-                <Toggle checked={form.createLinkedCost} onChange={(v) => setForm({ ...form, createLinkedCost: v })} label="Buat baris buku biaya terkait (Rp 0 / Rencana)" />
-                {form.createLinkedCost && (
-                  <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                    <Input label="Nama baris biaya" value={form.linkedCostName} onChange={(e) => setForm({ ...form, linkedCostName: e.target.value })} placeholder={`Biaya ${form.name || 'hadiah'}`} />
-                    <Select label="Kategori biaya" value={form.kind === 'Emas' ? 'Lainnya' : form.kind === 'Piagam/Sertifikat' ? 'Sertifikat' : 'Piala'} onChange={() => { /* kategori mengikuti jenis hadiah */ }}>
-                      {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                    </Select>
-                  </div>
-                )}
-                <p className="mt-2 text-[11px] text-slate-400">Baris biaya dibuat Rp 0 / Rencana — isi harga sebenarnya di Keuangan saat belanja.</p>
-              </div>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => { setForm(null); setEditing(null) }}>Batal</Button>
-              <Button onClick={save}>Simpan Hadiah</Button>
+          )}
+
+          {form.prizeType === 'MEDALI' && (
+            <Input
+              label="Bahan / finishing medali"
+              value={form.typeDetail}
+              onChange={(e) => setForm((f) => ({ ...f, typeDetail: e.target.value }))}
+              placeholder='Contoh: Medali emas, Medali perak'
+              hint="Teks ini tampil apa adanya di tabel hadiah. Harga modal per keping dicatat di Buku Biaya."
+            />
+          )}
+
+          {form.prizeType === 'EMAS' && (
+            <div className="space-y-2">
+              <Input
+                label="Berat emas per hadiah (gram) *"
+                type="number"
+                min={0}
+                step="0.1"
+                value={form.goldGrams}
+                onChange={(e) => setForm((f) => ({ ...f, goldGrams: e.target.value }))}
+                placeholder="Contoh: 1"
+                hint={`Tampil sebagai "Emas ${form.goldGrams ? `${formatGrams(Number(form.goldGrams.replace(',', '.')) || 0)} gram` : '… gram'}". Biayanya dihitung harga per gram × gram di Buku Biaya, jadi harga emas yang berubah cukup diperbarui di sana.`}
+              />
+              <Input
+                label="Keterangan emas (opsional)"
+                value={form.typeDetail}
+                onChange={(e) => setForm((f) => ({ ...f, typeDetail: e.target.value }))}
+                placeholder="Contoh: Emas Antam, kadar 24 karat"
+              />
             </div>
+          )}
+
+          {form.prizeType === 'UANG_TUNAI' && (
+            <p className="rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200">
+              Hadiah uang tunai murni — isikan jumlahnya di kolom Uang tunai di bawah. Uangnya otomatis terhitung sebagai biaya di Keuangan begitu pemenang hadiah ini ditetapkan, jadi tidak perlu baris biaya terpisah.
+            </p>
+          )}
+
+          {form.prizeType === 'PIAGAM' && (
+            <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600">
+              Hadiah berupa piagam/sertifikat — pilih jenisnya di kolom Sertifikat / piagam di bawah. Biaya desain/cetaknya dicatat di Buku Biaya.
+            </p>
+          )}
+
+          {form.prizeType === 'LAINNYA' && (
+            <Input
+              label="Nama jenis hadiah *"
+              value={form.typeDetail}
+              onChange={(e) => setForm((f) => ({ ...f, typeDetail: e.target.value }))}
+              placeholder="Contoh: Bingkisan mainan, Voucher belanja"
+              hint="Teks ini tampil apa adanya di tabel hadiah."
+            />
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              label="Uang tunai (Rp)"
+              type="number"
+              min={0}
+              value={form.cashAmount}
+              onChange={(e) => setForm((f) => ({ ...f, cashAmount: Number(e.target.value) }))}
+              hint="0 = tanpa uang tunai."
+            />
+            <Input
+              label="Urutan tampil"
+              type="number"
+              min={1}
+              value={form.sortOrder}
+              onChange={(e) => setForm((f) => ({ ...f, sortOrder: Number(e.target.value) }))}
+            />
           </div>
-        )}
+          <div className="grid grid-cols-2 gap-3">
+            <Select label="Sertifikat / piagam" value={form.certificate} onChange={(e) => setForm((f) => ({ ...f, certificate: e.target.value as Prize['certificate'] }))}>
+              <option value="E_PIAGAM">E-Piagam</option>
+              <option value="PIAGAM">Piagam</option>
+              <option value="NONE">Tanpa sertifikat</option>
+            </Select>
+            <Select label="Kategori" value={form.categoryScope} onChange={(e) => setForm((f) => ({ ...f, categoryScope: e.target.value as Prize['categoryScope'] }))}>
+              <option value="ALL">Semua kategori</option>
+              <option value="BABY">Baby</option>
+              <option value="KIDS">Kids</option>
+            </Select>
+          </div>
+          <Select label="Kelompok hadiah" value={form.awardGroup} onChange={(e) => setForm((f) => ({ ...f, awardGroup: e.target.value as Prize['awardGroup'] }))}>
+            <option value="MAIN_CATEGORY">Utama — tampil di tabel hadiah Beranda</option>
+            <option value="GIVEAWAY_LUCKY">Giveaway — hadiah undian di luar juara utama</option>
+          </Select>
+
+          {!editing && form.prizeType !== 'UANG_TUNAI' && (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--line)] bg-slate-50 px-3 py-2.5">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[#7c1d3e]"
+                checked={form.createCostItem}
+                onChange={(e) => setForm((f) => ({ ...f, createCostItem: e.target.checked }))}
+              />
+              <span className="text-xs leading-relaxed text-slate-600">
+                <strong className="text-slate-800">Sekalian buat baris biaya tertaut di Buku Biaya.</strong>{' '}
+                Barisnya dibuat dengan harga modal Rp 0 dan status Rencana — isi harga modalnya kapan saja di Owner → Keuangan
+                {form.prizeType === 'EMAS' ? ' (dihitung per gram × berat emas hadiah ini)' : form.prizeType === 'MEDALI' ? ' (harga modal per keping)' : ''}.
+              </span>
+            </label>
+          )}
+
+          {editing && linkedCostsOf(editing.id).length > 0 && (
+            <div className="rounded-xl bg-slate-50 px-3 py-2">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600"><Coins size={11} /> Biaya tertaut hadiah ini</p>
+              <ul className="mt-1 space-y-0.5">
+                {linkedCostsOf(editing.id).map((c) => (
+                  <li key={c.id} className="flex items-baseline justify-between gap-2 text-[11px] leading-relaxed text-slate-500">
+                    <span className="min-w-0 break-words">{c.name}</span>
+                    <span className="shrink-0 font-semibold text-slate-700">{rupiah(c.totalCost)}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-[11px] text-slate-400">Ubah tautan & harga modalnya di Owner → Keuangan → Buku Biaya Modal.</p>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => { setFormOpen(false); setEditing(null) }}>Batal</Button>
+            <Button onClick={save} disabled={saving}><Gift size={15} /> {saving ? 'Menyimpan…' : editing ? 'Simpan Perubahan' : 'Tambah Hadiah'}</Button>
+          </div>
+        </div>
       </Modal>
 
-      <Modal open={!!pendingDelete} onClose={() => { setPendingDelete(null); setDeleteChoice('ask') }} title="Hapus hadiah?">
-        {pendingDelete && (
-          <div className="space-y-4">
-            <p className="text-sm text-slate-600">Hadiah <strong>{pendingDelete.name}</strong> akan dihapus.</p>
-            {pendingDelete.linkedCostId ? (
-              <>
-                <p className="text-sm text-slate-600">Hadiah ini punya baris buku biaya terkait ({linkedCost(pendingDelete)?.name ?? ''}). Pilih salah satu:</p>
-                <div className="space-y-2">
-                  <Button variant={deleteChoice === 'unlink' ? 'dark' : 'ghost'} className="w-full justify-start" onClick={() => setDeleteChoice('unlink')}>Lepas kaitan saja — baris biaya tetap ada tanpa hadiah</Button>
-                  <Button variant={deleteChoice === 'delete-cost' ? 'danger' : 'ghost'} className="w-full justify-start" onClick={() => setDeleteChoice('delete-cost')}>Hapus juga baris biaya terkait</Button>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <Button variant="ghost" onClick={() => setPendingDelete(null)}>Batal</Button>
-                  <Button variant="danger" disabled={deleteChoice === 'ask'} onClick={doDelete}>Ya, hapus hadiah</Button>
-                </div>
-              </>
-            ) : (
-              <div className="flex justify-end gap-2">
-                <Button variant="ghost" onClick={() => setPendingDelete(null)}>Batal</Button>
-                <Button variant="danger" onClick={doDelete}>Ya, hapus</Button>
-              </div>
-            )}
+      <ConfirmDialog
+        open={!!deleteTarget && !deleteNeedsChoice}
+        onClose={() => setDeleteTarget(null)}
+        title="Hapus hadiah?"
+        message={
+          deleteTarget
+            ? deleteBlocked
+              ? `Hadiah "${deleteTarget.title}" sudah dipakai oleh ${deleteTarget.usageCount} pemenang, jadi tidak bisa dihapus — hapus atau pindahkan dulu pemenang tersebut di Panel Penjurian.`
+              : `Hadiah "${deleteTarget.title}" akan dihapus permanen dari Event Ke-${event.eventNumber} dan tidak tampil lagi di Beranda maupun Panel Penjurian.`
+            : ''
+        }
+        confirmLabel={deleteBlocked ? 'Mengerti' : 'Ya, hapus'}
+        danger={!deleteBlocked}
+        onConfirm={() => { if (deleteTarget && !deleteBlocked) void confirmDelete() }}
+      />
+
+      <Modal open={deleteNeedsChoice} onClose={() => setDeleteTarget(null)} title="Hapus hadiah — ada biaya tertaut">
+        {deleteTarget && (
+          <div className="space-y-3">
+            <p className="text-sm leading-relaxed text-slate-600">
+              Hadiah <strong className="text-slate-900">"{deleteTarget.title}"</strong> punya {deleteLinked.length} item biaya tertaut di Buku Biaya:
+            </p>
+            <ul className="space-y-1 rounded-xl bg-slate-50 px-3 py-2">
+              {deleteLinked.map((c) => (
+                <li key={c.id} className="flex items-baseline justify-between gap-2 text-xs leading-relaxed text-slate-600">
+                  <span className="min-w-0 break-words">{c.name}</span>
+                  <span className="shrink-0 font-semibold text-slate-800">{rupiah(c.totalCost)}</span>
+                </li>
+              ))}
+              <li className="flex items-baseline justify-between gap-2 border-t border-slate-200 pt-1 text-xs font-bold text-slate-800">
+                <span>Total modal tertaut</span>
+                <span>{rupiah(deleteLinked.reduce((s, c) => s + c.totalCost, 0))}</span>
+              </li>
+            </ul>
+            <p className="text-xs leading-relaxed text-slate-500">Pilih nasib item biaya tersebut — tidak ada yang dihapus atau dibiarkan yatim tanpa keputusanmu:</p>
+            <div className="space-y-2">
+              <Button className="w-full justify-start" variant="ghost" onClick={() => void deleteWithCosts('UNLINK')}>
+                <Unlink size={15} /> Lepas tautan — biaya tetap tercatat tanpa hadiah
+              </Button>
+              <Button className="w-full justify-start" variant="danger" onClick={() => void deleteWithCosts('DELETE')}>
+                <Trash2 size={15} /> Hapus hadiah beserta {deleteLinked.length} item biayanya
+              </Button>
+              <Button className="w-full" variant="ghost" onClick={() => setDeleteTarget(null)}>Batal</Button>
+            </div>
           </div>
         )}
       </Modal>

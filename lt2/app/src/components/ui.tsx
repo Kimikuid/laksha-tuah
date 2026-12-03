@@ -1,6 +1,6 @@
-import { Children, Fragment, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ChangeEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { Children, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type ChangeEvent as ReactChangeEvent, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, CheckCircle2, ChevronDown, Info, X, XCircle } from 'lucide-react'
+import { Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Copy, Info, KeyRound, X, XCircle } from 'lucide-react'
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'dark' | 'ghost' | 'danger'
@@ -10,21 +10,21 @@ type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 export const Button = ({ variant = 'primary', size = 'md', className = '', children, ...props }: BtnProps) => {
   const styles = { primary: 'btn-primary', dark: 'btn-dark', ghost: 'btn-ghost', danger: 'btn-danger' }
   return (
-    <button className={`${styles[variant]} ${size === 'sm' ? '!px-3 !py-1.5 !text-xs' : ''} ${className}`} {...props}>
+    <button className={`btn ${styles[variant]} ${size === 'sm' ? 'px-3 py-1.5 text-xs' : ''} ${className}`} {...props}>
       {children}
     </button>
   )
 }
 
 export const Card = ({ children, className = '', dense = false }: { children: ReactNode; className?: string; dense?: boolean }) => (
-  <div className={`card ${dense ? 'p-3.5' : 'p-5'} ${className}`}>{children}</div>
+  <div className={`card ${dense ? 'p-3' : 'p-3.5 sm:p-5'} ${className}`}>{children}</div>
 )
 
 export const SectionTitle = ({ title, subtitle, action, dense = false }: { title: string; subtitle?: string; action?: ReactNode; dense?: boolean }) => (
-  <div className={`${dense ? 'mb-2.5' : 'mb-5'} flex flex-wrap items-end justify-between gap-3`}>
-    <div>
-      <h2 className={`font-display font-bold text-slate-900 ${dense ? 'text-base' : 'text-xl'}`}>{title}</h2>
-      {subtitle && <p className={`mt-1 text-slate-500 ${dense ? 'text-[11px]' : 'text-sm'}`}>{subtitle}</p>}
+  <div className={`${dense ? 'mb-2' : 'mb-2.5 sm:mb-4'} flex flex-wrap items-end justify-between gap-2 sm:gap-3`}>
+    <div className="min-w-0 flex-1">
+      <h2 className={`break-words font-display font-bold text-slate-900 ${dense ? 'text-[15px] sm:text-base' : 'text-base sm:text-xl'}`}>{title}</h2>
+      {subtitle && <p className={`mt-0.5 break-words leading-relaxed text-slate-500 ${dense ? 'text-[11px]' : 'text-[11px] sm:text-sm'}`}>{subtitle}</p>}
     </div>
     {action}
   </div>
@@ -50,67 +50,15 @@ export const MetricBar = ({ label, detail, value, max, color = 'bg-brand-500' }:
       {detail && <span className="text-right text-slate-500">{detail}</span>}
     </div>
     <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-slate-100">
-      <div role="meter" aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} className={`h-full rounded-full ${color}`} style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} />
+      <div role="meter" aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} className={`h-full rounded-full transition-[width] duration-700 ease-out ${color}`} style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} />
     </div>
   </div>
 )
 
-/** Angka yang beranimasi halus menuju nilai baru (mis. total omzet di dashboard). */
-export const AnimatedNumber = ({ value, format, duration = 600, className = '' }: { value: number; format?: (n: number) => string; duration?: number; className?: string }) => {
-  const [shown, setShown] = useState(value)
-  const prevRef = useRef(value)
-  useEffect(() => {
-    const from = prevRef.current
-    prevRef.current = value
-    if (from === value) { setShown(value); return }
-    if (typeof requestAnimationFrame === 'undefined') { setShown(value); return }
-    let raf = 0
-    const start = performance.now()
-    const tick = (now: number) => {
-      const t = duration <= 0 ? 1 : Math.min(1, (now - start) / duration)
-      const eased = 1 - Math.pow(1 - t, 3)
-      setShown(from + (value - from) * eased)
-      if (t < 1) raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [value, duration])
-  return <span className={className}>{format ? format(Math.round(shown)) : String(Math.round(shown))}</span>
-}
-
-export const Accordion = ({ items, allowMultiple = false, className = '' }: {
-  items: { id?: string; title: ReactNode; content: ReactNode; defaultOpen?: boolean }[]
-  allowMultiple?: boolean
-  className?: string
-}) => {
-  const [openIds, setOpenIds] = useState<string[]>(() => items.filter((i) => i.defaultOpen).map((i, idx) => i.id ?? `acc-${idx}`))
-  const toggle = (id: string) => setOpenIds((prev) => {
-    if (prev.includes(id)) return prev.filter((x) => x !== id)
-    return allowMultiple ? [...prev, id] : [id]
-  })
-  return (
-    <div className={className}>
-      {items.map((item, idx) => {
-        const id = item.id ?? `acc-${idx}`
-        const open = openIds.includes(id)
-        return (
-          <div key={id} className="border-b border-[var(--line)] last:border-b-0">
-            <button type="button" aria-expanded={open} onClick={() => toggle(id)} className="flex w-full items-center justify-between gap-3 py-3 text-left text-sm font-semibold text-slate-800">
-              <span className="min-w-0">{item.title}</span>
-              <ChevronDown size={16} className={`shrink-0 text-brand-500 transition-transform ${open ? 'rotate-180' : ''}`} />
-            </button>
-            {open && <div className="pb-3 text-sm leading-relaxed text-slate-600">{item.content}</div>}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
 export const ConfirmDialog = ({ open, title, message, confirmLabel = 'Ya, lanjutkan', onConfirm, onClose, danger = false }: { open: boolean; title: string; message: string; confirmLabel?: string; onConfirm: () => void; onClose: () => void; danger?: boolean }) => (
   <Modal open={open} onClose={onClose} title={title}>
-    <p className="text-sm leading-relaxed text-slate-600">{message}</p>
-    <div className="mt-6 flex justify-end gap-2">
+    <p className="text-[13px] leading-relaxed text-slate-600 sm:text-sm">{message}</p>
+    <div className="mt-4 flex justify-end gap-2 sm:mt-6">
       <Button variant="ghost" onClick={onClose}>Batal</Button>
       <Button variant={danger ? 'danger' : 'primary'} onClick={() => { onConfirm(); onClose() }}>{confirmLabel}</Button>
     </div>
@@ -122,7 +70,7 @@ export const Input = ({ label, hint, error, className = '', id, ...props }: Inpu
   return (
     <label className="block">
       {label && <span className="label">{label}</span>}
-      <input id={inputId} aria-invalid={!!error} aria-describedby={error ? `${inputId}-error` : hint ? `${inputId}-hint` : undefined} className={`input ${error ? '!border-rose-400 !ring-rose-100' : ''} ${className}`} {...props} />
+      <input id={inputId} aria-invalid={!!error} aria-describedby={error ? `${inputId}-error` : hint ? `${inputId}-hint` : undefined} className={`input ${error ? 'border-rose-400 ring-2 ring-rose-100' : ''} ${className}`} {...props} />
       {error ? <span id={`${inputId}-error`} className="mt-1 block text-[11px] font-medium text-rose-600">{error}</span>
         : hint ? <span id={`${inputId}-hint`} className="mt-1 block text-[11px] text-slate-400">{hint}</span> : null}
     </label>
@@ -136,202 +84,237 @@ export const Textarea = ({ label, className = '', ...props }: TextareaHTMLAttrib
   </label>
 )
 
-interface SelectOption { value: string; label: string; disabled?: boolean }
+/* ===== Dropdown buatan (listbox kustom) =====
+   Pengganti <select> bawaan browser untuk SEMUA pemilih utama aplikasi.
+   Daftar opsi pada <select> asli dirender OS/browser di luar halaman,
+   jadi tidak bisa diwarnai tema; di sini daftar opsi adalah panel HTML
+   yang dirender lewat portal ke <body> (kelas .dropdown-panel /
+   .dropdown-item di theme.css) sehingga tampilannya menyatu penuh
+   dengan tema Laksha: panel membulat berbayang marun, opsi terpilih
+   bercentang + latar brand-50, sorotan keyboard marun.
+   API dipertahankan persis seperti <select> lama — pemanggil tetap
+   menulis value + onChange yang membaca e.target.value dan <option>
+   sebagai anak — jadi tidak ada titik pemakaian yang berubah.
+   Perilaku: klik di luar / Escape menutup, panel mengikuti pemicu saat
+   halaman bergeser, panah Atas/Bawah + Home/End menavigasi, Enter/
+   Spasi memilih, ketikan huruf melompat ke opsi berawalan sama. */
+interface ParsedOption { value: string; label: string; disabled: boolean }
 
-const textOf = (node: ReactNode): string => {
+const flattenOptionText = (node: ReactNode): string => {
   if (node === null || node === undefined || typeof node === 'boolean') return ''
   if (typeof node === 'string' || typeof node === 'number') return String(node)
-  if (Array.isArray(node)) return node.map(textOf).join('')
-  if (isValidElement(node)) return textOf((node.props as { children?: ReactNode }).children)
+  if (Array.isArray(node)) return node.map(flattenOptionText).join('')
+  if (isValidElement<{ children?: ReactNode }>(node)) return flattenOptionText(node.props.children)
   return ''
 }
 
-const collectOptions = (children: ReactNode): SelectOption[] => {
-  const out: SelectOption[] = []
-  const walk = (nodes: ReactNode) => {
-    Children.forEach(nodes, (child) => {
-      if (!isValidElement(child)) return
-      if (child.type === Fragment) { walk((child.props as { children?: ReactNode }).children); return }
-      if (child.type === 'option') {
-        const props = child.props as { value?: string | number; disabled?: boolean; children?: ReactNode }
-        out.push({ value: props.value === undefined ? textOf(props.children) : String(props.value), label: textOf(props.children), disabled: props.disabled })
-      } else if (child.type === 'optgroup') {
-        walk((child.props as { children?: ReactNode }).children)
-      }
+export const Select = ({ label, className = '', children, value, onChange, disabled = false, id, 'aria-label': ariaLabel }: SelectHTMLAttributes<HTMLSelectElement> & { label?: string }) => {
+  const baseId = useId()
+  const selectId = id ?? baseId
+  const options = useMemo<ParsedOption[]>(() => {
+    const out: ParsedOption[] = []
+    Children.forEach(children, (child) => {
+      if (!isValidElement<{ value?: string | number; disabled?: boolean; children?: ReactNode }>(child)) return
+      if (child.type !== 'option') return
+      const text = flattenOptionText(child.props.children)
+      out.push({
+        // Sama seperti <select> asli: tanpa value eksplisit, nilai opsi
+        // adalah teksnya; nilai angka selalu menjadi string.
+        value: child.props.value !== undefined ? String(child.props.value) : text,
+        label: text,
+        disabled: !!child.props.disabled,
+      })
     })
-  }
-  walk(children)
-  return out
-}
+    return out
+  }, [children])
 
-/**
- * Select kustom (listbox) — API SAMA dengan <select> native lama (props
- * SelectHTMLAttributes + label, children berupa <option>), jadi semua pemanggil
- * lama tetap jalan tanpa perubahan. Panel opsi dirender sebagai panel HTML
- * bertema di dalam halaman (bukan dropdown native).
- */
-export const Select = ({ label, className = '', children, id, name, disabled, value, defaultValue, onChange, onBlur, onFocus, required, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & { label?: string }) => {
-  const options = collectOptions(children)
-  const [internal, setInternal] = useState(() => defaultValue === undefined ? (options[0]?.value ?? '') : String(defaultValue))
-  const controlled = value !== undefined
-  const current = controlled ? String(value) : internal
-  const selected = options.find((o) => o.value === current)
+  const selectedIndex = useMemo(() => {
+    const idx = options.findIndex((o) => o.value === String(value ?? ''))
+    return idx >= 0 ? idx : 0
+  }, [options, value])
+  const selected = options[selectedIndex]
+
   const [open, setOpen] = useState(false)
-  const [flipUp, setFlipUp] = useState(false)
-  const [highlight, setHighlight] = useState(-1)
-  const containerRef = useRef<HTMLDivElement>(null)
+  const [highlight, setHighlight] = useState(0)
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; width: number } | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const listId = useId()
-  const typeRef = useRef('')
-  const typeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const typeaheadRef = useRef<{ buf: string; at: number }>({ buf: '', at: 0 })
+  const suppressClickRef = useRef(false)
 
-  const computeFlip = useCallback(() => {
+  const place = useCallback(() => {
     const el = triggerRef.current
-    if (!el || typeof window === 'undefined' || typeof el.getBoundingClientRect !== 'function') { setFlipUp(false); return }
-    const rect = el.getBoundingClientRect()
-    const estHeight = Math.min(options.length, 8) * 36 + 12
-    setFlipUp(rect.bottom + estHeight > window.innerHeight && rect.top > estHeight)
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    if (r.bottom < 0 || r.top > window.innerHeight) { setOpen(false); return }
+    const width = Math.max(r.width, 160)
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8))
+    const estH = Math.min(options.length * 44 + 12, 296)
+    const above = r.bottom + estH + 8 > window.innerHeight && r.top - estH - 8 > 0
+    setPos(above ? { bottom: window.innerHeight - r.top + 6, left, width } : { top: r.bottom + 6, left, width })
   }, [options.length])
 
-  const commit = (v: string) => {
-    if (!controlled) setInternal(v)
+  // Sorotan tidak boleh melewati daftar opsi yang berubah saat panel terbuka.
+  useEffect(() => {
+    setHighlight((h) => Math.max(0, Math.min(h, options.length - 1)))
+  }, [options.length])
+
+  // Opsi yang disorot selalu terlihat: pada daftar panjang, panel
+  // menggulir opsi sorotan ke dalam pandangan (saat panel dibuka
+  // maupun saat sorotan berpindah lewat keyboard/ketikan).
+  useEffect(() => {
+    if (!open) return
+    const items = panelRef.current?.querySelectorAll('[role="option"]')
+    items?.[highlight]?.scrollIntoView({ block: 'nearest' })
+  }, [open, highlight])
+
+  // Panel mengikuti pemicu saat area konten/modal bergeser atau layar
+  // berubah ukuran; ketukan di luar pemicu & panel menutupnya.
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node
+      if (triggerRef.current?.contains(t) || panelRef.current?.contains(t)) return
+      setOpen(false)
+    }
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    document.addEventListener('pointerdown', onDown)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+      document.removeEventListener('pointerdown', onDown)
+    }
+  }, [open, place])
+
+  const openPanel = () => {
+    if (disabled) return
+    setHighlight(selectedIndex)
+    place()
+    setOpen(true)
+  }
+
+  const pick = (opt: ParsedOption | undefined) => {
+    if (!opt || opt.disabled) return
     setOpen(false)
-    setHighlight(-1)
-    if (onChange) {
-      const synthetic = { target: { value: v, name: name ?? '' }, currentTarget: { value: v, name: name ?? '' } } as unknown as ChangeEvent<HTMLSelectElement>
-      onChange(synthetic)
+    triggerRef.current?.focus()
+    if (onChange && opt.value !== String(value ?? '')) {
+      // Peristiwa sintetis berbentuk sama dengan onChange <select> asli:
+      // semua pemanggil hanya membaca e.target.value.
+      const ev = { target: { value: opt.value }, currentTarget: { value: opt.value } } as unknown as ReactChangeEvent<HTMLSelectElement>
+      onChange(ev)
     }
   }
 
   const moveHighlight = (dir: 1 | -1) => {
-    if (options.length === 0) return
-    setHighlight((prev) => {
-      let next = prev
-      for (let i = 0; i < options.length; i += 1) {
+    setHighlight((h) => {
+      let next = h
+      for (let i = 0; i < options.length; i++) {
         next = (next + dir + options.length) % options.length
-        if (!options[next].disabled) return next
+        if (!options[next]?.disabled) break
       }
-      return prev
+      return next
     })
   }
 
-  useEffect(() => {
-    if (!open) return
-    computeFlip()
-    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
-    const onDown = (e: MouseEvent) => {
-      if (containerRef.current && e.target instanceof Node && !containerRef.current.contains(e.target)) setOpen(false)
-    }
-    const onScroll = () => computeFlip()
-    const onResize = () => computeFlip()
-    document.addEventListener('mousedown', onDown)
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onResize)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onResize)
-    }
-  }, [open, computeFlip])
+  const onTriggerClick = () => {
+    // Klik sintetis sisa penekanan Enter/Spasi yang sudah memilih opsi
+    // lewat keydown tidak boleh membuka panel lagi.
+    if (suppressClickRef.current) { suppressClickRef.current = false; return }
+    if (open) setOpen(false)
+    else openPanel()
+  }
 
-  useEffect(() => () => { if (typeTimer.current) clearTimeout(typeTimer.current) }, [])
-
-  const onTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      if (!open) {
-        setOpen(true)
-        const idx = options.findIndex((o) => o.value === current && !o.disabled)
-        setHighlight(idx >= 0 ? idx : 0)
-      } else {
-        moveHighlight(e.key === 'ArrowDown' ? 1 : -1)
-      }
+    if (!open) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); openPanel() }
       return
     }
-    if (e.key === 'Home') { e.preventDefault(); if (!open) setOpen(true); setHighlight(options.findIndex((o) => !o.disabled)); return }
-    if (e.key === 'End') { e.preventDefault(); if (!open) setOpen(true); setHighlight(options.length - 1 - [...options].reverse().findIndex((o) => !o.disabled)); return }
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault()
-      if (open && highlight >= 0 && options[highlight] && !options[highlight].disabled) commit(options[highlight].value)
-      else setOpen(true)
-      return
-    }
-    if (e.key === 'Escape') { setOpen(false); return }
-    if (e.key.length === 1) {
-      typeRef.current += e.key.toLowerCase()
-      if (typeTimer.current) clearTimeout(typeTimer.current)
-      typeTimer.current = setTimeout(() => { typeRef.current = '' }, 800)
-      const idx = options.findIndex((o) => !o.disabled && o.label.toLowerCase().startsWith(typeRef.current))
-      if (idx >= 0) { if (!open) setOpen(true); setHighlight(idx) }
+    switch (e.key) {
+      case 'ArrowDown': e.preventDefault(); moveHighlight(1); break
+      case 'ArrowUp': e.preventDefault(); moveHighlight(-1); break
+      case 'Home': e.preventDefault(); setHighlight(Math.max(0, options.findIndex((o) => !o.disabled))); break
+      case 'End': e.preventDefault(); setHighlight(options.map((o) => !o.disabled).lastIndexOf(true)); break
+      case 'Enter':
+      case ' ':
+        e.preventDefault()
+        suppressClickRef.current = true
+        pick(options[highlight])
+        break
+      case 'Escape': e.preventDefault(); setOpen(false); break
+      case 'Tab': setOpen(false); break
+      default:
+        if (e.key.length === 1) {
+          const now = Date.now()
+          const buf = now - typeaheadRef.current.at > 700 ? e.key.toLowerCase() : typeaheadRef.current.buf + e.key.toLowerCase()
+          typeaheadRef.current = { buf, at: now }
+          const idx = options.findIndex((o) => !o.disabled && o.label.toLowerCase().startsWith(buf))
+          if (idx >= 0) setHighlight(idx)
+        }
     }
   }
 
-  const selectId = id ?? (label ? `select-${label.replace(/\W+/g, '-').toLowerCase()}` : undefined)
   return (
-    <label className={`block ${className}`}>
-      {label && <span className="label">{label}</span>}
-      <span ref={containerRef} className="relative block">
-        <button
-          ref={triggerRef}
-          type="button"
-          id={selectId}
-          role="combobox"
-          aria-expanded={open}
-          aria-haspopup="listbox"
-          aria-controls={listId}
-          aria-activedescendant={open && highlight >= 0 ? `${listId}-${highlight}` : undefined}
-          aria-label={rest['aria-label'] as string | undefined}
-          disabled={disabled}
-          onClick={() => { if (!disabled) { setOpen((o) => !o); if (!open) setHighlight(options.findIndex((o) => o.value === current)) } }}
-          onKeyDown={onTriggerKeyDown}
-          onBlur={(e) => onBlur?.(e as unknown as React.FocusEvent<HTMLSelectElement>)}
-          onFocus={(e) => onFocus?.(e as unknown as React.FocusEvent<HTMLSelectElement>)}
-          className="input flex w-full items-center justify-between gap-2 !py-2.5 pr-9 text-left disabled:cursor-not-allowed disabled:opacity-50"
+    <div className="block min-w-0">
+      {label && <span className="label" id={`${selectId}-label`} onClick={() => triggerRef.current?.focus()}>{label}</span>}
+      <button
+        ref={triggerRef}
+        type="button"
+        id={selectId}
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? `${selectId}-listbox` : undefined}
+        aria-activedescendant={open ? `${selectId}-opt-${highlight}` : undefined}
+        aria-label={ariaLabel}
+        aria-labelledby={!ariaLabel && label ? `${selectId}-label` : undefined}
+        onClick={onTriggerClick}
+        onKeyDown={onKeyDown}
+        className={`input select-trigger ${className}`}
+      >
+        <span className="min-w-0 flex-1 truncate">{selected?.label ?? ''}</span>
+        <ChevronDown size={16} className={`shrink-0 text-brand-700 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && pos && createPortal(
+        <div
+          ref={panelRef}
+          id={`${selectId}-listbox`}
+          role="listbox"
+          aria-label={ariaLabel ?? label}
+          className="dropdown-panel animate-pop fit-scroll fixed z-[80] overflow-y-auto"
+          style={{ top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, maxHeight: 288 }}
         >
-          <span className="min-w-0 flex-1 truncate text-slate-800">{selected?.label ?? ''}</span>
-          <ChevronDown size={16} className={`absolute right-3 top-1/2 -translate-y-1/2 text-brand-500 transition-transform ${open ? 'rotate-180' : ''}`} />
-        </button>
-        {open && !disabled && (
-          <ul
-            id={listId}
-            role="listbox"
-            aria-label={label ?? rest['aria-label'] as string | undefined}
-            className={`absolute left-0 right-0 z-50 max-h-72 overflow-y-auto rounded-xl border border-brand-200 bg-white p-1.5 shadow-[0_12px_32px_-8px_rgba(94,20,46,0.35)] ${flipUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'}`}
-          >
-            {options.map((opt, idx) => {
-              const isSelected = opt.value === current
-              const isHighlighted = idx === highlight
-              return (
-                <li
-                  key={`${opt.value}-${idx}`}
-                  id={`${listId}-${idx}`}
-                  role="option"
-                  aria-selected={isSelected}
-                  aria-disabled={opt.disabled}
-                  onMouseEnter={() => { if (!opt.disabled) setHighlight(idx) }}
-                  onMouseDown={(e) => { e.preventDefault(); if (!opt.disabled) commit(opt.value) }}
-                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm ${opt.disabled ? 'cursor-not-allowed text-slate-300' : isHighlighted ? 'bg-brand-500 text-white' : isSelected ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700 hover:bg-brand-50'}`}
-                >
-                  <span className="min-w-0 flex-1 truncate">{opt.label}</span>
-                  {isSelected && <Check size={15} className={`shrink-0 ${isHighlighted ? 'text-white' : 'text-brand-600'}`} />}
-                </li>
-              )
-            })}
-            {options.length === 0 && <li className="px-3 py-2 text-sm text-slate-400">Tidak ada pilihan</li>}
-          </ul>
-        )}
-      </span>
-      {/* Input tersembunyi agar nilai ikut terkirim bila Select dipakai di dalam <form>. */}
-      <input type="hidden" name={name} value={current} required={required} readOnly aria-hidden="true" tabIndex={-1} />
-    </label>
+          {options.length === 0 ? (
+            <p className="px-2.5 py-2 text-xs text-slate-400">Tidak ada pilihan</p>
+          ) : options.map((opt, i) => (
+            <button
+              key={`${opt.value}-${i}`}
+              type="button"
+              role="option"
+              id={`${selectId}-opt-${i}`}
+              aria-selected={i === selectedIndex}
+              disabled={opt.disabled}
+              data-active={i === selectedIndex}
+              onClick={() => pick(opt)}
+              onMouseEnter={() => setHighlight(i)}
+              className={`dropdown-item ${i === highlight && i !== selectedIndex ? 'bg-brand-50/70' : ''} ${opt.disabled ? 'cursor-not-allowed opacity-50' : ''}`}
+            >
+              <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">{opt.label}</span>
+              {i === selectedIndex && <Check size={14} className="shrink-0 text-brand-600" />}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </div>
   )
 }
 
 export const Toggle = ({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) => (
-  <button type="button" onClick={() => onChange(!checked)} className="flex items-center gap-3 text-sm text-slate-700">
-    <span className={`relative h-6 w-11 rounded-full transition ${checked ? 'bg-brand-500' : 'bg-slate-300'}`}>
-      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${checked ? 'left-[22px]' : 'left-0.5'}`} />
+  <button type="button" onClick={() => onChange(!checked)} aria-pressed={checked} className="flex items-center gap-3 text-sm text-slate-700">
+    <span className={`relative h-6 w-11 shrink-0 rounded-full shadow-inner transition-colors duration-300 ${checked ? 'bg-brand-500' : 'bg-slate-300'}`}>
+      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-300 ${checked ? 'left-[22px]' : 'left-0.5'}`} />
     </span>
     {label}
   </button>
@@ -342,59 +325,219 @@ export const Modal = ({ open, onClose, title, children, width = 'max-w-lg' }: { 
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('keydown', onKey)
-    return () => { if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('keydown', onKey) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
   }, [open, onClose])
   if (!open) return null
-  const node = (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={onClose} role="presentation">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`w-full ${width} max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl`} onClick={(e) => e.stopPropagation()}>
-        <div className="mb-5 flex items-center justify-between">
-          <h3 id={titleId} className="font-display text-lg font-bold">{title}</h3>
-          <button autoFocus onClick={onClose} aria-label="Tutup" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={18} /></button>
+  // Portal ke <body>: modal dirender dari dalam <main> yang punya konteks
+  // tumpuk sendiri (animasi halaman), sehingga tanpa portal bilah navigasi
+  // bawah ikut menimpa bagian bawah popup. Di level body, lapisan modal
+  // menutupi seluruh layar termasuk navbar — seperti modal pada umumnya.
+  return createPortal(
+    <div className="animate-fade fixed inset-0 z-50 flex items-end justify-center bg-brand-900/50 sm:items-center sm:p-4" onClick={onClose} role="presentation">
+      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`animate-modal fit-scroll w-full ${width} max-h-[92dvh] overflow-y-auto rounded-t-[1.75rem] bg-white p-4 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] shadow-2xl sm:rounded-3xl sm:p-6`} onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-start justify-between gap-2 sm:mb-5">
+          <h3 id={titleId} className="min-w-0 break-words font-display text-base font-bold [overflow-wrap:anywhere] sm:text-lg">{title}</h3>
+          <button autoFocus onClick={onClose} aria-label="Tutup" className="app-press shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-brand-50 hover:text-brand-700"><X size={18} /></button>
         </div>
         {children}
       </div>
+    </div>,
+    document.body,
+  )
+}
+
+/**
+ * Panel kode pemulihan sekali tampil: kode besar monospace + tombol salin +
+ * peringatan bahwa kode tidak akan ditampilkan lagi. Kode hanya hidup di
+ * memori komponen pemanggil — tidak pernah disimpan ke localStorage/state
+ * aplikasi. Pemanggil yang memutuskan wadahnya (kartu login / Modal Akun).
+ */
+export const RecoveryCodeDisplay = ({ code, note, doneLabel = 'Saya sudah menyimpannya', onDone }: { code: string; note: string; doneLabel?: string; onDone: () => void }) => {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+    } catch { /* perangkat tanpa clipboard — kode tetap terlihat di layar */ }
+  }
+  return (
+    <div className="space-y-3">
+      <p className="flex items-start gap-2 rounded-xl bg-gold-50 p-3 text-xs leading-relaxed text-gold-900">
+        <KeyRound size={15} className="mt-0.5 shrink-0" />
+        <span>{note}</span>
+      </p>
+      <div className="rounded-2xl border-2 border-dashed border-gold-300 bg-white p-4 text-center">
+        <p className="label">Kode pemulihan Anda</p>
+        <p className="mt-1 break-words font-mono text-xl font-bold tracking-wider text-slate-900 [overflow-wrap:anywhere]">{code}</p>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className={`app-press mt-3 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${copied ? 'bg-emerald-500 text-white' : 'bg-brand-50 text-brand-700 hover:bg-brand-100'}`}
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Kode tersalin' : 'Salin kode'}
+        </button>
+      </div>
+      <Button className="w-full" onClick={onDone}>{doneLabel}</Button>
     </div>
   )
-  // Modal di-portal ke <body> agar tidak terjebak di dalam container ber-overflow.
-  if (typeof document !== 'undefined' && document.body && typeof createPortal === 'function') {
-    try { return createPortal(node, document.body) } catch { return node }
-  }
-  return node
 }
 
 export const EmptyState = ({ icon, title, description, action }: { icon?: ReactNode; title: string; description?: string; action?: ReactNode }) => (
-  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-6 py-12 text-center">
-    {icon && <div aria-hidden="true" className="mb-3 text-slate-400">{icon}</div>}
-    <p className="font-semibold text-slate-700">{title}</p>
-    {description && <p className="mt-1 max-w-sm text-sm text-slate-500">{description}</p>}
-    {action && <div className="mt-4">{action}</div>}
+  <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--line)] bg-[var(--surface-alt)]/50 px-4 py-7 text-center sm:px-6 sm:py-10">
+    {icon && <div aria-hidden="true" className="mb-2 text-slate-400">{icon}</div>}
+    <p className="text-sm font-semibold text-slate-700 sm:text-base">{title}</p>
+    {description && <p className="mt-1 max-w-sm text-xs text-slate-500 sm:text-sm">{description}</p>}
+    {action && <div className="mt-3">{action}</div>}
   </div>
 )
 
-export const StatCard = ({ label, value, sub, icon }: { label: string; value: string | number; sub?: string; icon?: ReactNode }) => (
-  <Card className="flex items-center gap-4">
-    {icon && <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600">{icon}</div>}
-    <div>
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="font-display text-2xl font-bold text-slate-900">{value}</p>
-      {sub && <p className="text-xs text-slate-400">{sub}</p>}
+/** Angka yang menghitung naik dari 0 saat pertama tampil — statistik terasa hidup. */
+export function AnimatedNumber({ value, format }: { value: number; format?: (n: number) => string }) {
+  const [display, setDisplay] = useState(0)
+  const frame = useRef<number>(0)
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setDisplay(value)
+      return
+    }
+    // Titik awal diambil dari cap waktu frame pertama (bukan performance.now
+    // di luar rAF): kedua jam bisa berbeda di tab latar/perangkat lambat,
+    // yang dulu membuat progres negatif dan angka tampil kacau. Progres
+    // selalu dijepit 0..1 dan hasil akhir persis `value`.
+    let start: number | null = null
+    const duration = 750
+    const tick = (t: number) => {
+      if (start === null) start = t
+      const p = Math.min(1, Math.max(0, (t - start) / duration))
+      const eased = 1 - Math.pow(1 - p, 3)
+      setDisplay(p >= 1 ? value : Math.min(value, Math.max(0, Math.round(value * eased))))
+      if (p < 1) frame.current = requestAnimationFrame(tick)
+    }
+    frame.current = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame.current)
+  }, [value])
+  return <>{format ? format(display) : display.toLocaleString('id-ID')}</>
+}
+
+export const StatCard = ({ label, value, sub, icon, animate = false }: { label: string; value: string | number; sub?: string; icon?: ReactNode; animate?: boolean }) => (
+  <Card className="flex items-center gap-2.5 p-2.5 sm:gap-3 sm:p-5">
+    {icon && <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 sm:h-11 sm:w-11 sm:rounded-xl">{icon}</div>}
+    <div className="min-w-0">
+      <p className="text-[10px] font-medium leading-tight text-slate-500 sm:text-xs">{label}</p>
+      <p className="font-display text-lg font-bold leading-tight text-slate-900 sm:text-2xl">
+        {animate && typeof value === 'number' ? <AnimatedNumber value={value} /> : value}
+      </p>
+      {sub && <p className="text-[10px] leading-tight text-slate-400 sm:text-xs">{sub}</p>}
     </div>
   </Card>
 )
 
-export const Tabs = ({ tabs, active, onChange }: { tabs: { id: string; label: string; icon?: ReactNode }[]; active: string; onChange: (id: string) => void }) => (
-  <div className="mb-6 flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1">
-    {tabs.map((tab) => (
-      <button
-        key={tab.id}
-        onClick={() => onChange(tab.id)}
-        className={`flex shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${active === tab.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-      >
-        {tab.icon}{tab.label}
-      </button>
-    ))}
+export interface LightboxImage { src: string; alt: string; caption?: string }
+
+/** Penampil foto layar penuh: geser / panah / keyboard, dengan penghitung posisi. */
+export function Lightbox({ images, index, onClose, onIndex }: { images: LightboxImage[]; index: number | null; onClose: () => void; onIndex: (i: number) => void }) {
+  const touchX = useRef<number | null>(null)
+  const count = images.length
+  const go = useCallback((dir: number) => {
+    if (index === null || count === 0) return
+    onIndex((index + dir + count) % count)
+  }, [index, count, onIndex])
+
+  useEffect(() => {
+    if (index === null) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+      if (e.key === 'ArrowRight') go(1)
+      if (e.key === 'ArrowLeft') go(-1)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [index, onClose, go])
+
+  if (index === null || count === 0) return null
+  const current = images[Math.min(index, count - 1)]
+  if (!current) return null
+  return (
+    <div
+      className="animate-fade fixed inset-0 z-[70] flex flex-col bg-slate-950/95 backdrop-blur-sm"
+      role="dialog" aria-modal="true" aria-label="Pratinjau foto"
+      onClick={onClose}
+      onTouchStart={(e) => { touchX.current = e.touches[0]?.clientX ?? null }}
+      onTouchEnd={(e) => {
+        if (touchX.current === null) return
+        const dx = (e.changedTouches[0]?.clientX ?? touchX.current) - touchX.current
+        if (Math.abs(dx) > 48) go(dx < 0 ? 1 : -1)
+        touchX.current = null
+      }}
+    >
+      <div className="flex items-center justify-between px-4 pb-[env(safe-area-inset-top,0px)] pt-4 text-white">
+        <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold">{Math.min(index, count - 1) + 1} / {count}</span>
+        <button onClick={onClose} aria-label="Tutup pratinjau" className="app-press flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><X size={18} /></button>
+      </div>
+      <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-2" onClick={(e) => e.stopPropagation()}>
+        <img key={current.src} src={current.src} alt={current.alt} className="animate-zoom max-h-full max-w-full rounded-xl object-contain shadow-2xl" />
+        {count > 1 && (
+          <>
+            <button onClick={() => go(-1)} aria-label="Foto sebelumnya" className="app-press absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/25"><ChevronLeft size={20} /></button>
+            <button onClick={() => go(1)} aria-label="Foto berikutnya" className="app-press absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/25"><ChevronRight size={20} /></button>
+          </>
+        )}
+      </div>
+      {current.caption && <p className="px-6 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] text-center text-sm font-medium text-white/85">{current.caption}</p>}
+    </div>
+  )
+}
+
+/** Akordeon tanya-jawab: satu panel terbuka, transisi tinggi mulus. */
+export function Accordion({ items }: { items: { title: string; content: ReactNode }[] }) {
+  const [openIdx, setOpenIdx] = useState<number | null>(0)
+  return (
+    <div className="divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-[var(--line)] bg-white">
+      {items.map((item, i) => {
+        const open = openIdx === i
+        return (
+          <div key={item.title}>
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpenIdx(open ? null : i)}
+              className={`flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors duration-200 md:px-4 md:py-3 ${open ? 'bg-brand-50/70' : 'hover:bg-brand-50/40'}`}
+            >
+              <span className={`text-xs font-bold leading-snug md:text-sm ${open ? 'text-brand-800' : 'text-slate-800'}`}>{item.title}</span>
+              <ChevronDown size={16} className={`shrink-0 transition-transform duration-300 ${open ? 'rotate-180 text-brand-600' : 'text-slate-400'}`} />
+            </button>
+            <div className="acc-panel" data-open={open}>
+              <div className="acc-inner">
+                <div className="px-3 pb-3 text-[11px] leading-relaxed text-slate-600 md:px-4 md:text-[13px]">{item.content}</div>
+              </div>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export const Tabs = ({ tabs, active, onChange }: { tabs: { id: string; label: string; icon?: ReactNode; count?: number }[]; active: string; onChange: (id: string) => void }) => (
+  <div className="no-scrollbar mb-2.5 flex gap-1 overflow-x-auto rounded-xl bg-[var(--surface-alt)] p-1" role="tablist">
+    {tabs.map((tab) => {
+      const isActive = active === tab.id
+      return (
+        <button
+          key={tab.id}
+          role="tab"
+          aria-selected={isActive}
+          onClick={() => onChange(tab.id)}
+          className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-200 active:scale-[0.97] sm:px-4 sm:py-2 sm:text-sm ${isActive ? 'bg-white text-brand-800 shadow-sm' : 'text-slate-500 hover:bg-white/60 hover:text-slate-800'}`}
+        >
+          {tab.icon}{tab.label}
+          {typeof tab.count === 'number' && (
+            <span className={`animate-pop rounded-full px-1.5 py-px text-[10px] font-bold leading-tight ${isActive ? 'bg-brand-500 text-white' : 'bg-slate-200 text-slate-500'}`}>{tab.count}</span>
+          )}
+        </button>
+      )
+    })}
   </div>
 )
 
@@ -414,7 +557,7 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
       {children}
       <div aria-live="polite" className="fixed bottom-[calc(var(--nav-h)+1rem+env(safe-area-inset-bottom,0px))] right-4 z-[60] flex w-[min(360px,90vw)] flex-col gap-2 sm:bottom-5 sm:right-5">
         {items.map((item) => (
-          <div key={item.id} className="animate-in flex items-start gap-3 rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-xl">
+          <div key={item.id} className="animate-in flex items-start gap-3 rounded-xl bg-brand-900 px-4 py-3 text-sm text-white shadow-xl">
             {item.kind === 'success' && <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-400" />}
             {item.kind === 'error' && <XCircle size={18} className="mt-0.5 shrink-0 text-rose-400" />}
             {item.kind === 'info' && <Info size={18} className="mt-0.5 shrink-0 text-blue-400" />}

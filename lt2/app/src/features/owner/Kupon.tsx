@@ -1,206 +1,277 @@
 import { useMemo, useState } from 'react'
-import { Pencil, Plus, Ticket, Trash2, Unlock } from 'lucide-react'
-import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Toggle } from '../../components/ui'
-import { useToast } from '../../components/ui'
-import { eventCouponClaimError, formatDate, uid } from '../../lib/utils'
-import type { EventCoupon } from '../../types'
+import { Pencil, Plus, Power, Ticket, Trash2 } from 'lucide-react'
+import { useStore, type CouponInput } from '../../store/store'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Toggle, useToast } from '../../components/ui'
+import { couponValueLabel, formatDate, rupiah } from '../../lib/utils'
+import type { Coupon } from '../../types'
 
-const statusTone = (s: EventCoupon['status']): 'green' | 'amber' | 'slate' | 'red' =>
-  s === 'ACTIVE' ? 'green' : s === 'LOCKED' ? 'amber' : s === 'REDEEMED' ? 'slate' : 'red'
+const STATUS_TONE: Record<string, 'green' | 'amber' | 'red' | 'slate' | 'blue'> = {
+  AKTIF: 'green',
+  LOCKED: 'amber',
+  REDEEMED: 'blue',
+  HABIS: 'red',
+  KEDALUWARSA: 'slate',
+  NONAKTIF: 'slate',
+  EXPIRED: 'slate',
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  AKTIF: 'Aktif',
+  LOCKED: 'Terkunci (sedang diklaim)',
+  REDEEMED: 'Sudah ter-redeem',
+  HABIS: 'Habis (kuota penuh)',
+  KEDALUWARSA: 'Kedaluwarsa',
+  NONAKTIF: 'Nonaktif',
+  EXPIRED: 'Nonaktif',
+}
 
 interface CouponForm {
-  id: string
-  kind: EventCoupon['kind']
-  code: string
-  discountType: 'fixed' | 'percent'
-  discountValue: number
-  appliesToPackageIds: string[]
-  limit: number
+  couponCode: string
+  kind: 'GOLDEN_TICKET' | 'VOUCHER'
+  discountKind: 'FIXED' | 'PERCENT'
+  discountValue: string
+  allPackages: boolean
+  packageIds: number[]
+  usageLimit: string
   expiresAt: string
 }
 
-const blankForm = (): CouponForm => ({
-  id: uid('ecpn'), kind: 'Voucher', code: '', discountType: 'fixed', discountValue: 0,
-  appliesToPackageIds: [], limit: 0, expiresAt: '',
-})
+const emptyForm: CouponForm = {
+  couponCode: '',
+  kind: 'VOUCHER',
+  discountKind: 'FIXED',
+  discountValue: '10000',
+  allPackages: true,
+  packageIds: [],
+  usageLimit: '',
+  expiresAt: '',
+}
 
 export function Kupon() {
-  const { state, saveEventCoupon, deleteEventCoupon, releaseEventCoupon, redeemEventCoupon, releaseStaleEventCouponClaims } = useStore()
+  const { state, saveCoupon, setCouponDisabled, deleteCoupon } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
-  const [form, setForm] = useState<CouponForm | null>(null)
-  const [editing, setEditing] = useState<EventCoupon | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<EventCoupon | null>(null)
+  const activeEvent = state.events.find((e) => e.id === state.activeEventId)
+    ?? state.events.find((e) => e.status === 'OPEN')
+    ?? state.events[state.events.length - 1]
+  const [eventId, setEventId] = useState(0)
+  const event = state.events.find((e) => e.id === eventId) ?? activeEvent
+  const [formOpen, setFormOpen] = useState(false)
+  const [editing, setEditing] = useState<Coupon | null>(null)
+  const [form, setForm] = useState<CouponForm>(emptyForm)
+  const [saving, setSaving] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<Coupon | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
 
-  const coupons = useMemo(
-    () => (state.eventCoupons ?? []).filter((c) => c.eventId === eventId),
-    [state.eventCoupons, eventId],
-  )
-  const packages = useMemo(
-    () => (state.eventPackages ?? []).filter((p) => p.eventId === eventId),
-    [state.eventPackages, eventId],
-  )
-  const legacy = state.coupons.filter((c) => c.issuedFromEventId === eventId)
+  const coupons = useMemo(() => {
+    const managed = state.coupons.filter((c) => c.kind !== 'LEGACY')
+    const legacy = state.coupons.filter((c) => c.kind === 'LEGACY')
+    return [...managed, ...legacy]
+  }, [state.coupons])
 
-  const openNew = () => { setEditing(null); setForm(blankForm()) }
-  const openEdit = (c: EventCoupon) => {
+  if (!event) return null
+  const packages = event.packages
+
+  const openCreate = () => {
+    setEditing(null)
+    setForm(emptyForm)
+    setFormOpen(true)
+  }
+
+  const openEdit = (c: Coupon) => {
     setEditing(c)
     setForm({
-      id: c.id, kind: c.kind, code: c.code, discountType: c.discountType,
-      discountValue: c.discountValue, appliesToPackageIds: [...c.appliesToPackageIds],
-      limit: c.limit, expiresAt: c.expiresAt ? c.expiresAt.slice(0, 10) : '',
+      couponCode: c.couponCode,
+      kind: c.kind === 'GOLDEN_TICKET' ? 'GOLDEN_TICKET' : 'VOUCHER',
+      discountKind: c.discountKind ?? 'FIXED',
+      discountValue: String(c.discountValue),
+      allPackages: !c.appliesToPackageIds || c.appliesToPackageIds.length === 0,
+      // ADAPTASI: appliesToPackageIds lt2 (number | string)[] — formulir
+      // paket legacy hanya memakai id numerik; id katalog (string)
+      // disaring di sini.
+      packageIds: (c.appliesToPackageIds ?? []).filter((id): id is number => typeof id === 'number'),
+      usageLimit: c.usageLimit ? String(c.usageLimit) : '',
+      expiresAt: c.expiresAt ?? '',
     })
+    setFormOpen(true)
   }
 
-  const save = () => {
-    if (!form) return
-    const code = form.code.trim().toUpperCase()
-    if (!code) { toast('Kode kupon wajib diisi.', 'error'); return }
-    if ((state.eventCoupons ?? []).some((c) => c.eventId === eventId && c.id !== form.id && c.code.toLowerCase() === code.toLowerCase())) {
-      toast('Kode kupon sudah dipakai di event ini.', 'error'); return
+  const submit = async () => {
+    const value = Number(form.discountValue)
+    if (!form.couponCode.trim()) { toast('Kode kupon wajib diisi.', 'error'); return }
+    if (form.kind === 'VOUCHER' && (!Number.isFinite(value) || value < 1)) { toast('Nilai potongan harus lebih dari 0.', 'error'); return }
+    if (form.kind === 'VOUCHER' && form.discountKind === 'PERCENT' && value > 100) { toast('Potongan persen maksimal 100%.', 'error'); return }
+    if (!form.allPackages && form.packageIds.length === 0) { toast('Pilih minimal satu paket, atau pilih "Semua paket".', 'error'); return }
+    const input: CouponInput = {
+      id: editing?.id,
+      eventId: editing ? undefined : event.id,
+      couponCode: form.couponCode.trim().toUpperCase(),
+      kind: form.kind,
+      discountKind: form.kind === 'VOUCHER' ? form.discountKind : null,
+      discountValue: form.kind === 'GOLDEN_TICKET' ? 0 : value,
+      packageIds: form.allPackages ? null : form.packageIds,
+      usageLimit: form.usageLimit ? Number(form.usageLimit) : null,
+      expiresAt: form.expiresAt || null,
     }
-    if (form.discountValue <= 0) { toast('Nilai diskon harus lebih dari 0.', 'error'); return }
-    if (form.discountType === 'percent' && form.discountValue > 100) { toast('Diskon persen maksimal 100%.', 'error'); return }
-    const coupon: EventCoupon = {
-      id: form.id, eventId, kind: form.kind, code,
-      discountType: form.discountType, discountValue: form.discountValue,
-      appliesToPackageIds: form.appliesToPackageIds, limit: Math.max(0, form.limit || 0),
-      usedCount: editing?.usedCount ?? 0,
-      expiresAt: form.expiresAt ? new Date(form.expiresAt).toISOString() : undefined,
-      status: editing?.status ?? 'ACTIVE',
-      lockedByRegistrationId: editing?.lockedByRegistrationId ?? null,
-      lockedAt: editing?.lockedAt ?? null,
-    }
-    saveEventCoupon(coupon)
-    setForm(null); setEditing(null)
-    toast(`Kupon ${coupon.code} disimpan.`)
+    setSaving(true)
+    const res = await saveCoupon(input)
+    setSaving(false)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    toast(res.message)
+    setFormOpen(false)
   }
 
-  const release = (c: EventCoupon) => {
-    const res = releaseEventCoupon(c.id)
+  const toggleDisabled = async (c: Coupon) => {
+    setBusyId(c.id)
+    const res = await setCouponDisabled(c.id, !c.isDisabled)
+    setBusyId(null)
     toast(res.message, res.ok ? 'success' : 'error')
   }
-  const redeem = (c: EventCoupon) => {
-    const res = redeemEventCoupon(c.id)
-    toast(res.message, res.ok ? 'success' : 'error')
-  }
-  const releaseStale = () => {
-    const n = releaseStaleEventCouponClaims()
-    toast(n > 0 ? `${n} klaim kupon basi (>48 jam) dilepas.` : 'Tidak ada klaim kupon basi.', n > 0 ? 'success' : 'info')
-  }
 
-  const discountLabel = (c: EventCoupon) =>
-    c.discountType === 'fixed' ? `Rp ${c.discountValue.toLocaleString('id-ID')}` : `${c.discountValue}%`
+  const kindLabel = (c: Coupon) =>
+    c.kind === 'GOLDEN_TICKET' ? 'Golden Ticket' : c.kind === 'VOUCHER' ? 'Voucher Potongan' : 'Retensi (undian/publish)'
+
+  const scopeLabel = (c: Coupon) => {
+    if (!c.appliesToPackageIds || c.appliesToPackageIds.length === 0) return 'Semua paket'
+    const names = state.events.flatMap((e) => e.packages)
+      .filter((p) => c.appliesToPackageIds?.includes(p.id))
+      .map((p) => p.packageName)
+    return names.length > 0 ? names.join(', ') : 'Paket tertentu'
+  }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <Card>
         <SectionTitle
           title="Kupon & Voucher"
-          subtitle="Golden Ticket dan Voucher Potongan per event — kupon undian pemenang (legacy) tetap berjalan seperti biasa"
-          action={<div className="flex flex-wrap items-center gap-2">
-            <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-44" aria-label="Pilih event">
-              {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
-            </Select>
-            <Button variant="ghost" onClick={releaseStale}><Unlock size={15} /> Lepas klaim basi</Button>
-            <Button onClick={openNew}><Plus size={16} /> Tambah Kupon</Button>
-          </div>}
+          subtitle="Golden Ticket dan voucher potongan yang dikelola Owner — tervalidasi otomatis saat peserta mendaftar"
+          action={<Button size="sm" onClick={openCreate}><Plus size={14} /> Buat Kupon</Button>}
         />
-        {state.currentRole !== 'OWNER' && (
-          <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">Anda masuk sebagai {state.currentRole}. Halaman ini khusus Owner; aksi sensitif memerlukan sesi Owner.</p>
-        )}
-        <p className="mb-4 text-xs text-slate-500">Kupon undian pemenang (legacy) event ini: {legacy.length} diterbitkan · {legacy.filter((c) => c.status === 'REDEEMED').length} terpakai. Klaim yang terkunci lebih dari 48 jam dianggap basi dan bisa dilepas.</p>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <Select label="Event acuan kupon baru" value={event.id} onChange={(e) => setEventId(Number(e.target.value))} className="w-56">
+            {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber} — {e.theme}</option>)}
+          </Select>
+          <p className="max-w-xl text-[11px] leading-relaxed text-slate-500">
+            Kupon hasil undian Lucky Winners, Golden Ticket, dan Voucher dari Panel Penjurian ikut tampil di sini dan tetap bisa diklaim seperti sebelumnya — kupon itu tidak dapat diedit/dihapus dari sini, hanya dinonaktifkan.
+          </p>
+        </div>
+
         {coupons.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-500">Belum ada kupon event. Buat Golden Ticket atau Voucher Potongan.</p>
+          <EmptyState icon={<Ticket size={26} />} title="Belum ada kupon" description="Buat kupon Golden Ticket atau Voucher Potongan pertama Anda dengan tombol Buat Kupon. Kupon dari undian juga akan muncul di sini." />
         ) : (
-          <div className="space-y-3">
-            {coupons.map((c) => {
-              const err = eventCouponClaimError(c, '')
-              const lockedReg = c.lockedByRegistrationId ? state.registrations.find((r) => r.id === c.lockedByRegistrationId) : undefined
-              return (
-                <Card key={c.id} className="!p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Ticket size={16} className="shrink-0 text-brand-600" />
-                        <h3 className="font-display text-base font-bold text-slate-900">{c.code}</h3>
-                        <Badge tone={c.kind === 'Golden Ticket' ? 'amber' : 'blue'}>{c.kind}</Badge>
-                        <Badge tone={statusTone(c.status)}>{c.status}</Badge>
-                      </div>
-                      <p className="mt-1 text-sm text-slate-600">
-                        Diskon {discountLabel(c)} · {c.appliesToPackageIds.length === 0 ? 'semua paket' : `${c.appliesToPackageIds.length} paket`} · terpakai {c.usedCount}{c.limit > 0 ? `/${c.limit}` : ' (tanpa batas)'}
-                        {c.expiresAt && ` · kedaluwarsa ${formatDate(c.expiresAt)}`}
-                      </p>
-                      {c.appliesToPackageIds.length > 0 && (
-                        <p className="mt-1 text-xs text-slate-500">Berlaku untuk: {c.appliesToPackageIds.map((id) => packages.find((p) => p.id === id)?.name ?? id).join(', ')}</p>
-                      )}
-                      {c.status === 'LOCKED' && (
-                        <p className="mt-1 text-xs text-amber-700">Dikunci{lockedReg ? ` oleh pendaftaran ${lockedReg.childFullName}` : ''}{c.lockedAt ? ` sejak ${formatDate(c.lockedAt, true)}` : ''} — klaim basi &gt;48 jam dilepas otomatis.</p>
-                      )}
-                      {err && c.status !== 'ACTIVE' && <p className="mt-1 text-xs text-slate-400">{err}</p>}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {c.status === 'LOCKED' && <Button size="sm" variant="ghost" onClick={() => release(c)}><Unlock size={14} /> Lepas kupon</Button>}
-                      {c.status === 'LOCKED' && <Button size="sm" variant="ghost" onClick={() => redeem(c)}>Tebus</Button>}
-                      <Button size="sm" variant="ghost" onClick={() => openEdit(c)}><Pencil size={14} /> Edit</Button>
-                      <Button size="sm" variant="ghost" onClick={() => setPendingDelete(c)} aria-label={`Hapus ${c.code}`}><Trash2 size={14} /></Button>
-                    </div>
-                  </div>
-                </Card>
-              )
-            })}
+          <div className="space-y-2">
+            {coupons.map((c) => (
+              <div key={c.id} className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--line)] p-3">
+                <span className="icon-tile bg-gold-100 text-gold-700"><Ticket size={17} /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-display text-sm font-extrabold tracking-wide text-slate-900">{c.couponCode}</span>
+                    <Badge tone={c.kind === 'LEGACY' ? 'slate' : 'amber'}>{kindLabel(c)}</Badge>
+                    <Badge tone={STATUS_TONE[c.displayStatus] ?? 'slate'}>{STATUS_LABEL[c.displayStatus] ?? c.displayStatus}</Badge>
+                  </p>
+                  <p className="mt-0.5 break-words text-[11px] leading-relaxed text-slate-500">
+                    {couponValueLabel(c)} · Berlaku: {scopeLabel(c)} · Terpakai {c.usedCount}{c.usageLimit ? ` dari ${c.usageLimit}` : ' (tanpa limit)'}
+                    {c.expiresAt ? ` · Kedaluwarsa ${formatDate(c.expiresAt)}` : ' · Tanpa kedaluwarsa'}
+                    {c.kind === 'LEGACY' && c.ownerChildName ? ` · Milik ${c.ownerChildName} (${c.ownerInstagram})` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {c.kind !== 'LEGACY' && (
+                    <button onClick={() => openEdit(c)} aria-label={`Edit kupon ${c.couponCode}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700">
+                      <Pencil size={14} />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => void toggleDisabled(c)}
+                    disabled={busyId === c.id}
+                    aria-label={`${c.isDisabled ? 'Aktifkan' : 'Nonaktifkan'} kupon ${c.couponCode}`}
+                    className={`app-press flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition ${c.isDisabled ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-[var(--line)] text-slate-500 hover:border-rose-200 hover:text-rose-600'}`}
+                  >
+                    <Power size={13} /> {c.isDisabled ? 'Aktifkan' : 'Nonaktifkan'}
+                  </button>
+                  {c.kind !== 'LEGACY' && (
+                    <button onClick={() => setDeleteTarget(c)} aria-label={`Hapus kupon ${c.couponCode}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-400 transition hover:border-rose-200 hover:text-rose-600">
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </Card>
 
-      <Modal open={!!form} onClose={() => { setForm(null); setEditing(null) }} title={editing ? `Edit Kupon — ${editing.code}` : 'Tambah Kupon'} width="max-w-xl">
-        {form && (
-          <div className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Select label="Jenis kupon" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as EventCoupon['kind'] })}>
-                <option value="Golden Ticket">Golden Ticket</option>
-                <option value="Voucher">Voucher</option>
-              </Select>
-              <Input label="Kode kupon" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} placeholder="Contoh: GT-EVENT4-001" />
-              <Select label="Jenis diskon" value={form.discountType} onChange={(e) => setForm({ ...form, discountType: e.target.value as 'fixed' | 'percent' })}>
-                <option value="fixed">Nominal (Rp)</option>
-                <option value="percent">Persen (%)</option>
-              </Select>
-              <Input label={form.discountType === 'fixed' ? 'Nilai diskon (Rp)' : 'Nilai diskon (%)'} type="number" min={0} value={form.discountValue} onChange={(e) => setForm({ ...form, discountValue: Number(e.target.value) })} />
-              <Input label="Batas klaim total (0 = tanpa batas)" type="number" min={0} value={form.limit} onChange={(e) => setForm({ ...form, limit: Number(e.target.value) })} />
-              <Input label="Kedaluarsa" type="date" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} />
-            </div>
-            <div>
-              <p className="label">Berlaku untuk paket (kosong = semua paket)</p>
-              <div className="space-y-2 rounded-xl border border-slate-200 p-3">
-                {packages.length === 0 && <p className="text-xs text-slate-400">Belum ada paket katalog untuk event ini.</p>}
+      <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editing ? `Edit Kupon ${editing.couponCode}` : 'Buat Kupon Baru'}>
+        <div className="space-y-3">
+          <Input label="Kode kupon" value={form.couponCode} onChange={(e) => setForm({ ...form, couponCode: e.target.value.toUpperCase() })} placeholder="Contoh: PROMO10 atau HEMAT25" />
+          <Select label="Jenis kupon" value={form.kind} disabled={!!editing} onChange={(e) => setForm({ ...form, kind: e.target.value as CouponForm['kind'] })}>
+            <option value="VOUCHER">Voucher Potongan (Rp atau %)</option>
+            <option value="GOLDEN_TICKET">Golden Ticket (gratis paket Reguler 3 Foto)</option>
+          </Select>
+          {form.kind === 'VOUCHER' && (
+            <>
+              <div>
+                <span className="label">Jenis potongan</span>
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1" role="group" aria-label="Jenis potongan">
+                  <button type="button" onClick={() => setForm({ ...form, discountKind: 'FIXED' })} aria-pressed={form.discountKind === 'FIXED'} className={`app-press rounded-lg py-1.5 text-xs font-bold ${form.discountKind === 'FIXED' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>Nominal (Rp)</button>
+                  <button type="button" onClick={() => setForm({ ...form, discountKind: 'PERCENT' })} aria-pressed={form.discountKind === 'PERCENT'} className={`app-press rounded-lg py-1.5 text-xs font-bold ${form.discountKind === 'PERCENT' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>Persen (%)</button>
+                </div>
+              </div>
+              <Input
+                label={form.discountKind === 'PERCENT' ? 'Nilai potongan (persen dari harga paket)' : 'Nilai potongan (Rupiah)'}
+                type="number"
+                min={1}
+                max={form.discountKind === 'PERCENT' ? 100 : undefined}
+                value={form.discountValue}
+                onChange={(e) => setForm({ ...form, discountValue: e.target.value })}
+                hint={form.discountKind === 'PERCENT' ? 'Contoh: 25 berarti potongan 25% dari harga paket yang dipilih.' : `Contoh: 10000 berarti potongan ${rupiah(10000)}.`}
+              />
+            </>
+          )}
+          {form.kind === 'GOLDEN_TICKET' && (
+            <p className="rounded-xl bg-gold-50 p-3 text-xs leading-relaxed text-gold-900">Golden Ticket membuat paket <strong>Reguler 3 Foto</strong> menjadi Rp 0 — sama seperti Golden Ticket dari undian. Untuk paket lain kupon ini tidak berlaku.</p>
+          )}
+          <div>
+            <Toggle checked={form.allPackages} onChange={(v) => setForm({ ...form, allPackages: v })} label="Berlaku untuk semua paket" />
+            {!form.allPackages && (
+              <div className="mt-2 space-y-1.5 rounded-xl border border-[var(--line)] p-2.5">
                 {packages.map((p) => (
-                  <Toggle
-                    key={p.id}
-                    checked={form.appliesToPackageIds.includes(p.id)}
-                    onChange={(v) => setForm({ ...form, appliesToPackageIds: v ? [...form.appliesToPackageIds, p.id] : form.appliesToPackageIds.filter((id) => id !== p.id) })}
-                    label={`${p.name} — Rp ${p.price.toLocaleString('id-ID')}`}
-                  />
+                  <label key={p.id} className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={form.packageIds.includes(p.id)}
+                      onChange={(e) => setForm({ ...form, packageIds: e.target.checked ? [...form.packageIds, p.id] : form.packageIds.filter((id) => id !== p.id) })}
+                      className="h-4 w-4 accent-[#7c1d3e]"
+                    />
+                    {p.packageName} — {rupiah(p.price)}
+                  </label>
                 ))}
               </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => { setForm(null); setEditing(null) }}>Batal</Button>
-              <Button onClick={save}>Simpan Kupon</Button>
-            </div>
+            )}
           </div>
-        )}
+          <div className="grid grid-cols-2 gap-2.5">
+            <Input label="Limit pemakaian (kosong = tanpa limit)" type="number" min={1} value={form.usageLimit} onChange={(e) => setForm({ ...form, usageLimit: e.target.value })} placeholder="Tanpa limit" />
+            <Input label="Kedaluwarsa (opsional)" type="date" value={form.expiresAt} onChange={(e) => setForm({ ...form, expiresAt: e.target.value })} />
+          </div>
+          <div className="flex gap-2 pt-1">
+            <Button variant="ghost" className="flex-1" onClick={() => setFormOpen(false)}>Batal</Button>
+            <Button className="flex-1" onClick={() => void submit()} disabled={saving}>{saving ? 'Menyimpan…' : editing ? 'Simpan perubahan' : 'Buat kupon'}</Button>
+          </div>
+        </div>
       </Modal>
 
       <ConfirmDialog
-        open={!!pendingDelete}
-        onClose={() => setPendingDelete(null)}
-        title="Hapus kupon?"
-        message={pendingDelete ? `Kupon ${pendingDelete.code} akan dihapus.` : ''}
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title={`Hapus kupon ${deleteTarget?.couponCode ?? ''}?`}
+        message="Kupon yang sudah pernah diklaim/dipakai tidak dapat dihapus permanen (server akan menolak) — nonaktifkan saja agar riwayat tetap utuh."
         confirmLabel="Ya, hapus"
         danger
-        onConfirm={() => { if (pendingDelete) { deleteEventCoupon(pendingDelete.id); toast(`Kupon ${pendingDelete.code} dihapus.`); setPendingDelete(null) } }}
+        onConfirm={async () => {
+          if (!deleteTarget) return
+          const res = await deleteCoupon(deleteTarget.id)
+          toast(res.message, res.ok ? 'success' : 'error')
+          setDeleteTarget(null)
+        }}
       />
     </div>
   )

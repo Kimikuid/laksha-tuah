@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Award, Check, Gavel, Heart, MessageCircle, Pencil, Plus, Search, Star, Trophy, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Award, Camera, Check, Gavel, Heart, Images, MessageCircle, Pencil, Plus, Search, Star, Trash2, Trophy, Users, X } from 'lucide-react'
 import { useStore, type WinnerSelection } from '../../store/store'
 import { Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs, Toggle } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { checkCooldown, getEvent, isApprovedStatus, MAIN_AWARDS, padNumber, resolveWinnerPhoto, sortByPopularity, totalEngagement } from '../../lib/utils'
-import type { Category, TrophyType, Winner } from '../../types'
+import { certificateLabel, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
+import type { Category, Prize, TrophyType, Winner } from '../../types'
 
 interface Slot {
   id: string
@@ -13,20 +13,13 @@ interface Slot {
   scope: Category | 'ALL'
   cash: number
   trophy?: TrophyType
+  prizeId?: number
 }
 interface Picked { registrationId: string; photoId: string; name: string; photoUrl: string }
 type GroupTab = 'main' | 'lucky' | 'gt' | 'vo'
 
-const trophyTypeOf = (trophyText?: string): TrophyType | undefined => {
-  if (!trophyText) return undefined
-  if (trophyText.includes('4 Kaki')) return '4_LEGS'
-  if (trophyText.includes('2 Kaki')) return '2_LEGS'
-  if (trophyText.includes('1 Kaki')) return '1_LEG'
-  return undefined
-}
-
 export function Penjurian() {
-  const { state, toggleShortlist, publishWinners, updateWinner, deleteWinner } = useStore()
+  const { state, toggleShortlist, publishWinners, addCustomWinner, updateWinnerAward, deleteWinner } = useStore()
   const toast = useToast()
   const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN' || e.status === 'CLOSED_JUDGING')?.id ?? state.events[0]?.id ?? 0)
   const [tab, setTab] = useState<GroupTab>('main')
@@ -39,70 +32,24 @@ export function Penjurian() {
   const [selections, setSelections] = useState<Record<string, Picked>>({})
   const [luckyLabels, setLuckyLabels] = useState(['Lucky Winners Kids', 'Lucky Winners Baby', 'Lucky Winners Special'])
   const [publishOpen, setPublishOpen] = useState(false)
-  const [customOpen, setCustomOpen] = useState(false)
+  // Tambah pemenang predikat baru (bebas).
   const [customRegId, setCustomRegId] = useState('')
-  const [customPredicate, setCustomPredicate] = useState('')
-  const [customPrizeId, setCustomPrizeId] = useState('')
+  const [customTitle, setCustomTitle] = useState('')
+  const [customPrizeId, setCustomPrizeId] = useState<number | ''>('')
+  const [customNotes, setCustomNotes] = useState('')
   const [customPhotoId, setCustomPhotoId] = useState('')
-  const [customConfirmOpen, setCustomConfirmOpen] = useState(false)
+  const [customSaving, setCustomSaving] = useState(false)
+  // Edit / hapus pemenang yang sudah ditetapkan.
   const [editWinner, setEditWinner] = useState<Winner | null>(null)
   const [editTitle, setEditTitle] = useState('')
-  const [editPrizeId, setEditPrizeId] = useState('')
+  const [editPrizeId, setEditPrizeId] = useState<number | ''>('')
+  const [editNotes, setEditNotes] = useState('')
   const [editPhotoId, setEditPhotoId] = useState('')
-  const [editCash, setEditCash] = useState(0)
-  const [editTrophy, setEditTrophy] = useState('')
-  const [editFulfillment, setEditFulfillment] = useState<Winner['fulfillmentStatus']>('PENDING')
-  const [editTracking, setEditTracking] = useState('')
-  const [pendingDeleteWinner, setPendingDeleteWinner] = useState<Winner | null>(null)
+  const [editSaving, setEditSaving] = useState(false)
+  const [deleteWinnerTarget, setDeleteWinnerTarget] = useState<Winner | null>(null)
 
   const currentEvent = getEvent(state.events, eventId)
   const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
-  const existingWinners = state.winners.filter((w) => w.eventId === eventId)
-  const eventPrizes = (state.prizes ?? []).filter((p) => p.eventId === eventId)
-
-  /**
-   * publishWinners di store mengganti SELURUH pemenang event — pemenang custom
-   * di luar slot harus ikut disertakan ulang, kalau tidak hilang. Karena itu
-   * setiap publish selalu menggabungkan pilihan slot + pemenang yang sudah ada.
-   * Data pengiriman/prize pemenang lama dipulihkan lewat efek di bawah.
-   */
-  const restoreRef = useRef<Map<string, Winner>>(new Map())
-  const restoredRef = useRef<Set<string>>(new Set())
-  const snapshotWinners = (extra?: { key: string; winner: Partial<Winner> }) => {
-    const map = new Map<string, Winner>()
-    for (const w of existingWinners) map.set(`${w.registrationId}|${w.awardTitle}`, w)
-    if (extra) map.set(extra.key, { ...(map.get(extra.key) ?? {}), ...extra.winner } as Winner)
-    restoreRef.current = map
-  }
-  useEffect(() => {
-    if (restoreRef.current.size === 0) return
-    for (const [key, snap] of restoreRef.current) {
-      const [regId, title] = key.split('|')
-      const fresh = state.winners.find((w) => w.registrationId === regId && w.awardTitle === title)
-      if (!fresh || restoredRef.current.has(fresh.id)) continue
-      const patch: Partial<Winner> = {}
-      if (snap.prizeId !== undefined && fresh.prizeId !== snap.prizeId) patch.prizeId = snap.prizeId
-      if (snap.cashPrize !== undefined && fresh.cashPrize !== snap.cashPrize) patch.cashPrize = snap.cashPrize
-      if (snap.trophyType !== undefined && fresh.trophyType !== snap.trophyType) patch.trophyType = snap.trophyType
-      if (snap.selectedPhotoId && fresh.selectedPhotoId !== snap.selectedPhotoId) patch.selectedPhotoId = snap.selectedPhotoId
-      if (snap.fulfillmentStatus && fresh.fulfillmentStatus !== snap.fulfillmentStatus) patch.fulfillmentStatus = snap.fulfillmentStatus
-      if (snap.trackingNumber && fresh.trackingNumber !== snap.trackingNumber) patch.trackingNumber = snap.trackingNumber
-      if (snap.shippingAddress && fresh.shippingAddress !== snap.shippingAddress) {
-        patch.shippingAddress = snap.shippingAddress
-        patch.recipientName = snap.recipientName
-        patch.addressLine = snap.addressLine
-        patch.districtCity = snap.districtCity
-        patch.postalCode = snap.postalCode
-        patch.recipientPhone = snap.recipientPhone
-        patch.shippingSubmittedBy = snap.shippingSubmittedBy
-        patch.shippingSubmittedAt = snap.shippingSubmittedAt
-      }
-      if (snap.paymentAccount && fresh.paymentAccount !== snap.paymentAccount) patch.paymentAccount = snap.paymentAccount
-      if (Object.keys(patch).length > 0) updateWinner(fresh.id, patch)
-      restoredRef.current.add(fresh.id)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.winners])
 
   /** Peringkat Best Popular: akumulasi like + komentar terbanyak (SOP Bagian I butir 6). */
   const popularRanking = useMemo(() => sortByPopularity(approved), [approved])
@@ -125,8 +72,11 @@ export function Penjurian() {
     return ordered.flatMap((r) => r.photos.map((p) => ({ reg: r, photo: p })))
   }, [approved, category, packageFilter, query, shortlistOnly, sort])
 
-  const mainSlots: Slot[] = MAIN_AWARDS.flatMap((a) => (['BABY', 'KIDS'] as Category[]).map((c) => ({
-    id: `main-${a.title}-${c}`, label: `${a.title} · ${c}`, group: 'MAIN_CATEGORY' as const, scope: c, cash: a.cash, trophy: a.trophy,
+  /** Slot juara utama dibaca dari daftar hadiah event (bukan daftar tetap):
+      setiap hadiah utama dibuka untuk Baby dan Kids. Bila daftar hadiah
+      belum termuat, dipakai daftar baku SOP sebagai cadangan tampilan. */
+  const mainSlots: Slot[] = mainPrizes(eventId, state.prizes).flatMap((p) => (['BABY', 'KIDS'] as Category[]).map((c) => ({
+    id: `main-${p.id > 0 ? p.id : p.title}-${c}`, label: `${p.title} · ${c}`, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
   })))
   const luckySlots: Slot[] = currentEvent?.isGiveawayActive === false ? [] : luckyLabels.map((label, i) => ({
     id: `lucky-${i}`, label, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: 0, trophy: '1_LEG' as const,
@@ -141,53 +91,38 @@ export function Penjurian() {
     { id: 'vo', label: 'Voucher 20' },
   ]
 
-  // Ringkasan 4 angka: peserta terverifikasi, foto dinilai, pilihan belum terbit, pemenang ditetapkan.
-  const judgedPhotoIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const r of approved) for (const p of r.photos) if (p.isShortlisted) ids.add(p.id)
-    for (const s of Object.values(selections)) ids.add(s.photoId)
-    for (const w of existingWinners) {
-      const resolved = resolveWinnerPhoto(state.registrations, w.registrationId, w.selectedPhotoId)
-      if (resolved) ids.add(resolved)
-    }
-    return ids
-  }, [approved, selections, existingWinners, state.registrations])
-  const summary = [
-    { label: 'Peserta terverifikasi', value: approved.length },
-    { label: 'Foto dinilai', value: judgedPhotoIds.size },
-    { label: 'Pilihan belum terbit', value: Object.keys(selections).length },
-    { label: 'Pemenang ditetapkan', value: existingWinners.length },
-  ]
-  const filledSlots = slots.filter((s) => selections[s.id]).length
-  const tabCash = slots.reduce((s, slot) => s + (selections[slot.id] ? slot.cash : 0), 0)
-  const pickedPhotoLabel = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const [slotId, picked] of Object.entries(selections)) {
-      const slot = [...mainSlots, ...luckySlots, ...gtSlots, ...voSlots].find((x) => x.id === slotId)
-      if (slot) map.set(picked.photoId, slot.label)
-    }
-    for (const w of existingWinners) {
-      const resolved = resolveWinnerPhoto(state.registrations, w.registrationId, w.selectedPhotoId)
-      if (resolved && !map.has(resolved)) map.set(resolved, w.awardTitle)
-    }
-    return map
-  }, [selections, existingWinners, state.registrations, mainSlots, luckySlots, gtSlots, voSlots])
-
   const pick = (regId: string, photoId: string, photoUrl: string, name: string) => {
     if (!activeSlot) { toast('Pilih slot penghargaan terlebih dahulu.', 'info'); return }
     setSelections((prev) => ({ ...prev, [activeSlot]: { registrationId: regId, photoId, photoUrl, name } }))
     toast(`${name} ditetapkan untuk ${slots.find((s) => s.id === activeSlot)?.label ?? 'slot'}!`)
   }
-  const cancelPick = (slotId: string) => {
+
+  const clearPick = (slotId: string) => {
     setSelections((prev) => {
       const next = { ...prev }
       delete next[slotId]
       return next
     })
-    if (activeSlot === slotId) setActiveSlot(null)
   }
 
-  const buildPublishSelections = (): WinnerSelection[] => {
+  /** Foto yang sudah dipilih untuk slot mana pun (photoId → label slot):
+      galeri menandainya dengan bingkai emas agar juri tidak memilih foto
+      yang sama dua kali tanpa sadar. */
+  const pickedByPhoto = useMemo(() => {
+    const all: Slot[] = [...mainSlots, ...luckySlots, ...gtSlots, ...voSlots]
+    const map = new Map<string, string>()
+    for (const slot of all) {
+      const picked = selections[slot.id]
+      if (picked) map.set(picked.photoId, slot.label)
+    }
+    return map
+  }, [selections, state.prizes, eventId, luckyLabels])
+
+  const totalPhotos = useMemo(() => approved.reduce((n, r) => n + r.photos.length, 0), [approved])
+  const pickedCount = Object.keys(selections).length
+  const tabFilled = slots.filter((s) => selections[s.id]).length
+
+  const doPublish = () => {
     const all: Slot[] = [...mainSlots, ...luckySlots, ...gtSlots, ...voSlots]
     const chosen: WinnerSelection[] = all.flatMap((slot) => {
       const picked = selections[slot.id]
@@ -195,157 +130,143 @@ export function Penjurian() {
       return [{
         registrationId: picked.registrationId, photoId: picked.photoId,
         awardGroup: slot.group, awardTitle: slot.label, categoryScope: slot.scope,
-        cashPrize: slot.cash, trophyType: slot.trophy,
+        cashPrize: slot.cash, trophyType: slot.trophy, prizeId: slot.prizeId,
       }]
     })
-    // Sertakan pemenang yang sudah ditetapkan di luar slot aktif agar tidak terhapus.
-    for (const w of existingWinners) {
-      const covered = chosen.some((c) => c.registrationId === w.registrationId && c.awardTitle === w.awardTitle)
-      if (covered) continue
-      chosen.push({
-        registrationId: w.registrationId,
-        photoId: resolveWinnerPhoto(state.registrations, w.registrationId, w.selectedPhotoId),
-        awardGroup: w.awardGroup, awardTitle: w.awardTitle, categoryScope: w.categoryScope,
-        cashPrize: w.cashPrize, trophyType: w.trophyType,
-      })
-    }
-    return chosen
-  }
-
-  const doPublish = () => {
-    const chosen = buildPublishSelections()
     if (!chosen.length) { toast('Belum ada pemenang yang ditetapkan.', 'error'); return }
-    snapshotWinners()
     publishWinners(eventId, chosen)
     setSelections({}); setActiveSlot(null)
     toast(`${chosen.length} pemenang diterbitkan. Kupon retensi otomatis dibuat.`)
   }
 
-  // --- Pemenang predikat baru (custom) ---
-  const customReg = approved.find((r) => r.id === customRegId)
-  const customPrize = eventPrizes.find((p) => p.id === customPrizeId)
-  const submitCustom = () => {
-    if (!customReg) { toast('Pilih peserta terverifikasi terlebih dahulu.', 'error'); return }
-    if (!customPredicate.trim()) { toast('Predikat pemenang wajib diisi.', 'error'); return }
-    if (customPredicate.toLowerCase().includes('best of the best')) {
-      const cd = checkCooldown(customReg.childFullName, customReg.instagramHandle, currentEvent?.eventNumber ?? 0, state.winners, state.events, state.registrations)
-      if (cd.blocked) { toast(cd.message ?? 'Pemenang Best of the Best masih dalam masa jeda 3 event.', 'error'); return }
-    }
-    setCustomConfirmOpen(true)
-  }
-  const doAddCustom = () => {
-    if (!customReg) return
-    const photoId = customPhotoId || resolveWinnerPhoto(state.registrations, customReg.id, null)
-    const selection: WinnerSelection = {
-      registrationId: customReg.id, photoId,
-      awardGroup: 'MAIN_CATEGORY', awardTitle: customPredicate.trim(),
-      categoryScope: customReg.category,
-      cashPrize: customPrize?.cash ?? 0, trophyType: trophyTypeOf(customPrize?.trophyText ?? undefined),
-    }
-    snapshotWinners({
-      key: `${customReg.id}|${customPredicate.trim()}`,
-      winner: { registrationId: customReg.id, awardTitle: customPredicate.trim(), prizeId: customPrize?.id ?? null, cashPrize: selection.cashPrize, trophyType: selection.trophyType, selectedPhotoId: photoId } as Winner,
+  const eventWinners = state.winners.filter((w) => w.eventId === eventId)
+  const eventPrizeList: Prize[] = currentEvent ? eventPrizes(currentEvent.id, state.prizes) : []
+  const titleSuggestions = [...new Set([...eventPrizeList.map((p) => p.title), ...eventWinners.map((w) => w.awardTitle)])]
+
+  const saveCustomWinner = async () => {
+    if (!customRegId) { toast('Pilih dulu peserta yang menjadi pemenang.', 'error'); return }
+    if (!customTitle.trim()) { toast('Predikat / gelar pemenang wajib diisi.', 'error'); return }
+    setCustomSaving(true)
+    const res = await addCustomWinner({
+      eventId,
+      registrationId: customRegId,
+      awardTitle: customTitle.trim(),
+      prizeId: customPrizeId === '' ? null : customPrizeId,
+      notes: customNotes,
+      selectedPhotoId: customPhotoId || undefined,
     })
-    publishWinners(eventId, [...buildPublishSelections(), selection])
-    setCustomOpen(false); setCustomConfirmOpen(false)
-    setCustomRegId(''); setCustomPredicate(''); setCustomPrizeId(''); setCustomPhotoId('')
-    toast(`Pemenang "${customPredicate.trim()}" ditambahkan untuk ${customReg.childFullName}.`)
+    setCustomSaving(false)
+    toast(res.message, res.ok ? 'success' : 'error')
+    if (!res.ok) return
+    setCustomRegId(''); setCustomTitle(''); setCustomPrizeId(''); setCustomNotes(''); setCustomPhotoId('')
   }
 
   const openEditWinner = (w: Winner) => {
+    const reg = state.registrations.find((r) => r.id === w.registrationId)
     setEditWinner(w)
     setEditTitle(w.awardTitle)
-    setEditPrizeId(w.prizeId ?? '')
-    setEditPhotoId(resolveWinnerPhoto(state.registrations, w.registrationId, w.selectedPhotoId))
-    setEditCash(w.cashPrize)
-    setEditTrophy(w.trophyType ?? '')
-    setEditFulfillment(w.fulfillmentStatus)
-    setEditTracking(w.trackingNumber)
-  }
-  const saveEditWinner = () => {
-    if (!editWinner) return
-    if (!editTitle.trim()) { toast('Predikat wajib diisi.', 'error'); return }
-    updateWinner(editWinner.id, {
-      awardTitle: editTitle.trim(), prizeId: editPrizeId || null,
-      selectedPhotoId: editPhotoId || undefined, cashPrize: Math.max(0, editCash || 0),
-      trophyType: (editTrophy || undefined) as TrophyType | undefined,
-      fulfillmentStatus: editFulfillment, trackingNumber: editTracking,
-    })
-    setEditWinner(null)
-    toast('Pemenang diperbarui.')
+    // ADAPTASI: Winner.prizeId lt2 number | string | null — slot edit
+    // memakai id numerik legacy; id katalog (string) tidak muat di sini.
+    setEditPrizeId(typeof w.prizeId === 'number' ? w.prizeId : '')
+    setEditNotes(w.notes ?? '')
+    // Foto kemenangan saat ini: foto terpilih tersimpan, atau foto pertama
+    // peserta (tampilan server memakai cadangan yang sama).
+    setEditPhotoId(w.selectedPhotoId || reg?.photos[0]?.id || '')
   }
 
-  const winnerPhotoUrl = (w: Winner) => {
-    const reg = state.registrations.find((r) => r.id === w.registrationId)
-    const photoId = resolveWinnerPhoto(state.registrations, w.registrationId, w.selectedPhotoId)
-    return reg?.photos.find((p) => p.id === photoId)?.rawPhotoUrl ?? reg?.photos[0]?.rawPhotoUrl ?? ''
+  const saveEditWinner = async () => {
+    if (!editWinner) return
+    if (!editTitle.trim()) { toast('Predikat / gelar pemenang wajib diisi.', 'error'); return }
+    setEditSaving(true)
+    const res = await updateWinnerAward(editWinner.id, {
+      awardTitle: editTitle.trim(),
+      prizeId: editPrizeId === '' ? null : editPrizeId,
+      notes: editNotes,
+      selectedPhotoId: editPhotoId || undefined,
+    })
+    setEditSaving(false)
+    toast(res.message, res.ok ? 'success' : 'error')
+    if (res.ok) setEditWinner(null)
   }
-  const winnerReg = (w: Winner) => state.registrations.find((r) => r.id === w.registrationId)
-  const winnerPrize = (w: Winner) => eventPrizes.find((p) => p.id === w.prizeId)
+
+  const customReg = customRegId ? state.registrations.find((r) => r.id === customRegId) : undefined
+  const editReg = editWinner ? state.registrations.find((r) => r.id === editWinner.registrationId) : undefined
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <SectionTitle title="Panel Penjurian" subtitle="Tandai favorit, tetapkan pemenang, lalu terbitkan hasil" action={
+    <div className="space-y-3">
+      <Card dense>
+        <SectionTitle dense title="Panel Penjurian" subtitle="Tandai favorit, tetapkan pemenang, lalu terbitkan hasil" action={
           <div className="flex flex-wrap gap-2">
             <Select value={eventId} onChange={(e) => { setEventId(Number(e.target.value)); setSelections({}); setActiveSlot(null) }} className="w-44">
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
             </Select>
-            <Button onClick={() => setPublishOpen(true)}><Gavel size={16} /> Publish Winners ({Object.keys(selections).length + existingWinners.filter((w) => !Object.values(selections).some((s) => s.registrationId === w.registrationId)).length})</Button>
+            <Button onClick={() => setPublishOpen(true)} disabled={pickedCount === 0}><Gavel size={16} /> Publish Winners{pickedCount > 0 ? ` (${pickedCount})` : ''}</Button>
           </div>
         } />
-        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {summary.map((s) => (
-            <div key={s.label} className="rounded-xl border border-slate-200 p-3">
-              <p className="text-[11px] font-semibold text-slate-500">{s.label}</p>
-              <p className="mt-1 font-display text-2xl font-bold text-slate-900">{s.value}</p>
+        {/* Ringkasan panel: sekilas kemajuan penjurian event ini. */}
+        <div className="mb-3 grid grid-cols-2 gap-1.5 lg:grid-cols-4">
+          {[
+            { icon: Users, label: 'Peserta terverifikasi', value: approved.length },
+            { icon: Images, label: 'Foto dinilai', value: totalPhotos },
+            { icon: Trophy, label: 'Pilihan belum diterbitkan', value: pickedCount },
+            { icon: Award, label: 'Pemenang sudah ditetapkan', value: eventWinners.length },
+          ].map((s) => (
+            <div key={s.label} className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-2.5 py-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600"><s.icon size={14} /></span>
+              <div className="min-w-0 leading-tight">
+                <p className="text-sm font-bold text-slate-900">{s.value}</p>
+                <p className="truncate text-[10px] text-slate-500">{s.label}</p>
+              </div>
             </div>
           ))}
         </div>
-        <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
-          <div className="space-y-4">
+        <div className="grid gap-3 lg:grid-cols-[340px_1fr]">
+          <div className="space-y-3">
             <Tabs tabs={groupTabs} active={tab} onChange={(id) => { setTab(id as GroupTab); setActiveSlot(null) }} />
-            <div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-700">Progres tab {groupTabs.find((t) => t.id === tab)?.label}: {filledSlots}/{slots.length} slot terisi</span>
-                <span className="text-slate-500">Tunai {tabCash > 0 ? `Rp ${tabCash.toLocaleString('id-ID')}` : 'Rp 0'}</span>
-              </div>
-              <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-slate-100">
-                <div className="h-full rounded-full bg-brand-500 transition-all duration-300" style={{ width: `${slots.length ? (filledSlots / slots.length) * 100 : 0}%` }} />
-              </div>
-            </div>
             {tab === 'lucky' && (
               <div className="space-y-2 rounded-xl bg-slate-50 p-3">
                 <p className="label">Label Giveaway</p>
                 {luckyLabels.map((label, i) => <Input key={i} value={label} onChange={(e) => setLuckyLabels((prev) => prev.map((x, idx) => idx === i ? e.target.value : x))} />)}
               </div>
             )}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-slate-600">Slot terisi {tabFilled} dari {slots.length}</span>
+                <span className="text-slate-400">{slots.length ? Math.round((tabFilled / slots.length) * 100) : 0}%</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={slots.length} aria-valuenow={tabFilled} aria-label="Kemajuan pengisian slot">
+                <div className="h-full rounded-full bg-gold-400 transition-[width] duration-500" style={{ width: `${slots.length ? (tabFilled / slots.length) * 100 : 0}%` }} />
+              </div>
+            </div>
             <div className={`max-h-[560px] space-y-2 overflow-y-auto rounded-xl border p-2 ${activeSlot ? 'border-brand-300' : 'border-slate-200'}`}>
               {slots.map((slot) => {
                 const picked = selections[slot.id]
                 const isActive = activeSlot === slot.id
                 return (
-                  <div key={slot.id} className={`flex w-full items-center gap-3 rounded-lg p-2 text-left transition ${isActive ? 'bg-brand-100 ring-1 ring-brand-300' : picked ? 'bg-emerald-50' : 'hover:bg-slate-50'}`}>
-                    <button onClick={() => setActiveSlot(isActive ? null : slot.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-                      {picked ? <img src={picked.photoUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" /> : <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">{slot.group === 'MAIN_CATEGORY' ? <Trophy size={16} /> : slot.group === 'GIVEAWAY_LUCKY' ? <Award size={16} /> : <span className="text-xs">#</span>}</div>}
-                      <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold text-slate-700">{slot.label}</p><p className="truncate text-[11px] text-slate-400">{picked ? picked.name : 'Klik lalu pilih foto'}</p></div>
-                      {picked && <Check size={14} className="shrink-0 text-emerald-600" />}
+                  <div key={slot.id} className={`flex w-full items-center gap-2.5 rounded-lg p-2 transition ${isActive ? 'bg-brand-100 ring-1 ring-brand-300' : picked ? 'bg-emerald-50 ring-1 ring-emerald-100' : 'hover:bg-slate-50'}`}>
+                    <button onClick={() => setActiveSlot(isActive ? null : slot.id)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left" aria-pressed={isActive} aria-label={`Slot ${slot.label}${picked ? `, terisi ${picked.name}` : ''}`}>
+                      {picked ? <img src={picked.photoUrl} alt={`Foto pemenang ${slot.label}`} className="photo-frame-sm h-11 w-11 shrink-0 object-cover" /> : <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400">{slot.group === 'MAIN_CATEGORY' ? <Trophy size={16} /> : slot.group === 'GIVEAWAY_LUCKY' ? <Award size={16} /> : <span className="text-xs">#</span>}</div>}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-slate-700">{slot.label}</p>
+                        <p className="truncate text-[11px] text-slate-400">{picked ? picked.name : isActive ? 'Ketuk foto di galeri untuk mengisi' : 'Klik lalu pilih foto'}</p>
+                        {slot.cash > 0 && <p className="mt-0.5 text-[10px] font-semibold text-gold-600">{rupiah(slot.cash)}</p>}
+                      </div>
                     </button>
-                    {picked && <button aria-label={`Batalkan pilihan ${slot.label}`} onClick={() => cancelPick(slot.id)} className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><X size={14} /></button>}
+                    {picked ? (
+                      <span className="flex shrink-0 items-center gap-0.5">
+                        <Check size={14} className="text-emerald-600" aria-hidden="true" />
+                        <button onClick={() => clearPick(slot.id)} className="app-press rounded-md p-1 text-slate-400 transition hover:bg-white hover:text-rose-600" aria-label={`Batalkan pilihan untuk ${slot.label}`} title="Batalkan pilihan"><X size={13} /></button>
+                      </span>
+                    ) : isActive ? <span className="h-2 w-2 shrink-0 rounded-full bg-brand-500 ring-4 ring-brand-100" aria-hidden="true" /> : null}
                   </div>
                 )
               })}
             </div>
-            <p className="text-xs text-slate-400">
-              Slot terpilih: <strong className="text-brand-600">{slots.find((s) => s.id === activeSlot)?.label ?? '-'}</strong>
-              {activeSlot && <> — klik foto peserta di galeri untuk menetapkan pemenang slot ini{slots.find((s) => s.id === activeSlot)?.scope !== 'ALL' ? ` (kategori ${slots.find((s) => s.id === activeSlot)?.scope})` : ''}.</>}
-              {!activeSlot && ' — pilih slot di atas, lalu klik foto peserta.'}
-            </p>
-            <Button variant="ghost" className="w-full" onClick={() => { setCustomOpen(true); setCustomRegId(''); setCustomPredicate(''); setCustomPrizeId(''); setCustomPhotoId('') }}><Plus size={15} /> Tambah Pemenang Predikat Baru</Button>
+            <p className="text-xs text-slate-400">Slot terpilih: <strong className="text-brand-600">{slots.find((s) => s.id === activeSlot)?.label ?? '-'}</strong>{activeSlot ? ' — ketuk foto di galeri untuk menetapkan pemenangnya.' : ''}</p>
           </div>
 
           <div>
-            <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
               <Tabs tabs={[{ id: 'ALL', label: 'Semua' }, { id: 'BABY', label: 'Baby' }, { id: 'KIDS', label: 'Kids' }]} active={category} onChange={setCategory} />
               <Select className="w-40" value={sort} onChange={(e) => setSort(e.target.value as 'popular' | 'number' | 'name')}>
                 <option value="popular">Terpopuler</option>
@@ -359,7 +280,7 @@ export function Penjurian() {
               <Input className="max-w-[220px] flex-1" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama / IG / no." />
               <Toggle checked={shortlistOnly} onChange={setShortlistOnly} label="Favorit saja" />
             </div>
-            <div className="mb-4 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3">
+            <div className="mb-3 rounded-xl border border-amber-100 bg-amber-50 px-3 py-2.5">
               <p className="text-xs font-semibold text-amber-900">Peringkat Best Popular — akumulasi like &amp; komentar terbanyak</p>
               {popularRanking.length === 0 ? (
                 <p className="mt-1 text-xs text-amber-700">Belum ada interaksi tercatat. Admin mencatat like &amp; komentar di halaman Verifikasi / Aset Peserta.</p>
@@ -383,60 +304,157 @@ export function Penjurian() {
             ) : (
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
                 {items.map(({ reg, photo }) => {
-                  const pickedLabel = pickedPhotoLabel.get(photo.id)
+                  const pickedFor = pickedByPhoto.get(photo.id)
+                  const isActivePick = !!activeSlot && selections[activeSlot]?.photoId === photo.id
                   return (
-                    <div key={photo.id} className={`group relative aspect-[4/5] overflow-hidden rounded-xl border-2 ${pickedLabel ? 'border-[#BD8A24] ring-2 ring-[#EAD9A8]' : 'border-slate-200'}`}>
-                      <button className="h-full w-full" onClick={() => pick(reg.id, photo.id, photo.rawPhotoUrl, reg.childFullName)}>
+                    <div key={photo.id} className={`group relative aspect-[4/5] overflow-hidden rounded-xl border ${isActivePick ? 'border-brand-500 ring-2 ring-brand-300' : pickedFor ? 'border-gold-300 ring-2 ring-gold-200' : photo.isShortlisted ? 'border-amber-300' : 'border-slate-200'}`}>
+                      <button className="h-full w-full" onClick={() => pick(reg.id, photo.id, photo.rawPhotoUrl, reg.childFullName)} aria-label={`Pilih foto ${reg.childFullName} untuk slot aktif`}>
                         <img src={photo.rawPhotoUrl} alt={reg.childFullName} className="h-full w-full object-cover" />
-                        <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-900/85 to-transparent px-1.5 pb-1 pt-5 text-left text-[10px] text-white">
+                        <span className="absolute inset-x-0 bottom-0 bg-slate-900/75 px-1.5 pb-1 pt-5 text-left text-[10px] text-white">
                           <span className="block truncate font-semibold">{reg.childFullName}</span>
-                          <span className="flex items-center gap-1.5">
+                          <span className="mt-0.5 flex items-center gap-1.5 text-slate-200">
                             <span>#{padNumber(reg.participantNumber ?? 0)}</span>
-                            <span className="flex items-center gap-0.5"><Heart size={10} className="text-rose-400" /> {reg.likes ?? 0}</span>
-                            <span className="flex items-center gap-0.5"><MessageCircle size={10} /> {reg.comments ?? 0}</span>
+                            <span className="inline-flex items-center gap-0.5"><Heart size={9} className="text-rose-400" />{reg.likes ?? 0}</span>
+                            <span className="inline-flex items-center gap-0.5"><MessageCircle size={9} />{reg.comments ?? 0}</span>
                           </span>
                         </span>
                       </button>
-                      <span className="absolute left-1 top-1 rounded-md bg-slate-900/70 px-1.5 py-0.5 text-[10px] font-bold text-white">#{padNumber(reg.participantNumber ?? 0)}</span>
-                      {pickedLabel && <span className="absolute inset-x-1 top-7 rounded-md bg-[#7C1D3E] px-1.5 py-0.5 text-center text-[9px] font-bold text-white">{pickedLabel}</span>}
-                      <button title="Favorit" onClick={() => toggleShortlist(photo.id)} className={`absolute right-1 top-1 rounded-md p-1 ${photo.isShortlisted ? 'bg-amber-400 text-white' : 'bg-slate-900/50 text-slate-200'}`}><Star size={12} fill={photo.isShortlisted ? 'currentColor' : 'none'} /></button>
+                      <span className="absolute left-1 top-1 rounded-md bg-slate-900/60 px-1 py-0.5 text-[9px] font-bold text-white">#{padNumber(reg.participantNumber ?? 0)}</span>
+                      {pickedFor && (
+                        <span className="absolute bottom-9 left-1 inline-flex max-w-[calc(100%-0.5rem)] items-center gap-0.5 rounded-md bg-gold-400 px-1 py-0.5 text-[8.5px] font-bold text-gold-900" title={`Sudah dipilih untuk ${pickedFor}`}>
+                          <Check size={9} strokeWidth={3.5} /><span className="truncate">{pickedFor}</span>
+                        </span>
+                      )}
+                      <button title="Favorit" aria-label={`Tandai favorit foto ${reg.childFullName}`} aria-pressed={photo.isShortlisted} onClick={() => toggleShortlist(photo.id)} className={`absolute right-1 top-1 rounded-md p-1 ${photo.isShortlisted ? 'bg-amber-400 text-white' : 'bg-slate-900/50 text-slate-200'}`}><Star size={12} fill={photo.isShortlisted ? 'currentColor' : 'none'} /></button>
                     </div>
                   )
                 })}
               </div>
             )}
-            <div className="mt-4 flex items-center gap-2"><Search size={14} className="text-slate-400" /><span className="text-xs text-slate-500">{items.length} foto ditampilkan · {Object.keys(selections).length} pemenang dipilih · bingkai emas = foto sudah ditetapkan sebagai pemenang</span></div>
+            <div className="mt-3 flex items-center gap-2"><Search size={14} className="text-slate-400" /><span className="text-xs text-slate-500">{items.length} foto ditampilkan · {Object.keys(selections).length} pemenang dipilih</span></div>
           </div>
         </div>
       </Card>
 
-      <Card>
-        <SectionTitle title="Pemenang yang Sudah Ditetapkan" subtitle="Foto pemenang dalam bingkai resmi Laksha (rim marun + pita emas). Pemenang tanpa pilihan foto memakai foto pertama peserta." />
-        {existingWinners.length === 0 ? (
-          <p className="py-4 text-center text-sm text-slate-500">Belum ada pemenang untuk event ini.</p>
+      <Card dense>
+        <SectionTitle dense title="Tambah Pemenang Predikat Baru" subtitle="Predikat bebas — ketik gelar baru apa pun, misalnya Juara Favorit Juri atau Best Kostum, lalu tautkan ke hadiah dari Daftar Hadiah" />
+        {approved.length === 0 ? (
+          <EmptyState title="Belum ada peserta terverifikasi" description="Pemenang hanya bisa ditambahkan dari peserta yang sudah Terdaftar ke atas." />
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {existingWinners.map((w) => {
-              const reg = winnerReg(w)
-              const prize = winnerPrize(w)
-              const photoUrl = winnerPhotoUrl(w)
+          <div className="space-y-3">
+            <div className="grid gap-3 md:grid-cols-2">
+              <Select label="Peserta *" value={customRegId} onChange={(e) => { setCustomRegId(e.target.value); setCustomPhotoId('') }}>
+                <option value="">Pilih peserta…</option>
+                {[...approved].sort((a, b) => (a.participantNumber ?? 0) - (b.participantNumber ?? 0)).map((r) => (
+                  <option key={r.id} value={r.id}>#{padNumber(r.participantNumber ?? 0)} — {r.childFullName} ({r.category === 'BABY' ? 'Baby' : 'Kids'})</option>
+                ))}
+              </Select>
+              <Select label="Hadiah" value={customPrizeId} onChange={(e) => setCustomPrizeId(e.target.value === '' ? '' : Number(e.target.value))}>
+                <option value="">Tanpa hadiah (hanya predikat)</option>
+                {eventPrizeList.map((p) => (
+                  <option key={p.id} value={p.id}>{p.title}{p.cashAmount > 0 ? ` — ${rupiah(p.cashAmount)}` : ''}{prizeGiftLabel(p) ? ` + ${prizeGiftLabel(p)}` : ''}</option>
+                ))}
+              </Select>
+            </div>
+            {customReg && customReg.photos.length > 0 && (
+              <div>
+                <p className="label flex items-center gap-1.5"><Camera size={13} className="text-brand-600" /> Foto pemenang</p>
+                <div className="flex flex-wrap gap-2">
+                  {customReg.photos.map((p) => {
+                    const isSel = (customPhotoId || customReg.photos[0]?.id) === p.id
+                    return (
+                      <button key={p.id} type="button" onClick={() => setCustomPhotoId(p.id)} aria-pressed={isSel} aria-label={`Jadikan foto ke-${p.photoIndex} sebagai foto pemenang`} className={`app-press relative overflow-hidden rounded-lg ${isSel ? 'ring-2 ring-brand-500 ring-offset-1' : 'opacity-70 hover:opacity-100'}`}>
+                        <img src={p.rawPhotoUrl} alt={`Foto ke-${p.photoIndex} ${customReg.childFullName}`} className="h-16 w-14 object-cover" />
+                        {isSel && <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-600 text-white"><Check size={10} strokeWidth={3.5} /></span>}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">Foto ini yang tampil sebagai foto kemenangan di halaman Pemenang, sertifikat, dan poster. Bila tidak dipilih, foto pertama dipakai.</p>
+              </div>
+            )}
+            <Input
+              label="Predikat / gelar baru *"
+              value={customTitle}
+              onChange={(e) => setCustomTitle(e.target.value)}
+              placeholder='Contoh: Juara Favorit Juri, Best Kostum'
+            />
+            <div className="flex flex-wrap gap-1.5">
+              <span className="w-full text-[11px] font-semibold text-slate-400">Pilih cepat:</span>
+              {titleSuggestions.map((t) => (
+                <button key={t} type="button" onClick={() => setCustomTitle(t)} className={`app-press rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${customTitle === t ? 'border-brand-700 bg-brand-50 text-brand-700' : 'border-[var(--line)] text-slate-500 hover:border-brand-300'}`}>{t}</button>
+              ))}
+            </div>
+            <Input label="Catatan (opsional)" value={customNotes} onChange={(e) => setCustomNotes(e.target.value)} placeholder="Contoh: Kostum paling kreatif menurut dewan juri" />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button onClick={saveCustomWinner} disabled={customSaving}><Plus size={15} /> {customSaving ? 'Menyimpan…' : 'Tambah Pemenang'}</Button>
+              <p className="text-[11px] leading-relaxed text-slate-400">Peserta langsung masuk tahap Dinilai. Pemenang custom tidak hilang saat Publish Winners ditekan.</p>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      <Card dense>
+        <SectionTitle dense title="Pemenang yang Sudah Ditetapkan" subtitle="Tiap pemenang tampil dengan foto kemenangannya — edit predikat, hadiah & foto, atau hapus penetapan" />
+        {eventWinners.length === 0 ? (
+          <EmptyState icon={<Trophy size={28} />} title="Belum ada pemenang" description="Tetapkan pemenang lewat slot di atas, atau tambah predikat baru." />
+        ) : (
+          <div className="space-y-1.5">
+            {eventWinners.map((w) => {
+              const reg = state.registrations.find((r) => r.id === w.registrationId)
+              // Foto kemenangan selalu tampil di baris pemenang: URL
+              // terpilih dari server, dengan cadangan foto terpilih /
+              // foto pertama dari data pendaftaran staf.
+              const winPhoto = w.selectedPhotoUrl ?? reg?.photos.find((p) => p.id === w.selectedPhotoId)?.rawPhotoUrl ?? reg?.photos[0]?.rawPhotoUrl
+              // Detail hadiah dirender sebagai segmen yang membungkus utuh
+              // per frasa (bukan satu kalimat panjang yang terpotong di
+              // tengah frasa). Judul hadiah yang sudah termuat di predikat
+              // tidak diulang — duplikasi itu yang membuat baris meta
+              // terlihat berdesakan.
+              const detailSegments = [
+                w.cashPrize > 0 ? rupiah(w.cashPrize) : null,
+                winnerTrophyLabel(w) || null,
+                w.prizeTitle && !w.awardTitle.toLowerCase().includes(w.prizeTitle.toLowerCase()) ? `Hadiah: ${w.prizeTitle}` : null,
+                w.prizeCertificate ? certificateLabel(w.prizeCertificate) : null,
+              ].filter((s): s is string => !!s)
               return (
-                <div key={w.id} className="rounded-2xl border border-slate-200 p-3">
-                  <div className="overflow-hidden rounded-xl border-2 border-[#7C1D3E] ring-2 ring-[#BD8A24]">
-                    {photoUrl ? <img src={photoUrl} alt={reg?.childFullName ?? w.awardTitle} className="aspect-[4/5] w-full object-cover" /> : <div className="flex aspect-[4/5] items-center justify-center bg-slate-100 text-xs text-slate-400">Tanpa foto</div>}
-                    <div className="bg-[#7C1D3E] px-3 py-1.5 text-center text-[11px] font-bold tracking-wide text-white">{w.awardTitle}</div>
+                <div key={w.id} className="rounded-xl border border-[var(--line)] p-2.5 sm:flex sm:items-center sm:gap-2.5">
+                  {/* HP: ikon + teks memakai lebar penuh; tombol aksi pindah
+                      ke baris sendiri di bawah (pola yang sama dengan kartu
+                      slide Konten Beranda) agar teks tidak terjepit kolom
+                      sempit oleh tombol Edit/Hapus. Layar ≥sm kembali satu
+                      baris seperti sebelumnya. */}
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    {winPhoto ? (
+                      <img src={winPhoto} alt={`Foto pemenang ${reg?.childFullName ?? w.awardTitle}`} className="photo-frame-sm h-16 w-[52px] shrink-0 object-cover sm:h-[72px] sm:w-14" />
+                    ) : (
+                      <span className="flex h-16 w-[52px] shrink-0 items-center justify-center rounded-lg bg-gold-50 text-gold-600 ring-1 ring-gold-200 sm:h-[72px] sm:w-14"><Trophy size={17} /></span>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-[13px] font-bold leading-snug text-slate-900">{w.awardTitle}</p>
+                      <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-slate-500">
+                        <span className="font-semibold text-slate-700">{reg?.childFullName ?? '—'}</span>
+                        <span aria-hidden="true" className="text-slate-300">•</span>
+                        <span>#{padNumber(reg?.participantNumber ?? 0)}</span>
+                        <span aria-hidden="true" className="text-slate-300">•</span>
+                        <span>{w.categoryScope === 'ALL' ? 'Semua kategori' : w.categoryScope === 'BABY' ? 'Baby' : 'Kids'}</span>
+                      </p>
+                      {detailSegments.length > 0 && (
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-slate-500">
+                          {detailSegments.map((seg, i) => (
+                            <span key={seg} className="inline-flex items-center gap-1.5">
+                              {i > 0 && <span aria-hidden="true" className="text-slate-300">•</span>}
+                              <span className="whitespace-nowrap">{seg}</span>
+                            </span>
+                          ))}
+                        </p>
+                      )}
+                      {w.notes && <p className="mt-0.5 break-words text-[11px] italic leading-snug text-slate-400">{w.notes}</p>}
+                    </div>
                   </div>
-                  <div className="mt-3 space-y-1 px-1">
-                    <p className="truncate text-sm font-semibold text-slate-800">{reg?.childFullName ?? '-'} · #{padNumber(reg?.participantNumber ?? 0)} · {w.categoryScope}</p>
-                    <p className="text-xs text-slate-500">
-                      {prize ? prize.name : 'Tanpa hadiah'} · {w.cashPrize > 0 ? `Rp ${w.cashPrize.toLocaleString('id-ID')}` : 'tanpa tunai'}
-                      {w.trophyType ? ` · ${w.trophyType === '4_LEGS' ? 'Piala 4 Kaki' : w.trophyType === '2_LEGS' ? 'Piala 2 Kaki' : 'Piala 1 Kaki'}` : ''}
-                      {' · '}{w.fulfillmentStatus}
-                    </p>
-                  </div>
-                  <div className="mt-2 flex justify-end gap-2 border-t border-slate-100 px-1 pt-2">
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t border-[var(--line)] pt-2 sm:mt-0 sm:shrink-0 sm:border-0 sm:pt-0">
                     <Button size="sm" variant="ghost" onClick={() => openEditWinner(w)}><Pencil size={13} /> Edit</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setPendingDeleteWinner(w)}><X size={13} /> Hapus</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setDeleteWinnerTarget(w)} className="text-rose-600 hover:text-rose-700"><Trash2 size={13} /> Hapus</Button>
                   </div>
                 </div>
               )
@@ -445,93 +463,65 @@ export function Penjurian() {
         )}
       </Card>
 
-      <ConfirmDialog
-        open={publishOpen}
-        onClose={() => setPublishOpen(false)}
-        title="Terbitkan pemenang?"
-        message="Hasil penjurian akan dikunci, status event berubah menjadi ANNOUNCED, dan kupon retensi akan dibuat ulang untuk pemenang yang dipilih. Pemenang predikat baru yang sudah ditetapkan ikut diterbitkan dan tidak dihapus."
-        confirmLabel="Ya, terbitkan"
-        onConfirm={doPublish}
-      />
-
-      <Modal open={customOpen} onClose={() => setCustomOpen(false)} title="Tambah Pemenang Predikat Baru" width="max-w-lg">
-        <div className="space-y-4">
-          <Select label="Peserta terverifikasi" value={customRegId} onChange={(e) => { setCustomRegId(e.target.value); setCustomPhotoId('') }}>
-            <option value="">Pilih peserta…</option>
-            {approved.map((r) => <option key={r.id} value={r.id}>{r.childFullName} · #{padNumber(r.participantNumber ?? 0)} · {r.category}</option>)}
-          </Select>
-          <Input label="Predikat (teks bebas)" value={customPredicate} onChange={(e) => setCustomPredicate(e.target.value)} placeholder="Contoh: Juara Kostum Terbaik" />
-          <Select label="Tautkan hadiah (opsional)" value={customPrizeId} onChange={(e) => setCustomPrizeId(e.target.value)}>
-            <option value="">Tanpa hadiah</option>
-            {eventPrizes.map((p) => <option key={p.id} value={p.id}>{p.name}{p.cash > 0 ? ` — Rp ${p.cash.toLocaleString('id-ID')}` : ''}</option>)}
-          </Select>
-          {customReg && (
-            <Select label="Foto pemenang" value={customPhotoId} onChange={(e) => setCustomPhotoId(e.target.value)}>
-              <option value="">Foto pertama peserta (default)</option>
-              {customReg.photos.map((p, i) => <option key={p.id} value={p.id}>Foto {i + 1}</option>)}
-            </Select>
-          )}
-          <p className="text-xs text-slate-400">Pemenang baru diterbitkan bersama pemenang lain; peserta berpindah ke tahap Dinilai (JUDGED). Bila predikat "Best of the Best", masa jeda 3 event diperiksa. Menerbitkan mengubah status event menjadi ANNOUNCED.</p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setCustomOpen(false)}>Batal</Button>
-            <Button onClick={submitCustom}>Tambah Pemenang</Button>
-          </div>
-        </div>
-      </Modal>
-
-      <ConfirmDialog
-        open={customConfirmOpen}
-        onClose={() => setCustomConfirmOpen(false)}
-        title="Tambah pemenang predikat baru?"
-        message={customReg ? `Pemenang "${customPredicate.trim()}" untuk ${customReg.childFullName}${customPrize ? ` dengan hadiah ${customPrize.name}` : ' tanpa hadiah'} akan diterbitkan bersama pemenang lain dan status event menjadi ANNOUNCED.` : ''}
-        confirmLabel="Ya, tambahkan"
-        onConfirm={doAddCustom}
-      />
-
-      <Modal open={!!editWinner} onClose={() => setEditWinner(null)} title={editWinner ? `Edit Pemenang — ${editWinner.awardTitle}` : 'Edit Pemenang'} width="max-w-lg">
+      <Modal open={!!editWinner} onClose={() => setEditWinner(null)} title={`Edit Pemenang · ${editWinner?.awardTitle ?? ''}`}>
         {editWinner && (
-          <div className="space-y-4">
-            <Input label="Predikat" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
-            <Select label="Hadiah terkait" value={editPrizeId} onChange={(e) => setEditPrizeId(e.target.value)}>
-              <option value="">Tanpa hadiah</option>
-              {eventPrizes.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </Select>
-            <Select label="Foto pemenang" value={editPhotoId} onChange={(e) => setEditPhotoId(e.target.value)}>
-              {(winnerReg(editWinner)?.photos ?? []).map((p, i) => <option key={p.id} value={p.id}>Foto {i + 1}</option>)}
-            </Select>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Input label="Hadiah tunai (Rp)" type="number" min={0} value={editCash} onChange={(e) => setEditCash(Number(e.target.value))} />
-              <Select label="Piala" value={editTrophy} onChange={(e) => setEditTrophy(e.target.value)}>
-                <option value="">Tanpa piala</option>
-                <option value="1_LEG">Piala 1 Kaki</option>
-                <option value="2_LEGS">Piala 2 Kaki</option>
-                <option value="4_LEGS">Piala 4 Kaki</option>
-              </Select>
-              <Select label="Status pengiriman" value={editFulfillment} onChange={(e) => setEditFulfillment(e.target.value as Winner['fulfillmentStatus'])}>
-                <option value="PENDING">PENDING</option>
-                <option value="TRANSFERRED">TRANSFERRED</option>
-                <option value="SHIPPED">SHIPPED</option>
-                <option value="COMPLETED">COMPLETED</option>
-              </Select>
-              <Input label="No. resi" value={editTracking} onChange={(e) => setEditTracking(e.target.value)} />
+          <div className="space-y-3">
+            {editReg && editReg.photos.length > 0 && (
+              <div>
+                <p className="label flex items-center gap-1.5"><Camera size={13} className="text-brand-600" /> Foto pemenang — {editReg.childFullName}</p>
+                <div className="flex flex-wrap gap-2">
+                  {editReg.photos.map((p) => {
+                    const isSel = editPhotoId === p.id
+                    return (
+                      <button key={p.id} type="button" onClick={() => setEditPhotoId(p.id)} aria-pressed={isSel} aria-label={`Jadikan foto ke-${p.photoIndex} sebagai foto pemenang`} className={`app-press relative overflow-hidden rounded-lg ${isSel ? 'ring-2 ring-brand-500 ring-offset-1' : 'opacity-70 hover:opacity-100'}`}>
+                        <img src={p.rawPhotoUrl} alt={`Foto ke-${p.photoIndex} ${editReg.childFullName}`} className="h-20 w-16 object-cover" />
+                        {isSel && <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-600 text-white"><Check size={10} strokeWidth={3.5} /></span>}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="mt-1 text-[11px] text-slate-400">Foto terpilih tampil di halaman Pemenang, sertifikat, dan poster pemenang.</p>
+              </div>
+            )}
+            <Input label="Predikat / gelar *" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} placeholder="Contoh: Juara Favorit Juri" />
+            <div className="flex flex-wrap gap-1.5">
+              {titleSuggestions.map((t) => (
+                <button key={t} type="button" onClick={() => setEditTitle(t)} className={`app-press rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${editTitle === t ? 'border-brand-700 bg-brand-50 text-brand-700' : 'border-[var(--line)] text-slate-500 hover:border-brand-300'}`}>{t}</button>
+              ))}
             </div>
-            <p className="text-xs text-slate-400">Tunai dan piala disalin (snapshot) saat pemenang ditetapkan; mengubahnya di sini tidak mengubah daftar hadiah.</p>
-            <div className="flex justify-end gap-2">
+            <Select label="Hadiah" value={editPrizeId} onChange={(e) => setEditPrizeId(e.target.value === '' ? '' : Number(e.target.value))}>
+              <option value="">Tanpa hadiah (hanya predikat)</option>
+              {eventPrizeList.map((p) => (
+                <option key={p.id} value={p.id}>{p.title}{p.cashAmount > 0 ? ` — ${rupiah(p.cashAmount)}` : ''}{prizeGiftLabel(p) ? ` + ${prizeGiftLabel(p)}` : ''}</option>
+              ))}
+            </Select>
+            <p className="text-[11px] leading-relaxed text-slate-400">Uang tunai &amp; piala pemenang mengikuti hadiah yang dipilih. Hadiah lama yang sudah dipakai pemenang lain tetap tersimpan sebagai riwayat.</p>
+            <Input label="Catatan (opsional)" value={editNotes} onChange={(e) => setEditNotes(e.target.value)} />
+            <div className="flex justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={() => setEditWinner(null)}>Batal</Button>
-              <Button onClick={saveEditWinner}>Simpan Perubahan</Button>
+              <Button onClick={saveEditWinner} disabled={editSaving}>{editSaving ? 'Menyimpan…' : 'Simpan Perubahan'}</Button>
             </div>
           </div>
         )}
       </Modal>
 
       <ConfirmDialog
-        open={!!pendingDeleteWinner}
-        onClose={() => setPendingDeleteWinner(null)}
-        title="Cabut pemenang?"
-        message={pendingDeleteWinner ? `Pemenang "${pendingDeleteWinner.awardTitle}" (${winnerReg(pendingDeleteWinner)?.childFullName ?? ''}) akan dicabut. Setelah tidak ada pemenang lagi, event bisa dibuka kembali (OPEN).` : ''}
-        confirmLabel="Ya, cabut"
+        open={!!deleteWinnerTarget}
+        onClose={() => setDeleteWinnerTarget(null)}
+        title="Hapus pemenang?"
+        message={deleteWinnerTarget ? `Penetapan "${deleteWinnerTarget.awardTitle}" untuk ${state.registrations.find((r) => r.id === deleteWinnerTarget.registrationId)?.childFullName ?? 'peserta ini'} akan dihapus. Pendaftaran peserta tetap tersimpan.` : ''}
+        confirmLabel="Ya, hapus"
         danger
-        onConfirm={() => { if (pendingDeleteWinner) { deleteWinner(pendingDeleteWinner.id); toast('Pemenang dicabut.'); setPendingDeleteWinner(null) } }}
+        onConfirm={() => { if (deleteWinnerTarget) { deleteWinner(deleteWinnerTarget.id); toast('Pemenang dihapus.') } }}
+      />
+
+      <ConfirmDialog
+        open={publishOpen}
+        onClose={() => setPublishOpen(false)}
+        title="Terbitkan pemenang?"
+        message="Hasil penjurian akan dikunci, status event berubah menjadi ANNOUNCED, dan kupon retensi akan dibuat ulang untuk pemenang yang dipilih."
+        confirmLabel="Ya, terbitkan"
+        onConfirm={doPublish}
       />
     </div>
   )

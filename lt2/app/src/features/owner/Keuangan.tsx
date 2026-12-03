@@ -1,11 +1,46 @@
 import { useMemo, useState } from 'react'
-import { Banknote, Download, Gift, Link2, Pencil, PieChart, Plus, Ticket, Trash2, TrendingUp, Wallet } from 'lucide-react'
+import { Banknote, Download, ExternalLink, Gift, Link2, Pencil, PieChart, Plus, Scale, Ticket, Trash2, TrendingUp, Wallet } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Textarea } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { buildFinance, financeByEvent, packageOf } from '../../lib/finance'
-import { downloadDataUrl, formatDate, rupiah, uid } from '../../lib/utils'
-import type { CostCategory, CostItem, CostStatus } from '../../types'
+import { downloadDataUrl, formatDate, formatGrams, prizeGiftLabel, rupiah } from '../../lib/utils'
+import type { CostCategory, CostItem, CostStatus, CostUnitBasis } from '../../types'
+
+export const COST_CATEGORIES: { id: CostCategory; label: string }[] = [
+  { id: 'PIALA', label: 'Piala' },
+  { id: 'MEDALI', label: 'Medali' },
+  { id: 'EMAS', label: 'Emas' },
+  { id: 'SERTIFIKAT', label: 'Sertifikat' },
+  { id: 'PIALA_ANTI_ZONK', label: 'Piala Anti Zonk' },
+  { id: 'VOUCHER', label: 'Voucher Potongan' },
+  { id: 'GOLDEN_TICKET', label: 'Golden Ticket' },
+  { id: 'OPERASIONAL', label: 'Operasional' },
+  { id: 'LAINNYA', label: 'Lainnya' },
+]
+
+export const COST_STATUSES: { id: CostStatus; label: string }[] = [
+  { id: 'RENCANA', label: 'Rencana' },
+  { id: 'DIBELI', label: 'Sudah dibeli' },
+  { id: 'DIBAYAR', label: 'Sudah dibayar' },
+]
+
+export const costCategoryLabel = (c: CostCategory) => COST_CATEGORIES.find((x) => x.id === c)?.label ?? c
+export const costStatusLabel = (s: CostStatus) => COST_STATUSES.find((x) => x.id === s)?.label ?? s
+
+/** Label kolom biaya per unit: per gram untuk emas; voucher & golden ticket dari nilai klaimnya. */
+export const unitCostLabel = (c: CostCategory, basis: CostUnitBasis = 'PER_UNIT') =>
+  basis === 'PER_GRAM'
+    ? 'Harga modal per gram (Rp)'
+    : c === 'VOUCHER'
+      ? 'Nilai potongan per klaim (Rp)'
+      : c === 'GOLDEN_TICKET'
+        ? 'Nilai hadiah per klaim (Rp)'
+        : c === 'MEDALI'
+          ? 'Harga modal per keping (Rp)'
+          : 'Harga modal per unit (Rp)'
+
+const plStatus = (v: number) => (v > 0 ? 'Untung' : v < 0 ? 'Rugi' : 'Impas')
 
 const MONTH_LABELS: Record<string, string> = {
   '01': 'Jan', '02': 'Feb', '03': 'Mar', '04': 'Apr', '05': 'Mei', '06': 'Jun',
@@ -13,77 +48,168 @@ const MONTH_LABELS: Record<string, string> = {
 }
 
 const monthLabel = (month: string) => {
-  const [year, id] = month.split('-')
+  const [year = '', id = ''] = month.split('-')
   return `${MONTH_LABELS[id] ?? id} ${year}`
 }
 
+interface CostForm {
+  name: string
+  category: CostCategory
+  prizeId: string
+  quantity: string
+  unitCost: string
+  unitBasis: CostUnitBasis
+  gramsPerUnit: string
+  status: CostStatus
+  purchaseUrl: string
+  notes: string
+}
+
+const emptyCostForm: CostForm = { name: '', category: 'PIALA', prizeId: '', quantity: '1', unitCost: '0', unitBasis: 'PER_UNIT', gramsPerUnit: '', status: 'RENCANA', purchaseUrl: '', notes: '' }
+
 export function Keuangan() {
-  const { state, saveCostItem, deleteCostItem, linkPrizeCost, unlinkPrizeCost } = useStore()
+  const { state, saveCostItem, deleteCostItem } = useStore()
   const toast = useToast()
   const [eventId, setEventId] = useState<number>(0)
   const [selectedMonth, setSelectedMonth] = useState('')
   const [query, setQuery] = useState('')
-  const [costForm, setCostForm] = useState<CostItem | null>(null)
-  const [costName, setCostName] = useState('')
-  const [costCategory, setCostCategory] = useState<CostCategory>('Piala')
-  const [costQty, setCostQty] = useState(1)
-  const [costUnit, setCostUnit] = useState(0)
-  const [costStatus, setCostStatus] = useState<CostStatus>('Rencana')
-  const [costLink, setCostLink] = useState('')
-  const [costNotes, setCostNotes] = useState('')
-  const [costPrizeId, setCostPrizeId] = useState('')
-  const [pendingDeleteCost, setPendingDeleteCost] = useState<CostItem | null>(null)
-  const [costOpen, setCostOpen] = useState(false)
+  const [costFormOpen, setCostFormOpen] = useState(false)
+  const [costEditing, setCostEditing] = useState<CostItem | null>(null)
+  const [costForm, setCostForm] = useState<CostForm>(emptyCostForm)
+  const [costSaving, setCostSaving] = useState(false)
+  const [costDelete, setCostDelete] = useState<CostItem | null>(null)
 
   const finance = useMemo(() => buildFinance(state, eventId), [state, eventId])
   const {
     registrations: scope, approved, gross, discount, net, prizes, profit,
-    pendingValue, coupons: couponScope, redeemed, redemptionRate: rate,
+    coupons: couponScope, redeemed, redemptionRate: rate,
     byPayment: paymentBreakdown, byPackage: packageBreakdown,
     monthly, avgOrder, margin, antiZonk, regular,
-    costItemsTotal, excludedCosts, prizeCash, totalCosts, breakEvenRegistrations, mode, verdict,
+    costForecast: plCostForecast, costActual: plCostActual, couponCostExcluded,
+    profitForecast, profitActual, marginForecast,
   } = finance
-  const costItems = useMemo(
-    () => (state.costItems ?? []).filter((c) => !eventId || c.eventId === eventId),
-    [state.costItems, eventId],
-  )
-  const eventPrizes = useMemo(
-    () => (state.prizes ?? []).filter((p) => !eventId || p.eventId === eventId),
-    [state.prizes, eventId],
-  )
-
-  const openCostNew = () => {
-    setCostOpen(true)
-    setCostForm(null); setCostName(''); setCostCategory('Piala'); setCostQty(1); setCostUnit(0)
-    setCostStatus('Rencana'); setCostLink(''); setCostNotes(''); setCostPrizeId('')
-  }
-  const openCostEdit = (c: CostItem) => {
-    setCostOpen(true)
-    setCostForm(c); setCostName(c.name); setCostCategory(c.category); setCostQty(c.quantity); setCostUnit(c.unitCost)
-    setCostStatus(c.status); setCostLink(c.purchaseLink ?? ''); setCostNotes(c.notes ?? ''); setCostPrizeId(c.prizeId ?? '')
-  }
-  const saveCost = () => {
-    if (!costName.trim()) { toast('Nama biaya wajib diisi.', 'error'); return }
-    const targetEventId = costForm?.eventId ?? (eventId || (state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0))
-    const item: CostItem = {
-      id: costForm?.id ?? uid('cost'), eventId: targetEventId, name: costName.trim(),
-      category: costCategory, quantity: Math.max(1, costQty || 1), unitCost: Math.max(0, costUnit || 0),
-      status: costStatus, purchaseLink: costLink.trim() || undefined, notes: costNotes.trim() || undefined,
-      prizeId: costPrizeId || null,
-    }
-    saveCostItem(item)
-    // Kaitan hadiah ↔ biaya dijaga dua arah lewat linkPrizeCost.
-    if (costPrizeId) linkPrizeCost(costPrizeId, item.id)
-    else if (costForm?.prizeId) unlinkPrizeCost(costForm.prizeId)
-    setCostForm(null); setCostOpen(false)
-    toast(`Baris biaya "${item.name}" disimpan.`)
-  }
   const perEvent = financeByEvent(state).map(({ event, finance: f }) => ({
     event, count: f.approved.length, income: f.net, cost: f.prizes, profit: f.profit, discount: f.discount,
   }))
   const maxMonth = Math.max(1, ...monthly.map((m) => m.income))
   const maxPackage = Math.max(1, ...packageBreakdown.map((p) => p.total))
   const splitTotal = Math.max(1, regular.total + antiZonk.total)
+
+  // ===== Buku biaya modal & untung/rugi =====
+  const costScope = useMemo(
+    () => state.costItems.filter((c) => !eventId || c.eventId === eventId),
+    [state.costItems, eventId],
+  )
+  const plannedCost = costScope.filter((c) => c.status === 'RENCANA').reduce((s, c) => s + c.totalCost, 0)
+  const realizedCost = costScope.filter((c) => c.status !== 'RENCANA').reduce((s, c) => s + c.totalCost, 0)
+  const allCost = plannedCost + realizedCost
+  // Panel untung/rugi memakai SATU fungsi bersama (buildFinance): biaya
+  // modal di sana adalah plCostForecast/plCostActual — buku biaya TANPA
+  // kategori VOUCHER & GOLDEN_TICKET, karena pemasukan bersih sudah
+  // terpotong diskon kupon (menghitungnya lagi = diskon dihitung ganda).
+  // Angka yang sama tampil di kartu "Laba (prakiraan)" dan tabel per event.
+  const totalCostForecast = plCostForecast + prizes
+  const totalCostActual = plCostActual + prizes
+  // Harga paket rata-rata untuk titik impas: rata-rata transaksi terbayar;
+  // bila belum ada, rata-rata harga paket pada cakupan event terpilih.
+  const scopedPackages = state.events
+    .filter((e) => !eventId || e.id === eventId)
+    .flatMap((e) => e.packages)
+  const avgPackagePrice = avgOrder > 0
+    ? avgOrder
+    : scopedPackages.length
+      ? Math.round(scopedPackages.reduce((s, p) => s + p.price, 0) / scopedPackages.length)
+      : 0
+  const breakEvenNeeded = profitForecast >= 0 || avgPackagePrice <= 0
+    ? 0
+    : Math.ceil(-profitForecast / avgPackagePrice)
+  const costFormGrams = Number(costForm.gramsPerUnit.replace(',', '.')) || 0
+  const costFormTotal = costForm.unitBasis === 'PER_GRAM'
+    ? Math.round((Number(costForm.quantity) || 0) * costFormGrams * (Number(costForm.unitCost) || 0))
+    : (Number(costForm.quantity) || 0) * (Number(costForm.unitCost) || 0)
+  const costEventId = eventId || state.events.find((e) => e.status === 'OPEN')?.id || state.events[state.events.length - 1]?.id || 0
+  /** Hadiah yang bisa ditautkan pada formulir biaya (event item yang sedang dibuat/diedit). */
+  const formEventId = costEditing?.eventId ?? costEventId
+  const formPrizes = state.prizes.filter((p) => p.eventId === formEventId)
+  const formPrize = formPrizes.find((p) => String(p.id) === costForm.prizeId)
+
+  const openCostCreate = () => { setCostEditing(null); setCostForm(emptyCostForm); setCostFormOpen(true) }
+  const openCostEdit = (item: CostItem) => {
+    setCostEditing(item)
+    setCostForm({
+      name: item.name, category: item.category,
+      prizeId: item.prizeId ? String(item.prizeId) : '',
+      quantity: String(item.quantity),
+      unitCost: String(item.unitCost),
+      unitBasis: item.unitBasis,
+      gramsPerUnit: item.gramsPerUnit != null ? String(item.gramsPerUnit) : '',
+      status: item.status,
+      purchaseUrl: item.purchaseUrl ?? '', notes: item.notes ?? '',
+    })
+    setCostFormOpen(true)
+  }
+  /** Memilih hadiah pada formulir: kategori & basis harga mengikuti jenis hadiahnya. */
+  const pickFormPrize = (prizeId: string) => {
+    const prize = formPrizes.find((p) => String(p.id) === prizeId)
+    setCostForm((f) => {
+      if (!prize) return { ...f, prizeId: '' }
+      const next: CostForm = { ...f, prizeId }
+      if (prize.prizeType === 'EMAS') {
+        next.category = 'EMAS'
+        next.unitBasis = 'PER_GRAM'
+        next.gramsPerUnit = prize.goldGrams != null ? String(prize.goldGrams) : f.gramsPerUnit
+      } else if (prize.prizeType === 'MEDALI') {
+        next.category = 'MEDALI'
+        next.unitBasis = 'PER_UNIT'
+      } else if (prize.prizeType === 'PIALA') {
+        next.category = 'PIALA'
+        next.unitBasis = 'PER_UNIT'
+      } else if (prize.prizeType === 'PIAGAM') {
+        next.category = 'SERTIFIKAT'
+        next.unitBasis = 'PER_UNIT'
+      }
+      return next
+    })
+  }
+  const saveCost = () => {
+    if (!costForm.name.trim()) { toast('Nama item biaya wajib diisi.', 'error'); return }
+    if (!costEditing && !costEventId) { toast('Belum ada event untuk diberi item biaya.', 'error'); return }
+    if (costForm.unitBasis === 'PER_GRAM' && !(costFormGrams > 0)) { toast('Berat gram per unit wajib diisi untuk biaya per gram.', 'error'); return }
+    setCostSaving(true)
+    // ADAPTASI KOLISI: lt2 tidak punya CostItemInput dan saveCostItem lt2
+    // sinkron (item: CostItem) => void — bukan Promise<ActionResult>.
+    // Dibangun CostItem lengkap (id numerik baru = max+1, totalCost
+    // dihitung di sini; null live → undefined lt2).
+    const numericCostIds = state.costItems.map((c) => Number(c.id)).filter((n) => Number.isFinite(n))
+    const item: CostItem = {
+      id: costEditing?.id ?? (numericCostIds.length ? Math.max(...numericCostIds) + 1 : costEventId * 100 + 1),
+      eventId: costEditing?.eventId ?? costEventId,
+      name: costForm.name.trim(),
+      category: costForm.category,
+      prizeId: costForm.prizeId ? Number(costForm.prizeId) : undefined,
+      quantity: Math.max(0, Math.floor(Number(costForm.quantity) || 0)),
+      unitCost: Math.max(0, Math.floor(Number(costForm.unitCost) || 0)),
+      unitBasis: costForm.unitBasis,
+      gramsPerUnit: costForm.unitBasis === 'PER_GRAM' ? costFormGrams : undefined,
+      totalCost: costFormTotal,
+      status: costForm.status,
+      purchaseUrl: costForm.purchaseUrl.trim() || undefined,
+      notes: costForm.notes.trim() || undefined,
+    }
+    saveCostItem(item)
+    setCostSaving(false)
+    toast('Item biaya disimpan.')
+    setCostFormOpen(false)
+    setCostEditing(null)
+  }
+  const confirmDeleteCost = () => {
+    if (!costDelete) return
+    const target = costDelete
+    setCostDelete(null)
+    // ADAPTASI KOLISI: deleteCostItem lt2 sinkron (id: string) => void.
+    deleteCostItem(String(target.id))
+    toast('Item biaya dihapus.')
+  }
 
   const transactions = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -114,12 +240,12 @@ export function Keuangan() {
   const stats = [
     { label: 'Omzet Kotor', value: rupiah(gross), sub: `${approved.length} pendaftar disetujui`, icon: Wallet },
     { label: 'Omzet Bersih', value: rupiah(net), sub: `Diskon ${rupiah(discount)} · rata-rata ${rupiah(avgOrder)}`, icon: TrendingUp },
-    { label: 'Hadiah Tunai', value: rupiah(prizes), sub: `Margin ${margin}% dari omzet`, icon: Gift },
-    { label: 'Laba Kotor', value: rupiah(profit), sub: `Potensial ${rupiah(pendingValue)}`, icon: Banknote },
+    { label: 'Hadiah Tunai', value: rupiah(prizes), sub: `Margin laba ${margin}% dari omzet bersih`, icon: Gift },
+    { label: 'Laba (prakiraan)', value: rupiah(profit), sub: 'Bersih − hadiah tunai − biaya modal (di luar biaya kupon)', icon: Banknote },
   ]
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       <div className="rounded-2xl border border-[var(--line)] bg-white px-6 py-7">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -152,29 +278,118 @@ export function Keuangan() {
         ))}
       </div>
 
+      <Card className="border-brand-200">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <SectionTitle title="Untung / Rugi Event" subtitle="Pemasukan pendaftaran terbayar dikurangi buku biaya modal dan hadiah tunai" dense />
+          <div className="flex flex-wrap gap-1.5 pb-1">
+            <Badge tone={profitForecast > 0 ? 'green' : profitForecast < 0 ? 'red' : 'amber'}>
+              <Scale size={12} /> Prakiraan: {plStatus(profitForecast)}
+            </Badge>
+            <Badge tone={profitActual > 0 ? 'green' : profitActual < 0 ? 'red' : 'amber'}>
+              Aktual: {plStatus(profitActual)}
+            </Badge>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          <div className="rounded-xl bg-brand-50/70 p-3">
+            <p className="text-[11px] font-semibold text-slate-500">Total pemasukan</p>
+            <p className="mt-1 font-display text-lg font-extrabold leading-none text-slate-900 sm:text-xl">{rupiah(net)}</p>
+            <p className="mt-1 text-[11px] text-slate-400">{approved.length} pendaftaran terbayar · kotor {rupiah(gross)}</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-[11px] font-semibold text-slate-500">Total biaya</p>
+            <p className="mt-1 font-display text-lg font-extrabold leading-none text-slate-900 sm:text-xl">{rupiah(totalCostForecast)}</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+              Prakiraan (di luar biaya kupon) {rupiah(totalCostForecast)} · aktual (sudah dibeli/dibayar) {rupiah(totalCostActual)}
+            </p>
+          </div>
+          <div className={`rounded-xl p-3 ${profitForecast >= 0 ? 'bg-emerald-50' : 'bg-rose-50'}`}>
+            <p className="text-[11px] font-semibold text-slate-500">Untung / rugi (prakiraan)</p>
+            <p className={`mt-1 font-display text-lg font-extrabold leading-none sm:text-xl ${profitForecast >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{rupiah(profitForecast)}</p>
+            <p className="mt-1 text-[11px] text-slate-500">Margin {marginForecast}% dari pemasukan · aktual {rupiah(profitActual)}</p>
+          </div>
+          <div className="rounded-xl bg-gold-50 p-3">
+            <p className="text-[11px] font-semibold text-gold-800">Titik impas</p>
+            {breakEvenNeeded > 0 ? (
+              <>
+                <p className="mt-1 font-display text-lg font-extrabold leading-none text-gold-900 sm:text-xl">{breakEvenNeeded} pendaftaran lagi</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-gold-800">Dihitung dari harga paket rata-rata {rupiah(avgPackagePrice)} per pendaftaran terbayar.</p>
+              </>
+            ) : (
+              <>
+                <p className="mt-1 font-display text-lg font-extrabold leading-none text-gold-900 sm:text-xl">Sudah impas</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-gold-800">Pemasukan sudah menutup seluruh biaya prakiraan{avgPackagePrice ? ` · harga paket rata-rata ${rupiah(avgPackagePrice)}` : ''}.</p>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="mt-2 grid gap-1.5 text-[11px] leading-relaxed text-slate-500 sm:grid-cols-3">
+          <p className="rounded-lg bg-slate-50 px-2.5 py-2">Biaya <strong className="text-slate-700">Rencana</strong>: {rupiah(plannedCost)} — baru prakiraan, belum dikeluarkan. Item yang tertaut ke hadiah dihitung satu kali di sini.</p>
+          <p className="rounded-lg bg-slate-50 px-2.5 py-2">Biaya <strong className="text-slate-700">sudah dibeli/dibayar</strong>: {rupiah(realizedCost)} — aktual dari buku biaya.</p>
+          <p className="rounded-lg bg-slate-50 px-2.5 py-2">Uang tunai hadiah: {rupiah(prizes)} — hanya terhitung untuk hadiah yang pemenangnya <strong className="text-slate-700">sudah ditetapkan</strong>; hadiah tanpa pemenang belum menjadi biaya.</p>
+          <p className="rounded-lg bg-slate-50 px-2.5 py-2 sm:col-span-3">Metode: pemasukan dihitung <strong className="text-slate-700">bersih</strong> (sudah terpotong diskon kupon), jadi baris biaya kategori Voucher &amp; Golden Ticket <strong className="text-slate-700">tidak dihitung lagi</strong> di untung/rugi ini — kalau dihitung, diskon yang sama tercatat dua kali.{couponCostExcluded > 0 && <> Nilai baris biaya kupon yang dikecualikan: {rupiah(couponCostExcluded)} (tetap tampil di Buku Biaya Modal untuk pelacakan).</>}</p>
+        </div>
+      </Card>
+
       <Card>
         <SectionTitle
-          title="Laporan Laba / Rugi"
-          subtitle={`Satu-satunya sumber hitungan adalah buildFinance — ${mode === 'Aktual' ? 'angka aktual (event sudah final)' : 'prakiraan (event masih berjalan)'} · Voucher & Golden Ticket tidak dihitung sebagai biaya (nilainya sudah tercermin sebagai diskon)`}
-          action={<Badge tone={verdict === 'Untung' ? 'green' : verdict === 'Rugi' ? 'red' : 'amber'}>{verdict}</Badge>}
+          title="Buku Biaya Modal"
+          subtitle="Harga modal hadiah & operasional per event — total otomatis; item dapat ditautkan ke hadiahnya di Daftar Hadiah"
+          action={<Button size="sm" onClick={openCostCreate}><Plus size={14} /> Tambah Biaya</Button>}
         />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            { label: 'Pemasukan (omzet bersih)', value: rupiah(net), sub: `Kotor ${rupiah(gross)} − diskon ${rupiah(discount)}` },
-            { label: 'Biaya buku biaya', value: rupiah(costItemsTotal), sub: 'Baris Sudah dibeli / Sudah dibayar, tanpa Voucher & Golden Ticket' },
-            { label: 'Hadiah tunai (bila ada pemenang)', value: rupiah(prizeCash), sub: 'Cash Prize yang sudah dimenangkan' },
-            { label: 'Total biaya', value: rupiah(totalCosts), sub: 'Biaya buku biaya + hadiah tunai' },
-            { label: 'Laba / rugi bersih', value: rupiah(profit), sub: `Margin ${margin}% dari omzet bersih`, strong: true },
-            { label: 'Break-even', value: `${breakEvenRegistrations} pendaftar`, sub: `Rata-rata order ${rupiah(avgOrder)}` },
-            { label: 'Mode laporan', value: mode, sub: verdict === 'Untung' ? 'Untung' : verdict === 'Rugi' ? 'Rugi' : 'Impas' },
-            { label: 'Biaya promo dikecualikan', value: rupiah(excludedCosts), sub: 'Voucher & Golden Ticket — sudah jadi diskon, jangan dihitung dua kali' },
-          ].map((s) => (
-            <div key={s.label} className="rounded-xl border border-slate-200 p-4">
-              <p className="text-xs font-semibold text-slate-500">{s.label}</p>
-              <p className={`mt-1 font-display text-xl font-bold ${s.strong ? (profit >= 0 ? 'text-emerald-600' : 'text-rose-600') : 'text-slate-900'}`}>{s.value}</p>
-              <p className="mt-1 text-[11px] text-slate-400">{s.sub}</p>
-            </div>
-          ))}
+        {!eventId && <p className="-mt-1 mb-2 text-[11px] text-slate-400">Menampilkan semua event. Item baru ditambahkan ke event yang sedang dibuka/aktif — pilih event di atas untuk mempersempit.</p>}
+        {costScope.length === 0 ? (
+          <p className="py-4 text-center text-sm text-slate-500">Belum ada item biaya pada cakupan ini.</p>
+        ) : (
+          <div className="space-y-2">
+            {costScope.map((c) => (
+              <div key={c.id} className="rounded-xl border border-[var(--line)] p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="break-words text-sm font-bold text-slate-900">{c.name}</p>
+                      <Badge tone="slate">{costCategoryLabel(c.category)}</Badge>
+                      <Badge tone={c.status === 'RENCANA' ? 'amber' : c.status === 'DIBELI' ? 'blue' : 'green'}>{costStatusLabel(c.status)}</Badge>
+                      {!eventId && <Badge tone="slate">Event Ke-{state.events.find((e) => e.id === c.eventId)?.eventNumber ?? c.eventId}</Badge>}
+                      {(() => {
+                        const linkedPrize = c.prizeId ? state.prizes.find((p) => p.id === c.prizeId) : undefined
+                        return linkedPrize ? (
+                          <Badge tone="amber"><Link2 size={10} /> Hadiah: {linkedPrize.title}{prizeGiftLabel(linkedPrize) ? ` · ${prizeGiftLabel(linkedPrize)}` : ''}</Badge>
+                        ) : null
+                      })()}
+                    </div>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {c.unitBasis === 'PER_GRAM'
+                        ? <>{c.quantity} keping × {formatGrams(c.gramsPerUnit ?? 0)} gram × {rupiah(c.unitCost)}/gram = <strong className="text-slate-800">{rupiah(c.totalCost)}</strong></>
+                        : <>{c.quantity} × {rupiah(c.unitCost)} = <strong className="text-slate-800">{rupiah(c.totalCost)}</strong></>}
+                      {c.unitCost === 0 && <span className="text-amber-700"> · harga modal belum diisi Owner</span>}
+                    </p>
+                    {c.unitBasis === 'PER_GRAM' && (
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Harga per gram mengikuti harga emas terakhir yang kamu isi — ubah harga per gramnya saja, total terhitung ulang otomatis.</p>
+                    )}
+                    {(c.category === 'VOUCHER' || c.category === 'GOLDEN_TICKET') && (
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Biaya per unit = nilai {c.category === 'VOUCHER' ? 'potongan' : 'hadiah'} yang ditanggung saat diklaim/ditebus peserta.</p>
+                    )}
+                    {c.notes && <p className="mt-0.5 break-words text-[11px] leading-relaxed text-slate-400">{c.notes}</p>}
+                    {c.purchaseUrl && (
+                      <a href={c.purchaseUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-800">
+                        <ExternalLink size={11} /> Link pembelian
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <Button size="sm" variant="ghost" onClick={() => openCostEdit(c)} aria-label={`Edit biaya ${c.name}`}><Pencil size={13} /> Edit</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setCostDelete(c)} aria-label={`Hapus biaya ${c.name}`} className="text-rose-600 hover:text-rose-700"><Trash2 size={13} /></Button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[var(--line)] pt-3 text-center">
+          <div><p className="text-[10px] font-semibold text-slate-400">Rencana</p><p className="font-display text-sm font-extrabold text-slate-900">{rupiah(plannedCost)}</p></div>
+          <div><p className="text-[10px] font-semibold text-slate-400">Sudah dibeli/dibayar</p><p className="font-display text-sm font-extrabold text-slate-900">{rupiah(realizedCost)}</p></div>
+          <div><p className="text-[10px] font-semibold text-slate-400">Semua biaya modal</p><p className="font-display text-sm font-extrabold text-brand-700">{rupiah(allCost)}</p></div>
         </div>
       </Card>
 
@@ -206,7 +421,7 @@ export function Keuangan() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <SectionTitle title="Metode Pembayaran" subtitle="Distribusi transaksi yang sudah disetujui" />
-          <div className="space-y-4">
+          <div className="space-y-3">
             {paymentBreakdown.map((p) => (
               <div key={p.method}>
                 <div className="flex items-center justify-between text-xs">
@@ -280,91 +495,6 @@ export function Keuangan() {
       </Card>
 
       <Card>
-        <SectionTitle
-          title="Buku Biaya Modal"
-          subtitle="Biaya hadiah & operasional — baris Voucher / Golden Ticket jelas dikecualikan dari P&L (sudah tercermin sebagai diskon)"
-          action={<Button size="sm" onClick={openCostNew}><Plus size={15} /> Tambah Biaya</Button>}
-        />
-        {costItems.length === 0 ? (
-          <p className="py-4 text-center text-sm text-slate-500">Belum ada baris biaya untuk filter ini.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                <tr><th className="py-3">Biaya</th><th>Kategori</th><th>Jumlah × Harga</th><th className="text-right">Total</th><th>Status</th><th>Hadiah terkait</th><th></th></tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {costItems.map((c) => {
-                  const prize = eventPrizes.find((p) => p.id === c.prizeId)
-                  const excluded = c.category === 'Voucher' || c.category === 'Golden Ticket'
-                  return (
-                    <tr key={c.id} className="transition hover:bg-slate-50">
-                      <td className="py-3">
-                        <p className="font-semibold text-slate-800">{c.name}</p>
-                        {c.purchaseLink && <a href={c.purchaseLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline"><Link2 size={11} /> Beli</a>}
-                        {c.notes && <p className="text-xs text-slate-400">{c.notes}</p>}
-                      </td>
-                      <td><Badge tone={excluded ? 'amber' : 'slate'}>{c.category}</Badge>{excluded && <p className="mt-1 text-[10px] text-amber-700">Dikecualikan dari P&L</p>}</td>
-                      <td className="text-slate-500">{c.quantity} × {rupiah(c.unitCost)}</td>
-                      <td className="text-right font-semibold text-slate-800">{rupiah(c.quantity * c.unitCost)}</td>
-                      <td><Badge tone={c.status === 'Rencana' ? 'slate' : 'green'}>{c.status}</Badge></td>
-                      <td className="text-slate-500">{prize?.name ?? '-'}</td>
-                      <td className="text-right">
-                        <div className="flex justify-end gap-1">
-                          <button aria-label={`Edit ${c.name}`} onClick={() => openCostEdit(c)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Pencil size={15} /></button>
-                          <button aria-label={`Hapus ${c.name}`} onClick={() => setPendingDeleteCost(c)} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={15} /></button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <p className="mt-3 text-[11px] text-slate-400">Baris berstatus Sudah dibeli / Sudah dibayar masuk P&L, kecuali kategori Voucher dan Golden Ticket. Baris terkait hadiah dihitung sekali sebagai biayanya sendiri.</p>
-      </Card>
-
-      <Modal open={costOpen} onClose={() => { setCostOpen(false); setCostForm(null) }} title={costForm ? `Edit Biaya — ${costForm.name}` : 'Tambah Baris Biaya'}>
-        <div className="space-y-4">
-          <Input label="Nama biaya" value={costName} onChange={(e) => setCostName(e.target.value)} placeholder="Contoh: Piala Best of the Best" />
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Select label="Kategori" value={costCategory} onChange={(e) => setCostCategory(e.target.value as CostCategory)}>
-              {(['Piala', 'Sertifikat', 'Piala Anti Zonk', 'Voucher', 'Golden Ticket', 'Operasional', 'Lainnya'] as CostCategory[]).map((c) => <option key={c} value={c}>{c}</option>)}
-            </Select>
-            <Select label="Status" value={costStatus} onChange={(e) => setCostStatus(e.target.value as CostStatus)}>
-              <option value="Rencana">Rencana</option>
-              <option value="Sudah dibeli">Sudah dibeli</option>
-              <option value="Sudah dibayar">Sudah dibayar</option>
-            </Select>
-            <Input label="Jumlah" type="number" min={1} value={costQty} onChange={(e) => setCostQty(Number(e.target.value))} />
-            <Input label="Harga satuan (Rp)" type="number" min={0} value={costUnit} onChange={(e) => setCostUnit(Number(e.target.value))} />
-          </div>
-          <p className="text-sm text-slate-600">Total baris: <strong>{rupiah((costQty || 0) * (costUnit || 0))}</strong></p>
-          <Input label="Tautan pembelian (opsional)" value={costLink} onChange={(e) => setCostLink(e.target.value)} placeholder="https://…" />
-          <Textarea label="Catatan (opsional)" value={costNotes} onChange={(e) => setCostNotes(e.target.value)} />
-          <Select label="Tautkan ke hadiah (opsional)" value={costPrizeId} onChange={(e) => setCostPrizeId(e.target.value)}>
-            <option value="">Tanpa hadiah</option>
-            {eventPrizes.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </Select>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => { setCostOpen(false); setCostForm(null) }}>Batal</Button>
-            <Button onClick={saveCost}>Simpan Biaya</Button>
-          </div>
-        </div>
-      </Modal>
-
-      <ConfirmDialog
-        open={!!pendingDeleteCost}
-        onClose={() => setPendingDeleteCost(null)}
-        title="Hapus baris biaya?"
-        message={pendingDeleteCost ? `Baris "${pendingDeleteCost.name}" akan dihapus. Kaitan hadiah yang menunjuk baris ini dilepas.` : ''}
-        confirmLabel="Ya, hapus"
-        danger
-        onConfirm={() => { if (pendingDeleteCost) { deleteCostItem(pendingDeleteCost.id); toast('Baris biaya dihapus.'); setPendingDeleteCost(null) } }}
-      />
-
-      <Card>
         <SectionTitle title="Transaksi" subtitle={`${transactions.length} transaksi ditampilkan`} action={
           <Input className="max-w-xs" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama / IG..." aria-label="Cari transaksi" />
         } />
@@ -388,6 +518,84 @@ export function Keuangan() {
           {!transactions.length && <p className="py-6 text-center text-sm text-slate-500">Tidak ada transaksi untuk filter ini.</p>}
         </div>
       </Card>
+
+      <Modal open={costFormOpen} onClose={() => { setCostFormOpen(false); setCostEditing(null) }} title={costEditing ? 'Edit Item Biaya' : 'Tambah Item Biaya'}>
+        <div className="space-y-3">
+          <Input label="Nama item *" value={costForm.name} onChange={(e) => setCostForm((f) => ({ ...f, name: e.target.value }))} placeholder="Contoh: Piala Best of the Best (4 Kaki)" />
+          <Select label="Tertaut ke hadiah (opsional)" value={costForm.prizeId} onChange={(e) => pickFormPrize(e.target.value)}>
+            <option value="">Tanpa tautan — biaya mandiri (mis. operasional)</option>
+            {formPrizes.map((p) => (
+              <option key={p.id} value={p.id}>{p.title}{prizeGiftLabel(p) ? ` — ${prizeGiftLabel(p)}` : ''}{p.cashAmount > 0 ? ` · tunai ${rupiah(p.cashAmount)}` : ''}</option>
+            ))}
+          </Select>
+          {formPrize && (
+            <p className="rounded-lg bg-brand-50 px-3 py-2 text-[11px] leading-relaxed text-brand-900">
+              Item ini tertaut ke hadiah <strong>"{formPrize.title}"</strong> — totalnya tampil di kartu hadiah itu di Daftar Hadiah dan terhitung satu kali di untung/rugi.
+              {formPrize.prizeType === 'EMAS' && ' Karena hadiahnya emas, biayanya dihitung per gram.'}
+              {formPrize.prizeType === 'MEDALI' && ' Harga modal medali diisi per keping.'}
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <Select label="Kategori" value={costForm.category} onChange={(e) => setCostForm((f) => ({ ...f, category: e.target.value as CostCategory }))}>
+              {COST_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </Select>
+            <Select label="Status" value={costForm.status} onChange={(e) => setCostForm((f) => ({ ...f, status: e.target.value as CostStatus }))}>
+              {COST_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </Select>
+          </div>
+          {(costForm.category === 'VOUCHER' || costForm.category === 'GOLDEN_TICKET') && (
+            <p className="rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200">
+              Untuk {costForm.category === 'VOUCHER' ? 'Voucher Potongan' : 'Golden Ticket'}, biaya per unit adalah <strong>nilai {costForm.category === 'VOUCHER' ? 'potongan' : 'hadiah'} yang ditanggung panitia setiap kali diklaim/ditebus</strong> — bukan harga beli fisik. Jumlah = perkiraan jumlah klaim.
+            </p>
+          )}
+          {(costForm.category === 'EMAS' || formPrize?.prizeType === 'EMAS') && costForm.unitBasis === 'PER_UNIT' && (
+            <button type="button" onClick={() => setCostForm((f) => ({ ...f, unitBasis: 'PER_GRAM', gramsPerUnit: f.gramsPerUnit || (formPrize?.goldGrams != null ? String(formPrize.goldGrams) : '') }))} className="w-full rounded-lg bg-gold-50 px-3 py-2 text-left text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200">
+              Biaya emas ini masih dihitung per keping. <strong>Ketuk untuk beralih ke hitungan per gram</strong> — total = jumlah keping × gram × harga per gram, jadi harga emas yang berubah cukup diperbarui di harga per gramnya.
+            </button>
+          )}
+          {costForm.unitBasis === 'PER_GRAM' ? (
+            <>
+              <div className="grid grid-cols-3 gap-2">
+                <Input label="Jumlah keping" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value }))} />
+                <Input label="Gram per keping" type="number" min={0} step="0.1" value={costForm.gramsPerUnit} onChange={(e) => setCostForm((f) => ({ ...f, gramsPerUnit: e.target.value }))} />
+                <Input label={unitCostLabel(costForm.category, 'PER_GRAM')} type="number" min={0} value={costForm.unitCost} onChange={(e) => setCostForm((f) => ({ ...f, unitCost: e.target.value }))} />
+              </div>
+              <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                Total biaya: <strong className="text-slate-900">{Number(costForm.quantity) || 0} keping × {formatGrams(costFormGrams)} gram × {rupiah(Number(costForm.unitCost) || 0)}/gram = {rupiah(costFormTotal)}</strong> (dihitung otomatis)
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <Input label="Jumlah" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value }))} />
+                <Input label={unitCostLabel(costForm.category)} type="number" min={0} value={costForm.unitCost} onChange={(e) => setCostForm((f) => ({ ...f, unitCost: e.target.value }))} />
+              </div>
+              <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                Total biaya: <strong className="text-slate-900">{Number(costForm.quantity) || 0} × {rupiah(Number(costForm.unitCost) || 0)} = {rupiah(costFormTotal)}</strong> (dihitung otomatis)
+              </p>
+            </>
+          )}
+          <Input label="Link pembelian (opsional)" type="url" value={costForm.purchaseUrl} onChange={(e) => setCostForm((f) => ({ ...f, purchaseUrl: e.target.value }))} placeholder="https://tokopedia.com/… atau https://shopee.co.id/…" />
+          <label className="block">
+            <span className="label">Catatan (opsional)</span>
+            <textarea className="input min-h-[64px]" value={costForm.notes} onChange={(e) => setCostForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Contoh: toko langganan, ukuran piala, tenggat pesan" />
+          </label>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => { setCostFormOpen(false); setCostEditing(null) }}>Batal</Button>
+            <Button onClick={saveCost} disabled={costSaving}>{costSaving ? 'Menyimpan…' : costEditing ? 'Simpan Perubahan' : 'Tambah Biaya'}</Button>
+          </div>
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={!!costDelete}
+        onClose={() => setCostDelete(null)}
+        title="Hapus item biaya?"
+        message={costDelete ? `Item "${costDelete.name}" (${rupiah(costDelete.totalCost)}) akan dihapus dari buku biaya. Ringkasan untung/rugi ikut berubah.` : ''}
+        confirmLabel="Ya, hapus"
+        danger
+        onConfirm={confirmDeleteCost}
+      />
     </div>
   )
 }

@@ -1,150 +1,167 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Megaphone, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Textarea } from '../../components/ui'
-import { useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
 import { formatDate, uid } from '../../lib/utils'
 import type { Announcement } from '../../types'
 
-const kindTone = (k: Announcement['kind']): 'blue' | 'amber' | 'green' | 'red' =>
-  k === 'info' ? 'blue' : k === 'penutupan' ? 'amber' : k === 'pemenang' ? 'green' : 'red'
+// ADAPTASI PORT: live memakai react-query + api.listAnnouncements; di lt2
+// (tanpa react-query) daftar dibaca dari store yang sudah terhidrasi
+// (state.announcements) dan simpan/hapus memakai method sinkron lt2.
+type AnnouncementRow = Announcement
 
-const kindLabel = (k: Announcement['kind']) =>
-  k === 'info' ? 'Info' : k === 'penutupan' ? 'Penutupan' : k === 'pemenang' ? 'Pemenang' : 'Urgent'
+const KIND_META: Record<Announcement['kind'], { label: string; tone: 'blue' | 'amber' | 'green' | 'red' }> = {
+  INFO: { label: 'Info', tone: 'blue' },
+  CLOSING: { label: 'Penutupan', tone: 'amber' },
+  WINNER: { label: 'Pemenang', tone: 'green' },
+  URGENT: { label: 'Urgent', tone: 'red' },
+}
 
-interface AnnForm {
-  id: string
+interface AnnouncementForm {
   title: string
   body: string
   kind: Announcement['kind']
-  startAt: string
-  endAt: string
+  startsAt: string
+  endsAt: string
+  isActive: boolean
 }
 
-const blankForm = (): AnnForm => ({
-  id: uid('ann'), title: '', body: '', kind: 'info', startAt: '', endAt: '',
-})
+const today = () => new Date().toISOString().slice(0, 10)
 
 export function Pengumuman() {
   const { state, saveAnnouncement, deleteAnnouncement } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
-  const [form, setForm] = useState<AnnForm | null>(null)
-  const [editing, setEditing] = useState<Announcement | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<Announcement | null>(null)
+  const rows: AnnouncementRow[] = state.announcements ?? []
+  const [formOpen, setFormOpen] = useState(false)
+  const [editing, setEditing] = useState<AnnouncementRow | null>(null)
+  const [form, setForm] = useState<AnnouncementForm>({ title: '', body: '', kind: 'INFO', startsAt: today(), endsAt: '', isActive: true })
+  const [saving, setSaving] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<AnnouncementRow | null>(null)
 
-  const items = useMemo(
-    () => (state.announcements ?? []).filter((a) => a.eventId === eventId),
-    [state.announcements, eventId],
-  )
-  const now = Date.now()
-  const isActive = (a: Announcement) => {
-    const start = a.startAt ? new Date(a.startAt).getTime() : -Infinity
-    const end = a.endAt ? new Date(a.endAt).getTime() : Infinity
-    return now >= start && now <= end
+  const openCreate = () => {
+    setEditing(null)
+    setForm({ title: '', body: '', kind: 'INFO', startsAt: today(), endsAt: '', isActive: true })
+    setFormOpen(true)
   }
 
-  const openNew = () => { setEditing(null); setForm(blankForm()) }
-  const openEdit = (a: Announcement) => {
+  const openEdit = (a: AnnouncementRow) => {
     setEditing(a)
     setForm({
-      id: a.id, title: a.title, body: a.body, kind: a.kind,
-      startAt: a.startAt ? a.startAt.slice(0, 10) : '', endAt: a.endAt ? a.endAt.slice(0, 10) : '',
+      title: a.title,
+      body: a.body,
+      kind: a.kind as Announcement['kind'],
+      startsAt: a.startsAt,
+      endsAt: a.endsAt ?? '',
+      isActive: a.isActive,
     })
+    setFormOpen(true)
   }
 
-  const save = () => {
-    if (!form) return
+  const submit = () => {
     if (!form.title.trim() || !form.body.trim()) { toast('Judul dan isi pengumuman wajib diisi.', 'error'); return }
-    if (form.startAt && form.endAt && form.endAt < form.startAt) { toast('Tanggal akhir tidak boleh sebelum tanggal awal.', 'error'); return }
-    const a: Announcement = {
-      id: form.id, eventId, title: form.title.trim(), body: form.body.trim(), kind: form.kind,
-      startAt: form.startAt ? new Date(form.startAt).toISOString() : undefined,
-      endAt: form.endAt ? new Date(form.endAt).toISOString() : undefined,
+    if (form.endsAt && form.endsAt < form.startsAt) { toast('Tanggal selesai tidak boleh sebelum tanggal mulai.', 'error'); return }
+    // ADAPTASI KOLISI: saveAnnouncement lt2 sinkron (announcement:
+    // Announcement) => void — bukan Promise<ActionResult> atas
+    // AnnouncementInput. Dibangun Announcement lengkap (id + createdAt).
+    const announcement: Announcement = {
+      id: editing?.id ?? uid('ann'),
+      title: form.title.trim(),
+      body: form.body.trim(),
+      kind: form.kind,
+      startsAt: form.startsAt,
+      endsAt: form.endsAt || undefined,
+      isActive: form.isActive,
+      createdAt: editing?.createdAt ?? new Date().toISOString(),
     }
-    saveAnnouncement(a)
-    setForm(null); setEditing(null)
+    setSaving(true)
+    saveAnnouncement(announcement)
+    setSaving(false)
     toast('Pengumuman disimpan.')
+    setFormOpen(false)
+  }
+
+  const windowLabel = (a: AnnouncementRow) => {
+    const now = today()
+    if (!a.isActive) return 'Dimatikan Owner'
+    if (a.startsAt > now) return `Mulai tampil ${formatDate(a.startsAt)}`
+    if (a.endsAt && a.endsAt < now) return 'Sudah berakhir'
+    return `Sedang tampil${a.endsAt ? ` · sampai ${formatDate(a.endsAt)}` : ''}`
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <Card>
         <SectionTitle
           title="Pengumuman"
-          subtitle="Pengumuman per event dengan jendela tanggal tayang"
-          action={<div className="flex flex-wrap items-center gap-2">
-            <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-44" aria-label="Pilih event">
-              {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
-            </Select>
-            <Button onClick={openNew}><Plus size={16} /> Tambah Pengumuman</Button>
-          </div>}
+          subtitle="Pengumuman aktif tampil otomatis sebagai banner di Beranda + seksi Pengumuman selama jendela tanggalnya"
+          action={<Button size="sm" onClick={openCreate}><Plus size={14} /> Buat Pengumuman</Button>}
         />
-        {state.currentRole !== 'OWNER' && (
-          <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">Anda masuk sebagai {state.currentRole}. Halaman ini khusus Owner; aksi sensitif memerlukan sesi Owner.</p>
-        )}
-        {items.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-500">Belum ada pengumuman untuk event ini.</p>
+        {rows.length === 0 ? (
+          <EmptyState icon={<Megaphone size={26} />} title="Belum ada pengumuman" description="Buat pengumuman pertama Anda — misalnya pembukaan pendaftaran, pengingat penutupan, atau pengumuman pemenang. Beranda akan menampilkannya sebagai banner selama tanggalnya aktif." />
         ) : (
-          <div className="space-y-3">
-            {items.map((a) => (
-              <Card key={a.id} className="!p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Megaphone size={16} className="shrink-0 text-brand-600" />
-                      <h3 className="font-display text-base font-bold text-slate-900">{a.title}</h3>
-                      <Badge tone={kindTone(a.kind)}>{kindLabel(a.kind)}</Badge>
-                      <Badge tone={isActive(a) ? 'green' : 'slate'}>{isActive(a) ? 'Tayang' : 'Tidak tayang'}</Badge>
-                    </div>
-                    <p className="mt-1 whitespace-pre-line text-sm text-slate-600">{a.body}</p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      {a.startAt ? `Mulai ${formatDate(a.startAt)}` : 'Tanpa tanggal mulai'}
-                      {a.endAt ? ` · sampai ${formatDate(a.endAt)}` : ' · tanpa tanggal akhir'}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button size="sm" variant="ghost" onClick={() => openEdit(a)}><Pencil size={14} /> Edit</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setPendingDelete(a)} aria-label={`Hapus ${a.title}`}><Trash2 size={14} /></Button>
-                  </div>
+          <div className="space-y-2">
+            {rows.map((a) => (
+              <div key={a.id} className="flex flex-wrap items-start gap-2.5 rounded-xl border border-[var(--line)] p-3">
+                <span className={`icon-tile ${a.kind === 'URGENT' ? 'bg-brand-700 text-white' : 'bg-gold-100 text-gold-700'}`}><Megaphone size={16} /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-1.5">
+                    <span className="break-words text-sm font-bold text-slate-900">{a.title}</span>
+                    <Badge tone={KIND_META[a.kind as Announcement['kind']]?.tone ?? 'slate'}>{KIND_META[a.kind as Announcement['kind']]?.label ?? a.kind}</Badge>
+                    <Badge tone={a.isActive && windowLabel(a).startsWith('Sedang') ? 'green' : 'slate'}>{windowLabel(a)}</Badge>
+                  </p>
+                  <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">{a.body}</p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">Tampil {formatDate(a.startsAt)}{a.endsAt ? ` – ${formatDate(a.endsAt)}` : ' – tanpa batas akhir'}</p>
                 </div>
-              </Card>
+                <div className="flex items-center gap-1.5">
+                  <button onClick={() => openEdit(a)} aria-label={`Edit pengumuman ${a.title}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700">
+                    <Pencil size={14} />
+                  </button>
+                  <button onClick={() => setDeleteTarget(a)} aria-label={`Hapus pengumuman ${a.title}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-400 transition hover:border-rose-200 hover:text-rose-600">
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
             ))}
           </div>
         )}
       </Card>
 
-      <Modal open={!!form} onClose={() => { setForm(null); setEditing(null) }} title={editing ? `Edit Pengumuman — ${editing.title}` : 'Tambah Pengumuman'} width="max-w-xl">
-        {form && (
-          <div className="space-y-4">
-            <Input label="Judul" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Contoh: Pendaftaran ditutup 1 Januari" />
-            <Textarea label="Isi pengumuman" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder="Tulis isi pengumuman…" />
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Select label="Jenis" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as Announcement['kind'] })}>
-                <option value="info">Info</option>
-                <option value="penutupan">Penutupan</option>
-                <option value="pemenang">Pemenang</option>
-                <option value="urgent">Urgent</option>
-              </Select>
-              <Input label="Tayang mulai" type="date" value={form.startAt} onChange={(e) => setForm({ ...form, startAt: e.target.value })} />
-              <Input label="Tayang sampai" type="date" value={form.endAt} onChange={(e) => setForm({ ...form, endAt: e.target.value })} />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => { setForm(null); setEditing(null) }}>Batal</Button>
-              <Button onClick={save}>Simpan Pengumuman</Button>
-            </div>
+      <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editing ? 'Edit Pengumuman' : 'Buat Pengumuman'}>
+        <div className="space-y-3">
+          <Input label="Judul pengumuman" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Contoh: Pendaftaran Event Ke-1 ditutup 1 Januari 2027" />
+          <Textarea label="Isi pengumuman" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder="Tulis isi pengumuman untuk peserta…" rows={4} />
+          <Select label="Jenis" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as Announcement['kind'] })}>
+            <option value="INFO">Info — kabar umum</option>
+            <option value="CLOSING">Penutupan — pengingat batas pendaftaran</option>
+            <option value="WINNER">Pemenang — pengumuman pemenang</option>
+            <option value="URGENT">Urgent — tampil sebagai banner utama marun</option>
+          </Select>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Input label="Mulai tampil" type="date" value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} />
+            <Input label="Selesai tampil (opsional)" type="date" value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} />
           </div>
-        )}
+          <Toggle checked={form.isActive} onChange={(v) => setForm({ ...form, isActive: v })} label="Aktif (tampil di Beranda selama jendela tanggalnya)" />
+          <div className="flex gap-2 pt-1">
+            <Button variant="ghost" className="flex-1" onClick={() => setFormOpen(false)}>Batal</Button>
+            <Button className="flex-1" onClick={() => void submit()} disabled={saving}>{saving ? 'Menyimpan…' : editing ? 'Simpan perubahan' : 'Buat pengumuman'}</Button>
+          </div>
+        </div>
       </Modal>
 
       <ConfirmDialog
-        open={!!pendingDelete}
-        onClose={() => setPendingDelete(null)}
-        title="Hapus pengumuman?"
-        message={pendingDelete ? `Pengumuman "${pendingDelete.title}" akan dihapus.` : ''}
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Hapus pengumuman ini?"
+        message={`"${deleteTarget?.title ?? ''}" akan hilang dari banner dan seksi Pengumuman di Beranda.`}
         confirmLabel="Ya, hapus"
         danger
-        onConfirm={() => { if (pendingDelete) { deleteAnnouncement(pendingDelete.id); toast('Pengumuman dihapus.'); setPendingDelete(null) } }}
+        onConfirm={() => {
+          if (!deleteTarget) return
+          // ADAPTASI KOLISI: deleteAnnouncement lt2 sinkron (id) => void.
+          deleteAnnouncement(deleteTarget.id)
+          toast('Pengumuman dihapus.')
+          setDeleteTarget(null)
+        }}
       />
     </div>
   )

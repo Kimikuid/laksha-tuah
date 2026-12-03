@@ -1,4 +1,4 @@
-import type { ContestEvent, Registration } from '../types'
+import type { ContestEvent, Prize, Registration } from '../types'
 import { OFFICIAL_IG, OFFICIAL_WA, formatDate, padNumber, rupiah } from './utils'
 
 export type PosterKind = 'teaser' | 'main' | 'syarat' | 'kriteria' | 'anti-zonk' | 'giveaway' | 'close'
@@ -24,19 +24,52 @@ export interface CaptionCatalogItem {
 const eventLabel = (event: ContestEvent) => `Event Ke-${event.eventNumber}`
 const themeLabel = (event: ContestEvent) => event.theme
 
-const prizeLines = (_event: ContestEvent): string[] => [
-  `Best of the Best — ${rupiah(200000)} + Piala + Piagam`,
-  `Juara Umum — ${rupiah(100000)} + Piala + E-Piagam`,
-  `Juara Harapan — ${rupiah(75000)} + E-Piagam`,
-  `Juara Favorite — ${rupiah(50000)} + E-Piagam`,
-  'Best Popular — Piala + E-Piagam (like & komentar terbanyak)',
-]
+/** Label bentuk hadiah sesuai jenisnya (salinan logika live prizeGiftLabel). */
+const prizeGiftLabel = (p: Prize): string => {
+  switch (p.prizeType) {
+    case 'PIALA': return p.trophyText?.trim() ?? ''
+    case 'MEDALI': return p.typeDetail ? `Medali ${p.typeDetail}` : 'Medali'
+    case 'EMAS': return p.goldGrams ? `Emas ${p.goldGrams} gram` : 'Emas'
+    case 'LAINNYA': return p.typeDetail ?? ''
+    default: return ''
+  }
+}
+
+const certificateLabel = (c?: string | null): string =>
+  c === 'PIAGAM' ? 'Piagam' : c === 'E_PIAGAM' ? 'E-Piagam' : ''
+
+/** Baris hadiah poster SOP — dari Daftar Hadiah event (live). Bila prizes
+ *  tidak diberikan / kosong → daftar baku SOP (perilaku lt2 lama).
+ *  Hanya hadiah utama (MAIN_CATEGORY) yang ditampilkan, urut sortOrder —
+ *  sama seperti mainPrizes() di utils live. */
+const prizeLines = (event: ContestEvent, prizes: Prize[] = []): string[] => {
+  const main = prizes
+    .filter((p) => p.eventId === event.id && p.awardGroup === 'MAIN_CATEGORY')
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+  if (main.length === 0) {
+    return [
+      `Best of the Best — ${rupiah(200000)} + Piala + Piagam`,
+      `Juara Umum — ${rupiah(100000)} + Piala + E-Piagam`,
+      `Juara Harapan — ${rupiah(75000)} + E-Piagam`,
+      `Juara Favorite — ${rupiah(50000)} + E-Piagam`,
+      'Best Popular — Piala + E-Piagam (like & komentar terbanyak)',
+    ]
+  }
+  return main.map((p) => {
+    const parts = [p.title]
+    if (p.cashAmount > 0) parts.push(rupiah(p.cashAmount))
+    const gift = prizeGiftLabel(p)
+    if (gift) parts.push(gift)
+    if (p.prizeType !== 'PIAGAM' && p.certificate !== 'NONE') parts.push(certificateLabel(p.certificate))
+    return parts.join(' — ')
+  })
+}
 
 const packageLines = (event: ContestEvent): string[] =>
   event.packages.map((p) => `${p.packageName} — ${rupiah(p.price)} · ${p.photoQuota} foto`)
 
 /** 7 poster SOP (Bagian I & III): teaser → banner utama → syarat → kriteria → anti zonk → giveaway → close. */
-export const getSopPosters = (event: ContestEvent): SopPoster[] => {
+export const getSopPosters = (event: ContestEvent, prizes: Prize[] = []): SopPoster[] => {
   const n = event.eventNumber
   return [
     {
@@ -52,7 +85,7 @@ export const getSopPosters = (event: ContestEvent): SopPoster[] => {
         `${eventLabel(event)} · Tema: ${themeLabel(event)}`,
         'Abadikan momen spontan penuh cerita dan emosi yang natural!',
         'Kategori Baby (0–2,5 th) & Kids (2,6–13 th) dipisah',
-        ...prizeLines(event),
+        ...prizeLines(event, prizes),
         'Bonus: 20 Golden Ticket & 20 Voucher Rp 10.000',
         ...packageLines(event),
         `Daftar via WA ${OFFICIAL_WA} atau DM ${OFFICIAL_IG}`,
@@ -155,9 +188,9 @@ export const buildParticipantCaption = (reg: Registration, event: ContestEvent):
 }
 
 /** Katalog 10 jenis postingan SOP (Bagian III) dengan caption inti siap salin. */
-export const getCaptionCatalog = (event: ContestEvent): CaptionCatalogItem[] => {
+export const getCaptionCatalog = (event: ContestEvent, prizes: Prize[] = []): CaptionCatalogItem[] => {
   const n = event.eventNumber
-  const posters = getSopPosters(event)
+  const posters = getSopPosters(event, prizes)
   const byId = (id: PosterKind) => posters.find((p) => p.id === id)!
   return [
     { no: 1, jenis: 'Teaser / Opening New Event', waktuTayang: 'Pra-Event (H-3 s.d. H-1)', elemenVisual: 'Logo LT, pita nomor event, judul besar "Opening New Event", tema lomba, teks "Stay Tuned!".', caption: byId('teaser').caption },

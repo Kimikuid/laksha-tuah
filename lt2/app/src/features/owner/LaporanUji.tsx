@@ -1,210 +1,318 @@
 import { useEffect, useState } from 'react'
-import { Copy, FlaskConical, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, Database, FileText, FlaskConical, KeyRound, Play, RotateCcw, ShieldAlert, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Textarea } from '../../components/ui'
-import { useToast } from '../../components/ui'
-import { formatDate, isTestEventTitle, uid } from '../../lib/utils'
-import type { TestReport } from '../../types'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, SectionTitle, useToast } from '../../components/ui'
+import { formatDate } from '../../lib/utils'
+import { BUILD_TEST_REPORT } from '../../assets/buildTestReport'
+import type { ContestEvent, TestReport } from '../../types'
 
+const TEST_ADMIN_EMAIL = 'admin.uji@laksha.test'
+
+const isTestTitle = (title: string) => /\bTEST\b/i.test(title)
+
+/**
+ * Mode Uji & Laporan Uji (khusus Owner): cara aman menguji aplikasi tanpa
+ * menyentuh data asli. Alurnya: duplikat event menjadi event DRAFT
+ * berlabel TEST → isi dataset dummy lengkap (seedTestData, ditegakkan
+ * server) → uji semua alur di event itu → hapus seluruh event TEST
+ * (deleteTestEvent). Laporan pengujian tersimpan di sini sebagai catatan
+ * permanen, termasuk laporan hasil pengujian saat Mode Uji dibangun.
+ */
 export function LaporanUji() {
-  const { state, duplicateEvent, saveEvent, seedTestData, deleteTestEvent, saveTestReport, deleteTestReport, setEventStatus } = useStore()
+  const { state, setEventStatus, duplicateEvent, seedTestData, deleteTestEvent, deleteTestReport, saveEvent } = useStore()
   const toast = useToast()
-  const [sourceEventId, setSourceEventId] = useState<number>(state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
-  const [adminPassword, setAdminPassword] = useState('')
-  const [adminPasswordFor, setAdminPasswordFor] = useState('')
-  const [reportForm, setReportForm] = useState<TestReport | null>(null)
-  const [reportTitle, setReportTitle] = useState('')
-  const [reportBody, setReportBody] = useState('')
-  const [reportEventId, setReportEventId] = useState<number>(0)
-  const [pendingDeleteEvent, setPendingDeleteEvent] = useState<number | null>(null)
-  const [pendingDeleteReport, setPendingDeleteReport] = useState<TestReport | null>(null)
-  const [pendingRenameId, setPendingRenameId] = useState<number | null>(null)
-  const [reportOpen, setReportOpen] = useState(false)
+  const [busy, setBusy] = useState<string>('')
+  const [deleteTarget, setDeleteTarget] = useState<ContestEvent | null>(null)
+  const [deleteReportId, setDeleteReportId] = useState<string | null>(null)
+  const [openReport, setOpenReport] = useState<string | null>(null)
+  // Password Admin dummy yang dibuat acak server saat seed — hanya hidup
+  // di memori halaman ini dan ditampilkan SEKALI setelah pengisian data
+  // uji; tidak pernah disimpan di kode maupun penyimpanan perangkat.
+  const [seededAdminPassword, setSeededAdminPassword] = useState<string | null>(null)
+  // ADAPTASI: duplicateEvent lt2 tidak menerima judul — event hasil
+  // duplikat diganti judulnya menjadi berlabel TEST lewat saveEvent begitu
+  // event itu muncul di state (tanpa label TEST, seedTestData menolak).
+  const [pendingTestTitle, setPendingTestTitle] = useState<number | null>(null)
 
-  const testEvents = state.events.filter((e) => isTestEventTitle(e.title))
-  const firstEvent = state.events.find((e) => e.eventNumber === 1)
-  const firstEventWinners = firstEvent ? state.winners.filter((w) => w.eventId === firstEvent.id) : []
+  // ADAPTASI PORT: live memakai api.listTestReports +
+  // api.getTestSeededEvents via react-query; di lt2 laporan dibaca dari
+  // state.testReports dan "sudah terisi data uji" diturunkan dari data itu
+  // sendiri (pendaftar bernama "Uji…") — kriteria yang sama dengan guard
+  // seedTestData di store.
+  // TestReport lt2 tidak punya `verdict`/`createdBy` (live punya) — tipe
+  // baris dilebarkan opsional agar badge & "oleh …" tetap tampil bila
+  // baris dari sumber lain membawa field itu.
+  type ReportRow = TestReport & { verdict?: string; createdBy?: string }
+  const reports: ReportRow[] = [...(state.testReports ?? [])]
+  const seededIds = new Set(
+    state.events
+      .filter((ev) => state.registrations.some((r) => r.eventId === ev.id && r.childFullName.startsWith('Uji')))
+      .map((ev) => ev.id),
+  )
 
-  // duplicateEvent membuat DRAFT baru; judulnya belum mengandung TEST — beri
-  // label TEST begitu event baru muncul di state (agar seedTestData mengizinkan).
+  const events = [...state.events].sort((a, b) => a.eventNumber - b.eventNumber)
+  const mainEvent = events.find((e) => !isTestTitle(e.title))
+  const mainRegs = mainEvent ? state.registrations.filter((r) => r.eventId === mainEvent.id) : []
+  const mainWinners = mainEvent ? state.winners.filter((w) => w.eventId === mainEvent.id) : []
+
   useEffect(() => {
-    if (pendingRenameId === null) return
-    const dup = state.events.find((e) => e.id === pendingRenameId)
-    if (!dup) return
-    if (!isTestEventTitle(dup.title)) saveEvent({ ...dup, title: `${dup.title} TEST`, status: 'DRAFT' })
-    setPendingRenameId(null)
-  }, [pendingRenameId, state.events, saveEvent])
-
-  const createTestEvent = () => {
-    const newId = duplicateEvent(sourceEventId)
-    if (newId === null) { toast('Event sumber tidak ditemukan.', 'error'); return }
-    setPendingRenameId(newId)
-    toast(`Event uji dibuat dari Event Ke-${state.events.find((e) => e.id === sourceEventId)?.eventNumber ?? ''} (DRAFT, judul TEST). Jalankan data uji di bawah.`)
-  }
-
-  const runSeed = (eventId: number) => {
-    const res = seedTestData(eventId)
-    if (!res.ok) { toast(res.message, 'error'); return }
-    if (res.adminPassword) {
-      setAdminPassword(res.adminPassword)
-      setAdminPasswordFor(state.events.find((e) => e.id === eventId)?.title ?? '')
+    if (pendingTestTitle == null) return
+    const created = state.events.find((e) => e.id === pendingTestTitle)
+    if (!created) return
+    setPendingTestTitle(null)
+    if (!isTestTitle(created.title)) {
+      saveEvent({ ...created, title: `Event Ke-${created.eventNumber} — TEST (Data Dummy)` })
     }
-    toast(res.message)
+    toast(`Event TEST dibuat sebagai DRAFT (Event Ke-${created.eventNumber}). Isi data ujinya dari daftar di bawah.`)
+  }, [pendingTestTitle, state.events])
+
+  const createTestEvent = (source: ContestEvent) => {
+    setBusy(`dup-${source.id}`)
+    // ADAPTASI: duplicateEvent lt2 sinkron (eventId) => id baru | null
+    // dan tidak menerima judul; judul TEST diterapkan oleh useEffect di
+    // atas begitu event hasil duplikat muncul di state.
+    const newId = duplicateEvent(source.id)
+    if (newId == null) {
+      toast('Gagal membuat event TEST.', 'error')
+      setBusy('')
+      return
+    }
+    setPendingTestTitle(newId)
+    setBusy('')
   }
 
-  const restoreFirstEvent = () => {
-    if (!firstEvent) return
-    const res = setEventStatus(firstEvent.id, 'OPEN')
+  const seed = (ev: ContestEvent) => {
+    setBusy(`seed-${ev.id}`)
+    // ADAPTASI: seedTestData lt2 sinkron (eventId) => { ok, message,
+    // adminPassword? } — tanpa hitungan peserta/pemenang seperti live;
+    // pesannya dipakai apa adanya.
+    const res = seedTestData(ev.id)
+    if (!res.ok) {
+      toast(res.message, 'error')
+    } else {
+      if (res.adminPassword) setSeededAdminPassword(res.adminPassword)
+      toast(res.message)
+    }
+    setBusy('')
+  }
+
+  const removeTestEvent = () => {
+    if (!deleteTarget) return
+    setBusy(`del-${deleteTarget.id}`)
+    // ADAPTASI: deleteTestEvent lt2 sinkron (eventId) => ActionResult —
+    // tanpa rincian jumlah baris terhapus seperti live.
+    const res = deleteTestEvent(deleteTarget.id)
     toast(res.message, res.ok ? 'success' : 'error')
+    if (res.ok) setDeleteTarget(null)
+    setBusy('')
   }
 
-  const saveReport = () => {
-    if (!reportTitle.trim() || !reportBody.trim()) { toast('Judul dan isi laporan wajib diisi.', 'error'); return }
-    if (!reportEventId) { toast('Pilih event uji untuk laporan ini.', 'error'); return }
-    saveTestReport({
-      id: reportForm?.id ?? uid('trep'), eventId: reportEventId,
-      title: reportTitle.trim(), body: reportBody.trim(),
-      createdAt: reportForm?.createdAt ?? new Date().toISOString(),
-    })
-    setReportForm(null); setReportTitle(''); setReportBody(''); setReportOpen(false)
-    toast('Laporan uji disimpan.')
+  const removeReport = () => {
+    if (!deleteReportId) return
+    setBusy(`delrep-${deleteReportId}`)
+    // ADAPTASI: deleteTestReport lt2 sinkron (id) => void.
+    deleteTestReport(deleteReportId)
+    toast('Laporan uji dihapus.')
+    setDeleteReportId(null)
+    setBusy('')
   }
 
   return (
-    <div className="space-y-6">
-      {state.currentRole !== 'OWNER' && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">Anda masuk sebagai {state.currentRole}. Test Mode khusus Owner — jalankan data uji hanya dengan sesi Owner.</p>
+    <div className="mx-auto max-w-5xl space-y-3">
+      <SectionTitle
+        title="Mode Uji & Laporan Uji"
+        subtitle="Uji seluruh alur aplikasi pada event salinan berlabel TEST — data event asli tidak pernah disentuh Mode Uji."
+      />
+
+      <Card className="border-gold-200 bg-gold-50/60">
+        <div className="flex gap-3">
+          <span className="icon-tile shrink-0 bg-gold-100 text-gold-700"><FlaskConical size={18} /></span>
+          <div className="min-w-0 text-xs leading-relaxed text-gold-900 sm:text-sm">
+            <p className="font-bold">Cara kerja Mode Uji</p>
+            <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+              <li>Buat event TEST dari event yang ada — salinannya berstatus DRAFT dan berlabel TEST.</li>
+              <li>Isi data uji: 10 peserta dummy semua status (termasuk sepasang kembar sebagai satu pendaftaran), hadiah medali + emas 1 gram, metode bayar dummy, kupon Golden Ticket &amp; Voucher, pengumuman, testimoni, dan buku biaya bernilai uji.</li>
+              <li>Jalankan pengujian di event TEST itu (daftar, verifikasi, penjurian, keuangan, dan lainnya).</li>
+              <li>Hapus event TEST — seluruh data dummy di dalamnya ikut terhapus, termasuk akun Admin uji.</li>
+            </ol>
+            <p className="mt-1.5">
+              Pengaman server: pengisian &amp; penghapusan hanya berjalan pada event <strong>DRAFT + berlabel TEST</strong>; pengisian kedua ditolak agar dataset tidak ganda; event asli (termasuk Event Ke-1) selalu ditolak.
+            </p>
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <SectionTitle title="Event & Mode Uji" subtitle="Buat salinan TEST, isi data dummy, lalu hapus setelah pengujian selesai." dense />
+        <div className="mt-2 space-y-2">
+          {events.length === 0 && <EmptyState icon={<Database size={20} />} title="Belum ada event" description="Buat event lebih dulu dari menu Manajemen Event." />}
+          {events.map((ev) => {
+            const test = isTestTitle(ev.title)
+            const seeded = seededIds.has(ev.id)
+            const regCount = state.registrations.filter((r) => r.eventId === ev.id).length
+            return (
+              <div key={ev.id} className="rounded-xl border border-[var(--line)] bg-white p-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="min-w-0 flex-1 break-words font-display text-sm font-bold text-slate-900">{ev.title}</p>
+                  <Badge tone={ev.status === 'OPEN' ? 'green' : ev.status === 'DRAFT' ? 'slate' : 'blue'}>{ev.status.replace(/_/g, ' ')}</Badge>
+                  {test && <Badge tone="amber">TEST</Badge>}
+                  {seeded && <Badge tone="green">Sudah terisi data uji</Badge>}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">Event Ke-{ev.eventNumber} · {regCount} pendaftaran · Tema: {ev.theme}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {!test && (
+                    <Button size="sm" variant="ghost" disabled={busy !== ''} onClick={() => void createTestEvent(ev)}>
+                      <FlaskConical size={14} /> {busy === `dup-${ev.id}` ? 'Membuat…' : 'Buat Event TEST dari event ini'}
+                    </Button>
+                  )}
+                  {test && ev.status === 'DRAFT' && !seeded && (
+                    <Button size="sm" disabled={busy !== ''} onClick={() => void seed(ev)}>
+                      <Play size={14} /> {busy === `seed-${ev.id}` ? 'Mengisi…' : 'Isi Data Uji'}
+                    </Button>
+                  )}
+                  {test && ev.status === 'DRAFT' && (
+                    <Button size="sm" variant="danger" disabled={busy !== ''} onClick={() => setDeleteTarget(ev)}>
+                      <Trash2 size={14} /> Hapus Event TEST
+                    </Button>
+                  )}
+                  {test && ev.status !== 'DRAFT' && (
+                    <span className="text-[11px] leading-relaxed text-slate-500">Event TEST hanya bisa dihapus saat berstatus DRAFT — kembalikan ke DRAFT dari Manajemen Event bila ingin menghapusnya.</span>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </Card>
+
+      {mainEvent && (
+        <Card>
+          <SectionTitle title={`Keadaan Event Utama — Event Ke-${mainEvent.eventNumber}`} subtitle="Mode Uji tidak mengubah event ini. Pemeriksaan & pemulihan status dilakukan manual oleh Owner." dense />
+          <div className="mt-2 space-y-2 text-xs leading-relaxed text-slate-600 sm:text-sm">
+            <p>
+              Status saat ini: <strong>{mainEvent.status.replace(/_/g, ' ')}</strong> · {mainRegs.length} pendaftaran · {mainWinners.length} pemenang tercatat.
+              {mainRegs.length > 0 && (
+                <> Pendaftaran yang ada: {mainRegs.map((r) => `${r.childFullName}${r.participantNumber ? ` (#${String(r.participantNumber).padStart(3, '0')})` : ''} — ${r.status.replace(/_/g, ' ')}`).join('; ')}.</>
+              )}
+            </p>
+            {mainEvent.status === 'ANNOUNCED' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold-200 bg-gold-50/70 px-3 py-2.5">
+                <p className="min-w-0 flex-1 text-gold-900">
+                  Event berstatus ANNOUNCED sehingga wizard Daftar tertutup untuk pendaftar baru. Bila pengumuman pemenang belum waktunya, kembalikan ke OPEN agar pendaftaran berjalan lagi.
+                </p>
+                <Button
+                  size="sm"
+                  disabled={busy !== ''}
+                  onClick={() => { setEventStatus(mainEvent.id, 'OPEN'); toast(`Event Ke-${mainEvent.eventNumber} dikembalikan ke OPEN.`) }}
+                >
+                  <RotateCcw size={14} /> Kembalikan ke OPEN
+                </Button>
+              </div>
+            )}
+            {mainWinners.length > 0 && (
+              <p className="flex gap-1.5">
+                <ShieldAlert size={14} className="mt-0.5 shrink-0 text-gold-600" />
+                <span>
+                  Pemenang pada event utama tidak dihapus oleh Mode Uji. Bila pemenang itu berasal dari pengujian lama, keputusannya ada di Owner: biarkan sebagai riwayat, atau hapus penetapannya dari Panel Penjurian lalu hapus pendaftarannya dari Verifikasi (tombol Hapus Pendaftaran).
+                </span>
+              </p>
+            )}
+          </div>
+        </Card>
       )}
 
       <Card>
-        <SectionTitle title="Laporan Uji — Test Mode" subtitle="Buat event uji dari event yang ada, isi data dummy, dan hapus bila selesai. Data uji tidak pernah menyentuh event asli." />
-        <div className="flex flex-wrap items-end gap-2">
-          <Select label="Duplikat konfigurasi dari" value={sourceEventId} onChange={(e) => setSourceEventId(Number(e.target.value))} className="w-52">
-            {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber} — {e.theme}</option>)}
-          </Select>
-          <Button onClick={createTestEvent}><FlaskConical size={16} /> Buat Event Uji</Button>
+        <SectionTitle title="Akun Admin Uji" subtitle="Dibuat otomatis saat data uji diisi; dihapus lagi saat event TEST dihapus." dense />
+        <div className="mt-2 flex gap-3 text-xs leading-relaxed text-slate-600 sm:text-sm">
+          <span className="icon-tile shrink-0 bg-brand-50 text-brand-700"><KeyRound size={18} /></span>
+          <div className="min-w-0">
+            <p>Email: <strong className="break-all">{TEST_ADMIN_EMAIL}</strong></p>
+            {seededAdminPassword ? (
+              <div className="mt-1 rounded-lg border border-gold-200 bg-gold-50 px-3 py-2">
+                <p>Password (dibuat acak oleh server, ditampilkan sekali ini saja):</p>
+                <p className="mt-0.5 font-mono text-sm font-bold break-all text-brand-800">{seededAdminPassword}</p>
+                <p className="mt-1">Catat sekarang — setelah halaman ini ditutup, password tidak bisa dilihat lagi. Bila hilang, atur ulang dari menu Akun.</p>
+              </div>
+            ) : (
+              <p className="mt-1">
+                Password-nya <strong>dibuat acak oleh server</strong> saat data uji diisi dan ditampilkan sekali di sini — tidak tertulis di kode aplikasi. Bila hilang setelah ditampilkan, atur ulang dari menu Akun.
+              </p>
+            )}
+            <p className="mt-1">
+              Akun ini <strong>khusus pengujian</strong> — bukan akun orang asli dan bukan password Owner. Akun ini hanya ada selama event TEST yang terisi data uji masih ada; jangan dipakai untuk operasional asli.
+            </p>
+          </div>
         </div>
-        <p className="mt-2 text-xs text-slate-400">Event uji dibuat sebagai DRAFT berjudul TEST. Yang disalin: paket, hadiah, metode bayar, template, FAQ, tampilan Beranda, dan struktur buku biaya (harga direset Rp 0 / Rencana). Tidak disalin: pendaftaran, pemenang, kupon, dan desain.</p>
-
-        {adminPassword && (
-          <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
-            <p className="text-sm font-semibold text-amber-900">Kata sandi Admin uji — ditampilkan sekali saja</p>
-            <p className="mt-1 text-xs text-amber-800">Akun: <strong>uji-admin@laksha.test</strong> ({adminPasswordFor}). Simpan dan/atau putar kata sandi ini sekarang — kata sandi tidak pernah disimpan dalam bentuk teks dan tidak akan ditampilkan lagi.</p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <code className="rounded-lg bg-white px-3 py-2 font-mono text-sm font-bold text-slate-900">{adminPassword}</code>
-              <Button size="sm" variant="ghost" onClick={() => { void navigator.clipboard?.writeText(adminPassword).then(() => toast('Kata sandi disalin.')).catch(() => toast('Gagal menyalin.', 'error')) }}><Copy size={14} /> Salin</Button>
-              <Button size="sm" variant="ghost" onClick={() => { setAdminPassword(''); setAdminPasswordFor('') }}>Saya sudah menyimpan</Button>
-            </div>
-          </div>
-        )}
-
-        {testEvents.length === 0 ? (
-          <p className="mt-4 py-4 text-center text-sm text-slate-500">Belum ada event uji. Buat event uji dari tombol di atas.</p>
-        ) : (
-          <div className="mt-4 space-y-3">
-            {testEvents.map((e) => {
-              const regs = state.registrations.filter((r) => r.eventId === e.id)
-              const hasSeed = regs.some((r) => r.childFullName.startsWith('Uji'))
-              return (
-                <Card key={e.id} className="!p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-display text-base font-bold text-slate-900">{e.title}</h3>
-                        <Badge tone="slate">{e.status}</Badge>
-                        <Badge tone={hasSeed ? 'green' : 'amber'}>{hasSeed ? 'Data uji aktif' : 'Belum ada data uji'}</Badge>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-500">{regs.length} pendaftar uji · {state.winners.filter((w) => w.eventId === e.id).length} pemenang · {state.eventCoupons.filter((c) => c.eventId === e.id).length} kupon event</p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Button size="sm" onClick={() => runSeed(e.id)} disabled={hasSeed}>{hasSeed ? 'Data uji sudah dibuat' : 'Jalankan Data Uji'}</Button>
-                      <Button size="sm" variant="danger" onClick={() => setPendingDeleteEvent(e.id)}><Trash2 size={14} /> Hapus Event Uji</Button>
-                    </div>
-                  </div>
-                </Card>
-              )
-            })}
-          </div>
-        )}
       </Card>
 
       <Card>
-        <SectionTitle title="Event Ke-1" subtitle="Status event pertama dan tombol kembali ke OPEN" />
-        {firstEvent ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-4">
-            <div>
-              <p className="text-sm font-semibold text-slate-800">{firstEvent.title} — <Badge tone={firstEvent.status === 'OPEN' ? 'green' : 'blue'}>{firstEvent.status}</Badge></p>
-              <p className="mt-1 text-xs text-slate-500">{firstEventWinners.length} pemenang tercatat{firstEventWinners.length > 0 ? ' — tombol Kembalikan ke OPEN akan ditolak sampai pemenang dicabut' : ''}.</p>
-            </div>
-            <Button disabled={firstEvent.status === 'OPEN'} onClick={restoreFirstEvent}>Kembalikan ke OPEN</Button>
-          </div>
-        ) : (
-          <p className="text-sm text-slate-500">Event Ke-1 tidak ditemukan.</p>
-        )}
-      </Card>
-
-      <Card>
-        <SectionTitle title="Laporan Uji Tersimpan" subtitle="Catatan hasil pengujian per event uji" action={<Button size="sm" onClick={() => { setReportForm(null); setReportOpen(true); setReportTitle(''); setReportBody(''); setReportEventId(testEvents[0]?.id ?? 0) }}><Plus size={15} /> Tulis Laporan</Button>} />
-        {state.testReports.length === 0 ? (
-          <p className="py-4 text-center text-sm text-slate-500">Belum ada laporan uji tersimpan.</p>
-        ) : (
-          <div className="space-y-3">
-            {[...state.testReports].reverse().map((r) => (
-              <div key={r.id} className="rounded-xl border border-slate-200 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-800">{r.title}</p>
-                    <p className="text-xs text-slate-400">Event #{r.eventId} · {formatDate(r.createdAt, true)}</p>
-                    <p className="mt-1 whitespace-pre-line text-sm text-slate-600">{r.body}</p>
-                  </div>
-                  <div className="flex gap-1">
-                    <button aria-label={`Edit ${r.title}`} onClick={() => { setReportForm(r); setReportOpen(true); setReportTitle(r.title); setReportBody(r.body); setReportEventId(r.eventId) }} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Pencil size={15} /></button>
-                    <button aria-label={`Hapus ${r.title}`} onClick={() => setPendingDeleteReport(r)} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={15} /></button>
+        <SectionTitle title="Laporan Uji Tersimpan" subtitle="Laporan yang disimpan ke dalam aplikasi (menu ini). Laporan baru dapat disimpan setelah menjalankan pengujian." dense />
+        <div className="mt-2 space-y-2">
+          {reports.length === 0 && (
+            <EmptyState icon={<FileText size={20} />} title="Belum ada laporan tersimpan" description="Laporan hasil pengujian pembangunan Mode Uji tersedia pada kartu di bawah. Laporan berikutnya tersimpan di sini." />
+          )}
+          {reports.map((r) => (
+            <div key={r.id} className="rounded-xl border border-[var(--line)] bg-white p-3">
+              <button
+                type="button"
+                className="flex w-full items-start gap-2 text-left"
+                onClick={() => setOpenReport(openReport === r.id ? null : r.id)}
+                aria-expanded={openReport === r.id}
+                aria-label={`Buka laporan ${r.title}`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words font-display text-sm font-bold text-slate-900">{r.title}</span>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">{formatDate(r.createdAt)} · oleh {r.createdBy || 'Owner'}</span>
+                </span>
+                {r.verdict && <Badge tone="amber">{r.verdict}</Badge>}
+                <ChevronDown size={16} className={`mt-0.5 shrink-0 text-slate-400 transition ${openReport === r.id ? 'rotate-180' : ''}`} />
+              </button>
+              {openReport === r.id && (
+                <div className="animate-in mt-2 border-t border-slate-100 pt-2">
+                  <div className="max-h-[55dvh] overflow-y-auto whitespace-pre-line pr-1 text-xs leading-relaxed text-slate-700 sm:text-sm">{r.body}</div>
+                  <div className="mt-2 flex justify-end">
+                    <Button size="sm" variant="danger" disabled={busy !== ''} onClick={() => setDeleteReportId(r.id)}>
+                      <Trash2 size={14} /> Hapus laporan
+                    </Button>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
+              )}
+            </div>
+          ))}
+        </div>
       </Card>
 
-      <Modal open={reportOpen} onClose={() => { setReportForm(null); setReportOpen(false); setReportTitle(''); setReportBody('') }} title={reportForm ? 'Edit Laporan Uji' : 'Tulis Laporan Uji'}>
-        <div className="space-y-4">
-          <Select label="Event uji" value={reportEventId} onChange={(e) => setReportEventId(Number(e.target.value))}>
-            <option value={0}>Pilih event…</option>
-            {testEvents.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
-          </Select>
-          <Input label="Judul laporan" value={reportTitle} onChange={(e) => setReportTitle(e.target.value)} placeholder="Contoh: Uji alur daftar sampai approve" />
-          <Textarea label="Isi laporan" value={reportBody} onChange={(e) => setReportBody(e.target.value)} placeholder="Tulis hasil pengujian, temuan, dan langkah berikutnya…" />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => { setReportForm(null); setReportOpen(false); setReportTitle(''); setReportBody('') }}>Batal</Button>
-            <Button onClick={saveReport}>Simpan Laporan</Button>
+      {BUILD_TEST_REPORT && (
+        <Card>
+          <SectionTitle title="Laporan Pengujian Pembangunan Mode Uji" subtitle="Hasil pengujian menyeluruh yang dijalankan saat Mode Uji dibangun — dijalankan pada basis data uji terisolasi dengan handler aksi server yang sama persis seperti aplikasi live, ditambah pemeriksaan penolakan pada salinan data live (sandbox) dan probe tampilan HP." dense />
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <Badge tone="amber">{BUILD_TEST_REPORT.verdict}</Badge>
+            <span className="text-[11px] text-slate-500">Dicatat {BUILD_TEST_REPORT.recordedAt}</span>
           </div>
-        </div>
-      </Modal>
+          <p className="mt-1.5 break-words font-display text-sm font-bold text-slate-900">{BUILD_TEST_REPORT.title}</p>
+          <div className="mt-2 max-h-[60dvh] overflow-y-auto whitespace-pre-line rounded-xl bg-[var(--surface-alt)] p-3 text-xs leading-relaxed text-slate-700 sm:text-sm">
+            {BUILD_TEST_REPORT.body}
+          </div>
+        </Card>
+      )}
 
       <ConfirmDialog
-        open={pendingDeleteEvent !== null}
-        onClose={() => setPendingDeleteEvent(null)}
-        title="Hapus event uji?"
-        message="Event uji beserta seluruh datanya (pendaftar, pemenang, kupon, hadiah, paket, metode bayar, biaya, pengumuman, FAQ, testimoni, laporan uji, dan akun Admin uji) akan dihapus permanen."
-        confirmLabel="Ya, hapus event uji"
+        open={!!deleteTarget}
+        title="Hapus Event TEST ini?"
+        message={deleteTarget ? `"${deleteTarget.title}" beserta SELURUH data dummy di dalamnya (pendaftaran, pemenang, kupon, hadiah uji, biaya, metode bayar, testimoni uji, dan akun Admin uji) akan dihapus permanen. Event asli tidak ikut terhapus. Tindakan ini tidak bisa dibatalkan.` : ''}
+        confirmLabel={busy.startsWith('del-') ? 'Menghapus…' : 'Ya, hapus Event TEST'}
         danger
-        onConfirm={() => {
-          if (pendingDeleteEvent === null) return
-          const res = deleteTestEvent(pendingDeleteEvent)
-          toast(res.message, res.ok ? 'success' : 'error')
-          setPendingDeleteEvent(null)
-        }}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => void removeTestEvent()}
       />
       <ConfirmDialog
-        open={!!pendingDeleteReport}
-        onClose={() => setPendingDeleteReport(null)}
-        title="Hapus laporan uji?"
-        message={pendingDeleteReport ? `Laporan "${pendingDeleteReport.title}" akan dihapus.` : ''}
-        confirmLabel="Ya, hapus"
+        open={!!deleteReportId}
+        title="Hapus laporan uji ini?"
+        message="Laporan yang tersimpan akan dihapus permanen dari aplikasi."
+        confirmLabel={busy.startsWith('delrep-') ? 'Menghapus…' : 'Ya, hapus laporan'}
         danger
-        onConfirm={() => { if (pendingDeleteReport) { deleteTestReport(pendingDeleteReport.id); toast('Laporan uji dihapus.'); setPendingDeleteReport(null) } }}
+        onClose={() => setDeleteReportId(null)}
+        onConfirm={() => void removeReport()}
       />
     </div>
   )

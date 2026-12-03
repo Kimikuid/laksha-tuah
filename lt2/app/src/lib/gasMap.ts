@@ -17,9 +17,9 @@
  *   dicocokkan ke pendaftaran Galeri lewat nomor peserta.
  */
 import type {
-  Announcement, AppState, CatalogPackage, ContestEvent, CostItem, EventCoupon,
-  EventPackage, FaqItem, HomeSlide, PaymentMethod, Prize,
-  Registration, RegistrationPhoto, StaffUser, Testimonial, TrophyType, Winner,
+  Announcement, AppState, CatalogPackage, CertificateKind, ContestEvent, CostCategory, CostItem, CostStatus,
+  EventCoupon, EventPackage, FaqItem, HomeSlide, PaymentMethodItem, Prize, PrizeType,
+  Registration, RegistrationPhoto, StaffUser, TestimonialItem, TrophyType, Winner,
 } from '../types'
 import { makeHomeSlides, makeTemplates } from '../data/seed'
 import {
@@ -48,6 +48,150 @@ const optStr = (v: unknown): string | undefined => {
 const castOr = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T => {
   const s = toStr(v)
   return (allowed as readonly string[]).includes(s) ? (s as T) : fallback
+}
+
+/**
+ * Id GAS adalah string ('prz-best', 'cost-1', '123') sedangkan id live
+ * adalah number (`Prize.id`, `CostItem.id`, `PaymentMethodItem.id`).
+ * Turunkan number secara deterministik dari id string itu supaya rujukan
+ * antar-tabel tetap konsisten (CostItem.prizeId, Winner.prizeId memakai
+ * hasil yang sama): murni angka → angka itu; angka di akhiran
+ * ('cost-1' → 1); sisanya hash FNV-1a ke rentang 100000–999999 agar tidak
+ * bentrok dengan id sekuensial kecil.
+ *
+ * Id live turunan ini TIDAK BOLEH dikirim apa adanya ke GAS: `upsertRow` /
+ * `updateRowById_` GAS membandingkan `String(id)` dengan id ASLI di Sheet,
+ * jadi mirror untuk baris hasil hydrate harus memakai id Sheet asli lewat
+ * peta `gasIdByTable` + `resolveGasId` di bawah (diisi saat hydrate,
+ * dipakai `*ToGasRow` + call-site mirror di store).
+ */
+export const gasIdToNumber = (id: unknown): number => {
+  const s = toStr(id).trim()
+  if (/^\d+$/.test(s)) return Number(s)
+  const tail = s.match(/(\d+)$/)
+  if (tail) return Number(tail[1])
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return 100000 + (h % 900000)
+}
+
+/**
+ * Peta id Sheet asli per tabel (`${table}:${idNumerik}` → id string
+ * Sheet), diisi saat hydrate (`mapGas*ToLocal`) dan dibangun ulang dari
+ * nol di awal `loadGasState` supaya entri baris yang sudah dihapus di
+ * Sheet tidak tertinggal. Kunci menyertakan nama tabel karena angka
+ * turunan bisa sama antar-tabel (mis. CostItems `cost-1` → 1 dan
+ * PaymentMethods `pm-1` → 1). Dipakai `*ToGasRow` + `resolveGasId` saat
+ * mirror supaya `upsertRow`/`deleteRow` GAS menargetkan id Sheet asli.
+ * Baris baru (lokal) tidak punya entri di sini — `resolveGasId`
+ * mengembalikan id apa adanya (lihat batas di `resolveGasId`). Peta ini
+ * modul-level dan hanya hidup selama sesi halaman; hidrasi (gate
+ * `GasHydrationGate`) selalu berjalan sebelum mirror bisa terjadi, jadi
+ * peta sudah terisi saat aksi staf pertama dikirim.
+ */
+const gasIdByTable = new Map<string, string>()
+
+const registerGasId = (table: string, sheetId: unknown, numericId: number): void => {
+  const s = toStr(sheetId).trim()
+  if (s) gasIdByTable.set(`${table}:${numericId}`, s)
+}
+
+/**
+ * Kembalikan id Sheet asli untuk id live (number turunan `gasIdToNumber`
+ * atau string-nya), atau id apa adanya bila tidak ada entri. Input yang
+ * bukan angka murni (mis. `'prz-best'`, `'cost-1'`) tidak pernah cocok
+ * dengan kunci numerik sehingga dikembalikan apa adanya — itu sudah
+ * berupa id Sheet. BATAS (jujur): baris BARU lokal tidak punya entri,
+ * jadi mirror-nya tetap mengirim id numerik — dan `actionUpsertRow` GAS
+ * mengembalikan error `'Baris tidak ditemukan.'` bila id yang dikirim
+ * belum ada di Sheet (upsert GAS hanya membuat baris baru bila `row.id`
+ * kosong). Artinya baris baru saat ini tetap lokal saja sampai ada alur
+ * pembuatan yang memakai id balikan GAS; mengubah itu butuh keputusan
+ * koordinator (risiko duplikat bila id dihilangkan di setiap edit).
+ */
+export const resolveGasId = (table: string, id: number | string): number | string => {
+  const hit = gasIdByTable.get(`${table}:${Number(id)}`)
+  return hit ?? id
+}
+
+/** 'Piala' | 'Medali' | ... (kolom `kind` Sheet Prizes) → `PrizeType` live. */
+const prizeTypeFromGasKind = (kind: string): PrizeType => {
+  switch (kind) {
+    case 'Piala': return 'PIALA'
+    case 'Medali': return 'MEDALI'
+    case 'Emas': return 'EMAS'
+    case 'Uang Tunai': return 'UANG_TUNAI'
+    case 'Piagam/Sertifikat': return 'PIAGAM'
+    default: return 'LAINNYA'
+  }
+}
+
+/** `PrizeType` live → label `kind` Sheet Prizes. */
+const gasKindFromPrizeType = (t: PrizeType): string => {
+  switch (t) {
+    case 'PIALA': return 'Piala'
+    case 'MEDALI': return 'Medali'
+    case 'EMAS': return 'Emas'
+    case 'UANG_TUNAI': return 'Uang Tunai'
+    case 'PIAGAM': return 'Piagam/Sertifikat'
+    default: return 'Lainnya'
+  }
+}
+
+const certificateFromGas = (v: unknown): CertificateKind =>
+  v === 'Piagam' ? 'PIAGAM' : v === 'E-Piagam' ? 'E_PIAGAM' : 'NONE'
+
+const gasCertificateFromLive = (c: CertificateKind): string =>
+  c === 'PIAGAM' ? 'Piagam' : c === 'E_PIAGAM' ? 'E-Piagam' : ''
+
+/** Kategori Sheet CostItems ('Piala Anti Zonk', ...) → `CostCategory` live. */
+const costCategoryFromGas = (v: unknown): CostCategory => {
+  switch (toStr(v)) {
+    case 'Piala': return 'PIALA'
+    case 'Piala Anti Zonk': return 'PIALA_ANTI_ZONK'
+    case 'Sertifikat': return 'SERTIFIKAT'
+    case 'Voucher': return 'VOUCHER'
+    case 'Golden Ticket': return 'GOLDEN_TICKET'
+    case 'Operasional': return 'OPERASIONAL'
+    default: return 'LAINNYA'
+  }
+}
+
+/** `CostCategory` live → label Sheet CostItems (Sheet tak punya Medali/
+ *  Emas: Medali → 'Piala', Emas → 'Lainnya'; `notes` tetap terbawa). */
+const gasCategoryFromCostCategory = (c: CostCategory): string => {
+  switch (c) {
+    case 'PIALA': return 'Piala'
+    case 'MEDALI': return 'Piala'
+    case 'EMAS': return 'Lainnya'
+    case 'PIALA_ANTI_ZONK': return 'Piala Anti Zonk'
+    case 'SERTIFIKAT': return 'Sertifikat'
+    case 'VOUCHER': return 'Voucher'
+    case 'GOLDEN_TICKET': return 'Golden Ticket'
+    case 'OPERASIONAL': return 'Operasional'
+    default: return 'Lainnya'
+  }
+}
+
+const costStatusFromGas = (v: unknown): CostStatus => {
+  switch (toStr(v)) {
+    case 'Sudah dibeli': return 'DIBELI'
+    case 'Sudah dibayar': return 'DIBAYAR'
+    default: return 'RENCANA'
+  }
+}
+
+const gasStatusFromCostStatus = (s: CostStatus): string =>
+  s === 'DIBELI' ? 'Sudah dibeli' : s === 'DIBAYAR' ? 'Sudah dibayar' : 'Rencana'
+
+const splitLines = (v: unknown): string[] | undefined => {
+  const s = toStr(v)
+  if (!s.trim()) return undefined
+  const lines = s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+  return lines.length > 0 ? lines : undefined
 }
 
 export const trophyTypeFromText = (text: string): TrophyType | undefined => {
@@ -85,6 +229,14 @@ export const mapGasPackageToLegacy = (row: GasRow, numericId: number): EventPack
     price: toNum(row.price),
     includesTrophy: trophyText.length > 0 || toStr(row.groupName).includes('Anti Zonk'),
     trophyType: trophyTypeFromText(trophyText),
+    trophyText: optStr(row.trophyText),
+    icon: optStr(row.icon) ?? null,
+    groupLabel: toStr(row.groupName) || 'Reguler',
+    benefits: splitList(row.benefits),
+    isActive: toBool(row.active, true),
+    sortOrder: toNum(row.sortOrder, 1),
+    isFeatured: toBool(row.featured),
+    usageCount: toNum(row.usageCount),
   }
 }
 
@@ -102,57 +254,103 @@ export const mapGasEventToLocal = (row: GasRow): ContestEvent => ({
   isGiveawayActive: toBool(row.isGiveawayActive, true),
   giveawayTitle: toStr(row.giveawayTitle) || 'Giveaway',
   paymentInfo: optStr(row.paymentInfo),
+  waNumber: optStr(row.waNumber),
+  igHandle: optStr(row.igHandle),
+  babyMaxMonths: toNum(row.babyMaxMonths, 30) || 30,
+  kidsMaxMonths: toNum(row.kidsMaxMonths, 156) || 156,
+  termsText: splitLines(row.termsText),
+  criteriaText: splitLines(row.criteriaText),
   packages: [],
   templates: [],
   createdAt: toStr(row.createdAt),
 })
 
-export const mapGasPrizeToLocal = (row: GasRow): Prize => ({
-  id: toStr(row.id),
-  eventId: toNum(row.eventId),
-  name: toStr(row.name),
-  kind: castOr(row.kind, ['Piala', 'Medali', 'Emas', 'Uang Tunai', 'Piagam/Sertifikat', 'Lainnya'] as const, 'Lainnya'),
-  cash: toNum(row.cash),
-  trophyText: toStr(row.trophyText),
-  certificate: row.certificate === 'Piagam' ? 'Piagam' : row.certificate === 'E-Piagam' ? 'E-Piagam' : null,
-  scope: castOr(row.scope, ['Baby', 'Kids', 'Semua'] as const, 'Semua'),
-  group: castOr(row.groupName, ['Utama', 'Giveaway'] as const, 'Utama'),
-  sortOrder: toNum(row.sortOrder, 1),
-  medalMaterial: optStr(row.medalMaterial),
-  medalFinish: optStr(row.medalFinish),
-  goldGrams: row.goldGrams === '' || row.goldGrams === null || row.goldGrams === undefined
+/**
+ * Baris Sheet Prizes → `Prize` live. `kind`/`certificate`/`scope`/
+ * `groupName` Sheet (label Indonesia) dipetakan ke enum live; `trophyText`
+ * kosong → undefined (hadiah tanpa piala); `linkedCostCount`/
+ * `linkedCostTotal` 0 di sini — dihitung ulang di loadGasState dari
+ * CostItems bila tersedia (jalur staf), meniru server live yang
+ * menghitungnya dari baris biaya (actions.ts). Kaitan hadiah↔biaya tidak
+ * lagi disimpan sebagai `linkedCostId` di Prize.
+ */
+export const mapGasPrizeToLocal = (row: GasRow): Prize => {
+  const id = gasIdToNumber(row.id)
+  registerGasId('Prizes', row.id, id)
+  const prizeType = prizeTypeFromGasKind(toStr(row.kind))
+  const medalDetail = [toStr(row.medalMaterial), toStr(row.medalFinish)]
+    .map((s) => s.trim()).filter(Boolean).join(' ')
+  return {
+    id,
+    eventId: toNum(row.eventId),
+    title: toStr(row.name),
+    cashAmount: toNum(row.cash),
+    trophyText: optStr(row.trophyText),
+    prizeType,
+    typeDetail: prizeType === 'MEDALI' ? (medalDetail || undefined) : undefined,
+    goldGrams: row.goldGrams === '' || row.goldGrams === null || row.goldGrams === undefined
+      ? undefined
+      : toNum(row.goldGrams),
+    certificate: certificateFromGas(row.certificate),
+    categoryScope: toStr(row.scope) === 'Baby' ? 'BABY' : toStr(row.scope) === 'Kids' ? 'KIDS' : 'ALL',
+    awardGroup: toStr(row.groupName) === 'Giveaway' ? 'GIVEAWAY_LUCKY' : 'MAIN_CATEGORY',
+    sortOrder: toNum(row.sortOrder, 1),
+    usageCount: toNum(row.usageCount),
+    linkedCostCount: 0,
+    linkedCostTotal: 0,
+  }
+}
+
+/** Baris Sheet PaymentMethods → `PaymentMethodItem` live (`kind` Sheet
+ *  'Bank'/'E-Wallet' → `methodType` 'TRANSFER'/'EWALLET'; `accountNumber`
+ *  → `detail`; `active` → `isActive`). */
+export const mapGasPaymentMethodToLocal = (row: GasRow): PaymentMethodItem => {
+  const id = gasIdToNumber(row.id)
+  registerGasId('PaymentMethods', row.id, id)
+  return {
+    id,
+    eventId: toNum(row.eventId),
+    methodType: toStr(row.kind) === 'Bank' ? 'TRANSFER' : toStr(row.kind) === 'E-Wallet' ? 'EWALLET' : 'QRIS',
+    label: toStr(row.label),
+    detail: optStr(row.accountNumber),
+    accountName: optStr(row.accountName),
+    qrisImageKey: optStr(row.qrisImageKey),
+    isActive: toBool(row.active, true),
+    sortOrder: toNum(row.sortOrder, 1),
+    usageCount: toNum(row.usageCount),
+  }
+}
+
+/** Baris Sheet CostItems → `CostItem` live. Sheet tidak punya kolom
+ *  `unitBasis`/`totalCost`/`gramsPerUnit`: basis default 'PER_UNIT',
+ *  `totalCost` dihitung quantity × unitCost (× gramsPerUnit bila
+ *  'PER_GRAM'); `purchaseLink` → `purchaseUrl`; `prizeId` string GAS →
+ *  number lewat `gasIdToNumber` yang sama dengan hadiah. */
+export const mapGasCostItemToLocal = (row: GasRow): CostItem => {
+  const id = gasIdToNumber(row.id)
+  registerGasId('CostItems', row.id, id)
+  const quantity = toNum(row.quantity, 1)
+  const unitCost = toNum(row.unitCost)
+  const unitBasis = toStr(row.unitBasis) === 'PER_GRAM' ? 'PER_GRAM' as const : 'PER_UNIT' as const
+  const gramsPerUnit = row.gramsPerUnit === '' || row.gramsPerUnit === null || row.gramsPerUnit === undefined
     ? undefined
-    : toNum(row.goldGrams),
-  linkedCostId: optStr(row.linkedCostId) ?? null,
-})
-
-export const mapGasPaymentMethodToLocal = (row: GasRow): PaymentMethod => ({
-  id: toStr(row.id),
-  eventId: toNum(row.eventId),
-  kind: castOr(row.kind, ['QRIS', 'Bank', 'E-Wallet'] as const, 'QRIS'),
-  label: toStr(row.label),
-  accountNumber: optStr(row.accountNumber),
-  accountName: optStr(row.accountName),
-  qrisImageKey: optStr(row.qrisImageKey),
-  active: toBool(row.active, true),
-})
-
-export const mapGasCostItemToLocal = (row: GasRow): CostItem => ({
-  id: toStr(row.id),
-  eventId: toNum(row.eventId),
-  name: toStr(row.name),
-  category: castOr(
-    row.category,
-    ['Piala', 'Sertifikat', 'Piala Anti Zonk', 'Voucher', 'Golden Ticket', 'Operasional', 'Lainnya'] as const,
-    'Lainnya',
-  ),
-  quantity: toNum(row.quantity, 1),
-  unitCost: toNum(row.unitCost),
-  status: castOr(row.status, ['Rencana', 'Sudah dibeli', 'Sudah dibayar'] as const, 'Rencana'),
-  purchaseLink: optStr(row.purchaseLink),
-  notes: optStr(row.notes),
-  prizeId: optStr(row.prizeId) ?? null,
-})
+    : toNum(row.gramsPerUnit)
+  return {
+    id,
+    eventId: toNum(row.eventId),
+    name: toStr(row.name),
+    category: costCategoryFromGas(row.category),
+    quantity,
+    unitCost,
+    unitBasis,
+    gramsPerUnit,
+    totalCost: quantity * unitCost * (unitBasis === 'PER_GRAM' ? (gramsPerUnit ?? 1) : 1),
+    status: costStatusFromGas(row.status),
+    purchaseUrl: optStr(row.purchaseLink),
+    notes: optStr(row.notes),
+    prizeId: optStr(row.prizeId) ? gasIdToNumber(row.prizeId) : undefined,
+  }
+}
 
 export const mapGasCouponToLocal = (row: GasRow): EventCoupon => {
   const discountType = toStr(row.discountType)
@@ -175,15 +373,25 @@ export const mapGasCouponToLocal = (row: GasRow): EventCoupon => {
   }
 }
 
-export const mapGasAnnouncementToLocal = (row: GasRow): Announcement => ({
-  id: toStr(row.id),
-  eventId: toNum(row.eventId),
-  title: toStr(row.title),
-  body: toStr(row.body),
-  kind: castOr(row.kind, ['info', 'penutupan', 'pemenang', 'urgent'] as const, 'info'),
-  startAt: optStr(row.startAt),
-  endAt: optStr(row.endAt),
-})
+/** Baris Sheet Announcements → `Announcement` live (`kind` Sheet
+ *  'info'/'penutupan'/'pemenang'/'urgent' → 'INFO'/'CLOSING'/'WINNER'/
+ *  'URGENT'; Sheet tidak punya kolom isActive — default true). */
+export const mapGasAnnouncementToLocal = (row: GasRow): Announcement => {
+  const kind = toStr(row.kind)
+  return {
+    id: toStr(row.id),
+    eventId: toNum(row.eventId),
+    title: toStr(row.title),
+    body: toStr(row.body),
+    kind: kind === 'penutupan' ? 'CLOSING' : kind === 'pemenang' ? 'WINNER' : kind === 'urgent' ? 'URGENT' : 'INFO',
+    startsAt: optStr(row.startAt) ?? '',
+    endsAt: optStr(row.endAt),
+    isActive: toBool(row.isActive, true),
+    createdAt: optStr(row.createdAt) ?? '',
+    startAt: optStr(row.startAt),
+    endAt: optStr(row.endAt),
+  }
+}
 
 export const mapGasFaqItemToLocal = (row: GasRow): FaqItem => ({
   id: toStr(row.id),
@@ -191,16 +399,19 @@ export const mapGasFaqItemToLocal = (row: GasRow): FaqItem => ({
   question: toStr(row.question),
   answer: toStr(row.answer),
   sortOrder: toNum(row.sortOrder, 1),
+  isActive: toBool(row.isActive, true),
 })
 
-export const mapGasTestimonialToLocal = (row: GasRow): Testimonial => ({
+/** Baris Sheet Testimonials → `TestimonialItem` live (`body` Sheet →
+ *  `quote`; live tidak punya `eventId`). */
+export const mapGasTestimonialToLocal = (row: GasRow): TestimonialItem => ({
   id: toStr(row.id),
-  eventId: toNum(row.eventId),
   name: toStr(row.name),
   role: toStr(row.role) || 'Orang tua peserta',
   eventLabel: toStr(row.eventLabel),
-  body: toStr(row.body),
+  quote: toStr(row.body),
   status: castOr(row.status, ['PENDING', 'APPROVED', 'HIDDEN'] as const, 'PENDING'),
+  createdAt: toStr(row.createdAt),
 })
 
 export const mapGasHomeSlideToLocal = (row: GasRow): HomeSlide => ({
@@ -211,6 +422,7 @@ export const mapGasHomeSlideToLocal = (row: GasRow): HomeSlide => ({
   alt: toStr(row.alt),
   sortOrder: toNum(row.sortOrder, 1),
   visible: toBool(row.visible, true),
+  isActive: toBool(row.isActive, toBool(row.visible, true)),
 })
 
 export const mapGasStaffUserToLocal = (row: GasRow): StaffUser => ({
@@ -318,7 +530,7 @@ export const mapGasWinnerToLocal = (row: GasRow): Winner => ({
   eventId: toNum(row.eventId),
   registrationId: toStr(row.registrationId),
   selectedPhotoId: optStr(row.selectedPhotoId) ?? null,
-  prizeId: optStr(row.prizeId) ?? null,
+  prizeId: optStr(row.prizeId) ? gasIdToNumber(row.prizeId) : null,
   awardGroup: castOr(
     row.awardGroup,
     ['MAIN_CATEGORY', 'GIVEAWAY_LUCKY', 'GOLDEN_TICKET', 'VOUCHER_EXTRA'] as const,
@@ -428,45 +640,62 @@ export const catalogPackageToGasRow = (p: CatalogPackage): GasRow => ({
   icon: p.icon ?? '',
 })
 
+/** `Prize` live → baris Sheet Prizes. `id` dikembalikan ke id Sheet asli
+ *  lewat `resolveGasId` (baris hasil hydrate); baris baru lokal tetap
+ *  memakai id numeriknya. Enum live dipetakan kembali ke
+ *  label Sheet; `typeDetail` medali → `medalMaterial` (finish tidak bisa
+ *  dipisah lagi dari satu string — dikirim kosong); `linkedCostId` TIDAK
+ *  dikirim: kaitan hadiah↔biaya hidup di `CostItem.prizeId` dan dicerminkan
+ *  terpisah oleh linkPrizeCost/unlinkPrizeCost serta costItemToGasRow —
+ *  dan updateRowById_ GAS bersifat merge sehingga kolom yang tak dikirim
+ *  tetap utuh di Sheet. */
 export const prizeToGasRow = (p: Prize): GasRow => ({
-  id: p.id,
+  id: resolveGasId('Prizes', p.id),
   eventId: p.eventId,
-  name: p.name,
-  kind: p.kind,
-  cash: p.cash,
-  trophyText: p.trophyText,
-  certificate: p.certificate ?? '',
-  scope: p.scope,
-  groupName: p.group,
+  name: p.title,
+  kind: gasKindFromPrizeType(p.prizeType),
+  cash: p.cashAmount,
+  trophyText: p.trophyText ?? '',
+  certificate: gasCertificateFromLive(p.certificate),
+  scope: p.categoryScope === 'BABY' ? 'Baby' : p.categoryScope === 'KIDS' ? 'Kids' : 'Semua',
+  groupName: p.awardGroup === 'GIVEAWAY_LUCKY' ? 'Giveaway' : 'Utama',
   sortOrder: p.sortOrder,
-  medalMaterial: p.medalMaterial ?? '',
-  medalFinish: p.medalFinish ?? '',
+  medalMaterial: p.prizeType === 'MEDALI' ? (p.typeDetail ?? '') : '',
+  medalFinish: '',
   goldGrams: p.goldGrams ?? '',
-  linkedCostId: p.linkedCostId ?? '',
 })
 
-export const paymentMethodToGasRow = (m: PaymentMethod): GasRow => ({
-  id: m.id,
+/** `PaymentMethodItem` live → baris Sheet PaymentMethods (`id` dikembalikan
+ *  ke id Sheet asli lewat `resolveGasId`; `methodType`
+ *  'TRANSFER'/'EWALLET' → `kind` 'Bank'/'E-Wallet'; `detail` →
+ *  `accountNumber`; `isActive` → `active`). */
+export const paymentMethodToGasRow = (m: PaymentMethodItem): GasRow => ({
+  id: resolveGasId('PaymentMethods', m.id),
   eventId: m.eventId,
-  kind: m.kind,
+  kind: m.methodType === 'TRANSFER' ? 'Bank' : m.methodType === 'EWALLET' ? 'E-Wallet' : 'QRIS',
   label: m.label,
-  accountNumber: m.accountNumber ?? '',
+  accountNumber: m.detail ?? '',
   accountName: m.accountName ?? '',
   qrisImageKey: m.qrisImageKey ?? '',
-  active: m.active,
+  active: m.isActive,
 })
 
+/** `CostItem` live → baris Sheet CostItems (`id` + `prizeId` dikembalikan
+ *  ke id Sheet asli lewat `resolveGasId` — `prizeId` menunjuk hadiah
+ *  Sheet, bukan hash live; enum → label Sheet,
+ *  `purchaseUrl` → `purchaseLink`; `unitBasis`/`gramsPerUnit`/`totalCost`
+ *  tidak punya kolom di Sheet — dihitung ulang saat baca). */
 export const costItemToGasRow = (c: CostItem): GasRow => ({
-  id: c.id,
+  id: resolveGasId('CostItems', c.id),
   eventId: c.eventId,
   name: c.name,
-  category: c.category,
+  category: gasCategoryFromCostCategory(c.category),
   quantity: c.quantity,
   unitCost: c.unitCost,
-  status: c.status,
-  purchaseLink: c.purchaseLink ?? '',
+  status: gasStatusFromCostStatus(c.status),
+  purchaseLink: c.purchaseUrl ?? '',
   notes: c.notes ?? '',
-  prizeId: c.prizeId ?? '',
+  prizeId: c.prizeId === undefined ? '' : resolveGasId('Prizes', c.prizeId),
 })
 
 export const eventCouponToGasRow = (c: EventCoupon): GasRow => ({
@@ -487,12 +716,12 @@ export const eventCouponToGasRow = (c: EventCoupon): GasRow => ({
 
 export const announcementToGasRow = (a: Announcement): GasRow => ({
   id: a.id,
-  eventId: a.eventId,
+  eventId: a.eventId ?? '',
   title: a.title,
   body: a.body,
-  kind: a.kind,
-  startAt: a.startAt ?? '',
-  endAt: a.endAt ?? '',
+  kind: a.kind === 'CLOSING' ? 'penutupan' : a.kind === 'WINNER' ? 'pemenang' : a.kind === 'URGENT' ? 'urgent' : 'info',
+  startAt: a.startsAt ?? a.startAt ?? '',
+  endAt: a.endsAt ?? a.endAt ?? '',
 })
 
 export const faqItemToGasRow = (f: FaqItem): GasRow => ({
@@ -503,14 +732,19 @@ export const faqItemToGasRow = (f: FaqItem): GasRow => ({
   sortOrder: f.sortOrder,
 })
 
-export const testimonialToGasRow = (t: Testimonial): GasRow => ({
+/** `TestimonialItem` live → baris Sheet Testimonials (`quote` → `body`).
+ *  Live tidak punya `eventId` — terima sebagai argumen kedua opsional
+ *  (pemanggil lama yang masih memegang `Testimonial` lt2 meneruskan
+ *  `testimonial.eventId`; tanpa itu kolom eventId Sheet kosong). */
+export const testimonialToGasRow = (t: TestimonialItem, eventId?: number): GasRow => ({
   id: t.id,
-  eventId: t.eventId,
+  eventId: eventId ?? '',
   name: t.name,
   role: t.role,
   eventLabel: t.eventLabel,
-  body: t.body,
+  body: t.quote,
   status: t.status,
+  createdAt: t.createdAt,
 })
 
 export const homeSlideToGasRow = (s: HomeSlide): GasRow => ({
@@ -573,6 +807,10 @@ interface GasEventDetail {
 }
 
 export async function loadGasState(): Promise<GasHydration> {
+  // Peta id Sheet dibangun ulang dari nol setiap hydrate supaya entri
+  // baris yang sudah dihapus di Sheet tidak tertinggal dan mirror tidak
+  // menargetkan id basi.
+  gasIdByTable.clear()
   const hasSession = !!getGasSession()
   // Staf: semua event lewat listTable; publik: hanya event OPEN (getEvent).
   const eventRows: GasRow[] = hasSession
@@ -590,7 +828,7 @@ export async function loadGasState(): Promise<GasHydration> {
   const events: ContestEvent[] = []
   const catalogPackages: CatalogPackage[] = []
   const prizes: Prize[] = []
-  const paymentMethods: PaymentMethod[] = []
+  const paymentMethods: PaymentMethodItem[] = []
   const faqItems: FaqItem[] = []
   const homeSlides: HomeSlide[] = []
   const packageIdMap = new Map<string, number>()
@@ -659,6 +897,13 @@ export async function loadGasState(): Promise<GasHydration> {
     staffUsers = (userRows.items ?? []).map(mapGasStaffUserToLocal)
     costItems = (costRows.items ?? []).map(mapGasCostItemToLocal)
     eventCoupons = (couponRows.items ?? []).map(mapGasCouponToLocal)
+    // Kaitan hadiah↔biaya dihitung dari CostItems (server live menghitung
+    // hal yang sama); jalur publik tanpa CostItems membiarkannya 0.
+    for (const p of prizes) {
+      const linked = costItems.filter((c) => c.prizeId === p.id)
+      p.linkedCostCount = linked.length
+      p.linkedCostTotal = linked.reduce((sum, c) => sum + c.totalCost, 0)
+    }
   }
 
   return {
@@ -677,8 +922,12 @@ export async function loadGasState(): Promise<GasHydration> {
       testimonials: (testimonials.items ?? []).map(mapGasTestimonialToLocal),
       homeSlides,
       staffUsers,
+      // GAS tidak pernah mengirim hash kata sandi (publicUser_) sehingga
+      // hasPassword tidak bisa diketahui dari hydrate — pakai false
+      // (konservatif: Dashboard menandai akun tanpa kata sandi; login staf
+      // tetap lewat GAS staffLogin, bukan dari flag ini).
       users: staffUsers.map((u) => ({
-        id: u.id, name: u.name, email: u.email, role: u.role, isActive: u.active,
+        id: u.id, name: u.name, email: u.email, role: u.role, isActive: u.active, hasPassword: false,
       })),
       coupons: [],
       activeEventId: eventId,

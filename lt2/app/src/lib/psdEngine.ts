@@ -360,3 +360,33 @@ export const renderPsdPng = async (
   values: PsdValues,
   photos: PsdPhoto[] = [],
 ): Promise<string> => renderPsdPngFromParsed(loadMasterPsd(bytes), values, photos)
+
+/* ============================================================================
+ * SHIM LIVE — generateDesign (dipakai Template.tsx live).
+ *
+ * Live: generateDesign(bytes, values, photos) → { psdBytes, pngBytes }
+ * (keduanya ArrayBuffer). Dibangun di atas generatePsd + renderPsdPng lt2;
+ * data URL PNG diubah ke ArrayBuffer lewat atob (tanpa base64-js).
+ *
+ * CATATAN KONFLIK TIPE (laporan F2): renderPsdPng LIVE mengembalikan
+ * Promise<ArrayBuffer>, sedangkan renderPsdPng lt2 mengembalikan
+ * Promise<string> (data URL) — Template.tsx lt2 mengandalkan bentuk
+ * string itu. Signature lt2 TIDAK diubah; pemanggil live memakai
+ * generateDesign ini sebagai gantinya.
+ * ========================================================================== */
+const dataUrlToBytes = (dataUrl: string): ArrayBuffer => {
+  const base64 = dataUrl.split(',')[1] ?? ''
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes.buffer
+}
+
+export const generateDesign = async (
+  bytes: ArrayBuffer,
+  values: PsdValues,
+  photos: PsdPhoto[] = [],
+): Promise<{ psdBytes: ArrayBuffer; pngBytes: ArrayBuffer }> => ({
+  psdBytes: await generatePsd(bytes, values, photos),
+  pngBytes: dataUrlToBytes(await renderPsdPng(bytes, values, photos)),
+})

@@ -47,7 +47,7 @@ export const buildSectionCsv = (state: AppState, section: ExportSection, eventId
         ['Nama Biaya', 'Kategori', 'Jumlah', 'Harga Satuan', 'Total', 'Status', 'Hadiah Terkait'],
         rows.map((c) => {
           const prize = (state.prizes ?? []).find((p) => p.id === c.prizeId)
-          return [c.name, c.category, c.quantity, c.unitCost, c.quantity * c.unitCost, c.status, prize?.name ?? '']
+          return [c.name, c.category, c.quantity, c.unitCost, c.quantity * c.unitCost, c.status, prize?.title ?? (prize as any)?.name ?? '']
         }),
       ),
     }

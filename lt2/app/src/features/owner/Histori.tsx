@@ -26,8 +26,6 @@ export function Histori() {
       prizes: f.prizes,
       coupons: f.coupons,
       redeemed: f.redeemed,
-      totalCosts: f.totalCosts,
-      profit: f.profit,
     }
   }
 
@@ -36,7 +34,7 @@ export function Histori() {
   }, {}))
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <Card>
         <SectionTitle title="Histori Lintas Event & Rekap Keuangan" subtitle="Arsip lengkap setiap seri event Laksha Tuah" />
         <Tabs tabs={[{ id: 'summary', label: 'Ringkasan Event' }, { id: 'participants', label: 'Riwayat Peserta' }]} active={tab} onChange={setTab} />
@@ -56,9 +54,9 @@ export function Histori() {
             {event && (() => {
               const s = stats(event)
               return (
-                <div className="space-y-5">
+                <div className="space-y-3">
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <StatCard label="Pendaftar Disetujui" value={s.baby + s.kids} sub={`Baby ${s.baby} · Kids ${s.kids}`} icon={<Users size={20} />} />
+                    <StatCard animate label="Pendaftar Disetujui" value={s.baby + s.kids} sub={`Baby ${s.baby} · Kids ${s.kids}`} icon={<Users size={20} />} />
                     <StatCard label="Omzet" value={rupiah(s.omzet)} sub={`Reguler ${rupiah(s.regularOmzet)}`} icon={<ChartNoAxesCombined size={20} />} />
                     <StatCard label="Anti Zonk" value={rupiah(s.zonkOmzet)} sub="Promo piala" icon={<Coins size={20} />} />
                     <StatCard label="Total Hadiah Tunai" value={rupiah(s.prizes)} sub="Dari pemenang" icon={<Coins size={20} />} />
@@ -77,8 +75,6 @@ export function Histori() {
                       <p className="mt-1 text-sm text-slate-600">Tutup: <strong>{formatDate(event.closeDate)}</strong></p>
                       <p className="mt-1 text-sm text-slate-600">Pengumuman: <strong>{formatDate(event.announcementDate)}</strong></p>
                       <p className="mt-1 text-sm text-slate-600">Giveaway: <strong>{event.giveawayTitle || '-'}</strong></p>
-                      <p className="mt-1 text-sm text-slate-600">Total biaya (P&L): <strong>{rupiah(s.totalCosts)}</strong></p>
-                      <p className="mt-1 text-sm text-slate-600">Laba / rugi (P&L): <strong className={s.profit >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{rupiah(s.profit)}</strong></p>
                     </div>
                   </div>
                 </div>
@@ -88,7 +84,7 @@ export function Histori() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500"><tr><th className="py-3">Nama Anak</th><th>Partisipasi</th><th>Event</th><th>Kategori</th><th>Status</th></tr></thead>
+              <thead className="border-b border-slate-200 text-xs font-semibold text-slate-500"><tr><th className="py-3">Nama Anak</th><th>Partisipasi</th><th>Event</th><th>Kategori</th><th>Status</th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {Object.keys(state.registrations.reduce<Record<string, boolean>>((a, r) => { a[r.childFullName] = true; return a }, {})).map((name) => {
                   const regs = state.registrations.filter((r) => r.childFullName === name)

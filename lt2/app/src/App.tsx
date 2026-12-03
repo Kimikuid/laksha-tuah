@@ -20,34 +20,41 @@ import { Publikasi } from './features/admin/Publikasi'
 import { Pengiriman } from './features/admin/Pengiriman'
 import { Dashboard as OwnerDashboard } from './features/owner/Dashboard'
 import { Event } from './features/owner/Event'
-import { Template } from './features/owner/Template'
-import { Penjurian } from './features/owner/Penjurian'
-import { Histori } from './features/owner/Histori'
-import { Keuangan } from './features/owner/Keuangan'
-import { Akun } from './features/owner/Akun'
 import { Hadiah } from './features/owner/Hadiah'
 import { Paket } from './features/owner/Paket'
 import { Pembayaran } from './features/owner/Pembayaran'
 import { Kupon } from './features/owner/Kupon'
 import { Pengumuman } from './features/owner/Pengumuman'
 import { Konten } from './features/owner/Konten'
+import { Template } from './features/owner/Template'
+import { Penjurian } from './features/owner/Penjurian'
+import { Histori } from './features/owner/Histori'
+import { Keuangan } from './features/owner/Keuangan'
 import { Ekspor } from './features/owner/Ekspor'
 import { LaporanUji } from './features/owner/LaporanUji'
+import { Akun } from './features/owner/Akun'
 
 /**
- * Gerbang halaman staf: hanya pengguna staf yang masuk lewat login yang
- * punya entri di state.sessions — lokal lewat loginStaff (kata sandi
- * terverifikasi), mode GAS lewat gasLogin (server). Pindah peran demo
- * (setRole / RoleSwitcher) TIDAK membuat sesi, jadi tamu yang membuka
- * /admin/* atau /owner/* langsung — lewat URL maupun pengalih peran —
- * dilempar ke /login dan tidak melihat konten staf. Berlaku di kedua mode
- * karena kedua jalur login sama-sama mencatat sesi.
+ * Gerbang rute staf (perilaku ASLI live): area Admin/Owner hanya terbuka
+ * dengan sesi login. Tanpa sesi → layar login; Admin yang membuka area
+ * Owner diarahkan ke area Admin. Di Pages tidak ada penegakan server —
+ * gerbang ini client-side saja (catatan ccab4ea).
+ *
+ * Bentuk sesi mengikuti store lt2 (bukan token live): pengguna staf yang
+ * masuk lewat login tercatat di state.currentUser dan punya entri di
+ * state.sessions — lokal lewat loginStaff (kata sandi terverifikasi),
+ * mode GAS lewat gasLogin (server). Pindah peran demo (setRole /
+ * RoleSwitcher) TIDAK membuat sesi, jadi tamu yang membuka /admin/* atau
+ * /owner/* langsung — lewat URL maupun pengalih peran — dilempar ke
+ * /login dan tidak melihat konten staf. Berlaku di kedua mode karena
+ * kedua jalur login sama-sama mencatat sesi.
  */
-export function RequireStaff({ children }: { children: ReactNode }) {
+export function RequireStaff({ role, children }: { role: 'ADMIN' | 'OWNER'; children: ReactNode }) {
   const { state } = useStore()
   const user = state.currentUser
   const hasSession = user !== null && (state.sessions ?? []).some((s) => s.userId === user.id)
   if (!hasSession) return <Navigate to="/login" replace />
+  if (role === 'OWNER' && user?.role !== 'OWNER') return <Navigate to="/admin/dashboard" replace />
   return <>{children}</>
 }
 
@@ -60,6 +67,11 @@ export function RequireStaff({ children }: { children: ReactNode }) {
  * Event Ke-1 yang bisa berbeda dari data Sheets). Bila hidrasi gagal,
  * rute tetap dirender (halaman masing-masing menampilkan layar error +
  * tombol coba lagi, mis. Daftar).
+ *
+ * Ini SATU-SATUNYA layar loading aplikasi — layar loading awal live
+ * ("Memuat data dari server…", berbasis react-query `loading`) TIDAK
+ * dipakai di Pages: seed server & react-query tidak ada; hidrasi dari
+ * GAS/localStorage sudah ditangani StoreProvider.
  */
 export function GasHydrationGate({ children }: { children: ReactNode }) {
   const { gasEnabled, gasStatus } = useStore()
@@ -90,7 +102,7 @@ function RoleRoutes() {
         <Route path="testimoni" element={<Testimoni />} />
         <Route path="*" element={<Navigate to="beranda" replace />} />
       </Routes></Layout>} />
-      <Route path="/admin/*" element={<RequireStaff><Layout><Routes>
+      <Route path="/admin/*" element={<RequireStaff role="ADMIN"><Layout><Routes>
         <Route path="dashboard" element={<AdminDashboard />} />
         <Route path="verifikasi" element={<Verifikasi />} />
         <Route path="manual" element={<Manual />} />
@@ -101,22 +113,22 @@ function RoleRoutes() {
         <Route path="pengiriman" element={<Pengiriman />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Routes></Layout></RequireStaff>} />
-      <Route path="/owner/*" element={<RequireStaff><Layout><Routes>
+      <Route path="/owner/*" element={<RequireStaff role="OWNER"><Layout><Routes>
         <Route path="dashboard" element={<OwnerDashboard />} />
         <Route path="event" element={<Event />} />
-        <Route path="template" element={<Template />} />
-        <Route path="penjurian" element={<Penjurian />} />
-        <Route path="histori" element={<Histori />} />
-        <Route path="keuangan" element={<Keuangan />} />
-        <Route path="akun" element={<Akun />} />
         <Route path="hadiah" element={<Hadiah />} />
         <Route path="paket" element={<Paket />} />
         <Route path="pembayaran" element={<Pembayaran />} />
         <Route path="kupon" element={<Kupon />} />
         <Route path="pengumuman" element={<Pengumuman />} />
         <Route path="konten" element={<Konten />} />
+        <Route path="template" element={<Template />} />
+        <Route path="penjurian" element={<Penjurian />} />
+        <Route path="histori" element={<Histori />} />
+        <Route path="keuangan" element={<Keuangan />} />
         <Route path="ekspor" element={<Ekspor />} />
         <Route path="laporan-uji" element={<LaporanUji />} />
+        <Route path="akun" element={<Akun />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Routes></Layout></RequireStaff>} />
       <Route path="*" element={<Navigate to={roleHome[role]} replace />} />

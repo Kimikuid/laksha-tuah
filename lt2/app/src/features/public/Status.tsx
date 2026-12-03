@@ -1,12 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MessageCircle, Search, Sparkles, Truck, XCircle } from 'lucide-react'
-import { useStore } from '../../store/store'
-import { Badge, Button, Card, EmptyState, Input, useToast } from '../../components/ui'
-import { Lightbox } from '../../components/Lightbox'
+import { Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Sparkles, Truck, XCircle } from 'lucide-react'
+import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
+import { Badge, Button, Card, EmptyState, Input, Lightbox, Textarea, useToast, type LightboxImage } from '../../components/ui'
 import { downloadCertificate } from '../../lib/certificate'
 import { resolveArtwork } from '../../lib/assetStore'
-import { findRegistrationByWa, formatDate, getEvent, isApprovedStatus, OFFICIAL_IG, OFFICIAL_WA, padNumber, REGISTRATION_STAGES, resolveWinnerPhoto, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateWaNumber, validateWinnerAddress, type WinnerAddressInput } from '../../lib/utils'
+import { eventIg, eventWa, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, SOP_STATUS_LABELS, stageIndex, totalEngagement } from '../../lib/utils'
 import type { Registration } from '../../types'
 
 const statusInfo: Record<Registration['status'], { label: string; tone: 'amber' | 'green' | 'red' | 'blue' | 'purple' | 'slate'; icon: typeof Clock3 }> = {
@@ -21,106 +20,222 @@ const statusInfo: Record<Registration['status'], { label: string; tone: 'amber' 
 /** 5 tahap SOP (Bagian II butir 2): Menunggu Verifikasi → Terdaftar → Sudah Diposting → Dinilai → Selesai. */
 const timeline = REGISTRATION_STAGES.map((s) => s.label)
 
-const copyText = async (text: string, toast: (msg: string, kind?: 'success' | 'error' | 'info') => void, done: () => void) => {
-  try {
-    await navigator.clipboard.writeText(text)
-    toast('Nomor peserta disalin.')
-    done()
-  } catch {
-    toast('Gagal menyalin nomor.', 'error')
-  }
+const emptyAddress: WinnerAddressInput = { recipientName: '', streetAddress: '', districtCity: '', postalCode: '', recipientPhone: '' }
+
+/** Validasi nomor HP Indonesia yang sama polanya dengan server (normWaId). */
+function isValidIdPhone(v: string): boolean {
+  let digits = v.replace(/\D/g, '')
+  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
+  return /^628\d{7,11}$/.test(digits)
 }
 
-function WinnerAddressForm({ winnerId, wa, initial, locked, onSaved }: {
-  winnerId: string
-  wa: string
-  initial: WinnerAddressInput
-  locked: boolean
-  onSaved: () => void
-}) {
-  const { submitWinnerAddress } = useStore()
+/**
+ * Bagian pemenang di Cek Status — hanya dirender bila lookup cocok-persis
+ * mengembalikan winnerInfo (peserta ini pemenang yang sudah diumumkan):
+ * status pengiriman + nomor resi (TRANSFERRED/SHIPPED), dan formulir
+ * "Lengkapi Alamat Pengiriman" yang bisa diedit sampai fulfillment
+ * COMPLETED. Alamat tersimpan tidak pernah ditampilkan sebagai teks di
+ * halaman — hanya terisi di dalam field formulir milik pemenang sendiri.
+ */
+function WinnerSection({ res, query: _query, onRefresh }: { res: StatusLookupResult; query: string; onRefresh: () => Promise<void> }) {
+  // ADAPTASI PORT (W3) — kolisi submitWinnerAddress: live
+  // `(query, registrationId, { streetAddress, ... })` async; lt2
+  // `(winnerId, wa, { addressLine, ... })` sinkron. winnerId dicari dari
+  // state.winners lewat registrationId, wa = WA pendaftaran terkait,
+  // streetAddress dipetakan ke addressLine (WinnerAddressInput lt2 di
+  // lib/utils.ts). Hasilnya objek sinkron { ok, message } — tanpa await.
+  const { state, submitWinnerAddress } = useStore()
   const toast = useToast()
-  const [input, setInput] = useState<WinnerAddressInput>(initial)
-  const [addrErrors, setAddrErrors] = useState<Partial<Record<keyof WinnerAddressInput, string>>>({})
+  const info = res.winnerInfo
+  const [form, setForm] = useState<WinnerAddressInput>(() => info?.address ?? emptyAddress)
+  const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const set = (key: keyof WinnerAddressInput) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-    setInput((prev) => ({ ...prev, [key]: e.target.value }))
+  const [error, setError] = useState('')
+  const [justSaved, setJustSaved] = useState(false)
+  if (!info) return null
 
-  if (locked) {
-    return (
-      <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
-        <p className="flex items-center gap-2 text-sm font-semibold text-emerald-800"><CheckCircle2 size={16} /> Alamat sudah dikirim</p>
-        <p className="mt-1 text-xs text-emerald-700">Hadiah sudah terkirim dan alamat tidak bisa diubah lagi.</p>
-      </div>
-    )
-  }
-
-  const onSubmit = () => {
-    const check = validateWinnerAddress(input)
-    if (!check.ok) { setAddrErrors(check.errors); return }
-    setSaving(true)
-    const result = submitWinnerAddress(winnerId, wa, input)
-    setSaving(false)
-    if (!result.ok) {
-      if (result.errors) setAddrErrors(result.errors)
-      toast(result.message, 'error')
+  const submit = async () => {
+    const f: WinnerAddressInput = {
+      recipientName: form.recipientName.trim(),
+      streetAddress: form.streetAddress.trim(),
+      districtCity: form.districtCity.trim(),
+      postalCode: form.postalCode.trim(),
+      recipientPhone: form.recipientPhone.trim(),
+    }
+    if (!f.recipientName || !f.streetAddress || !f.districtCity || !f.postalCode || !f.recipientPhone) {
+      setError('Semua field wajib diisi.')
       return
     }
-    setSaved(true)
-    onSaved()
+    if (!/^\d{5}$/.test(f.postalCode)) {
+      setError('Kode pos harus 5 digit angka.')
+      return
+    }
+    if (!isValidIdPhone(f.recipientPhone)) {
+      setError('Nomor HP penerima tidak valid. Gunakan nomor HP Indonesia yang aktif (contoh: 081234567890).')
+      return
+    }
+    setError('')
+    setSaving(true)
+    const winner = state.winners.find((w) => w.registrationId === res.registration.id)
+    if (!winner) {
+      setSaving(false)
+      setError('Data pemenang tidak ditemukan.')
+      return
+    }
+    const result = submitWinnerAddress(winner.id, res.registration.whatsappNumber, {
+      recipientName: f.recipientName,
+      addressLine: f.streetAddress,
+      districtCity: f.districtCity,
+      postalCode: f.postalCode,
+      recipientPhone: f.recipientPhone,
+    })
+    setSaving(false)
+    if (!result.ok) {
+      setError(result.message)
+      return
+    }
+    setJustSaved(true)
+    setEditing(false)
     toast('Alamat tersimpan — hadiah akan dikirim ke alamat ini.')
+    await onRefresh()
   }
 
+  const winPhoto = res.registration.photos.find((p) => p.id === info.selectedPhotoId) ?? res.registration.photos[0]
+
   return (
-    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3">
-      <p className="text-sm font-bold text-slate-900">Lengkapi Alamat Pengiriman</p>
-      <p className="mt-0.5 text-xs text-slate-500">Isi alamat pengiriman hadiah Anda. Alamat ini hanya terlihat oleh Anda dan panitia.</p>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        <Input label="Nama penerima *" value={input.recipientName} onChange={set('recipientName')} placeholder="Nama penerima hadiah" error={addrErrors.recipientName} />
-        <Input label="No. HP penerima *" value={input.recipientPhone} onChange={set('recipientPhone')} placeholder="08xxxxxxxxxx" inputMode="numeric" error={addrErrors.recipientPhone} />
-        <label className="block sm:col-span-2">
-          <span className="label">Alamat lengkap *</span>
-          <textarea className="input min-h-[70px] resize-y" value={input.addressLine} onChange={set('addressLine')} placeholder="Nama jalan, nomor rumah, RT/RW, kelurahan" />
-          {addrErrors.addressLine && <span className="mt-1 block text-[11px] font-medium text-rose-600">{addrErrors.addressLine}</span>}
-        </label>
-        <Input label="Kecamatan / Kota *" value={input.districtCity} onChange={set('districtCity')} placeholder="Contoh: Sukasari, Bandung" error={addrErrors.districtCity} />
-        <Input label="Kode pos *" value={input.postalCode} onChange={set('postalCode')} placeholder="5 digit, contoh: 40151" inputMode="numeric" maxLength={5} error={addrErrors.postalCode} />
+    <div className="mt-3 space-y-2.5">
+      {/* Spanduk pemenang: foto kemenangan selalu tampil bersama predikatnya. */}
+      <div className="flex items-center gap-3 rounded-xl border border-gold-300 bg-gold-50 px-3 py-3 sm:px-4">
+        {winPhoto && <img src={winPhoto.rawPhotoUrl} alt={`Foto pemenang ${res.registration.childFullName}`} className="photo-frame-sm h-16 w-[52px] shrink-0 object-cover sm:h-20 sm:w-16" />}
+        <div className="min-w-0">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-gold-600"><Sparkles size={12} /> Selamat, Anda pemenang!</p>
+          <p className="mt-0.5 break-words font-display text-sm font-bold leading-snug text-slate-900 sm:text-base">{info.awardTitle}</p>
+          <p className="mt-0.5 text-[11px] leading-snug text-slate-500 sm:text-xs">Foto di samping adalah foto yang memenangkan predikat ini.</p>
+        </div>
       </div>
-      {saved && <p className="mt-2 text-xs font-semibold text-emerald-700">Alamat tersimpan — hadiah akan dikirim ke alamat ini.</p>}
-      <Button size="sm" className="mt-3" onClick={onSubmit} disabled={saving}>
-        {saving ? <Loader2 size={14} className="animate-spin" /> : <Truck size={14} />} {saving ? 'Menyimpan...' : 'Simpan alamat pengiriman'}
-      </Button>
+      {(info.fulfillmentStatus === 'TRANSFERRED' || info.fulfillmentStatus === 'SHIPPED' || info.fulfillmentStatus === 'COMPLETED') && (
+        <div className="rounded-xl border border-gold-300 bg-gold-50 px-3 py-3 sm:px-4">
+          <p className="flex items-center gap-1.5 text-[13px] font-bold text-gold-800 sm:text-sm">
+            {info.fulfillmentStatus === 'COMPLETED' ? <PackageCheck size={15} /> : <Truck size={15} />}
+            {info.fulfillmentStatus === 'TRANSFERRED' && 'Hadiah sudah ditransfer'}
+            {info.fulfillmentStatus === 'SHIPPED' && 'Hadiah sedang dikirim'}
+            {info.fulfillmentStatus === 'COMPLETED' && 'Pengiriman hadiah selesai'}
+          </p>
+          <p className="mt-1 text-[12px] leading-relaxed text-gold-800/80 sm:text-[13px]">
+            {info.fulfillmentStatus === 'TRANSFERRED' && 'Panitia sudah memproses pengiriman hadiah Anda. Pantau halaman ini untuk nomor resi bila hadiah dikirim sebagai paket.'}
+            {info.fulfillmentStatus === 'SHIPPED' && 'Paket hadiah Anda sudah diserahkan ke ekspedisi dan sedang dalam perjalanan.'}
+            {info.fulfillmentStatus === 'COMPLETED' && 'Seluruh hadiah sudah tuntas dikirim. Terima kasih sudah berpartisipasi!'}
+          </p>
+          {info.trackingNumber && info.fulfillmentStatus !== 'TRANSFERRED' && (
+            <p className="mt-1.5 text-[12px] text-gold-800 sm:text-[13px]">Nomor resi: <strong className="font-mono">{info.trackingNumber}</strong></p>
+          )}
+        </div>
+      )}
+
+      {info.addressLocked ? (
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-3 py-3 sm:px-4">
+          <p className="flex items-center gap-1.5 text-[13px] font-bold text-slate-700 sm:text-sm"><MapPin size={15} className="text-brand-600" /> Alamat sudah dikirim</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-slate-500 sm:text-[13px]">Pengiriman hadiah sudah selesai sehingga alamat tidak bisa diubah lagi. Bila ada kendala, hubungi panitia lewat WhatsApp.</p>
+        </div>
+      ) : info.addressSubmitted && !editing ? (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 sm:px-4">
+          <p className="flex items-center gap-1.5 text-[13px] font-bold text-emerald-800 sm:text-sm"><CheckCircle2 size={15} /> Alamat tersimpan — hadiah akan dikirim ke alamat ini</p>
+          {info.addressSubmittedAt && (
+            <p className="mt-1 text-[12px] text-emerald-700 sm:text-[13px]">Terakhir disimpan {formatDate(info.addressSubmittedAt, true)}. Alamat lengkap hanya terlihat oleh panitia.</p>
+          )}
+          <Button size="sm" variant="ghost" className="mt-2.5" onClick={() => { setJustSaved(false); setEditing(true) }}>
+            <Pencil size={13} /> Ubah alamat
+          </Button>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-brand-200 bg-brand-50/60 px-3 py-3 sm:px-4">
+          <p className="flex items-center gap-1.5 text-[13px] font-bold text-brand-800 sm:text-sm"><MapPin size={15} /> Lengkapi Alamat Pengiriman</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-slate-600 sm:text-[13px]">
+            Selamat, Anda pemenang <strong>{info.awardTitle}</strong>! Isi alamat lengkap agar panitia bisa mengirim hadiah ke rumah Anda. Alamat ini hanya terlihat oleh panitia dan bisa diubah sampai pengiriman selesai.
+          </p>
+          {justSaved && (
+            <p className="mt-2 flex items-center gap-1.5 text-[12px] font-semibold text-emerald-700"><CheckCircle2 size={13} /> Alamat tersimpan — hadiah akan dikirim ke alamat ini.</p>
+          )}
+          <div className="mt-2.5 space-y-2">
+            <Input label="Nama penerima" value={form.recipientName} onChange={(e) => setForm({ ...form, recipientName: e.target.value })} placeholder="Nama orang yang menerima paket" />
+            <Textarea label="Alamat lengkap" value={form.streetAddress} onChange={(e) => setForm({ ...form, streetAddress: e.target.value })} placeholder="Jalan, nomor rumah, RT/RW, kelurahan/desa" rows={2} />
+            <div className="grid grid-cols-2 gap-2">
+              <Input label="Kecamatan / kota" value={form.districtCity} onChange={(e) => setForm({ ...form, districtCity: e.target.value })} placeholder="Kecamatan, kota/kabupaten" />
+              <Input label="Kode pos" value={form.postalCode} onChange={(e) => setForm({ ...form, postalCode: e.target.value.replace(/\D/g, '').slice(0, 5) })} placeholder="5 digit angka" inputMode="numeric" />
+            </div>
+            <Input label="Nomor HP penerima" value={form.recipientPhone} onChange={(e) => setForm({ ...form, recipientPhone: e.target.value })} placeholder="Contoh: 081234567890" inputMode="tel" />
+          </div>
+          {error && <p className="mt-2 text-[12px] font-medium text-rose-600" role="alert">{error}</p>}
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => void submit()} disabled={saving}>
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {saving ? 'Menyimpan…' : 'Simpan alamat'}
+            </Button>
+            {info.addressSubmitted && (
+              <Button size="sm" variant="ghost" onClick={() => setEditing(false)} disabled={saving}>Batal</Button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
 export function Status() {
-  const { state, markNotificationRead, markAllNotificationsRead } = useStore()
+  const { state, lookupStatus } = useStore()
   const toast = useToast()
   const [query, setQuery] = useState('')
   const [submitted, setSubmitted] = useState('')
-  const [searchError, setSearchError] = useState('')
+  const [results, setResults] = useState<StatusLookupResult[]>([])
+  const [searching, setSearching] = useState(false)
   const [downloadingId, setDownloadingId] = useState('')
-  const [copied, setCopied] = useState(false)
-  const [lightbox, setLightbox] = useState<{ photos: { src: string; alt: string }[]; index: number } | null>(null)
-  const [, setAddressSavedAt] = useState(0)
+  const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null)
+  const [copiedId, setCopiedId] = useState('')
 
-  const result = useMemo(() => {
-    if (!submitted) return undefined
-    return findRegistrationByWa(state.registrations, submitted)
-  }, [submitted, state.registrations])
-
-  const onSearch = () => {
-    const wa = query.trim()
-    const check = validateWaNumber(wa)
-    if (!check.ok) { setSearchError(check.message ?? 'Nomor WhatsApp tidak valid.'); setSubmitted(''); return }
-    setSearchError('')
-    setCopied(false)
-    setSubmitted(wa)
+  const copyNumber = async (r: Registration) => {
+    const text = padNumber(r.participantNumber ?? 0)
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedId(r.id)
+      toast(`Nomor peserta ${text} tersalin.`)
+      setTimeout(() => setCopiedId(''), 2000)
+    } catch {
+      toast('Tidak bisa menyalin otomatis di perangkat ini.', 'error')
+    }
   }
 
-  const activeStep = (status: Registration['status']) => status === 'REJECTED' ? 1 : stageIndex(status) + 1
+  // Pencarian berjalan di server dengan kecocokan PERSIS (nomor WA /
+  // handle IG / nomor peserta) — halaman ini tidak pernah menerima daftar
+  // peserta, jadi data peserta lain tidak pernah sampai ke perangkat tamu.
+  const onSearch = async () => {
+    const q = query.trim()
+    setSubmitted(q)
+    if (!q) { setResults([]); return }
+    setSearching(true)
+    try {
+      setResults(await lookupStatus(q))
+    } catch {
+      setResults([])
+      toast('Pencarian gagal. Coba lagi sebentar.', 'error')
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  // Muat ulang hasil lookup yang sama (dipakai setelah alamat pemenang
+  // disimpan, agar status alamat & formulir langsung terbarui).
+  const refreshResults = async () => {
+    if (!submitted) return
+    try {
+      setResults(await lookupStatus(submitted))
+    } catch {
+      /* hasil lama tetap tampil */
+    }
+  }
+
+  const activeStep = (status: Registration['status']) => stageIndex(status) + 1
+  const activeEvent = state.events.find((e) => e.id === state.activeEventId)
+    ?? state.events.find((e) => e.status === 'OPEN')
+    ?? state.events[state.events.length - 1]
 
   const onDownload = async (registration: Registration) => {
     setDownloadingId(registration.id)
@@ -144,227 +259,192 @@ export function Status() {
     } finally { setDownloadingId('') }
   }
 
-  const renderResult = (r: Registration) => {
-    const info = statusInfo[r.status]
-    const Icon = info.icon
-    const event = getEvent(state.events, r.eventId)
-    const certificateReleased = event?.status === 'ANNOUNCED' || event?.status === 'ARCHIVED'
-    const current = activeStep(r.status)
-    const winner = state.winners.find((w) => w.registrationId === r.id)
-    const winnerPhotoId = winner ? resolveWinnerPhoto(state.registrations, r.id, winner.selectedPhotoId) : ''
-    const winnerPhoto = winner ? r.photos.find((p) => p.id === winnerPhotoId) ?? r.photos[0] : undefined
-    const notifications = state.notifications.filter((n) => n.registrationId === r.id)
-    const addressLocked = winner?.fulfillmentStatus === 'COMPLETED'
-    const addressInitial: WinnerAddressInput = {
-      recipientName: winner?.recipientName ?? '',
-      addressLine: winner?.addressLine ?? '',
-      districtCity: winner?.districtCity ?? '',
-      postalCode: winner?.postalCode ?? '',
-      recipientPhone: winner?.recipientPhone ?? '',
-    }
-    return (
-      <Card key={r.id} className="!p-5 sm:!p-6">
-        {winner && certificateReleased && (
-          <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
-            <p className="flex items-center gap-2 text-sm font-bold text-amber-800"><Sparkles size={16} /> Selamat, Anda pemenang!</p>
-            <p className="mt-0.5 text-xs text-amber-800">{winner.awardTitle} — Event Ke-{event?.eventNumber}. {winner.cashPrize > 0 ? `Hadiah ${winner.cashPrize.toLocaleString('id-ID')} rupiah.` : ''}</p>
-          </div>
-        )}
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-50 font-display text-lg font-bold text-brand-700">
-              {r.childFullName.charAt(0)}
-            </span>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-display text-lg font-bold text-slate-900">{r.childFullName}</h3>
-                <Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge>
-                {r.isTwin && <Badge tone="amber">Anak kembar · {r.twinName}</Badge>}
-              </div>
-              <p className="mt-1 text-xs text-slate-500">Event Ke-{event?.eventNumber} · {r.ageDisplay} · {r.domicile} · {r.instagramHandle}</p>
-            </div>
-          </div>
-          <Badge tone={info.tone}><Icon size={13} /> {info.label}</Badge>
-        </div>
-
-        {isApprovedStatus(r.status) && (
-          <div className="mt-5 rounded-2xl border border-brand-100 bg-brand-50/60 p-5">
-            <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-brand-700"><Hash size={14} /> Nomor Peserta</p>
-            <div className="mt-1 flex items-center gap-2">
-              <p className="font-display text-4xl font-bold text-slate-900">#{padNumber(r.participantNumber ?? 0)}</p>
-              <button
-                onClick={() => void copyText(padNumber(r.participantNumber ?? 0), toast, () => { setCopied(true); window.setTimeout(() => setCopied(false), 2000) })}
-                className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-white px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-brand-700"
-              >
-                {copied ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />} {copied ? 'Disalin' : 'Salin nomor'}
-              </button>
-            </div>
-            <p className="mt-1 text-xs text-slate-500">Berlaku untuk seluruh {r.photos.length} foto dalam paket ini.</p>
-            {r.status !== 'PENDING_VERIFY' && (
-              <p className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500">
-                <span className="flex items-center gap-1"><Heart size={13} className="text-rose-500" /> {r.likes ?? 0} like</span>
-                <span className="flex items-center gap-1"><MessageCircle size={13} className="text-brand-500" /> {r.comments ?? 0} komentar</span>
-                <span>· Total interaksi {totalEngagement(r)} (Best Popular)</span>
-              </p>
-            )}
-            {certificateReleased ? (
-              <Button size="sm" className="mt-3 w-full" onClick={() => onDownload(r)} disabled={downloadingId === r.id}>
-                {downloadingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                {downloadingId === r.id ? 'Menyiapkan...' : 'Unduh E-Sertifikat (300 DPI)'}
-              </Button>
-            ) : (
-              <p className="mt-3 text-[11px] text-slate-500">E-Sertifikat tersedia setelah pemenang diumumkan.</p>
-            )}
-          </div>
-        )}
-
-        {r.status === 'REJECTED' && (
-          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3">
-            <p className="flex items-center gap-2 text-sm font-bold text-rose-800"><XCircle size={16} /> Pendaftaran ditolak</p>
-            <p className="mt-1 text-sm text-rose-700">Alasan: {r.rejectionReason ?? 'Tidak memenuhi ketentuan.'}</p>
-            <p className="mt-1 text-xs text-rose-600">Anda dapat mendaftar ulang dengan data dan foto yang sudah diperbaiki.</p>
-          </div>
-        )}
-
-        {r.status !== 'REJECTED' && (
-          <>
-            <div className="relative mt-5 grid gap-2 sm:grid-cols-5">
-              <div className="pointer-events-none absolute left-6 right-6 top-5 h-0.5 bg-slate-200 sm:left-10 sm:right-10" />
-              {timeline.map((stepLabel, i) => {
-                const done = i < current
-                const active = i === current - 1 && r.status === 'PENDING_VERIFY'
-                return (
-                  <div key={stepLabel} className={`relative flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${done ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : active ? 'border-amber-200 bg-amber-50 text-amber-700' : 'border-slate-200 bg-slate-50 text-slate-400'}`}>
-                    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${done ? 'bg-emerald-500 text-white' : active ? 'bg-amber-500 text-white' : 'bg-slate-200'}`}>
-                      {done ? <Check size={12} /> : i + 1}
-                    </span>
-                    {stepLabel}
-                  </div>
-                )
-              })}
-            </div>
-            <p className="mt-3 text-xs text-slate-500">Tahap saat ini: <strong className="text-slate-700">{SOP_STATUS_LABELS[r.status]}</strong></p>
-          </>
-        )}
-
-        {notifications.length > 0 && (
-          <div className="mt-4 rounded-xl border border-[var(--line)] px-4 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-bold text-slate-900">Pemberitahuan</p>
-              <button onClick={() => markAllNotificationsRead(r.id)} className="text-xs font-semibold text-brand-600">Tandai semua dibaca</button>
-            </div>
-            <ul className="mt-2 space-y-2">
-              {notifications.map((n) => (
-                <li key={n.id} className={`flex items-start gap-2 text-xs leading-relaxed ${n.read ? 'text-slate-500' : 'font-medium text-slate-700'}`}>
-                  <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.read ? 'bg-slate-300' : 'bg-brand-500'}`} />
-                  <span className="flex-1">{n.message} <span className="text-slate-400">· {formatDate(n.createdAt, true)}</span></span>
-                  {!n.read && <button onClick={() => markNotificationRead(n.id)} className="shrink-0 font-semibold text-brand-600">Tandai dibaca</button>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {winner && certificateReleased && (
-          <div className="mt-4 rounded-xl border border-amber-200 bg-white px-4 py-3">
-            <p className="text-sm font-bold text-slate-900">Status hadiah</p>
-            <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-              <Truck size={14} className="text-brand-600" />
-              {winner.fulfillmentStatus === 'TRANSFERRED' && 'Hadiah sudah ditransfer.'}
-              {winner.fulfillmentStatus === 'SHIPPED' && 'Hadiah sedang dikirim.'}
-              {winner.fulfillmentStatus === 'COMPLETED' && 'Hadiah sudah diterima (selesai).'}
-              {winner.fulfillmentStatus === 'PENDING' && 'Hadiah sedang disiapkan panitia.'}
-              {winner.trackingNumber && <span>· No. resi: <strong>{winner.trackingNumber}</strong></span>}
-            </p>
-            <WinnerAddressForm
-              winnerId={winner.id}
-              wa={submitted}
-              initial={addressInitial}
-              locked={addressLocked}
-              onSaved={() => setAddressSavedAt(Date.now())}
-            />
-          </div>
-        )}
-
-        <p className="mt-4 text-xs text-slate-500">Didaftarkan {formatDate(r.createdAt, true)}.</p>
-
-        {r.photos.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {r.photos.map((p, i) => {
-              const isWinnerPhoto = winner && winnerPhoto?.id === p.id
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => setLightbox({ photos: r.photos.map((ph) => ({ src: ph.rawPhotoUrl, alt: `${r.childFullName} — foto ${ph.photoIndex}` })), index: i })}
-                  className="relative h-16 w-14 overflow-hidden rounded-lg border border-slate-200"
-                  aria-label={`Lihat foto ${p.photoIndex}`}
-                >
-                  <img src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-full w-full object-cover" />
-                  {isWinnerPhoto && (
-                    <span className="absolute inset-x-0 bottom-0 bg-amber-500 px-1 py-0.5 text-center text-[8px] font-bold text-white">PEMENANG</span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </Card>
-    )
-  }
-
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <div className="rounded-2xl border border-[var(--line)] bg-white px-6 py-7 sm:px-8">
+    <div className="mx-auto max-w-4xl space-y-2.5">
+      <div className="rounded-2xl border border-[var(--line)] bg-white px-3.5 py-3 sm:px-6 sm:py-4">
         <Badge tone="amber"><Sparkles size={12} /> Lacak Pendaftaran</Badge>
-        <h1 className="mt-3 font-display text-2xl font-bold text-slate-900 sm:text-3xl">Cek Status Pendaftaran</h1>
-        <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-500">
-          Masukkan nomor WhatsApp yang dipakai saat mendaftar. Pencarian memakai kecocokan nomor yang sama persis demi keamanan data Anda.
+        <h1 className="mt-1.5 font-display text-lg font-bold text-slate-900 sm:mt-2 sm:text-2xl">Cek Status Pendaftaran</h1>
+        <p className="mt-0.5 max-w-xl text-[11px] leading-snug text-slate-500 sm:mt-1 sm:text-[13px] sm:leading-relaxed">
+          Cari berdasarkan nomor WhatsApp, akun Instagram, atau nomor peserta — harus sama persis dengan data saat mendaftar.
         </p>
       </div>
 
-      <Card className="!p-5 sm:!p-6">
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <Input className="flex-1" value={query} onChange={(e) => { setQuery(e.target.value); setSearchError('') }} onKeyDown={(e) => e.key === 'Enter' && onSearch()} placeholder="Contoh: 081234567890" inputMode="numeric" error={searchError} />
-          <div className="flex items-end"><Button onClick={onSearch} className="w-full sm:w-auto"><Search size={16} /> Cari Status</Button></div>
+      <Card className="p-3 sm:p-4">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input className="flex-1" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void onSearch()} placeholder="Contoh: 081234567890 / @cintaaulia / 001" />
+          <div className="flex items-end"><Button onClick={() => void onSearch()} disabled={searching} className="w-full sm:w-auto"><Search size={16} /> {searching ? 'Mencari…' : 'Cari Status'}</Button></div>
         </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button onClick={() => { setQuery('081234567890'); setSearchError(''); setSubmitted('081234567890') }} className="chip bg-slate-100 text-[11px] text-slate-500 transition hover:bg-brand-50 hover:text-brand-600">
-            Contoh: 081234567890
-          </button>
-        </div>
+        <p className="mt-2 text-[11px] leading-snug text-slate-400">Tekan Enter atau tombol Cari. Gunakan data persis seperti saat mendaftar — pencarian nama anak tidak tersedia demi privasi peserta.</p>
       </Card>
 
-      {submitted && !result && (
+      {submitted && results.length > 0 && (
+        <p className="px-1 text-xs text-slate-500">Ditemukan <strong className="text-brand-600">{results.length}</strong> pendaftaran untuk “{submitted}”.</p>
+      )}
+
+      {submitted && results.length === 0 && (
         <EmptyState
           icon={<Search size={28} />}
           title="Data tidak ditemukan"
-          description="Pastikan nomor WhatsApp sama persis dengan yang dipakai saat mendaftar (awalan 08 atau +62)."
+          description="Pastikan kata kunci sesuai dengan data yang Anda daftarkan."
         />
       )}
 
-      {submitted && result && renderResult(result)}
+      <div className="space-y-2.5">
+        {results.map((res) => {
+          const r = res.registration
+          const info = statusInfo[r.status]
+          const Icon = info.icon
+          const certificateReleased = res.eventStatus === 'ANNOUNCED' || res.eventStatus === 'ARCHIVED'
+          const current = activeStep(r.status)
+          return (
+            <Card key={r.id} className="p-3 sm:p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="rounded-xl flex h-11 w-11 shrink-0 items-center justify-center bg-brand-700 font-display text-base font-bold text-white sm:h-13 sm:w-13 sm:text-lg">
+                    {r.childFullName.charAt(0)}
+                  </span>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h3 className="font-display text-base font-bold text-slate-900 sm:text-lg">{r.childFullName}</h3>
+                      <Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs">Event Ke-{res.eventNumber} · {r.ageDisplay} · {r.domicile} · {r.instagramHandle}</p>
+                  </div>
+                </div>
+                <Badge tone={info.tone}><Icon size={13} /> {info.label}</Badge>
+              </div>
 
-      {!submitted && (
-        <Card className="flex flex-wrap items-center justify-between gap-3 !p-5">
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600"><Camera size={18} /></span>
+              {isApprovedStatus(r.status) && (
+                <div className="mt-2.5 rounded-2xl border border-brand-100 bg-brand-50/60 px-3 py-2.5 sm:mt-3 sm:px-4 sm:py-3">
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold text-brand-700"><Hash size={13} /> Nomor peserta</p>
+                  <div className="mt-0.5 flex items-center gap-2">
+                    <p className="font-display text-2xl font-bold leading-none text-slate-900 sm:text-3xl">#{padNumber(r.participantNumber ?? 0)}</p>
+                    <button onClick={() => void copyNumber(r)} aria-label={`Salin nomor peserta ${padNumber(r.participantNumber ?? 0)}`} className={`app-press flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${copiedId === r.id ? 'bg-emerald-500 text-white' : 'bg-white text-brand-700 ring-1 ring-brand-200 hover:bg-brand-100'}`}>
+                      {copiedId === r.id ? <Check size={12} /> : <Copy size={12} />} {copiedId === r.id ? 'Tersalin' : 'Salin'}
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500 sm:text-xs">Berlaku untuk seluruh {r.photos.length} foto dalam paket ini.</p>
+                  {r.status !== 'PENDING_VERIFY' && (
+                    <p className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                      <span className="flex items-center gap-1"><Heart size={13} className="text-rose-500" /> {r.likes ?? 0} like</span>
+                      <span className="flex items-center gap-1"><MessageCircle size={13} className="text-brand-500" /> {r.comments ?? 0} komentar</span>
+                      <span>· Total interaksi {totalEngagement(r)} (Best Popular)</span>
+                    </p>
+                  )}
+                  {certificateReleased ? (
+                    <Button size="sm" className="mt-3 w-full" onClick={() => onDownload(r)} disabled={downloadingId === r.id}>
+                      {downloadingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                      {downloadingId === r.id ? 'Menyiapkan...' : 'Unduh E-Sertifikat (300 DPI)'}
+                    </Button>
+                  ) : (
+                    <p className="mt-3 text-[11px] text-slate-500">E-Sertifikat tersedia setelah pemenang diumumkan.</p>
+                  )}
+                </div>
+              )}
+
+              {r.status === 'REJECTED' ? (
+                /* Status ditolak adalah keadaan akhir tersendiri — BUKAN
+                   langkah "Terdaftar" yang gagal: tampilkan panel penolakan
+                   yang jelas tanpa stepper tahapan. */
+                <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-3 sm:px-4">
+                  <p className="flex items-center gap-1.5 text-[13px] font-bold text-rose-800 sm:text-sm"><XCircle size={15} /> Pendaftaran ditolak</p>
+                  <p className="mt-1 text-[12px] leading-relaxed text-rose-700 sm:text-[13px]">Alasan: {r.rejectionReason ?? 'Tidak memenuhi ketentuan.'}</p>
+                  <p className="mt-1 text-[12px] leading-relaxed text-rose-700 sm:text-[13px]">Pendaftaran ini tidak pernah masuk tahap Terdaftar. Silakan perbaiki sesuai alasan di atas lalu daftar kembali, atau hubungi panitia lewat WhatsApp.</p>
+                </div>
+              ) : (
+              <>
+              <div className="relative mt-3 grid grid-cols-5 gap-1 sm:gap-2">
+                <div className="pointer-events-none absolute left-6 right-6 top-5 hidden h-0.5 bg-brand-100 sm:block sm:left-10 sm:right-10" />
+                {timeline.map((step, i) => {
+                  const done = i < current
+                  const active = i === current - 1 && r.status === 'PENDING_VERIFY'
+                  return (
+                    <div key={step} className={`relative flex flex-col items-center gap-0.5 rounded-lg border px-1 py-1.5 text-center text-[9px] font-medium leading-tight sm:flex-row sm:gap-2 sm:rounded-xl sm:px-3 sm:py-2 sm:text-left sm:text-xs ${done ? 'border-brand-200 bg-brand-50 text-brand-800' : active ? 'border-gold-300 bg-gold-50 text-gold-800' : 'border-[var(--line)] bg-[var(--surface-alt)]/50 text-slate-400'}`}>
+                      <span className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full sm:h-5 sm:w-5 ${done ? 'bg-brand-700 text-white' : active ? 'bg-gold-500 text-white' : 'bg-slate-200'}`}>
+                        {done ? <Check size={11} /> : i + 1}
+                      </span>
+                      {step}
+                    </div>
+                  )
+                })}
+              </div>
+              <p className="mt-2 text-[11px] text-slate-500 sm:text-xs">Tahap saat ini: <strong className="text-slate-700">{SOP_STATUS_LABELS[r.status]}</strong> · Didaftarkan {formatDate(r.createdAt, true)}.</p>
+              </>
+              )}
+
+              {res.winnerInfo && (
+                <WinnerSection
+                  key={`${r.id}-${res.winnerInfo.addressSubmittedAt ?? ''}-${res.winnerInfo.fulfillmentStatus}`}
+                  res={res}
+                  query={submitted}
+                  onRefresh={refreshResults}
+                />
+              )}
+
+              {(() => {
+                const notifs = res.notifications
+                if (notifs.length === 0) return null
+                return (
+                  <div className="mt-2.5 rounded-xl border border-[var(--line)] bg-[var(--canvas)] p-2.5 sm:p-3">
+                    <p className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 sm:text-xs"><Bell size={13} className="text-brand-600" /> Pemberitahuan untuk Anda</p>
+                    <ul className="mt-1.5 space-y-1.5">
+                      {notifs.slice(0, 5).map((n) => (
+                        <li key={n.id} className="text-[11px] leading-relaxed text-slate-600 sm:text-xs">
+                          <span className="font-semibold text-slate-800">{n.title}</span>
+                          <span className="text-slate-400"> · {formatDate(n.createdAt, true)}</span>
+                          <span className="block">{n.message}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )
+              })()}
+
+              {r.photos.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {r.photos.map((p, i) => {
+                    // Foto yang memenangkan predikat utama ditandai bingkai
+                    // resmi Laksha + label emas agar pemenang langsung tahu
+                    // foto mana yang menang.
+                    const isWinningPhoto = !!res.winnerInfo && res.winnerInfo.selectedPhotoId === p.id
+                    return (
+                      <button key={p.id} onClick={() => setLightbox({ images: r.photos.map((x) => ({ src: x.rawPhotoUrl, alt: `${r.childFullName} foto ${x.photoIndex}`, caption: `${r.childFullName} · Foto ke-${x.photoIndex}${res.winnerInfo && res.winnerInfo.selectedPhotoId === x.id ? ' · Foto pemenang' : ''}` })), index: i })} aria-label={`Lihat besar foto ${p.photoIndex} milik ${r.childFullName}${isWinningPhoto ? ' (foto pemenang)' : ''}`} className={`app-press relative overflow-hidden ${isWinningPhoto ? 'photo-frame-sm' : 'rounded-lg border border-[var(--line)]'}`}>
+                        <img src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-14 w-11 object-cover sm:h-[4.5rem] sm:w-14" />
+                        {isWinningPhoto && <span className="absolute inset-x-0 bottom-0 bg-gold-400 py-px text-center text-[8px] font-bold tracking-wide text-gold-900">PEMENANG</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </Card>
+          )
+        })}
+      </div>
+
+      {!submitted && activeEvent?.status === 'OPEN' && (
+        <Card className="flex flex-wrap items-center justify-between gap-2.5 p-3 sm:p-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand-600 sm:h-10 sm:w-10"><Camera size={17} /></span>
             <div>
               <p className="text-sm font-semibold text-slate-800">Belum mendaftar?</p>
               <p className="text-xs text-slate-500">Lengkapi formulir 4 langkah, tanpa perlu scroll panjang.</p>
             </div>
           </div>
-          <Link to="/public/daftar" className="btn-primary">Daftar Sekarang <ArrowRight size={15} /></Link>
+          <Link to="/public/daftar" className="btn-primary">Daftar Sekarang</Link>
         </Card>
       )}
 
       <p className="pb-4 text-center text-xs text-slate-400">
         Ingin tahu pengalaman peserta lain? <Link to="/public/testimoni" className="font-semibold text-brand-600 underline">Baca testimoni</Link>
-        {' '}· Butuh bantuan? WA {OFFICIAL_WA} · IG {OFFICIAL_IG}
+        {' '}· Butuh bantuan? WA {eventWa(activeEvent)} · IG {eventIg(activeEvent)}
       </p>
 
-      {lightbox && (
-        <Lightbox photos={lightbox.photos} index={lightbox.index} onClose={() => setLightbox(null)} onIndexChange={(i) => setLightbox((prev) => prev ? { ...prev, index: i } : prev)} />
-      )}
+      <Lightbox
+        images={lightbox?.images ?? []}
+        index={lightbox ? lightbox.index : null}
+        onClose={() => setLightbox(null)}
+        onIndex={(i) => setLightbox((prev) => (prev ? { ...prev, index: i } : prev))}
+      />
     </div>
   )
 }

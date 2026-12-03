@@ -3,9 +3,8 @@ import { Award, Download, Grid3X3, Loader2, Sticker } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { downloadDataUrl, getEvent, isApprovedStatus, padNumber, resolveWinnerPhoto } from '../../lib/utils'
+import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../lib/utils'
 import { downloadZip, renderGrid20, renderTemplate } from '../../lib/canvasEngine'
-import { FramedPhoto } from './Pengiriman'
 import type { Registration, Winner } from '../../types'
 
 export function AsetPemenang() {
@@ -22,7 +21,10 @@ export function AsetPemenang() {
 
   const tpl = (type: Parameters<typeof renderTemplate>[0]['template']['templateType']) => event?.templates.find((t) => t.templateType === type)
   const regOf = (w: Winner) => state.registrations.find((r) => r.id === w.registrationId)
-  const photoOf = (w: Winner) => resolveWinnerPhoto(state.registrations, w.registrationId, w.selectedPhotoId ?? undefined)
+  const photoOf = (w: Winner) => {
+    const reg = regOf(w)
+    return reg?.photos.find((p) => p.id === w.selectedPhotoId)?.rawPhotoUrl ?? reg?.photos[0]?.rawPhotoUrl
+  }
   const dataOf = (w: Winner) => {
     const reg = regOf(w)
     return {
@@ -101,10 +103,10 @@ export function AsetPemenang() {
   }
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <SectionTitle title="Aset Pemenang & Fulfillment" subtitle="Poster individu, grid 20, sertifikat, dan stiker cetak piala" action={
-          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48">
+    <div className="space-y-3">
+      <Card dense>
+        <SectionTitle dense title="Aset Pemenang & Fulfillment" subtitle="Poster individu, grid 20, sertifikat, dan stiker cetak piala" action={
+          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-40">
             {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
           </Select>
         } />
@@ -112,7 +114,7 @@ export function AsetPemenang() {
           <EmptyState icon={<Award size={28} />} title="Belum ada pemenang" description="Terbitkan pemenang di panel penjurian Owner terlebih dahulu." />
         ) : (
           <>
-            <div className="mb-5 flex flex-wrap gap-2">
+            <div className="mb-3 flex flex-wrap gap-1.5">
               {[
                 { id: 'poster', label: 'Poster Pemenang (ZIP)', icon: Download, fn: () => batch('WINNER_SINGLE_FRAME', 'poster-pemenang') },
                 { id: 'cert', label: 'E-Sertifikat (ZIP)', icon: Award, fn: () => batch('E_CERTIFICATE', 'e-sertifikat') },
@@ -125,26 +127,25 @@ export function AsetPemenang() {
                 </Button>
               ))}
             </div>
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid gap-2 md:grid-cols-2">
               {winners.map((w) => {
                 const reg = regOf(w)
                 return (
-                  <div key={w.id} className="flex items-start gap-3 rounded-xl border border-[var(--line)] bg-white p-3">
-                    <FramedPhoto src={photoOf(w) || undefined} alt={reg?.childFullName ?? w.awardTitle} className="h-20 w-16" />
+                  <div key={w.id} className="flex items-start gap-2.5 rounded-xl border border-slate-100 p-2.5">
+                    {photoOf(w) && <img src={photoOf(w)} alt={reg?.childFullName} className="photo-frame-sm h-14 w-12 shrink-0 object-cover" />}
                     <div className="min-w-0 flex-1">
-                      <p className="font-semibold leading-snug text-slate-800">{w.awardTitle}</p>
-                      <p className="font-medium leading-snug text-slate-700">{reg?.childFullName ?? '-'}</p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {w.awardGroup.replace(/_/g, ' ')} · {w.categoryScope}
-                        {reg?.participantNumber != null ? ` · #${padNumber(reg.participantNumber)}` : ''}
-                      </p>
-                      <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                        <Badge tone={w.fulfillmentStatus === 'COMPLETED' ? 'green' : 'amber'}>
-                          {w.fulfillmentStatus === 'COMPLETED' ? 'Selesai' : w.fulfillmentStatus === 'SHIPPED' ? 'Sudah dikirim' : w.fulfillmentStatus === 'TRANSFERRED' ? 'Sudah ditransfer' : 'Menunggu'}
-                        </Badge>
-                        {w.trackingNumber
-                          ? <span className="text-slate-500">Resi: {w.trackingNumber}</span>
-                          : <span className="text-slate-400">Belum ada resi</span>}
+                      {/* Predikat & nama tidak lagi dipotong truncate dalam
+                          satu baris sempit: predikat di baris sendiri, nama
+                          peserta di bawahnya, status menyatu di baris meta
+                          agar kolom kanan tidak menjepit teks. */}
+                      <p className="break-words text-[13px] font-semibold leading-snug text-slate-800">{w.awardTitle}</p>
+                      <p className="mt-px break-words text-xs leading-snug text-slate-600">{reg?.childFullName}</p>
+                      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-snug text-slate-400">
+                        <span>{w.awardGroup.replace(/_/g, ' ')}</span>
+                        <span aria-hidden="true" className="text-slate-300">•</span>
+                        <span>{w.categoryScope}</span>
+                        <Badge tone={w.fulfillmentStatus === 'COMPLETED' ? 'green' : 'amber'}>{w.fulfillmentStatus}</Badge>
+                        {w.trackingNumber && <span>Resi {w.trackingNumber}</span>}
                       </p>
                     </div>
                   </div>

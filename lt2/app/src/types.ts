@@ -1,8 +1,63 @@
+/**
+ * types.ts — REKONSILIASI live ↔ lt2 (port literal, cabang live-port).
+ *
+ * BASIS = tipe webapp live (`laksha-live-source/client/src/types.ts`),
+ * nama & field persis seperti live, karena file layar live disalin verbatim
+ * dan mengacu ke nama-nama itu.
+ *
+ * TAMBAHAN lt2 (di bawah, ditandai "LT2"): tipe/field yang hanya ada di lt2
+ * dan masih dipakai kode lt2 (gas.ts, gasMap.ts, seed.ts, store, exportData).
+ * Aturan yang dipakai:
+ * - Nama berbeda, bentuk berbeda → kedua nama dipertahankan
+ *   (live `PaymentMethodItem` vs lt2 `PaymentMethod`; live `TestimonialItem`
+ *   vs lt2 `Testimonial`; live `Coupon` vs lt2 `EventCoupon`).
+ * - Nama sama, bentuk cocok → field lt2 yang hilang digabung sebagai
+ *   opsional ke tipe live (mis. `Registration.isTwin`, `Winner` alamat
+ *   terstruktur, `Coupon.lockedAt`, `HomeSlide.imageKey`).
+ * - Nama sama, bentuk TAK BISA digabung (id number vs string) → tipe live
+ *   yang menang; bentuk lt2 dipertahankan di bawah nama `*Local` sebagai
+ *   jembatan migrasi untuk pekerja data/store (`PrizeLocal`,
+ *   `CostItemLocal`, `LocalSession`). Hapus alias itu setelah gasMap /
+ *   seed / store termigrasi ke tipe live.
+ * - `StaffSession` = sesi live `{ token, userId, name, email, role }`.
+ *   Catatan sesi lt2 lama `{ id, userId, createdAt, lastActiveAt }` =
+ *   `LocalSession` (dipakai `AppState.sessions` sampai store dimigrasi).
+ */
+
 export type Role = 'PUBLIC' | 'ADMIN' | 'OWNER'
 
 export type EventStatus = 'DRAFT' | 'OPEN' | 'CLOSED_JUDGING' | 'ANNOUNCED' | 'ARCHIVED'
 
-export type TrophyType = '1_LEG' | '2_LEGS' | '4_LEGS'
+export type TrophyType = '1_LEG' | '2_LEGS' | '4_LEGS' | 'MARBLE'
+
+export type CertificateKind = 'NONE' | 'PIAGAM' | 'E_PIAGAM'
+
+/** Jenis hadiah: tidak selalu piala — bisa medali, emas, uang, piagam, atau lainnya. */
+export type PrizeType = 'PIALA' | 'MEDALI' | 'EMAS' | 'UANG_TUNAI' | 'PIAGAM' | 'LAINNYA'
+
+/** Satu baris daftar hadiah per event yang dikelola Owner. */
+export interface Prize {
+  id: number
+  eventId: number
+  title: string
+  cashAmount: number
+  /** Teks bebas, mis. "Piala 4 Kaki" / "Piala Marmer"; hanya untuk jenis PIALA. */
+  trophyText?: string
+  prizeType: PrizeType
+  /** Detail bebas menurut jenis: bahan/finishing medali ("Medali emas") atau nama jenis LAINNYA. */
+  typeDetail?: string
+  /** Berat emas per hadiah dalam gram; hanya untuk jenis EMAS. */
+  goldGrams?: number
+  certificate: CertificateKind
+  categoryScope: Category | 'ALL'
+  awardGroup: 'MAIN_CATEGORY' | 'GIVEAWAY_LUCKY'
+  sortOrder: number
+  /** Jumlah pemenang yang memakai hadiah ini (tidak boleh dihapus bila > 0). */
+  usageCount: number
+  /** Item buku biaya yang tertaut ke hadiah ini + total modal barangnya. */
+  linkedCostCount: number
+  linkedCostTotal: number
+}
 
 export type Category = 'BABY' | 'KIDS'
 
@@ -15,6 +70,9 @@ export type TemplateType =
   | 'TROPHY_STICKER_1_LEG'
   | 'TROPHY_STICKER_2_LEGS'
   | 'TROPHY_STICKER_4_LEGS'
+  /* LT2: 7 jenis template tambahan yang dipakai seed lt2 (makeTemplates)
+     dan tidak ada di live. Union diperluas — layar live hanya memakai
+     8 nilai pertama, jadi tidak ada yang berubah bagi layar live. */
   | 'TEASER_OPENING'
   | 'MAIN_BANNER'
   | 'TERMS_SLIDE'
@@ -97,6 +155,52 @@ export interface EventPackage {
   price: number
   includesTrophy: boolean
   trophyType?: TrophyType
+  /** Ikon paket pilihan Owner (kunci katalog ikon); kosong = ikon otomatis. */
+  icon?: string | null
+  /** Kelompok tampil dari Manajer Paket Owner ("Paket Reguler" / "Promo Anti Zonk" / label kustom). */
+  groupLabel: string
+  /** Deskripsi piala teks bebas dari Owner (mengalahkan label trophyType warisan). */
+  trophyText?: string
+  /** Baris benefit tambahan yang ditulis Owner untuk paket ini. */
+  benefits: string[]
+  isActive: boolean
+  sortOrder: number
+  /** Lencana "Paling dipilih" yang diatur Owner. */
+  isFeatured: boolean
+  /** Jumlah pendaftaran yang memakai paket ini (riwayat). */
+  usageCount: number
+}
+
+/** Pengaturan tampilan Beranda per event yang diatur Owner (menu Konten
+ *  Beranda). Semua field opsional — yang kosong memakai tampilan baku. */
+export interface HomeConfig {
+  heroTitle?: string
+  heroText?: string
+  ctaPrimaryLabel?: string
+  ctaSecondaryLabel?: string
+  showCountdown?: boolean
+  showStats?: boolean
+  showSchedule?: boolean
+  showSteps?: boolean
+  stepsTitle?: string
+  stepsSubtitle?: string
+  steps?: { title: string; text: string }[]
+  showCategories?: boolean
+  categoryNote?: string
+  showContact?: boolean
+  contactTitle?: string
+  contactText?: string
+  showSeries?: boolean
+  showFaq?: boolean
+  /* LT2 (opsional, dipakai store/utils lt2): */
+  /** Id event pemilik config (lt2 menyimpan HomeConfig per event di AppState.homeConfigs). */
+  eventId?: number
+  /** Label CTA tunggal versi lt2. */
+  ctaLabel?: string
+  /** 8 seksi Beranda yang bisa dihidupkan/dimatikan Owner per event (lt2). */
+  sections?: Record<string, boolean>
+  /** Langkah "Cara Ikut" versi lt2 (string per langkah). */
+  howToSteps?: string[]
 }
 
 export interface ContestEvent {
@@ -114,9 +218,25 @@ export interface ContestEvent {
   giveawayTitle: string
   qrisImageKey?: string
   paymentInfo?: string
+  /** Kontak resmi per event (kosong = pakai kontak baku Laksha Tuah). */
+  waNumber?: string
+  igHandle?: string
+  /** Batas usia kategori dalam bulan (default Baby 30, Kids 156). */
+  babyMaxMonths: number
+  kidsMaxMonths: number
+  /** Pengaturan tampilan Beranda dari Owner; null = tampilan baku. */
+  homeConfig?: HomeConfig | null
+  /** Syarat & kriteria per event, sudah dipecah per baris (tanpa nomor). Null = pakai teks baku SOP. */
+  termsText?: string[] | null
+  criteriaText?: string[] | null
   packages: EventPackage[]
   templates: EventTemplate[]
   createdAt: string
+  /** Hitungan pendaftaran dari ringkasan server (tersedia untuk tamu —
+   *  daftar pendaftaran lengkap hanya untuk staf). */
+  totalRegistrations?: number
+  pendingCount?: number
+  approvedCount?: number
 }
 
 export interface RegistrationPhoto {
@@ -148,25 +268,20 @@ export interface Registration {
   whatsappNumber: string
   packageId: number
   couponId?: string
-  /** Kupon event (Golden Ticket / Voucher) yang diklaim saat daftar; ditebus saat approve, dilepas saat reject/hapus. */
-  eventCouponId?: string | null
   originalAmount: number
   discountAmount: number
   finalAmount: number
   paymentMethod?: string
-  /** Metode bayar dari katalog PaymentMethod (bila dipilih dari daftar Owner). */
-  paymentMethodId?: string | null
-  /** Label metode bayar yang tampil; 'Lainnya' bila tidak ada metode yang dipilih. */
-  paymentMethodLabel?: string
+  /* LT2: id metode bayar di lt2 adalah string (PaymentMethod.id) atau
+     null bila hanya kind+label yang tersimpan (catatan gasMap: GAS tidak
+     menyimpan paymentMethodId di Registrations). Live memakai number
+     (PaymentMethodItem.id) — tipe digabung agar kedua sisi lolos. */
+  paymentMethodId?: number | string | null
   paymentProofUrl?: string
   intakeSource: 'SELF_SERVICE' | 'ADMIN_MANUAL'
   status: RegistrationStatus
   rejectionReason?: string
   isPostedToIg: boolean
-  /** Anak kembar didaftarkan sebagai SATU entri (SOP: satu paket, satu nomor, satu kuota foto). */
-  isTwin?: boolean
-  /** Nama anak kembar kedua (hanya bila isTwin). */
-  twinName?: string
   /** Akumulasi interaksi Instagram untuk kategori Best Popular (SOP: like + komentar terbanyak). */
   likes?: number
   comments?: number
@@ -175,6 +290,15 @@ export interface Registration {
   approvedAt?: string
   createdAt: string
   photos: RegistrationPhoto[]
+  /* LT2 (opsional): */
+  /** Kupon event (Golden Ticket / Voucher) yang diklaim saat daftar; ditebus saat approve, dilepas saat reject/hapus. */
+  eventCouponId?: string | null
+  /** Label metode bayar yang tampil; 'Lainnya' bila tidak ada metode yang dipilih. */
+  paymentMethodLabel?: string
+  /** Anak kembar didaftarkan sebagai SATU entri (SOP: satu paket, satu nomor, satu kuota foto). */
+  isTwin?: boolean
+  /** Nama anak kembar kedua (hanya bila isTwin). */
+  twinName?: string
 }
 
 export type AwardGroup = 'MAIN_CATEGORY' | 'GIVEAWAY_LUCKY' | 'GOLDEN_TICKET' | 'VOUCHER_EXTRA'
@@ -185,36 +309,59 @@ export interface Winner {
   id: string
   eventId: number
   registrationId: string
-  /** Foto yang dipilih untuk pemenang; null/kosong → foto pertama peserta. */
-  selectedPhotoId?: string | null
-  /** Hadiah (Prize) yang dimenangkan; null bila pemenang lama tanpa kaitan Prize. */
-  prizeId?: string | null
+  /* LT2: boleh null — tanpa foto terpilih, dipakai foto pertama peserta
+     (resolveWinnerPhoto). Live selalu mengisi string. */
+  selectedPhotoId: string | null
+  /** Data peserta yang digabung server (tampil publik di halaman Pemenang). */
+  childFullName?: string
+  instagramHandle?: string
+  participantNumber?: number
+  category?: Category
+  domicile?: string
+  ageDisplay?: string
+  selectedPhotoUrl?: string
   awardGroup: AwardGroup
   categoryScope: Category | 'ALL'
   awardTitle: string
   cashPrize: number
   trophyType?: TrophyType
+  /** Hadiah dari daftar hadiah yang dipakai pemenang ini (null = custom / tanpa hadiah). */
+  /* LT2: id hadiah di lt2 adalah string (PrizeLocal.id). Live memakai
+     number (Prize.id) — tipe digabung agar kedua sisi lolos. */
+  prizeId?: number | string | null
+  prizeTitle?: string
+  prizeTrophyText?: string
+  /** Label bentuk hadiah sesuai jenisnya ("Emas 1 gram", "Medali emas", "Piala 2 Kaki"). */
+  prizeGiftLabel?: string
+  prizeCertificate?: CertificateKind
+  notes?: string
   posterUrl?: string
   certificateUrl?: string
   stickerUrl?: string
   fulfillmentStatus: FulfillmentStatus
   trackingNumber: string
-  /** Alamat pengiriman terkomposisi (string berlabel) — ditulis submitWinnerAddress. */
   shippingAddress: string
-  /** Field alamat terstruktur (diisi pemenang lewat Cek Status / Admin). */
+  /** Asal alamat kirim: 'WINNER' = diisi pemenang sendiri lewat Cek Status,
+   *  'ADMIN' = terakhir diisi/diubah Admin di modal Kelola. */
+  shippingSubmittedBy?: 'WINNER' | 'ADMIN' | null
+  /** Waktu alamat terakhir dikirim/diubah (ISO), bila tercatat. */
+  shippingSubmittedAt?: string | null
+  paymentAccount: string
+  createdAt: string
+  /* LT2 (opsional): field alamat terstruktur (diisi pemenang lewat
+     Cek Status / Admin; shippingAddress adalah versi terkomposisi). */
   recipientName?: string
   addressLine?: string
   districtCity?: string
   postalCode?: string
   recipientPhone?: string
-  shippingSubmittedBy?: 'WINNER' | 'ADMIN' | null
-  shippingSubmittedAt?: string | null
-  paymentAccount: string
-  createdAt: string
 }
 
 export type CouponType = 'FREE_3_PHOTO' | 'VOUCHER_10K'
 export type CouponStatus = 'ACTIVE' | 'LOCKED' | 'REDEEMED' | 'EXPIRED'
+
+export type CouponKind = 'LEGACY' | 'GOLDEN_TICKET' | 'VOUCHER'
+export type CouponDisplayStatus = 'AKTIF' | 'LOCKED' | 'REDEEMED' | 'HABIS' | 'KEDALUWARSA' | 'NONAKTIF'
 
 export interface Coupon {
   id: string
@@ -226,27 +373,233 @@ export interface Coupon {
   ownerChildName: string
   status: CouponStatus
   redeemedInRegistrationId?: string
-  /** Bila diisi, Golden Ticket hanya berlaku untuk paket-paket ini (kode paket atau id string). Kosong = perilaku legacy (hanya REG_3). */
-  appliesToPackageIds?: string[]
-  /** Waktu klaim dikunci (ISO) — klaim basi >48 jam dilepas oleh releaseStaleCouponClaims. */
+  createdAt: string
+  /** LEGACY = kupon retensi hasil undian/publish; GOLDEN_TICKET/VOUCHER = kelolaan Owner. */
+  kind: CouponKind
+  /** Untuk VOUCHER kelolaan: potongan nominal (FIXED) atau persen (PERCENT). */
+  discountKind?: 'FIXED' | 'PERCENT'
+  /** Id paket yang berlaku; undefined/kosong = semua paket. */
+  /* LT2: id paket di lt2 adalah string (CatalogPackage.id / kode paket).
+     Live memakai number (EventPackage.id) — tipe digabung. */
+  appliesToPackageIds?: (number | string)[]
+  usageLimit?: number
+  usedCount: number
+  expiresAt?: string
+  isDisabled: boolean
+  displayStatus: CouponDisplayStatus | string
+  /* LT2 (opsional): waktu klaim dikunci (ISO) — klaim basi >48 jam
+     dilepas oleh releaseStaleCouponClaims. */
   lockedAt?: string | null
+}
+
+export type AnnouncementKind = 'INFO' | 'CLOSING' | 'WINNER' | 'URGENT'
+
+export interface Announcement {
+  id: string
+  title: string
+  body: string
+  kind: AnnouncementKind
+  startsAt: string
+  endsAt?: string
+  isActive: boolean
+  createdAt: string
+  /* LT2 (opsional): id event pemilik + penamaan field lama. */
+  eventId?: number
+  startAt?: string
+  endAt?: string
+}
+
+export interface ParticipantNotification {
+  id: string
+  registrationId: string
+  eventId: number
+  kind: 'APPROVED' | 'REJECTED' | 'POSTED' | 'JUDGED' | 'WINNER' | string
+  title: string
+  message: string
+  createdAt: string
+  /* LT2 (opsional): penanda sudah dibaca. */
+  read?: boolean
+}
+
+export interface HomeSlide {
+  id: string
+  /** Kunci ilustrasi bawaan ('hero' | 'foto' | 'piala') bila bukan unggahan. */
+  builtin?: string
+  url?: string
+  alt: string
+  sortOrder: number
+  isActive: boolean
+  /* LT2 (opsional): id event pemilik, kunci blob IndexedDB, visibilitas. */
+  eventId?: number
+  imageKey?: string
+  /** URL relatif publik (mis. 'slides/hero-lomba.webp') — dipakai langsung
+   *  tanpa assetStore; diisi untuk 3 slide builtin live. */
+  imageUrl?: string
+  visible?: boolean
+}
+
+export interface FaqItem {
+  id: string
+  question: string
+  answer: string
+  sortOrder: number
+  isActive: boolean
+  /* LT2 (opsional): id event pemilik. */
+  eventId?: number
+}
+
+export type TestimonialStatus = 'PENDING' | 'APPROVED' | 'HIDDEN'
+
+export interface TestimonialItem {
+  id: string
+  name: string
+  role: string
+  eventLabel: string
+  quote: string
+  status: TestimonialStatus
   createdAt: string
 }
 
+/** Sesi login staf di perangkat ini (token + ringkasan akun, tanpa hash). */
+export interface StaffSession {
+  token: string
+  userId: string
+  name: string
+  email: string
+  role: Exclude<Role, 'PUBLIC'>
+}
+
+export type PaymentMethodType = 'QRIS' | 'TRANSFER' | 'EWALLET'
+
+/** Metode pembayaran per event yang dikelola Owner. */
+export interface PaymentMethodItem {
+  id: number
+  eventId: number
+  methodType: PaymentMethodType
+  label: string
+  detail?: string
+  accountName?: string
+  qrisImageKey?: string
+  qrisUrl?: string
+  isActive: boolean
+  sortOrder: number
+  /** Jumlah pendaftaran yang sudah memakai metode ini (tidak boleh dihapus permanen). */
+  usageCount: number
+}
+
+export type CostCategory =
+  | 'PIALA' | 'MEDALI' | 'EMAS' | 'SERTIFIKAT' | 'PIALA_ANTI_ZONK' | 'VOUCHER' | 'GOLDEN_TICKET' | 'OPERASIONAL' | 'LAINNYA'
+
+export type CostStatus = 'RENCANA' | 'DIBELI' | 'DIBAYAR'
+
+/** Basis harga satuan biaya: per buah, atau per gram untuk hadiah emas. */
+export type CostUnitBasis = 'PER_UNIT' | 'PER_GRAM'
+
+/** Satu baris buku biaya modal Owner. totalCost = quantity × unitCost
+ *  (× gramsPerUnit bila basis PER_GRAM). */
+export interface CostItem {
+  id: number
+  eventId: number
+  name: string
+  category: CostCategory
+  /** Hadiah yang ditautkan (opsional); biaya Operasional dsb. tanpa tautan. */
+  prizeId?: number
+  quantity: number
+  /** Harga modal per unit; untuk VOUCHER/GOLDEN_TICKET = nilai potongan/hadiah per klaim; untuk PER_GRAM = harga per gram. */
+  unitCost: number
+  unitBasis: CostUnitBasis
+  /** Gram per unit bila basis PER_GRAM (mengikuti berat emas hadiahnya). */
+  gramsPerUnit?: number
+  totalCost: number
+  status: CostStatus
+  purchaseUrl?: string
+  notes?: string
+}
+
+export interface AppUser {
+  id: string
+  name: string
+  email: string
+  role: Exclude<Role, 'PUBLIC'>
+  isActive: boolean
+  /** Apakah akun sudah punya password/PIN (hash tidak pernah diekspos). */
+  hasPassword: boolean
+}
+
+export interface AuditEntry {
+  id: string
+  at: string
+  actor: string
+  action: string
+  detail: string
+}
+
+export interface AppState {
+  currentRole: Role
+  currentUser: AppUser | null
+  activeEventId?: number
+  events: ContestEvent[]
+  registrations: Registration[]
+  winners: Winner[]
+  prizes: Prize[]
+  coupons: Coupon[]
+  users: AppUser[]
+  paymentMethods: PaymentMethodItem[]
+  costItems: CostItem[]
+  auditLog: AuditEntry[]
+  generatedDesigns?: GeneratedDesign[]
+  /** Pengumuman yang sedang tampil di Beranda (banner + seksi). */
+  announcements: Announcement[]
+  /** Notifikasi peserta dari perubahan status (untuk Cek Status). */
+  notifications: ParticipantNotification[]
+  homeSlides: HomeSlide[]
+  faqs: FaqItem[]
+  /** Testimoni kiriman publik yang sudah disetujui Owner. */
+  testimonials: TestimonialItem[]
+  /** Waktu ekspor/cadangan terakhir (ISO) + bagiannya, dari catatan server. */
+  lastExportAt?: string
+  lastExportSection?: string
+  schemaVersion?: number
+  /* LT2 (opsional — slice fondasi lt2 yang tidak ada di live; dipertahankan
+     agar impor & akses state lama tidak patah sampai store/gasMap/seed
+     dimigrasi ke model live): */
+  /** Paket katalog kaya (tipe CatalogPackage) — bedakan dari EventPackage live di event.packages. */
+  eventPackages?: CatalogPackage[]
+  /** Kupon umum per event (Golden Ticket / Voucher kelolaan Owner). */
+  eventCoupons?: EventCoupon[]
+  /** Akun staf lt2 (dengan hash kata sandi). */
+  staffUsers?: StaffUser[]
+  /** Catatan sesi lt2 (bentuk lama — lihat LocalSession). */
+  sessions?: LocalSession[]
+  /** Laporan uji Owner (Test Mode). */
+  testReports?: TestReport[]
+  /** HomeConfig per event versi lt2 (live memakai event.homeConfig). */
+  homeConfigs?: HomeConfig[]
+  /** Alias lt2 untuk `faqs` (dipakai seed/gasMap/store lama). */
+  faqItems?: FaqItem[]
+  /** Meta ekspor lt2. */
+  appMeta?: AppMeta
+}
+
 /* ============================================================================
- * TIPE FONDASI BARU (2026-12-03) — data model untuk Owner/Admin/publik.
+ * TIPE LT2 (dipertahankan dari lt2/app/src/types.ts)
  *
- * Catatan penamaan: `EventPackage` dan `Coupon` di atas adalah tipe legacy yang
- * dipakai wizard daftar, keuangan, dan alur GT/VO lama — TIDAK diubah
- * bentuknya. Tipe baru di bawah memakai nama berbeda agar tidak bertabrakan:
- * `CatalogPackage` = spesifikasi paket kaya (nama, grup, benefit, ikon),
- * `EventCoupon` = kupon umum per event (fixed/percent + appliesToPackageIds).
- * Lihat ~/workspace/lt2/STORE_API.md untuk kontrak lengkap.
+ * Catatan penamaan: `EventPackage` dan `Coupon` di atas adalah tipe live
+ * yang dipakai wizard daftar, keuangan, dan alur GT/VO — TIDAK diubah
+ * bentuknya. Tipe di bawah memakai nama berbeda agar tidak bertabrakan:
+ * `CatalogPackage` = spesifikasi paket kaya, `EventCoupon` = kupon umum
+ * per event. Lihat ~/workspace/lt2/STORE_API.md untuk kontrak lengkap.
  * ========================================================================== */
 
 export type PrizeKind = 'Piala' | 'Medali' | 'Emas' | 'Uang Tunai' | 'Piagam/Sertifikat' | 'Lainnya'
 
-export interface Prize {
+/**
+ * Bentuk Prize lt2 lama (id string, field Indonesia) — JEMBATAN MIGRASI.
+ * Layar live memakai `Prize` (id number, title/cashAmount/prizeType).
+ * gasMap/seed/store masih membangun Prize bentuk ini sampai pekerja data
+ * memigrasikan pemetaan hadiah ke `Prize` live; hapus tipe ini setelah itu.
+ */
+export interface PrizeLocal {
   id: string
   eventId: number
   name: string
@@ -268,7 +621,28 @@ export interface Prize {
   linkedCostId?: string | null
 }
 
-/** Paket katalog kaya (tampilan publik/Admin) — bedakan dari `EventPackage` legacy (event.packages). */
+/**
+ * Bentuk CostItem lt2 lama (id string, kategori/status Indonesia) —
+ * JEMBATAN MIGRASI. Layar live memakai `CostItem` (id number,
+ * kategori/status enum live, unitBasis, totalCost). Hapus setelah
+ * gasMap/seed/store termigrasi.
+ */
+export interface CostItemLocal {
+  id: string
+  eventId: number
+  name: string
+  category: 'Piala' | 'Sertifikat' | 'Piala Anti Zonk' | 'Voucher' | 'Golden Ticket' | 'Operasional' | 'Lainnya'
+  quantity: number
+  /** Harga satuan (Rp). Total baris = quantity × unitCost. */
+  unitCost: number
+  status: 'Rencana' | 'Sudah dibeli' | 'Sudah dibayar'
+  purchaseLink?: string
+  notes?: string
+  /** Hadiah yang terkait (bila ada) — satu baris biaya ↔ satu hadiah. */
+  prizeId?: string | null
+}
+
+/** Paket katalog kaya (tampilan publik/Admin) — bedakan dari `EventPackage` live (event.packages). */
 export interface CatalogPackage {
   id: string
   eventId: number
@@ -286,6 +660,7 @@ export interface CatalogPackage {
   icon: string | null
 }
 
+/** Metode bayar lt2 (id string) — bedakan dari `PaymentMethodItem` live (id number). */
 export interface PaymentMethod {
   id: string
   eventId: number
@@ -297,36 +672,10 @@ export interface PaymentMethod {
   active: boolean
 }
 
-export type CostCategory =
-  | 'Piala'
-  | 'Sertifikat'
-  | 'Piala Anti Zonk'
-  | 'Voucher'
-  | 'Golden Ticket'
-  | 'Operasional'
-  | 'Lainnya'
-
-export type CostStatus = 'Rencana' | 'Sudah dibeli' | 'Sudah dibayar'
-
-export interface CostItem {
-  id: string
-  eventId: number
-  name: string
-  category: CostCategory
-  quantity: number
-  /** Harga satuan (Rp). Total baris = quantity × unitCost. */
-  unitCost: number
-  status: CostStatus
-  purchaseLink?: string
-  notes?: string
-  /** Hadiah yang terkait (bila ada) — satu baris biaya ↔ satu hadiah. */
-  prizeId?: string | null
-}
-
 export type EventCouponKind = 'Golden Ticket' | 'Voucher'
 export type EventCouponStatus = 'ACTIVE' | 'LOCKED' | 'REDEEMED' | 'EXPIRED'
 
-/** Kupon umum per event — bedakan dari `Coupon` legacy (GT/VO terbitan pemenang). */
+/** Kupon umum per event — bedakan dari `Coupon` live (GT/VO terbitan pemenang). */
 export interface EventCoupon {
   id: string
   eventId: number
@@ -346,47 +695,7 @@ export interface EventCoupon {
   lockedAt?: string | null
 }
 
-export interface Announcement {
-  id: string
-  eventId: number
-  title: string
-  body: string
-  kind: 'info' | 'penutupan' | 'pemenang' | 'urgent'
-  startAt?: string
-  endAt?: string
-}
-
-export interface ParticipantNotification {
-  id: string
-  registrationId: string
-  message: string
-  createdAt: string
-  read?: boolean
-}
-
-export interface HomeSlide {
-  id: string
-  eventId: number
-  imageKey: string
-  /** URL relatif publik (mis. 'slides/hero-lomba.webp') — dipakai langsung
-   *  tanpa assetStore; diisi untuk 3 slide builtin live. Slide unggahan
-   *  Owner tetap memakai imageKey (blob IndexedDB). */
-  imageUrl?: string
-  alt: string
-  sortOrder: number
-  visible: boolean
-}
-
-export interface FaqItem {
-  id: string
-  eventId: number
-  question: string
-  answer: string
-  sortOrder: number
-}
-
-export type TestimonialStatus = 'PENDING' | 'APPROVED' | 'HIDDEN'
-
+/** Testimoni lt2 (field `body`, ada eventId) — bedakan dari `TestimonialItem` live (field `quote`). */
 export interface Testimonial {
   id: string
   eventId: number
@@ -411,19 +720,7 @@ export const HOME_SECTION_IDS = [
 
 export type HomeSectionId = (typeof HOME_SECTION_IDS)[number]
 
-export interface HomeConfig {
-  eventId: number
-  heroTitle?: string
-  heroText?: string
-  ctaLabel?: string
-  sections: Record<string, boolean>
-  howToSteps: string[]
-  categoryNote?: string
-  contactTitle?: string
-  contactText?: string
-}
-
-/** Akun staf dengan kredensial (Owner/Admin). Beda dari `AppUser` legacy (tanpa kata sandi). */
+/** Akun staf dengan kredensial (Owner/Admin). Beda dari `AppUser` live (tanpa kata sandi). */
 export interface StaffUser {
   id: string
   name: string
@@ -441,7 +738,12 @@ export interface StaffUser {
   recoveryLockedUntil?: number | null
 }
 
-export interface StaffSession {
+/**
+ * Catatan sesi lt2 lama — JEMBATAN MIGRASI. `StaffSession` (live) adalah
+ * sesi token `{ token, userId, name, email, role }`; bentuk lama ini
+ * dipakai `AppState.sessions` sampai store dimigrasi ke model sesi live.
+ */
+export interface LocalSession {
   id: string
   userId: string
   createdAt: string
@@ -459,51 +761,4 @@ export interface TestReport {
 export interface AppMeta {
   /** Waktu ekspor terakhir (ISO) — CSV per seksi / backup JSON. */
   lastExportAt?: string | null
-}
-
-export interface AppUser {
-  id: string
-  name: string
-  email: string
-  role: Exclude<Role, 'PUBLIC'>
-  isActive: boolean
-}
-
-export interface AuditEntry {
-  id: string
-  at: string
-  actor: string
-  action: string
-  detail: string
-}
-
-export interface AppState {
-  currentRole: Role
-  currentUser: AppUser | null
-  activeEventId?: number
-  events: ContestEvent[]
-  registrations: Registration[]
-  winners: Winner[]
-  coupons: Coupon[]
-  users: AppUser[]
-  auditLog: AuditEntry[]
-  generatedDesigns?: GeneratedDesign[]
-  schemaVersion?: number
-  /** Slice fondasi baru (skema v4). Semua default [] di seed/migrasi. */
-  prizes: Prize[]
-  /** Paket katalog kaya (tipe CatalogPackage) — bedakan dari EventPackage legacy di event.packages. */
-  eventPackages: CatalogPackage[]
-  paymentMethods: PaymentMethod[]
-  costItems: CostItem[]
-  eventCoupons: EventCoupon[]
-  announcements: Announcement[]
-  notifications: ParticipantNotification[]
-  homeSlides: HomeSlide[]
-  faqItems: FaqItem[]
-  testimonials: Testimonial[]
-  homeConfigs: HomeConfig[]
-  staffUsers: StaffUser[]
-  sessions: StaffSession[]
-  testReports: TestReport[]
-  appMeta?: AppMeta
 }

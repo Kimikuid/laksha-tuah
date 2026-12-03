@@ -1,513 +1,672 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Award, CalendarDays, ChevronLeft, ChevronRight, Copy, Check, Gift, Info, ListChecks, Megaphone, Sparkles, Ticket, Users } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Award, Baby, Banknote, CalendarDays, Camera, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Gem, Gift, Info, Instagram, Medal, Megaphone, MessageCircle, ShieldCheck, Sparkles, Star, Ticket, Timer, Trophy, Users } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, Modal, SectionTitle, useToast } from '../../components/ui'
-import { resolveArtwork } from '../../lib/assetStore'
-import { CRITERIA, ctaForStatus, formatDate, OFFICIAL_IG, OFFICIAL_WA, OFFICIAL_WA_LINK, REQUIREMENTS, rupiah } from '../../lib/utils'
-import type { CatalogPackage } from '../../types'
+import { Accordion, AnimatedNumber, Badge, Card, SectionTitle } from '../../components/ui'
+import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
+import { categoryRangeLabel, certificateLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { resolveHomeConfig } from '../../lib/homeConfig'
+import { packageIconFor } from '../../lib/packageIcons'
+import type { PrizeType } from '../../types'
+import type { EventPackage } from '../../types'
+/**
+ * ADAPTASI PORT (W3): lt2 tidak punya src/assets — 3 ilustrasi live disalin
+ * apa adanya ke public/slides/*.webp (ccab4ea), jadi dipakai sebagai URL
+ * relatif (base './'), sama seperti imageUrl slide builtin di seed/gasMap.
+ */
+const heroImg = 'slides/hero-lomba.webp'
+const carouselFotoImg = 'slides/carousel-foto.webp'
+const carouselPialaImg = 'slides/carousel-piala.webp'
 
-const EVENT_STATUS_LABEL: Record<string, string> = {
-  DRAFT: 'Segera hadir',
-  OPEN: 'Pendaftaran dibuka',
-  CLOSED_JUDGING: 'Penjurian berlangsung',
-  ANNOUNCED: 'Pemenang diumumkan',
-  ARCHIVED: 'Event selesai',
-}
+/** Ikon baris hadiah mengikuti jenisnya — medali/emas bukan ikon piala. */
+const prizeRowIcon = (t: PrizeType) =>
+  t === 'MEDALI' ? Medal : t === 'EMAS' ? Gem : t === 'UANG_TUNAI' ? Banknote : t === 'PIAGAM' ? Award : t === 'LAINNYA' ? Gift : Trophy
 
-const ctaTarget = (status: string) => {
-  if (status === 'OPEN') return '/public/daftar'
-  if (status === 'ANNOUNCED' || status === 'ARCHIVED') return '/public/pemenang'
-  if (status === 'CLOSED_JUDGING') return '/public/galeri'
-  return '/public/daftar'
-}
+/** Ikon langkah Cara Ikut mengikuti urutan langkah (langkah dari Owner
+ *  memakai ikon yang sama secara berurutan). */
+const STEP_ICONS = [ClipboardList, Camera, ShieldCheck, Trophy, Ticket, Star]
 
-/** Angka statistik yang menghitung naik (0 → target) saat halaman dibuka. */
-function useCountUp(target: number) {
-  const [value, setValue] = useState(target)
+const TABS = [
+  { id: 'info', label: 'Info', icon: Info },
+  { id: 'paket', label: 'Paket', icon: Ticket },
+  { id: 'hadiah', label: 'Hadiah', icon: Trophy },
+  { id: 'syarat', label: 'Syarat', icon: ClipboardList },
+] as const
+
+type TabId = typeof TABS[number]['id']
+
+/** Sisa waktu pendaftaran menuju tanggal tutup event — diperbarui tiap detik. */
+function useCountdown(closeDate: string) {
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setValue(target)
-      return
-    }
-    let raf = 0
-    const start = performance.now()
-    const duration = 900
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / duration)
-      setValue(Math.round(target * (1 - Math.pow(1 - p, 3))))
-      if (p < 1) raf = requestAnimationFrame(tick)
-    }
-    setValue(0)
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [target])
-  return value
-}
-
-function useCountdown(target: string) {
-  const calc = () => Math.max(0, new Date(target).getTime() - Date.now())
-  const [remaining, setRemaining] = useState(calc)
-  useEffect(() => {
-    const id = window.setInterval(() => setRemaining(calc()), 1000)
-    return () => window.clearInterval(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target])
-  const totalSeconds = Math.floor(remaining / 1000)
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const target = new Date(`${closeDate}T23:59:59`).getTime()
+  const diff = Math.max(0, target - now)
   return {
-    closed: remaining <= 0,
-    days: Math.floor(totalSeconds / 86400),
-    hours: Math.floor((totalSeconds % 86400) / 3600),
-    minutes: Math.floor((totalSeconds % 3600) / 60),
-    seconds: totalSeconds % 60,
+    expired: diff <= 0,
+    days: Math.floor(diff / 86_400_000),
+    hours: Math.floor((diff % 86_400_000) / 3_600_000),
+    minutes: Math.floor((diff % 3_600_000) / 60_000),
+    seconds: Math.floor((diff % 60_000) / 1000),
   }
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+const HERO_SLIDES = [
+  { src: heroImg, alt: 'Ilustrasi anak-anak ceria dengan kamera dan piala lomba foto' },
+  { src: carouselFotoImg, alt: 'Ilustrasi anak memotret dengan kamera mainan di depan deretan foto peserta yang digantung' },
+  { src: carouselPialaImg, alt: 'Ilustrasi anak perempuan mengangkat piala emas di samping kamera' },
+]
+
+/** Peta kunci ilustrasi bawaan → berkas gambar (slide unggahan memakai url blob-nya sendiri). */
+const BUILTIN_SLIDE_SRC: Record<string, string> = {
+  hero: heroImg,
+  foto: carouselFotoImg,
+  piala: carouselPialaImg,
+}
+
+/**
+ * Carousel gambar hero: ketiga ilustrasi berasio 3:2 yang sama dengan
+ * bingkainya, jadi setiap gambar tampil UTUH tanpa terpotong. Berputar
+ * sendiri (autoplay) tiap 4 detik, bisa digeser (swipe), diketuk
+ * panahnya, atau dipilih lewat titik penanda di bawah. Autoplay berhenti
+ * sebentar saat disentuh/digeser/diarahkan kursor atau fokus, dan saat
+ * tab tidak terlihat, lalu lanjut lagi. Titik penanda & penghitung
+ * "n / 3" selalu mengikuti slide aktif, termasuk saat autoplay.
+ */
+function HeroCarousel({ slides }: { slides: { src: string; alt: string }[] }) {
+  const [idx, setIdx] = useState(0)
+  const [isPaused, setIsPaused] = useState(false)
+  const touchX = useRef<number | null>(null)
+  const pauseUntilRef = useRef(0)
+  const count = slides.length
+  const pauseAutoplay = useCallback((ms = 6000) => {
+    pauseUntilRef.current = Date.now() + ms
+  }, [])
+  const go = useCallback((dir: number) => {
+    pauseAutoplay()
+    setIdx((i) => (i + dir + count) % count)
+  }, [count, pauseAutoplay])
+  const goTo = useCallback((i: number) => {
+    pauseAutoplay()
+    setIdx(i)
+  }, [pauseAutoplay])
+
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const t = setInterval(() => {
+      if (document.hidden) return
+      if (isPaused) return
+      if (Date.now() < pauseUntilRef.current) return
+      setIdx((i) => (i + 1) % count)
+    }, 4000)
+    return () => clearInterval(t)
+  }, [count, isPaused])
+
+  // Jumlah slide bisa berubah dari menu Konten Beranda Owner — jaga indeks.
+  useEffect(() => {
+    if (idx >= count) setIdx(0)
+  }, [count, idx])
+
+  return (
+    <div
+      className="photo-frame relative aspect-[3/2] w-full overflow-hidden bg-brand-50"
+      role="group"
+      aria-roledescription="carousel"
+      aria-label="Galeri gambar lomba foto"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft') go(-1)
+        if (e.key === 'ArrowRight') go(1)
+      }}
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => { setIsPaused(false); pauseAutoplay(1500) }}
+      onFocus={() => setIsPaused(true)}
+      onBlur={() => { setIsPaused(false); pauseAutoplay(1500) }}
+      onTouchStart={(e) => { setIsPaused(true); touchX.current = e.touches[0]?.clientX ?? null }}
+      onTouchEnd={(e) => {
+        setIsPaused(false)
+        pauseAutoplay()
+        if (touchX.current === null) return
+        const dx = (e.changedTouches[0]?.clientX ?? touchX.current) - touchX.current
+        touchX.current = null
+        if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1)
+      }}
+    >
+      {slides.map((s, i) => (
+        <img
+          key={s.src}
+          src={s.src}
+          alt={s.alt}
+          aria-hidden={i !== idx}
+          draggable={false}
+          className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${i === idx ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+        />
+      ))}
+      <span className="chip absolute right-2.5 top-2.5 bg-brand-900/70 tabular-nums text-white backdrop-blur-sm" aria-live="polite">
+        {idx + 1} / {count}
+      </span>
+      <button
+        type="button"
+        onClick={() => go(-1)}
+        aria-label="Gambar sebelumnya"
+        className="app-press absolute left-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-brand-800 shadow-md ring-1 ring-brand-900/10 transition hover:bg-white"
+      >
+        <ChevronLeft size={18} />
+      </button>
+      <button
+        type="button"
+        onClick={() => go(1)}
+        aria-label="Gambar berikutnya"
+        className="app-press absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-brand-800 shadow-md ring-1 ring-brand-900/10 transition hover:bg-white"
+      >
+        <ChevronRight size={18} />
+      </button>
+      <div className="absolute inset-x-0 bottom-1.5 flex items-center justify-center">
+        {slides.map((s, i) => (
+          <button
+            key={s.src}
+            type="button"
+            onClick={() => goTo(i)}
+            aria-label={`Tampilkan gambar ${i + 1} dari ${count}`}
+            aria-current={i === idx}
+            className="flex items-center justify-center px-1 py-1.5"
+          >
+            <span className={`block h-2 rounded-full shadow-sm transition-all duration-300 ${i === idx ? 'w-6 bg-brand-700 ring-1 ring-white/70' : 'w-2 bg-white/85 ring-1 ring-brand-900/25'}`} />
+          </button>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 export function Beranda() {
   const { state } = useStore()
-  const toast = useToast()
+  const [detailPkg, setDetailPkg] = useState<EventPackage | null>(null)
+  const [tab, setTab] = useState<TabId>('info')
+  const [syaratMode, setSyaratMode] = useState<'syarat' | 'kriteria'>('syarat')
+  const touchX = useRef<number | null>(null)
   const event = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
     ?? state.events[state.events.length - 1]
-  const homeConfig = event ? state.homeConfigs.find((c) => c.eventId === event.id) ?? null : null
-  const sec = (id: string) => homeConfig?.sections[id] !== false
-
-  const [slideIndex, setSlideIndex] = useState(0)
-  const [paused, setPaused] = useState(false)
-  const [slideUrls, setSlideUrls] = useState<Record<string, string>>({})
-  const [detailPkg, setDetailPkg] = useState<CatalogPackage | null>(null)
-  const [faqOpen, setFaqOpen] = useState<string | null>(null)
-  const touchX = useRef<number | null>(null)
-
-  const regs = useMemo(() => event ? state.registrations.filter((r) => r.eventId === event.id) : [], [event, state.registrations])
-  const approvedRegs = useMemo(() => regs.filter((r) => r.status !== 'PENDING_VERIFY' && r.status !== 'REJECTED'), [regs])
-  const winnersCount = event ? state.winners.filter((w) => w.eventId === event.id).length : 0
-  const totalPhotos = approvedRegs.reduce((sum, r) => sum + r.photos.length, 0)
-  const totalRegs = useCountUp(regs.length)
-  const totalWinners = useCountUp(winnersCount)
-  const totalPhotosCount = useCountUp(totalPhotos)
-  const countdown = useCountdown(event?.closeDate ?? '')
-
-  const now = Date.now()
-  const announcements = useMemo(() => event
-    ? state.announcements.filter((a) => a.eventId === event.id
-      && (!a.startAt || new Date(a.startAt).getTime() <= now)
-      && (!a.endAt || new Date(a.endAt).getTime() >= now))
-    : [], [event, state.announcements, now])
-
-  const slides = useMemo(() => event
-    ? state.homeSlides.filter((s) => s.eventId === event.id && s.visible).sort((a, b) => a.sortOrder - b.sortOrder)
-    : [], [event, state.homeSlides])
-
-  // Foto fallback carousel: foto peserta terverifikasi (maks 3) bila belum ada slide.
-  const fallbackPhotos = useMemo(() => approvedRegs.flatMap((r) => r.photos.map((p) => ({ src: p.rawPhotoUrl, alt: r.childFullName }))).slice(0, 3), [approvedRegs])
-  const carouselImages = useMemo(() => {
-    // Slide builtin memakai imageUrl relatif (public/slides/*.webp) —
-    // langsung dipakai; slide unggahan Owner memakai imageKey (assetStore).
-    if (slides.length > 0) return slides.map((s) => ({ src: s.imageUrl || slideUrls[s.imageKey] || '', alt: s.alt || 'Slide beranda' }))
-    return fallbackPhotos
-  }, [slides, slideUrls, fallbackPhotos])
-
-  useEffect(() => {
-    let alive = true
-    void (async () => {
-      const entries: Record<string, string> = {}
-      for (const s of slides) {
-        if (s.imageUrl) continue
-        const url = await resolveArtwork(s.imageKey)
-        if (url) entries[s.imageKey] = url
-      }
-      if (alive) setSlideUrls(entries)
-    })()
-    return () => { alive = false }
-  }, [slides])
-
-  const reducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  useEffect(() => {
-    if (reducedMotion || paused || carouselImages.length <= 1) return
-    const id = window.setInterval(() => {
-      if (!document.hidden) setSlideIndex((i) => (i + 1) % carouselImages.length)
-    }, 4000)
-    return () => window.clearInterval(id)
-  }, [reducedMotion, paused, carouselImages.length])
-
+  const countdown = useCountdown(event?.closeDate ?? '1970-01-01')
   if (!event) return null
-  const catalogPackages = state.eventPackages
-    .filter((p) => p.eventId === event.id && p.active)
-    .sort((a, b) => a.sortOrder - b.sortOrder)
-  const groups = useMemo(() => {
-    const order = ['Reguler', 'Promo Anti Zonk']
-    const map = new Map<string, CatalogPackage[]>()
-    for (const p of catalogPackages) {
-      const list = map.get(p.group) ?? []
-      list.push(p)
-      map.set(p.group, list)
-    }
-    return [...map.entries()].sort((a, b) => {
-      const ai = order.indexOf(a[0]); const bi = order.indexOf(b[0])
-      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi)
-    })
-  }, [catalogPackages])
-  const prizes = state.prizes.filter((p) => p.eventId === event.id).sort((a, b) => a.sortOrder - b.sortOrder)
-  const faqItems = state.faqItems.filter((f) => f.eventId === event.id).sort((a, b) => a.sortOrder - b.sortOrder)
-  const ctaLabel = homeConfig?.ctaLabel || ctaForStatus(event.status)
-  const heroTitle = homeConfig?.heroTitle || event.title
-  const heroText = homeConfig?.heroText || event.description
-  const howToSteps = homeConfig?.howToSteps?.length ? homeConfig.howToSteps : ['Pilih paket pendaftaran', 'Isi data anak', 'Unggah foto', 'Lakukan pembayaran']
-  const galleryPhotos = approvedRegs.flatMap((r) => r.photos.map((p) => ({ src: p.rawPhotoUrl, alt: r.childFullName }))).slice(0, 6)
-  const approvedTestimonials = state.testimonials.filter((t) => t.eventId === event.id && t.status === 'APPROVED')
-
-  const onTouchStart = (e: React.TouchEvent) => { touchX.current = e.touches[0].clientX; setPaused(true) }
-  const onTouchEnd = (e: React.TouchEvent) => {
-    if (touchX.current !== null && carouselImages.length > 1) {
-      const dx = e.changedTouches[0].clientX - touchX.current
-      if (Math.abs(dx) > 40) setSlideIndex((i) => (i + (dx < 0 ? 1 : -1) + carouselImages.length) % carouselImages.length)
-    }
-    touchX.current = null
-    setPaused(false)
-  }
+  // Tampilan Beranda yang diatur Owner (menu Konten Beranda); tanpa
+  // pengaturan, nilai bakunya persis tampilan yang selama ini tampil.
+  const home = resolveHomeConfig(event.homeConfig)
+  // Hitungan pendaftar dari ringkasan event di server (tersedia untuk
+  // tamu) — daftar pendaftaran lengkap tidak lagi dimuat untuk publik.
+  const totalRegs = event.totalRegistrations ?? 0
+  const approvedRegs = event.approvedCount ?? 0
+  const isOpen = event.status === 'OPEN'
+  // Label status yang ramah dibaca + CTA utama yang mengikuti status
+  // event: tombol "Daftar" hanya muncul saat pendaftaran benar-benar
+  // terbuka. Di luar itu CTA mengarah ke halaman yang relevan (pemenang
+  // / galeri / cek status), bukan ke wizard yang tertutup.
+  const statusLabel = isOpen
+    ? 'Pendaftaran Dibuka'
+    : event.status === 'ANNOUNCED'
+      ? 'Pemenang Diumumkan'
+      : event.status === 'CLOSED_JUDGING'
+        ? 'Penjurian Berlangsung'
+        : event.status === 'DRAFT'
+          ? 'Segera Dibuka'
+          : 'Event Berakhir'
+  const primaryCta = isOpen
+    ? { to: '/public/daftar', label: home.ctaPrimaryLabel }
+    : event.status === 'ANNOUNCED' || event.status === 'ARCHIVED'
+      ? { to: '/public/pemenang', label: 'Lihat Pemenang' }
+      : event.status === 'CLOSED_JUDGING'
+        ? { to: '/public/galeri', label: 'Lihat Galeri Peserta' }
+        : { to: '/public/status', label: 'Cek Status' }
+  const prizes = mainPrizes(event.id, state.prizes)
+  const giveawayPrize = eventPrizes(event.id, state.prizes).find((p) => p.awardGroup === 'GIVEAWAY_LUCKY')
+  const terms = eventTerms(event)
+  const criteria = eventCriteria(event)
+  // Carousel dikelola Owner (menu Konten Beranda): slide aktif dari server;
+  // selama data belum tiba / kosong, tampilkan set bawaan yang sama.
+  // ADAPTASI PORT (W3): HomeSlide lt2 memakai `visible` + `imageUrl`
+  // (seed/gasMap), bukan `isActive` + `url` live — keduanya diterima
+  // (bentuk live didahulukan, bentuk lt2 sebagai fallback). Tanpa ini
+  // slide Owner dari GAS/seed (tanpa isActive/url) terbuang semua dan
+  // carousel selalu jatuh ke 3 slide bawaan.
+  const ownerSlides = state.homeSlides
+    .filter((s) => (s.isActive ?? s.visible ?? true))
+    .map((s) => ({ src: s.url ?? s.imageUrl ?? (s.builtin ? BUILTIN_SLIDE_SRC[s.builtin] : undefined) ?? '', alt: s.alt }))
+    .filter((s) => s.src)
+  const heroSlides = ownerSlides.length > 0 ? ownerSlides : HERO_SLIDES
+  const announcements = state.announcements
+  const bannerAnnouncement = announcements.find((a) => a.kind === 'URGENT') ?? announcements[0]
+  const faqItems = state.faqs.filter((f) => f.isActive)
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      {announcements.length > 0 && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
-          {announcements.map((a) => (
-            <p key={a.id} className="flex items-start gap-2 text-sm text-amber-900">
-              <Megaphone size={16} className="mt-0.5 shrink-0" />
-              <span><strong>{a.title}:</strong> {a.body}</span>
-            </p>
-          ))}
-        </div>
+    <div className="mx-auto flex w-full max-w-5xl flex-col">
+      {/* ===== BANNER PENGUMUMAN — pengumuman aktif dari Owner (urgent
+          didahulukan); hilang otomatis saat dihapus/kedaluwarsa ===== */}
+      {bannerAnnouncement && (
+        <section
+          aria-label="Pengumuman"
+          className={`animate-in mb-2.5 shrink-0 rounded-2xl border px-3.5 py-2.5 md:px-5 md:py-3.5 ${
+            bannerAnnouncement.kind === 'URGENT'
+              ? 'border-brand-800 bg-brand-800 text-white'
+              : 'border-gold-300 bg-gold-50 text-gold-900'
+          }`}
+        >
+          <p className={`flex items-center gap-1.5 text-[10px] font-bold md:text-[11px] ${bannerAnnouncement.kind === 'URGENT' ? 'text-gold-300' : 'text-gold-700'}`}>
+            <Megaphone size={13} /> Pengumuman{bannerAnnouncement.kind === 'URGENT' ? ' penting' : ''}
+          </p>
+          <h2 className="mt-0.5 break-words font-display text-sm font-bold leading-snug md:text-lg">{bannerAnnouncement.title}</h2>
+          <p className={`mt-0.5 break-words text-[11px] leading-relaxed md:text-sm ${bannerAnnouncement.kind === 'URGENT' ? 'text-brand-100' : 'text-gold-800'}`}>{bannerAnnouncement.body}</p>
+        </section>
       )}
-
-      {sec('hero') && (
-        <Card className="!p-0 overflow-hidden">
-          {carouselImages.length > 0 && (
-            <div
-              className="relative aspect-[3/2] w-full overflow-hidden bg-slate-100"
-              onMouseEnter={() => setPaused(true)}
-              onMouseLeave={() => setPaused(false)}
-              onTouchStart={onTouchStart}
-              onTouchEnd={onTouchEnd}
-            >
-              {carouselImages.map((img, i) => (
-                <img
-                  key={img.src + i}
-                  src={img.src}
-                  alt={img.alt}
-                  className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${i === slideIndex ? 'opacity-100' : 'opacity-0'}`}
-                />
-              ))}
-              {carouselImages.length > 1 && (
-                <>
-                  <button
-                    onClick={() => setSlideIndex((i) => (i - 1 + carouselImages.length) % carouselImages.length)}
-                    aria-label="Slide sebelumnya"
-                    className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-slate-900/50 p-2 text-white hover:bg-slate-900/75"
-                  >
-                    <ChevronLeft size={18} />
-                  </button>
-                  <button
-                    onClick={() => setSlideIndex((i) => (i + 1) % carouselImages.length)}
-                    aria-label="Slide berikutnya"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-slate-900/50 p-2 text-white hover:bg-slate-900/75"
-                  >
-                    <ChevronRight size={18} />
-                  </button>
-                  <div className="absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-1.5">
-                    {carouselImages.map((img, i) => (
-                      <button
-                        key={img.src + i}
-                        onClick={() => setSlideIndex(i)}
-                        aria-label={`Ke slide ${i + 1}`}
-                        className={`h-1.5 rounded-full transition-all ${i === slideIndex ? 'w-6 bg-white' : 'w-2.5 bg-white/60'}`}
-                      />
-                    ))}
-                  </div>
-                  <span className="absolute bottom-2 right-2 rounded-full bg-slate-900/60 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
-                    {`${slideIndex + 1} / ${carouselImages.length}`}
-                  </span>
-                </>
+      {/* ===== HERO RINGKAS — bagian atas halaman; ikut tergeser saat
+          halaman di-scroll agar konten tab di bawahnya selalu terjangkau ===== */}
+      <section className="shrink-0 overflow-hidden rounded-[1.75rem] border border-[var(--line)] bg-white shadow-[var(--shadow-soft)]">
+        <div className="grid md:grid-cols-[1.05fr_1fr]">
+          <div className="flex flex-col justify-center px-3.5 py-3 md:px-9 md:py-10">
+            <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+              <span className="chip bg-brand-700 text-white">Event Ke-{event.eventNumber}</span>
+              <Badge tone={isOpen ? 'green' : 'slate'}>{statusLabel}</Badge>
+              <span className="chip bg-gold-100 text-gold-800 ring-1 ring-gold-200">Tema: {event.theme}</span>
+            </div>
+            <h1 className="mt-2 break-words font-display text-[22px] font-extrabold leading-[1.08] text-slate-900 md:mt-4 md:text-[2.6rem] md:leading-[1.05]">
+              {home.heroTitle}
+            </h1>
+            <p className="mt-1.5 max-w-xl break-words text-xs leading-relaxed text-slate-600 md:mt-3 md:text-base md:leading-relaxed">
+              {home.heroText ?? <>{event.description} Terbuka untuk kategori Baby &amp; Kids, usia 0–{monthsToYearsLabel(event.kidsMaxMonths)}.</>}
+            </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 md:mt-6 md:gap-3">
+              <Link to={primaryCta.to} className="btn btn-primary px-3.5 py-2 text-[13px] md:px-5 md:py-3 md:text-base">
+                {primaryCta.label}
+              </Link>
+              {primaryCta.to !== '/public/status' && (
+                <Link to="/public/status" className="btn btn-ghost px-3.5 py-2 text-[13px] md:px-5 md:py-3 md:text-base">{home.ctaSecondaryLabel}</Link>
               )}
             </div>
-          )}
-          <div className="border-b border-[var(--line)] px-6 py-8 md:px-9 md:py-10">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-semibold text-brand-700">Event Ke-{event.eventNumber}</span>
-              <Badge tone={event.status === 'OPEN' ? 'green' : 'slate'}>{EVENT_STATUS_LABEL[event.status] ?? event.status.replace(/_/g, ' ')}</Badge>
-            </div>
-            <h1 className="mt-3 max-w-3xl font-display text-3xl font-bold leading-[1.08] tracking-tight text-slate-900 md:text-5xl">{heroTitle}</h1>
-            <p className="mt-4 max-w-2xl text-sm leading-relaxed text-slate-600 md:text-base">{heroText}</p>
-            <div className="mt-6 flex flex-wrap items-center gap-5">
-              {event.status === 'DRAFT' ? (
-                <span className="btn-primary opacity-60">{ctaLabel}</span>
-              ) : (
-                <Link to={ctaTarget(event.status)} className="btn-primary">{ctaLabel} <ArrowRight size={16} /></Link>
-              )}
-              <Link to="/public/status" className="text-sm font-semibold text-slate-700 transition hover:text-brand-600">Cek Status →</Link>
-            </div>
-            {event.status === 'OPEN' && (
-              <div className="mt-6 rounded-xl bg-brand-50 px-4 py-3">
-                <p className="text-xs font-semibold text-brand-700">Pendaftaran ditutup dalam</p>
-                {countdown.closed ? (
-                  <p className="mt-1 text-sm font-bold text-slate-900">Pendaftaran sudah ditutup</p>
-                ) : (
-                  <p className="mt-1 font-display text-xl font-bold tabular-nums text-slate-900">
-                    {countdown.days} hari · {countdown.hours} jam · {countdown.minutes} mnt · {countdown.seconds} dtk
-                  </p>
-                )}
-                <p className="mt-1 text-xs text-slate-500">Tutup {formatDate(event.closeDate)} · Pengumuman {formatDate(event.announcementDate)}</p>
+            {home.showCountdown && isOpen && !countdown.expired && (
+              <div className="mt-2.5 inline-flex max-w-full flex-wrap items-center gap-2 rounded-2xl bg-brand-800 py-1.5 pl-2.5 pr-3 text-white shadow-[0_8px_20px_-10px_rgba(101,45,63,0.7)] md:mt-5 md:rounded-full" role="timer" aria-label="Sisa waktu pendaftaran">
+                <span className="pulse-dot h-2 w-2 rounded-full bg-gold-400" aria-hidden="true" />
+                <Timer size={14} className="text-gold-300" />
+                <span className="text-[11px] font-semibold text-brand-100 md:text-xs">Pendaftaran ditutup dalam</span>
+                <span className="font-display text-[12px] font-extrabold tabular-nums tracking-wide md:text-sm">
+                  {countdown.days > 0 ? `${countdown.days} hari ` : ''}{pad2(countdown.hours)}:{pad2(countdown.minutes)}:{pad2(countdown.seconds)}
+                </span>
               </div>
             )}
+            {home.showStats && (
+            <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[var(--line)] pt-2.5 md:mt-7 md:gap-3 md:pt-5">
+              <div>
+                <p className="font-display text-base font-extrabold leading-none text-slate-900 md:text-xl"><AnimatedNumber value={totalRegs} /></p>
+                <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Pendaftar event ini</p>
+              </div>
+              <div>
+                <p className="font-display text-base font-extrabold leading-none text-slate-900 md:text-xl"><AnimatedNumber value={approvedRegs} /></p>
+                <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Sudah terverifikasi</p>
+              </div>
+              <div>
+                <p className="font-display text-base font-extrabold leading-none text-brand-700 md:text-xl"><AnimatedNumber value={totalPrizeCash(prizes)} format={rupiah} /></p>
+                <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Total hadiah uang tunai</p>
+              </div>
+            </div>
+            )}
           </div>
-          <div className="grid divide-y divide-[var(--line)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            <div className="px-6 py-4 md:px-9">
-              <p className="text-[11px] font-semibold text-slate-500">Tema</p>
-              <p className="mt-1 font-display text-lg font-bold text-slate-900">{event.theme}</p>
-            </div>
-            <div className="px-6 py-4 md:px-9">
-              <p className="text-[11px] font-semibold text-slate-500">Tutup pendaftaran</p>
-              <p className="mt-1 flex items-center gap-2 text-sm font-semibold text-slate-900"><CalendarDays size={15} className="text-brand-500" />{formatDate(event.closeDate)}</p>
-            </div>
-            <div className="px-6 py-4 md:px-9">
-              <p className="text-[11px] font-semibold text-slate-500">Pengumuman</p>
-              <p className="mt-1 flex items-center gap-2 text-sm font-semibold text-slate-900"><Sparkles size={15} className="text-brand-500" />{formatDate(event.announcementDate)}</p>
-            </div>
+          {/* Carousel foto resmi Laksha di hero: kotak sudut membulat
+              dengan rim marun dan pita emas tipis (kelas .photo-frame),
+              berasio 3:2 sama dengan gambarnya agar tampil utuh. */}
+          <div className="order-first px-3.5 pt-3 md:order-none md:flex md:items-center md:py-7 md:pl-0 md:pr-8">
+            <HeroCarousel slides={heroSlides} />
           </div>
-        </Card>
-      )}
-
-      <div className="grid grid-cols-3 gap-3">
-        {[
-          { label: 'Pendaftar', value: totalRegs, icon: Users },
-          { label: 'Foto peserta', value: totalPhotosCount, icon: Gift },
-          { label: 'Pemenang', value: totalWinners, icon: Award },
-        ].map((s) => (
-          <Card key={s.label} className="!p-4 text-center">
-            <span className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand-600"><s.icon size={17} /></span>
-            <p className="mt-2 font-display text-2xl font-bold tabular-nums text-slate-900">{s.value}</p>
-            <p className="text-[11px] font-medium text-slate-500">{s.label}</p>
-          </Card>
-        ))}
-      </div>
-
-      <div className="sticky top-14 z-20 -mx-1 overflow-x-auto rounded-xl border border-[var(--line)] bg-white/95 px-1 py-1 shadow-sm backdrop-blur">
-        <div className="flex gap-1">
+        </div>
+        {home.showSchedule && (
+        <div className="grid grid-cols-3 divide-x divide-[var(--line)] border-t border-[var(--line)] bg-brand-50/60">
           {[
-            { id: 'info', label: 'Info' },
-            { id: 'paket', label: 'Paket' },
-            { id: 'hadiah', label: 'Hadiah' },
-            { id: 'syarat', label: 'Syarat' },
-          ].map((t) => (
-            <a key={t.id} href={`#${t.id}`} className="flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-center text-sm font-semibold text-slate-600 hover:bg-brand-50 hover:text-brand-700">{t.label}</a>
+            { icon: CalendarDays, label: 'Dibuka', value: formatDate(event.openDate), gold: false },
+            { icon: CalendarDays, label: 'Tutup', value: formatDate(event.closeDate), gold: false },
+            { icon: Sparkles, label: 'Pengumuman', value: formatDate(event.announcementDate), gold: true },
+          ].map((d) => (
+            <div key={d.label} className="flex items-center gap-1.5 px-2.5 py-2 md:gap-3 md:px-6 md:py-3.5">
+              <d.icon size={14} className={`shrink-0 md:size-[18px] ${d.gold ? 'text-gold-600' : 'text-brand-600'}`} />
+              <div className="min-w-0 flex-1">
+                <p className="break-words text-[9px] font-semibold leading-tight text-slate-500 md:text-[11px]">{d.label}</p>
+                <p className="break-words text-[11px] font-bold leading-tight text-slate-900 md:text-sm">{d.value}</p>
+              </div>
+            </div>
           ))}
         </div>
+        )}
+      </section>
+
+      {/* ===== TAB DETAIL — sticky di atas area scroll agar tetap bisa
+          diketuk saat konten tab sedang dibaca ===== */}
+      <div className="sticky top-0 z-20 mt-2.5 grid grid-cols-4 gap-1 rounded-2xl border border-[var(--line)] bg-white p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]" role="tablist" aria-label="Detail lomba">
+        {TABS.map((t) => {
+          const active = tab === t.id
+          return (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(t.id)}
+              className={`app-press flex flex-col items-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition-colors duration-200 sm:flex-row sm:justify-center sm:gap-1.5 sm:py-2 sm:text-xs ${active ? 'bg-brand-700 text-white shadow-[0_6px_16px_-8px_rgba(94,20,46,0.6)]' : 'text-slate-500 hover:bg-brand-50 hover:text-brand-700'}`}
+            >
+              <t.icon size={14} /> {t.label}
+            </button>
+          )
+        })}
       </div>
 
-      {sec('howTo') && (
-        <Card>
-          <SectionTitle title="Cara ikut" subtitle="Empat langkah mudah" />
-          <ol className="space-y-2.5">
-            {howToSteps.map((step, i) => (
-              <li key={`${i}-${step}`} className="flex items-center gap-3 text-sm text-slate-700">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-700">{i + 1}</span>
-                {step}
-              </li>
-            ))}
-          </ol>
-          {homeConfig?.categoryNote && <p className="mt-4 rounded-xl bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-600">{homeConfig.categoryNote}</p>}
-        </Card>
-      )}
-
-      {sec('packages') && (
-        <Card>
-          <div id="paket" className="scroll-mt-28" />
-          <SectionTitle title="Paket pendaftaran" subtitle="1 pendaftar = 1 nomor peserta, berlaku untuk semua foto dalam paket" />
-          {groups.map(([group, pkgs]) => (
-            <div key={group} className="mb-4 last:mb-0">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">{group}</p>
-              <div className="divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-[var(--line)]">
-                {pkgs.map((p) => {
+      {/* ===== PANEL TAB — mengalir mengikuti scroll halaman (bukan area
+          scroll terpisah) agar seluruh isinya selalu terlihat;
+          geser kiri/kanan di HP berpindah tab ===== */}
+      <div
+        key={tab}
+        className="animate-in mt-2.5 pb-2"
+        onTouchStart={(e) => { touchX.current = e.touches[0]?.clientX ?? null }}
+        onTouchEnd={(e) => {
+          if (touchX.current === null) return
+          const dx = (e.changedTouches[0]?.clientX ?? touchX.current) - touchX.current
+          touchX.current = null
+          if (Math.abs(dx) < 56) return
+          const idx = TABS.findIndex((t) => t.id === tab)
+          const next = TABS[idx + (dx < 0 ? 1 : -1)]
+          if (next) setTab(next.id)
+        }}
+      >
+        {tab === 'info' && (
+          <div className="space-y-2.5">
+            {home.showSteps && (
+            <Card dense>
+              <SectionTitle dense title={home.stepsTitle} subtitle={home.stepsSubtitle} />
+              <ol className="grid grid-cols-2 gap-1.5 lg:grid-cols-4">
+                {home.steps.map((s, i) => {
+                  const StepIcon = STEP_ICONS[i % STEP_ICONS.length] ?? ClipboardList
                   return (
-                    <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 bg-white px-4 py-3.5">
-                      <button onClick={() => setDetailPkg(p)} className="min-w-0 flex-1 text-left">
-                        <span className="block text-sm font-semibold text-slate-800">{p.name}</span>
-                        <span className="mt-0.5 block text-xs text-slate-500">{p.photoQuota} foto{p.trophyText ? ` · ${p.trophyText}` : ''}{p.featured ? ' · Paling dipilih' : ''}</span>
-                        <span className="mt-0.5 block text-xs font-medium text-brand-600">Lihat detail paket →</span>
-                      </button>
-                      <span className="font-display text-lg font-bold text-brand-600">{rupiah(p.price)}</span>
-                    </div>
+                  <li key={`${s.title}-${i}`} className="rounded-xl border border-[var(--line)] bg-[var(--canvas)] p-2 md:p-4">
+                    <span className="flex items-center gap-1.5">
+                      <span className="icon-tile h-7 w-7 rounded-lg bg-brand-700 text-white md:h-10 md:w-10 md:rounded-xl"><StepIcon size={17} /></span>
+                      <span className="text-[10px] font-bold text-[var(--dim)] md:text-xs">Langkah {i + 1}</span>
+                    </span>
+                    <p className="mt-1.5 break-words text-[11px] font-bold leading-snug text-slate-900 md:mt-3 md:text-sm">{s.title}</p>
+                    <p className="mt-0.5 break-words text-[10px] leading-relaxed text-slate-500 md:text-xs md:leading-relaxed">{s.text}</p>
+                  </li>
                   )
                 })}
-              </div>
-            </div>
-          ))}
-          <p className="mt-4 flex items-start gap-2 rounded-xl bg-brand-50 px-4 py-3 text-xs leading-relaxed text-brand-900">
-            <Info size={14} className="mt-0.5 shrink-0" />
-            <span><strong>Anak kembar — daftarkan sebagai satu.</strong> Anak kembar cukup satu pendaftaran: satu paket, satu nomor peserta, satu kuota foto, dan satu harga. Isi nama anak kedua di kolom kembar pada formulir pendaftaran.</span>
-          </p>
-          <p className="mt-3 text-xs text-slate-500">{totalRegs} pendaftar tercatat pada event ini. Utamakan foto original tanpa AI, stiker, atau kolase.</p>
-        </Card>
-      )}
+              </ol>
+            </Card>
+            )}
 
-      {sec('prizes') && prizes.length > 0 && (
-        <Card>
-          <div id="hadiah" className="scroll-mt-28" />
-          <SectionTitle title="Hadiah" subtitle="Hadiah per predikat" />
-          <div className="space-y-2">
-            {prizes.map((p) => (
-              <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] px-4 py-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-800">{p.name}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {[p.trophyText, p.certificate, p.scope !== 'Semua' ? `Kategori ${p.scope}` : null].filter(Boolean).join(' · ')}
-                    {p.kind === 'Medali' && p.medalMaterial ? ` · ${p.medalMaterial}${p.medalFinish ? ` ${p.medalFinish}` : ''}` : ''}
-                    {p.kind === 'Emas' && p.goldGrams ? ` · ${p.goldGrams} gram` : ''}
-                  </p>
+            {home.showCategories && (
+            <Card dense>
+              <SectionTitle dense title="Kategori Peserta" subtitle="Ditentukan otomatis dari tanggal lahir anak" />
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                <div className="flex items-center gap-2 rounded-xl border border-brand-100 bg-brand-50 p-2.5">
+                  <span className="icon-tile h-8 w-8 bg-white text-brand-600 ring-1 ring-brand-100"><Baby size={16} /></span>
+                  <div>
+                    <p className="font-display text-[13px] font-bold text-slate-900">Baby</p>
+                    <p className="text-[11px] text-slate-600">{categoryRangeLabel(event, 'BABY')}</p>
+                  </div>
                 </div>
-                {p.cash > 0 && <span className="font-display text-base font-bold text-brand-600">{rupiah(p.cash)}</span>}
+                <div className="flex items-center gap-2 rounded-xl border border-gold-200 bg-gold-50 p-2.5">
+                  <span className="icon-tile h-8 w-8 bg-white text-gold-600 ring-1 ring-gold-200"><Users size={16} /></span>
+                  <div>
+                    <p className="font-display text-[13px] font-bold text-slate-900">Kids</p>
+                    <p className="text-[11px] text-slate-600">{categoryRangeLabel(event, 'KIDS')}</p>
+                  </div>
+                </div>
               </div>
-            ))}
-          </div>
-          {event.isGiveawayActive && <p className="mt-3 text-xs text-slate-500">Juga ada {event.giveawayTitle} untuk peserta yang beruntung.</p>}
-        </Card>
-      )}
+              <p className="mt-2 flex items-start gap-1.5 break-words text-[10px] leading-relaxed text-slate-500 md:text-xs md:leading-relaxed">
+                <CheckCircle2 size={12} className="mt-px shrink-0 text-brand-500" />
+                <span className="min-w-0 flex-1">{home.categoryNote}</span>
+              </p>
+            </Card>
+            )}
 
-      <div className="grid gap-5 md:grid-cols-2">
-        {sec('requirements') && (
-          <Card>
-            <div id="syarat" className="scroll-mt-28" />
-            <SectionTitle title="Syarat Lomba" subtitle="Pastikan foto memenuhi ketentuan berikut" />
-            <ul className="space-y-3">
-              {REQUIREMENTS.map((r, i) => (
-                <li key={i} className="flex gap-3 text-sm text-slate-600">
-                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">{i + 1}</span>
-                  {r}
-                </li>
-              ))}
-            </ul>
+            {(home.showContact || home.showSeries) && (
+            <div className={`grid gap-2.5 ${home.showContact && home.showSeries ? 'lg:grid-cols-2' : ''}`}>
+              {home.showContact && (
+              <Card dense className="border-brand-800 bg-brand-800 text-white">
+                <h2 className="break-words font-display text-[15px] font-bold md:text-xl">{home.contactTitle}</h2>
+                <p className="mt-0.5 break-words text-[11px] leading-relaxed text-brand-100 md:text-sm md:leading-relaxed">{home.contactText}</p>
+                <div className="mt-2.5 flex flex-wrap gap-2 md:mt-5 md:gap-3">
+                  <a href={eventWaLink(event)} target="_blank" rel="noreferrer" className="btn bg-white px-3.5 py-2 text-xs font-bold text-brand-800 shadow-[0_8px_20px_-10px_rgba(0,0,0,0.45)] transition hover:bg-brand-50 active:translate-y-0 md:px-4 md:py-2.5 md:text-sm">
+                    <MessageCircle size={15} /> WhatsApp {eventWa(event)}
+                  </a>
+                  <a href={eventIgLink(event)} target="_blank" rel="noreferrer" className="btn border border-white/40 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-white/10 active:translate-y-0 md:px-4 md:py-2.5 md:text-sm">
+                    <Instagram size={15} /> {eventIg(event)}
+                  </a>
+                </div>
+              </Card>
+              )}
+              {home.showSeries && (
+              <Card dense>
+                <SectionTitle dense title="Seri Event Laksha Tuah" subtitle="Arsip dan siklus event" />
+                <div className="space-y-1.5">
+                  {[...state.events].reverse().map((e) => (
+                    <div key={e.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-2">
+                      <span className="text-xs font-semibold text-slate-700">Event Ke-{e.eventNumber} <span className="font-normal text-slate-400">· Tema {e.theme} · tutup {formatDate(e.closeDate)}</span></span>
+                      <Badge tone={e.status === 'OPEN' ? 'green' : e.status === 'ANNOUNCED' ? 'blue' : 'slate'}>{e.status.replace(/_/g, ' ')}</Badge>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+              )}
+            </div>
+            )}
+
+            {announcements.length > 0 && (
+              <div>
+                <SectionTitle dense title="Pengumuman" subtitle="Kabar terbaru langsung dari panitia" />
+                <div className="space-y-1.5">
+                  {announcements.map((a) => (
+                    <div key={a.id} className={`rounded-xl border p-2.5 md:p-3.5 ${a.kind === 'URGENT' ? 'border-brand-200 bg-brand-50' : 'border-[var(--line)] bg-white'}`}>
+                      <p className="flex flex-wrap items-center gap-1.5">
+                        <span className={`chip ${a.kind === 'URGENT' ? 'bg-brand-700 text-white' : a.kind === 'WINNER' ? 'bg-gold-500 text-white' : 'bg-brand-50 text-brand-700'}`}>
+                          {a.kind === 'URGENT' ? 'Penting' : a.kind === 'WINNER' ? 'Pemenang' : a.kind === 'CLOSING' ? 'Penutupan' : 'Info'}
+                        </span>
+                        <span className="text-[10px] text-slate-400 md:text-[11px]">Mulai {formatDate(a.startsAt)}{a.endsAt ? ` · sampai ${formatDate(a.endsAt)}` : ''}</span>
+                      </p>
+                      <p className="mt-1 break-words text-xs font-bold leading-snug text-slate-900 md:text-sm">{a.title}</p>
+                      <p className="mt-0.5 break-words text-[11px] leading-relaxed text-slate-600 md:text-xs">{a.body}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {home.showFaq && (
+            <div>
+              <SectionTitle dense title="Sering Ditanyakan" subtitle="Ketuk pertanyaan untuk membuka jawabannya" />
+              {faqItems.length > 0 ? (
+                <Accordion items={faqItems.map((f) => ({ title: f.question, content: f.answer }))} />
+              ) : (
+              <Accordion items={[
+                {
+                  title: 'Bagaimana cara mendaftar?',
+                  content: <>Pilih paket di tab <button type="button" onClick={() => setTab('paket')} className="font-bold text-brand-700 underline">Paket</button>, lalu buka halaman Daftar: isi data anak, unggah foto sesuai kuota paket, pilih metode pembayaran (QRIS, transfer, atau e-wallet), dan unggah bukti bayar. Setelah admin memverifikasi, anak mendapat 1 nomor peserta resmi.</>,
+                },
+                {
+                  title: 'Satu pendaftaran bisa untuk berapa anak?',
+                  content: 'Satu pendaftaran berlaku untuk satu anak dan menghasilkan satu nomor peserta, yang dipakai untuk semua foto di dalam paketnya. Pengecualian untuk anak kembar: sepasang kembar boleh jadi satu — satu paket, satu nomor peserta untuk berdua, harga tetap dihitung satu paket (bukan per anak), dan keduanya boleh berfoto berdua dalam satu frame. Tandai opsi anak kembar pada langkah Data Anak saat mendaftar. Untuk anak lain yang bukan kembar, buat pendaftaran terpisah.',
+                },
+                {
+                  title: 'Apa itu Golden Ticket dan Voucher?',
+                  content: 'Kupon apresiasi dari event sebelumnya. Nilai potongan dan paket yang berlaku mengikuti ketentuan kupon yang kamu terima — tidak ada nominal tetap. Masukkan kodenya pada langkah Pembayaran saat mendaftar; potongannya dihitung otomatis.',
+                },
+                {
+                  title: 'Apa bedanya paket Anti Zonk?',
+                  content: 'Paket Promo Anti Zonk sudah termasuk piala sesuai paketnya, jadi peserta pasti membawa pulang piala apa pun hasil penilaian juri. Semua paket Anti Zonk (1 Kaki maupun 2 Kaki) termasuk gratis ongkos kirim untuk wilayah Pulau Jawa.',
+                },
+                {
+                  title: 'Kapan e-sertifikat bisa diunduh?',
+                  content: 'E-sertifikat peserta tersedia di halaman Cek Status setelah pemenang diumumkan. Cari pendaftaran memakai nomor WhatsApp, akun Instagram, atau nomor peserta (harus sama persis dengan data pendaftaran).',
+                },
+              ]} />
+              )}
+            </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'paket' && (
+          <Card dense>
+            <SectionTitle dense title="Paket Pendaftaran" subtitle="1 pendaftar = 1 nomor peserta untuk semua foto · sepasang anak kembar dihitung satu entri" action={
+              isOpen
+                ? <Link to="/public/daftar" className="btn btn-primary px-3.5 py-2 text-xs md:text-sm">Daftar</Link>
+                : <span className="chip bg-slate-100 text-slate-500">Pendaftaran ditutup</span>
+            } />
+            {(() => {
+              const visiblePkgs = event.packages.filter((p) => p.isActive)
+              const cheapestId = cheapestPackageId(visiblePkgs)
+              return (
+                <div className="space-y-3">
+                  {groupPackages(visiblePkgs).map((g) => (
+                    <section key={g.label} aria-label={g.label}>
+                      <div className="mb-1.5 flex items-baseline gap-2.5">
+                        <h3 className={`font-display text-xs font-extrabold md:text-sm ${g.gold ? 'text-gold-700' : 'text-slate-900'}`}>{g.label}</h3>
+                        <span className={`h-px flex-1 ${g.gold ? 'bg-gold-200' : 'bg-[var(--line)]'}`} aria-hidden="true" />
+                      </div>
+                      {g.hint && <p className="-mt-0.5 mb-2 text-[10px] leading-snug text-slate-500 md:text-xs">{g.hint}</p>}
+                      <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {g.items.map((p) => (
+                          <div key={p.id} className={`flex flex-col rounded-2xl border p-2.5 transition-colors duration-300 md:p-4 ${p.includesTrophy ? 'border-gold-300 bg-gold-50/60 hover:border-gold-400' : 'border-[var(--line)] bg-white hover:border-brand-200'}`}>
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="flex min-w-0 items-start gap-2">
+                                {(() => { const PkgIcon = packageIconFor(p); return (
+                                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${p.includesTrophy ? 'bg-gold-500 text-white' : 'bg-brand-50 text-brand-600 ring-1 ring-brand-100'}`}>
+                                    <PkgIcon size={15} />
+                                  </span>
+                                ) })()}
+                                <p className="break-words text-xs font-bold leading-snug text-slate-900 md:text-sm">{p.packageName}</p>
+                              </span>
+                              {isAntiZonkPackage(p) && <span className="chip shrink-0 bg-gold-500 text-white">Anti Zonk</span>}
+                            </div>
+                            {(p.isFeatured || p.id === cheapestId) && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {p.isFeatured && <span className="rounded-full bg-brand-500 px-2 py-0.5 text-[9px] font-bold text-white md:text-[10px]">Paling dipilih</span>}
+                                {p.id === cheapestId && <span className="rounded-full bg-gold-100 px-2 py-0.5 text-[9px] font-bold text-gold-800 ring-1 ring-gold-200 md:text-[10px]">Paling hemat per foto</span>}
+                              </div>
+                            )}
+                            <p className="mt-0.5 break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">{p.photoQuota} foto{packageTrophyText(p) ? ` · termasuk ${packageTrophyText(p).toLowerCase()}` : ''}</p>
+                            {p.benefits.length > 0 && <p className="mt-0.5 break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">{p.benefits.join(' · ')}</p>}
+                            <p className="mt-1.5 font-display text-lg font-extrabold leading-none text-brand-700 md:mt-3 md:text-2xl">{rupiah(p.price)}</p>
+                            <p className="mt-0.5 text-[10px] text-slate-500 md:text-xs">≈ {rupiah(pricePerPhoto(p))} per foto</p>
+                            <div className="mt-auto pt-2 md:pt-4">
+                              <button
+                                onClick={() => setDetailPkg(p)}
+                                aria-label={`Lihat detail ${p.packageName}`}
+                                className="btn btn-ghost w-full px-3 py-1.5 text-[11px] md:py-2 md:text-sm"
+                              >
+                                <Info size={13} /> Lihat Detail Paket
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                  {visiblePkgs.length === 0 && (
+                    <p className="rounded-xl bg-brand-50 p-3 text-center text-xs leading-relaxed text-brand-900">Paket pendaftaran sedang disiapkan panitia — silakan cek lagi nanti atau hubungi panitia lewat WhatsApp.</p>
+                  )}
+                </div>
+              )
+            })()}
+            <p className="mt-2.5 flex items-start gap-2 rounded-xl bg-brand-50 p-2.5 text-[10px] leading-relaxed text-brand-900 md:text-xs md:leading-relaxed">
+              <Ticket size={14} className="mt-0.5 shrink-0" />
+              <span className="min-w-0 flex-1 break-words"><strong>Punya kupon dari event sebelumnya?</strong> Nilai potongan dan paket yang berlaku mengikuti ketentuan kupon yang kamu terima — masukkan kodenya saat pendaftaran dan potongannya dihitung otomatis.</span>
+            </p>
           </Card>
         )}
-        {sec('criteria') && (
-          <Card>
-            <SectionTitle title="Kriteria Penilaian" subtitle="12 poin yang menjadi acuan juri" />
-            <ol className="space-y-3">
-              {CRITERIA.map((c, i) => (
-                <li key={i} className="flex gap-3 text-sm text-slate-600">
-                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">{i + 1}</span>
-                  {c}
-                </li>
+
+        {tab === 'hadiah' && (
+          <Card dense>
+            <SectionTitle dense title="Hadiah Pemenang" subtitle="Juara utama per event, di luar undian & giveaway" />
+            {prizes.length === 0 ? (
+              <p className="rounded-xl bg-brand-50 p-3 text-center text-xs leading-relaxed text-brand-900">Daftar hadiah untuk event ini sedang disiapkan panitia — silakan cek lagi nanti atau hubungi panitia lewat WhatsApp.</p>
+            ) : (
+            <div className="divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-[var(--line)] border-t-[3px] border-t-gold-400">
+              {prizes.map((a, i) => (
+                <div key={a.title} className={`flex items-center justify-between gap-2.5 px-2.5 py-1.5 md:px-4 md:py-3 ${i === 0 ? 'bg-gold-50' : 'bg-white'}`}>
+                  <div className="flex min-w-0 items-center gap-2 md:gap-3">
+                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full md:h-8 md:w-8 ${i === 0 ? 'bg-gold-500 text-white' : 'bg-brand-50 text-brand-600'}`}>
+                      {(() => { const RowIcon = prizeRowIcon(a.prizeType); return <RowIcon size={13} /> })()}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-xs font-bold leading-snug text-slate-900 md:text-sm">{a.title}</p>
+                      <p className="break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">{prizeDetailLine(a) || 'Hadiah juara'}</p>
+                    </div>
+                  </div>
+                  <span className="font-display text-[13px] font-extrabold text-brand-700 md:text-base">{a.cashAmount > 0 ? rupiah(a.cashAmount) : (prizeGiftLabel(a) || certificateLabel(a.certificate))}</span>
+                </div>
               ))}
-            </ol>
-            <div className="mt-6 rounded-xl bg-brand-50 p-4 text-sm text-brand-900">
-              <p className="flex items-center gap-2 font-semibold"><Ticket size={16} /> Punya kupon dari event sebelumnya?</p>
-              <p className="mt-1 text-xs leading-relaxed text-brand-800">Golden Ticket dan Voucher dari event sebelumnya bisa dipakai saat pendaftaran. Masukkan kodenya di langkah pembayaran — diskon dihitung otomatis sesuai ketentuan kupon.</p>
             </div>
+            )}
+            <div className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
+              {event.isGiveawayActive && (
+                <div className="rounded-xl bg-brand-50 p-2.5 text-brand-900">
+                  <p className="flex items-center gap-1.5 break-words text-xs font-bold md:text-sm"><Gift size={13} /> {giveawayPrize?.title ?? event.giveawayTitle ?? 'Giveaway Piala Marmer'}</p>
+                  <p className="mt-0.5 break-words text-[10px] leading-relaxed text-brand-800 md:text-xs md:leading-relaxed">Diundi untuk peserta beruntung di luar juara utama — semua peserta terverifikasi berkesempatan ikut.{giveawayPrize && prizeGiftLabel(giveawayPrize) ? ` Hadiah: ${prizeGiftLabel(giveawayPrize)}.` : ''}</p>
+                </div>
+              )}
+              {event.isAntiZonkActive && (
+                <div className="rounded-xl bg-gold-50 p-2.5 text-gold-900">
+                  <p className="flex items-center gap-1.5 break-words text-xs font-bold md:text-sm"><ShieldCheck size={13} /> Promo Anti Zonk</p>
+                  <p className="mt-0.5 break-words text-[10px] leading-relaxed text-gold-800 md:text-xs md:leading-relaxed">Paket Anti Zonk sudah termasuk piala — ikut lomba tanpa pulang dengan tangan kosong.</p>
+                </div>
+              )}
+            </div>
+          </Card>
+        )}
+
+        {tab === 'syarat' && (
+          <Card dense>
+            <div className="mb-2.5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Syarat dan kriteria">
+              <button role="tab" aria-selected={syaratMode === 'syarat'} onClick={() => setSyaratMode('syarat')} className={`app-press rounded-lg py-1.5 text-[11px] font-bold transition-all duration-200 sm:text-xs ${syaratMode === 'syarat' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>Syarat Lomba · {terms.length}</button>
+              <button role="tab" aria-selected={syaratMode === 'kriteria'} onClick={() => setSyaratMode('kriteria')} className={`app-press rounded-lg py-1.5 text-[11px] font-bold transition-all duration-200 sm:text-xs ${syaratMode === 'kriteria' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}>Kriteria Nilai · {criteria.length}</button>
+            </div>
+            {syaratMode === 'syarat' ? (
+              <>
+                <p className="mb-2 text-[10px] text-slate-500 md:text-sm">{terms.length} ketentuan yang wajib dipenuhi peserta</p>
+                <ul className="space-y-1.5 md:space-y-3">
+                  {terms.map((r, i) => (
+                    <li key={i} className="flex gap-2 text-[11px] leading-relaxed text-slate-600 md:gap-2.5 md:text-sm md:leading-relaxed">
+                      <span className="mt-px flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-brand-700 text-[9px] font-bold text-white md:h-5 md:w-5 md:text-[11px]">{i + 1}</span>
+                      <span className="min-w-0 flex-1 break-words">{r}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <>
+                <p className="mb-2 text-[10px] text-slate-500 md:text-sm">{criteria.length} poin acuan juri menilai setiap foto</p>
+                <ol className="grid gap-x-5 gap-y-1.5 md:gap-y-3 lg:grid-cols-2">
+                  {criteria.map((c, i) => (
+                    <li key={i} className="flex gap-2 text-[11px] leading-relaxed text-slate-600 md:gap-2.5 md:text-sm md:leading-relaxed">
+                      <span className="mt-px flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-gold-500 text-[9px] font-bold text-white md:h-5 md:w-5 md:text-[11px]">{i + 1}</span>
+                      <span className="min-w-0 flex-1 break-words">{c}</span>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
           </Card>
         )}
       </div>
 
-      {announcements.length > 0 && (
-        <Card>
-          <SectionTitle title="Pengumuman" subtitle="Info terbaru dari panitia" />
-          <div className="space-y-3">
-            {announcements.map((a) => (
-              <div key={a.id} className="rounded-xl border border-[var(--line)] px-4 py-3">
-                <div className="flex items-center gap-2">
-                  <Badge tone={a.kind === 'urgent' ? 'red' : a.kind === 'pemenang' ? 'amber' : 'blue'}>{a.kind}</Badge>
-                  <p className="text-sm font-semibold text-slate-800">{a.title}</p>
-                </div>
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{a.body}</p>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      <Card>
-        <div id="info" className="scroll-mt-28" />
-        <SectionTitle title="Pertanyaan umum" subtitle="Jawaban atas pertanyaan yang sering ditanyakan" />
-        {faqItems.length === 0 ? (
-          <p className="text-sm text-slate-500">Belum ada pertanyaan umum untuk event ini.</p>
-        ) : (
-          <div className="divide-y divide-[var(--line)]">
-            {faqItems.map((f) => (
-              <div key={f.id}>
-                <button onClick={() => setFaqOpen(faqOpen === f.id ? null : f.id)} aria-expanded={faqOpen === f.id} className="flex w-full items-center justify-between gap-3 py-3 text-left">
-                  <span className="text-sm font-semibold text-slate-800">{f.question}</span>
-                  <ChevronRight size={16} className={`shrink-0 text-slate-400 transition-transform ${faqOpen === f.id ? 'rotate-90' : ''}`} />
-                </button>
-                {faqOpen === f.id && <p className="pb-3 text-sm leading-relaxed text-slate-600">{f.answer}</p>}
-              </div>
-            ))}
-          </div>
-        )}
-        <p className="mt-4 rounded-xl bg-brand-50 px-4 py-3 text-xs leading-relaxed text-brand-900">
-          <strong>Anak kembar — daftarkan sebagai satu.</strong> Satu pendaftaran untuk anak kembar: satu paket, satu nomor peserta, satu kuota foto, dan satu harga. Nama anak kedua ditulis di kolom kembar saat mengisi data anak.
-        </p>
-      </Card>
-
-      {sec('gallery') && galleryPhotos.length > 0 && (
-        <Card>
-          <SectionTitle title="Galeri peserta" subtitle="Sebagian foto peserta terverifikasi" action={<Link to="/public/galeri" className="text-sm font-semibold text-brand-600">Lihat semua →</Link>} />
-          <div className="grid grid-cols-3 gap-2">
-            {galleryPhotos.map((p, i) => (
-              <img key={p.src + i} src={p.src} alt={p.alt} className="aspect-square w-full rounded-xl object-cover" />
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {sec('testimonials') && approvedTestimonials.length > 0 && (
-        <Card>
-          <SectionTitle title="Testimoni peserta" subtitle="Pengalaman keluarga peserta" action={<Link to="/public/testimoni" className="text-sm font-semibold text-brand-600">Lihat semua →</Link>} />
-          <div className="space-y-3">
-            {approvedTestimonials.slice(0, 2).map((t) => (
-              <blockquote key={t.id} className="rounded-xl border border-[var(--line)] px-4 py-3">
-                <p className="text-sm leading-relaxed text-slate-600">“{t.body}”</p>
-                <p className="mt-2 text-xs font-semibold text-slate-700">{t.name} <span className="font-normal text-slate-400">· {t.role} · {t.eventLabel}</span></p>
-              </blockquote>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      <Card>
-        <SectionTitle title={homeConfig?.contactTitle || 'Hubungi panitia'} subtitle={homeConfig?.contactText || 'Pendaftaran & bantuan'} />
-        <div className="flex flex-wrap gap-2">
-          <a href={OFFICIAL_WA_LINK} target="_blank" rel="noreferrer" className="btn-primary">WhatsApp {OFFICIAL_WA}</a>
-          <a href={`https://instagram.com/${OFFICIAL_IG.replace('@', '')}`} target="_blank" rel="noreferrer" className="btn-ghost">Instagram {OFFICIAL_IG}</a>
-          <Button variant="ghost" onClick={() => { void navigator.clipboard?.writeText(OFFICIAL_WA).then(() => toast('Nomor WhatsApp disalin.')).catch(() => toast('Gagal menyalin nomor.', 'error')) }}>
-            <Copy size={14} /> Salin nomor WA
-          </Button>
-        </div>
-        <p className="mt-4 flex items-center gap-2 text-xs text-slate-500"><ListChecks size={14} /> Ikuti alur: daftar → verifikasi → generate aset → pengumuman.</p>
-      </Card>
-
-      <Modal open={!!detailPkg} onClose={() => setDetailPkg(null)} title="Detail paket">
-        {detailPkg && (
-          <div>
-            <p className="font-display text-lg font-bold text-slate-900">{detailPkg.name}</p>
-            <p className="mt-1 text-sm text-slate-500">{detailPkg.group} · {detailPkg.photoQuota} foto</p>
-            <p className="mt-3 font-display text-2xl font-bold text-brand-600">{rupiah(detailPkg.price)}</p>
-            {detailPkg.trophyText && <p className="mt-2 text-sm text-slate-700">Termasuk {detailPkg.trophyText}.</p>}
-            {detailPkg.benefits.length > 0 && (
-              <ul className="mt-3 space-y-1.5">
-                {detailPkg.benefits.map((b) => (
-                  <li key={b} className="flex items-center gap-2 text-sm text-slate-600"><Check size={14} className="text-emerald-500" /> {b}</li>
-                ))}
-              </ul>
-            )}
-            <p className="mt-4 rounded-xl bg-brand-50 px-4 py-3 text-xs leading-relaxed text-brand-900">
-              <strong>Anak kembar — daftarkan sebagai satu.</strong> Satu paket ini berlaku untuk satu pendaftaran kembar (satu nomor peserta, satu kuota foto, satu harga).
-            </p>
-            <div className="mt-4 flex gap-2">
-              <Link to="/public/daftar" className="btn-primary flex-1 text-center">Daftar dengan paket ini</Link>
-              <Button variant="ghost" onClick={() => setDetailPkg(null)}>Tutup</Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <PackageDetailModal
+        pkg={detailPkg}
+        open={!!detailPkg}
+        onClose={() => setDetailPkg(null)}
+        giveawayActive={event.isGiveawayActive}
+        prizes={prizes}
+        paymentSummary={
+          state.paymentMethods.some((m) => m.eventId === event.id && m.isActive)
+            ? state.paymentMethods.filter((m) => m.eventId === event.id && m.isActive).map((m) => m.label).join(' · ')
+            : undefined
+        }
+      />
     </div>
   )
 }

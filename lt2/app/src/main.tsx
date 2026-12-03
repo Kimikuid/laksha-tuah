@@ -1,11 +1,8 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
-import '@fontsource/inter/latin-400.css'
-import '@fontsource/inter/latin-500.css'
-import '@fontsource/inter/latin-600.css'
-import '@fontsource/inter/latin-700.css'
-import '@fontsource/inter/latin-800.css'
+// Font Inter dimuat SATU kali lewat @font-face di ./index.css (woff2
+// @fontsource, self-hosted) — jangan tambah impor @fontsource di sini.
 import './index.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

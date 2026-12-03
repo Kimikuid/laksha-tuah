@@ -2,30 +2,134 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Inter self-hosted dari paket @fontsource/inter (SIL OFL 1.1): hanya
+   subset latin + format woff2 untuk bobot yang dipakai UI, dirujuk dari
+   node_modules agar bundler mengeluarkannya sebagai aset lokal. Tidak
+   ada lagi fetch ke Google Fonts — font tetap tampil saat offline.
+   SATU-SATUNYA cara font dimuat: blok @font-face ini. Impor CSS
+   @fontsource di main.tsx SUDAH DIHAPUS agar tidak ganda. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("../node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url("../node_modules/@fontsource/inter/files/inter-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url("../node_modules/@fontsource/inter/files/inter-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url("../node_modules/@fontsource/inter/files/inter-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 800;
+  src: url("../node_modules/@fontsource/inter/files/inter-latin-800-normal.woff2") format("woff2");
+}
+
+/* Identitas Laksha Tuah — port theme.css live (Tailwind v4) ke Tailwind v3:
+   blok @theme live DIBUANG (tokennya pindah ke tailwind.config.js);
+   var(--color-brand-*) / var(--color-gold-*) / var(--font-sans) /
+   var(--font-display) yang disediakan @theme di v4 diganti nilai HEX /
+   stack font literal di bawah, karena Tailwind v3 tidak menyediakannya.
+   Frame foto resmi berbentuk KOTAK SUDUT MEMBULAT yang simpel dan
+   elegan — rim marun dengan pita emas tipis (seperti master PSD) —
+   dipakai di hero, kartu status, galeri, dan picker paket. Sisanya
+   tenang: kanvas krem, permukaan putih, marun dusty sebagai blok aksi
+   utama, garis emas tipis hanya untuk pemenang.
+   Token warna (6): krem #FAF6EF · putih #FFFFFF · marun #7C1D3E ·
+   marun dalam #5E142E · emas #BD8A24 (emas muda #EAD9A8) · tinta #2B2326.
+   Tipografi: Inter saja; display 700/800 dengan letter-spacing -0,02em;
+   semua label sentence case, tanpa ALL-CAPS bertracking. */
+
 :root {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
-  color: #0f172a;
-  background: #faf6ef;
-  --header-h: 3.5rem;
-  --nav-h: 3.25rem;
-  --brand-ink: #7c1d3e;
-  --brand-deep: #5e142e;
-  --gold: #bd8a24;
-  --gold-pale: #ead9a8;
+  color-scheme: light;
+  --bg: #faf6ef;
   --surface: #ffffff;
+  --surface-alt: #f5efe4;
+  --text: #2b2326;
+  --dim: #8a7a7e;
+  --border: #ede3d8;
+  --accent: #7c1d3e;
+  --accent-soft: #f5e2e7;
+  --radius: 12px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-alt);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+  /* Token aplikasi */
+  --header-h: 3.5rem;
+  /* Tinggi nyata bilah navigasi bawah (isi ~3.75rem + safe-area). Navbar
+     menempati ruang layout sendiri sehingga token ini hanya dipakai
+     untuk mengangkat toast di atas navbar — bukan lagi padding konten. */
+  --nav-h: 3.5rem;
+  --brand-ink: #5e142e;
+  --gold-ink: #85611b;
   --canvas: #faf6ef;
-  --line: #eadfd2;
+  --line: #ede3d8;
 }
 
 * { box-sizing: border-box; }
 
-html { -webkit-tap-highlight-color: transparent; }
+html { -webkit-tap-highlight-color: transparent; scroll-behavior: smooth; height: 100%; }
 
 body {
   margin: 0;
-  min-height: 100vh;
+  min-height: 100dvh;
   background: var(--canvas);
+  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  color: var(--text);
 }
+
+/* ===== Fit selayar (mobile app shell) =====
+   Di HP/tablet potret, body dikunci setinggi viewport (100dvh) dan tidak
+   ikut scroll — yang scroll hanya area konten <main> di dalam Layout.
+   Hasilnya seperti aplikasi native: header + navigasi bawah selalu pas
+   di layar, halaman tidak memanjang keluar viewport. */
+@media (max-width: 1023.98px) {
+  body { height: 100dvh; overflow: hidden; }
+  .card { padding: 0.75rem; border-radius: 1rem; }
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+
+  /* ===== Pemadatan mobile =====
+     Skala komponen diperkecil khusus layar kecil agar lebih banyak konten
+     muat selayar dan tampilan detail tidak scroll panjang: padding tombol,
+     input, kartu, dan chip menyusut; teks dasar sedikit lebih kecil.
+     Target sentuh tetap ≥32px lewat min-height di layer base. */
+  .btn, .btn-primary, .btn-dark, .btn-ghost, .btn-danger {
+    padding: 0.5rem 0.8rem;
+    font-size: 0.8125rem;
+    border-radius: 0.625rem;
+  }
+  .input { padding: 0.5rem 0.7rem; font-size: 0.8125rem; border-radius: 0.625rem; }
+  .select, select.input { padding-right: 2rem; background-position: right 0.55rem center; background-size: 0.9375rem 0.9375rem; }
+  .label { margin-bottom: 0.25rem; font-size: 12px; }
+  .chip { padding: 0.1875rem 0.5rem; font-size: 0.6875rem; }
+  .icon-tile { height: 2rem; width: 2rem; border-radius: 0.625rem; }
+}
+
+/* Area scroll internal yang halus & tidak menembus ke halaman induk. */
+.fit-scroll { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
 
 button, input, select, textarea { font: inherit; }
 button { touch-action: manipulation; }
@@ -40,79 +144,309 @@ button { touch-action: manipulation; }
 ::selection { background: #ead9a8; color: #5e142e; }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #d9c8b8; border-radius: 999px; }
+::-webkit-scrollbar-thumb { background: #e0cfba; border-radius: 999px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+
+  /* Kelancaran yang menjawab aksi: elemen interaktif bertransisi halus
+     (warna, garis, bayangan) dan tombol memberi umpan balik tekan.
+     Tidak ada animasi masuk otomatis di konten. */
+  button, a, select, summary, [role="button"] {
+    transition-property: color, background-color, border-color, box-shadow, opacity;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  input, textarea {
+    transition-property: color, background-color, border-color, box-shadow, opacity;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  button:not(:disabled), select, summary, [role="button"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  button:not(:disabled):active, [role="button"]:active { transform: scale(0.98); }
+}
+
+/* Kelas komponen aplikasi, ditulis sebagai CSS biasa di layer components
+   agar utilitas Tailwind tetap bisa menimpanya. */
 @layer components {
   .card {
-    @apply rounded-2xl border border-[var(--line)] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)];
-  }
-  .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
-  }
-  .btn-primary {
-    @apply btn bg-brand-500 text-white hover:bg-brand-600;
-  }
-  .btn-dark { @apply btn bg-slate-900 text-white hover:bg-slate-800; }
-  .btn-ghost { @apply btn border border-[var(--line)] bg-white text-slate-700 hover:border-brand-300 hover:bg-brand-50; }
-  .btn-danger { @apply btn bg-rose-600 text-white hover:bg-rose-700; }
-  .input {
-    @apply w-full rounded-xl border border-[var(--line)] bg-white px-3.5 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand-400 focus:ring-2 focus:ring-brand-100;
-  }
-  .label { @apply mb-1.5 block text-[11px] font-semibold text-slate-500; }
-  .chip { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold; }
-  .nav-glass { @apply border-t border-[var(--line)] bg-white/95; }
-  .soft-card { @apply rounded-2xl border border-white/70 bg-white/90 shadow-[0_10px_35px_-20px_rgba(15,23,42,0.45)] backdrop-blur-sm; }
-  .icon-tile { @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-xl; }
-  .panel-flat { @apply rounded-2xl border border-[var(--line)] bg-white; }
-  /* Bingkai foto: persegi panjang membulat, rim marun 2px + pita emas pucat (PSD master v5.2).
-     Tanpa lengkung atas di mana pun. */
-  .photo-frame {
-    border: 2px solid #7c1d3e;
-    border-radius: 14px;
-    box-shadow: 0 0 0 3px #ead9a8, 0 1px 3px rgba(94, 20, 46, 0.18);
+    border-radius: 1.125rem;
+    border: 1px solid var(--line);
     background: #fff;
-    overflow: hidden;
+    box-shadow: 0 1px 2px rgba(94, 20, 46, 0.05);
+    padding: 1.25rem;
+    transition: border-color 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .photo-frame > img {
-    display: block;
+  /* Kelas varian (.btn-primary dkk.) membawa gaya dasar yang sama dengan
+     .btn: tautan/tombol yang memakai variannya saja tetap tampil utuh. */
+  .btn, .btn-primary, .btn-dark, .btn-ghost, .btn-danger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    padding: 0.625rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.25;
+    text-decoration: none;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: color 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    cursor: pointer;
+    border: 1px solid transparent;
+    background: transparent;
+  }
+  /* Aksi utama = blok marun solid; marun dalam untuk penekanan kedua. */
+  .btn-primary { background: #7c1d3e; color: #fff; box-shadow: 0 10px 22px -12px rgba(94, 20, 46, 0.55); }
+  .btn-primary:hover { background: #5e142e; box-shadow: 0 12px 26px -12px rgba(94, 20, 46, 0.6); }
+  .btn-dark { background: #5e142e; color: #fff; box-shadow: 0 10px 22px -12px rgba(71, 16, 34, 0.55); }
+  .btn-dark:hover { background: #471022; box-shadow: 0 12px 26px -12px rgba(71, 16, 34, 0.6); }
+  .btn-ghost { border-color: var(--line); background: #fff; color: #4a3f42; }
+  .btn-ghost:hover { border-color: #dda0b2; background: #faf3f4; color: #7c1d3e; box-shadow: 0 8px 18px -14px rgba(94, 20, 46, 0.35); }
+  .btn-danger { background: #e11d48; color: #fff; box-shadow: 0 8px 20px -10px rgba(190, 18, 60, 0.5); }
+  .btn-danger:hover { background: #be123c; }
+  .btn:active, .btn-primary:active, .btn-dark:active, .btn-ghost:active, .btn-danger:active { transform: scale(0.97); }
+  .btn:disabled, .btn-primary:disabled, .btn-dark:disabled, .btn-ghost:disabled, .btn-danger:disabled { cursor: not-allowed; opacity: 0.5; transform: none; box-shadow: none; }
+  .input {
     width: 100%;
-    height: 100%;
-    object-fit: cover;
+    border-radius: 0.75rem;
+    border: 1px solid var(--line);
+    background: #fff;
+    padding: 0.625rem 0.875rem;
+    font-size: 0.875rem;
+    outline: none;
+    transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    color: var(--text);
   }
-  /* Tab bar yang menempel di bawah header (dipakai Beranda). */
-  .sticky-tabs {
-    position: sticky;
-    top: var(--header-h);
-    z-index: 10;
-    background: var(--canvas);
+  .input::placeholder { color: #b3a3a6; }
+  .input:focus { border-color: #c4718d; box-shadow: 0 0 0 2px #f5e2e7; }
+  .input:hover { border-color: #ebc6d0; }
+  .input:disabled { background: var(--surface-alt); color: #8a7a7e; cursor: not-allowed; opacity: 0.75; }
+
+  /* ===== Dropdown / select — gaya menyatu dengan tema =====
+     Sebelumnya <select> hanya memakai .input, jadi panah & tampilannya
+     masih bawaan browser/OS (abu-abu, beda tinggi, beda font di tiap
+     perangkat). Kini semua select — lewat komponen Select maupun
+     <select class="input"> langsung — tampil sama: permukaan putih,
+     sudut membulat, panah chevron marun kustom, ring fokus marun,
+     teks terpotong rapi dengan ellipsis, dan status hover/disabled
+     yang jelas. Aturan option/optgroup di bawah hanya cadangan untuk
+     <select> asli yang mungkin tersisa: pemilih utama aplikasi kini
+     memakai dropdown buatan (komponen Select di ui.tsx, gaya
+     .select-trigger) yang daftar opsinya dirender di dalam halaman
+     dan menyatu penuh dengan tema. */
+  .select, select.input {
+    appearance: none;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    max-width: 100%;
+    padding-right: 2.25rem;
+    font-weight: 500;
+    cursor: pointer;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+    background-color: #fff;
+    background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c1d3e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='m6 9 6 6 6-6'/%3e%3c/svg%3e");
+    background-repeat: no-repeat;
+    background-position: right 0.7rem center;
+    background-size: 1rem 1rem;
   }
+  .select:hover, select.input:hover { border-color: #dda0b2; background-color: #faf3f4; }
+  .select:focus, select.input:focus { border-color: #c4718d; background-color: #fff; box-shadow: 0 0 0 3px #f5e2e7; }
+  .select:disabled, select.input:disabled {
+    background-color: var(--surface-alt);
+    color: #8a7a7e;
+    cursor: not-allowed;
+    opacity: 0.75;
+    background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a7a7e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='m6 9 6 6 6-6'/%3e%3c/svg%3e");
+  }
+  .select option, select.input option {
+    font-family: inherit;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--text);
+    background: #fff;
+  }
+  .select option:checked, select.input option:checked { background: #f5e2e7; color: #5e142e; font-weight: 700; }
+  .select option:disabled, select.input option:disabled { color: #b3a3a6; }
+  .select optgroup, select.input optgroup { font-family: inherit; font-weight: 700; color: #5e142e; background: #fff; }
+
+  /* ===== Pemicu dropdown buatan (komponen Select di ui.tsx) =====
+     Daftar opsi <select> asli digambar OS di luar halaman sehingga
+     tidak pernah bisa ikut tema; komponen Select kini merender daftar
+     opsinya sendiri sebagai panel HTML (.dropdown-panel/.dropdown-item
+     di bawah). Pemicunya adalah <button> bergaya .input yang sama:
+     permukaan putih membulat, teks terpotong ellipsis, chevron marun
+     (ikon, bukan gambar latar) yang berputar saat panel terbuka. */
+  .select-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    text-align: left;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .select-trigger:hover { border-color: #dda0b2; background-color: #faf3f4; }
+  .select-trigger:focus { border-color: #c4718d; background-color: #fff; box-shadow: 0 0 0 3px #f5e2e7; }
+  .select-trigger:disabled { background: var(--surface-alt); color: #8a7a7e; cursor: not-allowed; opacity: 0.75; box-shadow: none; }
+
+  /* Pemilih tanggal memakai ikon kalender bawaan browser yang juga
+     belum bergaya — samakan warnanya dengan tema dan beri area
+     sentuh yang jelas. */
+  .input[type="date"] { cursor: pointer; }
+  .input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.55;
+    padding: 0.15rem;
+    margin-left: 0.25rem;
+    border-radius: 0.375rem;
+  }
+  .input[type="date"]:hover::-webkit-calendar-picker-indicator { opacity: 0.95; background: #faf3f4; }
+  .input[type="date"]:focus::-webkit-calendar-picker-indicator { opacity: 0.95; }
+
+  /* Panel menu dropdown kustom (mis. pemilih event di header staf):
+     satu gaya bersama agar tidak lagi memakai abu slate bawaan. */
+  .dropdown-panel {
+    border: 1px solid var(--line);
+    border-radius: 1rem;
+    background: #fff;
+    box-shadow: 0 20px 40px -16px rgba(94, 20, 46, 0.28), 0 4px 12px -6px rgba(94, 20, 46, 0.12);
+    padding: 0.375rem;
+  }
+  .dropdown-item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.5rem;
+    border-radius: 0.625rem;
+    padding: 0.5rem 0.625rem;
+    text-align: left;
+    font-size: 0.75rem;
+    transition: background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .dropdown-item:hover { background: #faf3f4; }
+  .dropdown-item[data-active="true"] { background: #faf3f4; color: #5e142e; font-weight: 600; }
+  /* Label selalu sentence case — tidak pernah ALL-CAPS bertracking. */
+  .label {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-size: 12px;
+    font-weight: 600;
+    color: #8a7a7e;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 999px;
+    padding: 0.25rem 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .nav-glass {
+    border-top: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.98);
+    box-shadow: 0 -10px 28px -18px rgba(94, 20, 46, 0.22);
+  }
+  .soft-card {
+    border-radius: 1.125rem;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 10px 35px -20px rgba(94, 20, 46, 0.4);
+  }
+  .icon-tile {
+    display: flex;
+    height: 2.5rem;
+    width: 2.5rem;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.75rem;
+  }
+  .panel-flat { border-radius: 1.125rem; border: 1px solid var(--line); background: #fff; }
+}
+
+/* ===== Frame foto resmi Laksha — kotak sudut membulat =====
+   Bingkai foto peserta resmi: persegi dengan sudut membulat lembut,
+   rim marun dan pita emas tipis di luarnya (meniru master PSD v5.2,
+   radius ±56px pada kanvas 1254px). Dipakai di hero dan foto pemenang;
+   varian -sm untuk foto kecil. */
+.photo-frame {
+  border-radius: 1.125rem;
+  border: 2px solid #7c1d3e;
+  box-shadow: 0 0 0 3px #ead9a8, 0 18px 36px -18px rgba(94, 20, 46, 0.45);
+}
+.photo-frame-sm {
+  border-radius: 0.75rem;
+  border: 2px solid #7c1d3e;
+  box-shadow: 0 0 0 2px #ead9a8;
 }
 
 .font-display {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   letter-spacing: -0.02em;
 }
 
-.animate-in { animation: fadeUp .35s cubic-bezier(.22,1,.36,1) both; }
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+/* ===== Gerak: hanya menjawab aksi pengguna =====
+   Perpindahan halaman/peran = crossfade polos (tanpa geser naik).
+   Panel tab & langkah wizard berganti dengan fade singkat saat dipilih.
+   Sheet, modal, dan lightbox muncul karena diketuk — animasinya
+   menunjukkan dari mana panel itu datang. */
+.animate-page { animation: fadeIn 0.28s ease both; }
+.animate-in { animation: fadeIn 0.22s ease both; }
+.animate-fade { animation: fadeIn 0.25s ease both; }
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-modal { animation: modalIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes modalIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes pop {
-  0% { opacity: 0; transform: scale(.94); }
+  0% { opacity: 0; transform: scale(0.94); }
   100% { opacity: 1; transform: scale(1); }
 }
-.animate-pop { animation: pop .25s cubic-bezier(.22,1,.36,1) both; }
+.animate-pop { animation: pop 0.25s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
-@keyframes floaty {
-  from { transform: translate3d(0, 0, 0); }
-  to { transform: translate3d(0, -14px, 0); }
+@keyframes sheetUp {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-sheet { animation: sheetUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+.animate-zoom { animation: zoomIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes zoomIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
 }
 
-.safe-bottom { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--nav-h) + 0.75rem); }
-.app-press { @apply transition active:scale-[0.97]; }
+.safe-bottom { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--nav-h) + 0.5rem); }
+.app-press { transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+.app-press:active { transform: scale(0.96); }
+
+/* Akordeon: tinggi dibuka-tutup lewat grid-rows agar transisinya mulus. */
+.acc-panel { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+.acc-panel[data-open="true"] { grid-template-rows: 1fr; }
+.acc-inner { overflow: hidden; min-height: 0; }
+
+/* Titik hitung mundur berdenyut lembut agar terasa "live". */
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+.pulse-dot { animation: pulseDot 1.6s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

@@ -1,241 +1,226 @@
-import { Camera, Crown, ShieldCheck, UserRound, ArrowRight, LogOut, KeyRound } from 'lucide-react'
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useState, type FormEvent } from 'react'
+import { Camera, Crown, KeyRound, Loader2, LogIn, ShieldCheck, UserRound } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
-import { Button, Card, Input, useToast } from '../components/ui'
 import { roleHome } from '../components/Layout'
-import { hashPassword } from '../lib/hash'
-import { uid } from '../lib/utils'
-import type { Role, StaffUser } from '../types'
+import { Button, Input, RecoveryCodeDisplay, useToast } from '../components/ui'
 
-const roleLabel: Record<Exclude<Role, 'PUBLIC'>, string> = { ADMIN: 'Admin', OWNER: 'Owner' }
-
+/**
+ * Layar masuk staf. Tiga keadaan:
+ * 1. Setup pertama kali (belum ada akun staf yang punya password): Owner
+ *    mengatur nama, email, dan password/PIN-nya SENDIRI — tidak ada
+ *    kredensial bawaan di mana pun. Setelah setup, kode pemulihan sekali
+ *    tampil ditunjukkan sebelum masuk ruang kerja.
+ * 2. Login biasa: email + password akun staf yang dibuat Owner.
+ * 3. Lupa password (khusus Owner): email + kode pemulihan sekali pakai →
+ *    atur password baru, langsung masuk, dan kode pemulihan BARU
+ *    ditunjukkan sekali (kode lama gugur). Akun Admin yang lupa password
+ *    minta diatur ulang oleh Owner dari menu Akun.
+ * Portal publik selalu terbuka tanpa login.
+ */
 export function Login() {
-  const { state, loginStaff, setRole, logout, saveStaffUser, verifyRecoveryCode, gasEnabled, gasLogin, gasSetupOwner, gasResetPasswordWithCode } = useStore()
+  const { state, gasEnabled, session, signIn, setupOwner, recoverWithCode } = useStore()
   const navigate = useNavigate()
   const toast = useToast()
-
+  // ADAPTASI PORT (W3): live memakai api.getAuthStatus() (react-query)
+  // untuk needsSetup; lt2 tidak punya api itu — diturunkan dari state
+  // seperti Login lt2 sebelumnya: tanpa sesi GAS, daftar staf tidak
+  // terkirim server sehingga "belum ada akun staf sama sekali" adalah
+  // satu-satunya sinyal setup; lokal: Owner utama belum punya hash kata
+  // sandi. BATAS: di mode GAS tanpa sesi, setup bisa tampil walau Owner
+  // sudah ada (server menolak setupOwner bila Owner sudah ada — errornya
+  // ditampilkan di form); tidak ada aksi getAuthStatus di GAS.
   const staffUsers = state.staffUsers ?? []
   const primaryOwner = staffUsers.find((u) => u.isPrimaryOwner) ?? staffUsers.find((u) => u.role === 'OWNER')
-  // First-run: belum ada Owner, atau Owner utama belum punya kata sandi.
-  // Tidak ada kata sandi default di mana pun — Owner mengaturnya di sini.
-  // Mode GAS: GAS tidak pernah mengirim hash kata sandi, jadi "belum punya
-  // kata sandi" tidak bisa dideteksi dari state — setup hanya bila belum
-  // ada akun staf sama sekali; selebihnya lewat form login (server yang
-  // memutuskan apakah akun sudah punya kata sandi).
   const needsSetup = gasEnabled ? staffUsers.length === 0 : (!primaryOwner || !primaryOwner.passwordHash)
 
-  const [mode, setMode] = useState<'login' | 'forgot'>(needsSetup ? 'login' : 'login')
+  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [info, setInfo] = useState('')
+  const [mode, setMode] = useState<'login' | 'recover' | 'recovered' | 'setupCode'>('login')
+  const [recEmail, setRecEmail] = useState('')
+  const [recCode, setRecCode] = useState('')
+  const [recNewPw, setRecNewPw] = useState('')
+  const [recConfirm, setRecConfirm] = useState('')
+  const [freshCode, setFreshCode] = useState('')
 
-  // Setup Owner pertama.
-  const [setupName, setSetupName] = useState('')
-  const [setupEmail, setSetupEmail] = useState('')
-  const [setupPass, setSetupPass] = useState('')
-  const [setupRetype, setSetupRetype] = useState('')
-
-  // Lupa kata sandi (kode pemulihan diterbitkan Owner yang sedang masuk).
-  const [forgotEmail, setForgotEmail] = useState('')
-  const [forgotCode, setForgotCode] = useState('')
-  const [forgotPass, setForgotPass] = useState('')
-  const [forgotRetype, setForgotRetype] = useState('')
-
-  const goHome = (role: Role) => navigate(roleHome[role])
-
-  const handleLogin = (e: React.FormEvent) => {
+  const submitSetup = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
-    if (!gasEnabled) {
-      const res = loginStaff(email.trim(), password)
-      if (!res.ok) { setError(res.message); return }
-      const user = staffUsers.find((u) => u.email.trim().toLowerCase() === email.trim().toLowerCase())
-      toast(res.message)
-      goHome((user?.role ?? 'ADMIN') as Role)
-      return
-    }
-    void (async () => {
-      const res = await gasLogin(email.trim(), password)
-      if (!res.ok) { setError(res.message); return }
-      toast(res.message)
-      goHome((res.role ?? 'ADMIN') as Role)
-    })()
-  }
-
-  const handleSetup = (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
-    if (setupPass.length < 8) { setError('Kata sandi minimal 8 karakter.'); return }
-    if (setupPass !== setupRetype) { setError('Kata sandi baru dan ulangan tidak sama.'); return }
-    if (gasEnabled) {
-      // Mode GAS: Owner pertama dibuat di server (setupOwner), lalu login.
-      void (async () => {
-        const res = await gasSetupOwner(
-          setupName.trim() || primaryOwner?.name || '',
-          setupEmail.trim() || primaryOwner?.email || '',
-          setupPass,
-        )
-        if (!res.ok) { setError(res.message); return }
-        const login = await gasLogin(setupEmail.trim() || primaryOwner?.email || '', setupPass)
-        if (!login.ok) { setError(login.message); return }
-        toast('Kata sandi Owner berhasil diatur. Selamat datang.')
-        goHome('OWNER')
-      })()
-      return
-    }
-    let owner: StaffUser
-    if (primaryOwner) {
-      owner = { ...primaryOwner, passwordHash: hashPassword(setupPass) }
-    } else {
-      if (!setupName.trim()) { setError('Nama Owner wajib diisi.'); return }
-      if (!/^\S+@\S+\.\S+$/.test(setupEmail.trim())) { setError('Email Owner tidak valid.'); return }
-      owner = {
-        id: uid('usr'), name: setupName.trim(), email: setupEmail.trim(), role: 'OWNER',
-        passwordHash: hashPassword(setupPass), active: true, isPrimaryOwner: true,
-        recoveryCodeHash: null, recoverySalt: null, recoveryAttempts: 0, recoveryLockedUntil: null,
-      }
-    }
-    saveStaffUser(owner)
-    const res = loginStaff(owner.email, setupPass)
+    if (password.length < 4) { setError('Password/PIN minimal 4 karakter.'); return }
+    if (password !== confirm) { setError('Konfirmasi password tidak sama.'); return }
+    setBusy(true)
+    const res = await setupOwner(name, email, password)
+    setBusy(false)
     if (!res.ok) { setError(res.message); return }
-    toast('Kata sandi Owner berhasil diatur. Selamat datang.')
-    goHome('OWNER')
-  }
-
-  const handleForgot = (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
-    if (forgotPass.length < 8) { setError('Kata sandi baru minimal 8 karakter.'); return }
-    if (forgotPass !== forgotRetype) { setError('Kata sandi baru dan ulangan tidak sama.'); return }
-    if (gasEnabled) {
-      // Mode GAS: kode diverifikasi + kata sandi direset di server sekaligus.
-      void (async () => {
-        const res = await gasResetPasswordWithCode(forgotEmail.trim(), forgotCode, forgotPass)
-        if (!res.ok) { setError(res.message); return }
-        setInfo('Kata sandi baru berhasil diatur. Silakan masuk dengan kata sandi baru.')
-        setEmail(forgotEmail.trim())
-        setPassword('')
-        setMode('login')
-      })()
+    // Kode pemulihan diterbitkan sekali saat setup — tunjukkan SEBELUM
+    // masuk ruang kerja, karena sesudah ini kode tidak bisa dilihat lagi.
+    if (res.recoveryCode) {
+      setFreshCode(res.recoveryCode)
+      setMode('setupCode')
       return
     }
-    const user = staffUsers.find((u) => u.email.trim().toLowerCase() === forgotEmail.trim().toLowerCase())
-    if (!user) { setError('Email tidak ditemukan di akun staf.'); return }
-    const res = verifyRecoveryCode(user.id, forgotCode)
-    if (!res.ok) { setError(res.message); return }
-    // Kode benar dan sudah dibakar (sekali pakai) — atur kata sandi baru.
-    saveStaffUser({ ...user, passwordHash: hashPassword(forgotPass) })
-    setInfo('Kata sandi baru berhasil diatur. Silakan masuk dengan kata sandi baru.')
-    setEmail(user.email)
-    setPassword('')
-    setMode('login')
+    toast(res.message)
+    navigate(roleHome.OWNER)
   }
 
-  const currentUser = state.currentUser
+  const submitLogin = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    const res = await signIn(email, password)
+    setBusy(false)
+    if (!res.ok) { setError(res.message); return }
+    toast(res.message)
+    // Sesi baru saja disimpan store ke localStorage — baca perannya untuk
+    // mengarahkan ke ruang kerja yang benar (Owner atau Admin).
+    let role: 'OWNER' | 'ADMIN' = 'OWNER'
+    try {
+      const raw = localStorage.getItem('laksha.session')
+      const parsed = raw ? (JSON.parse(raw) as { role?: string }) : null
+      if (parsed?.role === 'ADMIN') role = 'ADMIN'
+    } catch { /* abaikan */ }
+    navigate(roleHome[role])
+  }
+
+  const submitRecover = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    if (recNewPw.length < 4) { setError('Password baru minimal 4 karakter.'); return }
+    if (recNewPw !== recConfirm) { setError('Konfirmasi password baru tidak sama.'); return }
+    setBusy(true)
+    const res = await recoverWithCode(recEmail, recCode, recNewPw)
+    setBusy(false)
+    if (!res.ok) { setError(res.message); return }
+    // Pemulihan berhasil: kode lama sudah gugur, kode BARU ditunjukkan
+    // sekali di sini sebelum lanjut ke ruang kerja.
+    if (res.recoveryCode) {
+      setFreshCode(res.recoveryCode)
+      setMode('recovered')
+      return
+    }
+    toast(res.message)
+    navigate(roleHome.OWNER)
+  }
+
+  const startRecover = () => {
+    setError('')
+    setRecEmail(email)
+    setMode('recover')
+  }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--canvas)] p-5">
-      <div className="w-full max-w-md">
-        <div className="mb-6 text-center">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-500 text-white">
-            <Camera size={32} />
+    <div className="animate-fade flex min-h-dvh items-center justify-center bg-[var(--canvas)] p-4">
+      <div className="animate-page w-full max-w-md">
+        <div className="mb-5 text-center">
+          <div className="rounded-2xl mx-auto mb-3 flex h-14 w-12 items-center justify-center bg-brand-700 text-white shadow-[0_16px_32px_-12px_rgba(94,20,46,0.6)]">
+            <Camera size={26} />
           </div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 sm:text-3xl">Laksha Tuah Photo Contest Studio</h1>
-          <p className="mt-2 text-sm text-slate-500">Masuk staf — Owner &amp; Admin</p>
+          <h1 className="font-display text-2xl font-bold text-slate-900">Laksha Tuah Photo Contest</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            {needsSetup ? 'Satu langkah lagi: atur akun Owner pertama Anda.' : 'Masuk ke ruang kerja Admin / Owner.'}
+          </p>
         </div>
 
-        {currentUser && (
-          <Card dense className="mb-4">
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
-                {currentUser.role === 'OWNER' ? <Crown size={20} /> : <ShieldCheck size={20} />}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="break-words text-sm font-semibold leading-snug text-slate-900">{currentUser.name}</p>
-                <p className="break-all text-xs leading-snug text-slate-500">{currentUser.email}</p>
-                <p className="mt-0.5 text-xs text-slate-400">{roleLabel[currentUser.role]} · sesi aktif</p>
-              </div>
-            </div>
-            <div className="mt-3 flex gap-2">
-              <Button className="flex-1" onClick={() => goHome(currentUser.role)}>Lanjut ke ruang kerja <ArrowRight size={15} /></Button>
-              <Button variant="ghost" onClick={() => { logout(); setInfo('Anda sudah keluar.') }}><LogOut size={15} /> Keluar</Button>
-            </div>
-          </Card>
-        )}
-
-        {needsSetup ? (
-          <Card>
-            <h2 className="font-display text-lg font-bold text-slate-900">Atur kata sandi Owner</h2>
-            <p className="mt-1 text-sm leading-relaxed text-slate-500">
-              {primaryOwner
-                ? `Owner ${primaryOwner.name} belum punya kata sandi. Atur kata sandi pertama — tidak ada kata sandi bawaan.`
-                : 'Belum ada akun Owner. Buat akun Owner pertama — tidak ada kata sandi bawaan.'}
+        {session ? (
+          <div className="card text-center">
+            <p className="flex min-w-0 items-start justify-center gap-2 text-sm font-semibold text-slate-800">
+              {session.role === 'OWNER' ? <Crown size={16} className="mt-0.5 shrink-0 text-gold-600" /> : <ShieldCheck size={16} className="mt-0.5 shrink-0 text-brand-600" />}
+              <span className="min-w-0 break-words [overflow-wrap:anywhere]">Anda sudah masuk sebagai {session.name}</span>
             </p>
-            <form onSubmit={handleSetup} className="mt-4 space-y-3">
-              {!primaryOwner && (
-                <>
-                  <Input label="Nama Owner" value={setupName} onChange={(e) => setSetupName(e.target.value)} placeholder="Nama lengkap Owner" required />
-                  <Input label="Email Owner" type="email" value={setupEmail} onChange={(e) => setSetupEmail(e.target.value)} placeholder="owner@contoh.id" required />
-                </>
-              )}
-              {primaryOwner && (
-                <div className="rounded-xl bg-[var(--canvas)] p-3">
-                  <p className="break-words text-sm font-semibold text-slate-900">{primaryOwner.name}</p>
-                  <p className="break-all text-xs text-slate-500">{primaryOwner.email}</p>
-                </div>
-              )}
-              <Input label="Kata sandi baru" type="password" value={setupPass} onChange={(e) => setSetupPass(e.target.value)} placeholder="Minimal 8 karakter" autoComplete="new-password" required />
-              <Input label="Ulangi kata sandi baru" type="password" value={setupRetype} onChange={(e) => setSetupRetype(e.target.value)} placeholder="Ketik ulang kata sandi" autoComplete="new-password" required />
-              {error && <p role="alert" className="text-xs font-medium text-rose-600">{error}</p>}
-              <Button type="submit" className="w-full">Simpan kata sandi &amp; masuk</Button>
-            </form>
-          </Card>
-        ) : mode === 'login' ? (
-          <Card>
-            <h2 className="font-display text-lg font-bold text-slate-900">Masuk staf</h2>
-            <p className="mt-1 text-sm text-slate-500">Gunakan email dan kata sandi akun staf Anda.</p>
-            <form onSubmit={handleLogin} className="mt-4 space-y-3">
-              <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nama@contoh.id" autoComplete="email" required />
-              <Input label="Kata sandi" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Kata sandi Anda" autoComplete="current-password" required />
-              {error && <p role="alert" className="text-xs font-medium text-rose-600">{error}</p>}
-              {info && <p role="status" className="text-xs font-medium text-emerald-700">{info}</p>}
-              <Button type="submit" className="w-full">Masuk <ArrowRight size={15} /></Button>
-            </form>
-            <button type="button" onClick={() => { setMode('forgot'); setError('') }} className="mt-3 flex w-full items-center justify-center gap-1.5 text-xs font-semibold text-brand-600 hover:text-brand-700">
-              <KeyRound size={13} /> Lupa password
-            </button>
-          </Card>
+            <p className="mt-1 break-words text-xs text-slate-500 [overflow-wrap:anywhere]">{session.email} · peran {session.role === 'OWNER' ? 'Owner' : 'Admin'}</p>
+            <Button className="mt-4 w-full" onClick={() => navigate(roleHome[session.role])}>
+              Buka ruang kerja <LogIn size={15} />
+            </Button>
+            <Link to="/public/beranda" className="btn btn-ghost mt-2 w-full">Ke portal publik</Link>
+          </div>
+        ) : mode === 'setupCode' ? (
+          <div className="card">
+            <h2 className="font-display text-base font-bold text-slate-900">Akun Owner siap — simpan kode pemulihan ini</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">Akun Owner Anda sudah jadi. Kode di bawah ini adalah satu-satunya jalan masuk bila suatu hari Anda lupa password.</p>
+            <div className="mt-3">
+              <RecoveryCodeDisplay
+                code={freshCode}
+                note="Simpan kode ini di tempat yang aman (catat / tangkapan layar). Kode ini TIDAK akan ditampilkan lagi — dan setiap kali password diganti, kode baru diterbitkan menggantikannya."
+                doneLabel="Saya sudah menyimpannya — lanjut ke ruang kerja"
+                onDone={() => {
+                  toast('Akun Owner siap. Selamat datang!')
+                  navigate(roleHome.OWNER)
+                }}
+              />
+            </div>
+          </div>
+        ) : mode === 'recovered' ? (
+          <div className="card">
+            <h2 className="font-display text-base font-bold text-slate-900">Password berhasil direset — simpan kode baru ini</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">Anda sudah masuk sebagai Owner dengan password baru. Kode pemulihan lama sudah gugur — yang berlaku sekarang adalah kode baru di bawah ini.</p>
+            <div className="mt-3">
+              <RecoveryCodeDisplay
+                code={freshCode}
+                note="Simpan kode baru ini di tempat yang aman (catat / tangkapan layar). Kode ini TIDAK akan ditampilkan lagi. Kode lama Anda sudah tidak berlaku."
+                doneLabel="Saya sudah menyimpannya — lanjut ke ruang kerja"
+                onDone={() => navigate(roleHome.OWNER)}
+              />
+            </div>
+          </div>
+        ) : needsSetup ? (
+          <form onSubmit={(e) => void submitSetup(e)} className="card space-y-3">
+            <p className="flex items-start gap-2 rounded-xl bg-gold-50 p-3 text-xs leading-relaxed text-gold-900">
+              <KeyRound size={15} className="mt-0.5 shrink-0" />
+              <span>Belum ada akun staf yang memiliki password. Atur password/PIN Owner Anda sendiri di sini — password ini hanya Anda yang tahu, dan akun Admin dibuat belakangan dari menu Akun oleh Owner.</span>
+            </p>
+            <Input label="Nama Owner" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nama Anda" autoComplete="name" />
+            <Input label="Email Owner" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@anda.id" autoComplete="email" />
+            <Input label="Password / PIN baru" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Minimal 4 karakter" autoComplete="new-password" />
+            <Input label="Ulangi password / PIN" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Ketik ulang password" autoComplete="new-password" />
+            {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
+            <Button type="submit" className="w-full" disabled={busy || !name.trim() || !email.trim() || !password}>
+              {busy ? <Loader2 size={15} className="animate-spin" /> : <Crown size={15} />} Atur password & masuk sebagai Owner
+            </Button>
+          </form>
+        ) : mode === 'recover' ? (
+          <form onSubmit={(e) => void submitRecover(e)} className="card space-y-3">
+            <p className="flex items-start gap-2 rounded-xl bg-gold-50 p-3 text-xs leading-relaxed text-gold-900">
+              <KeyRound size={15} className="mt-0.5 shrink-0" />
+              <span>Masukkan email akun Owner dan kode pemulihan yang dulu Anda simpan. Bila kode cocok, Anda bisa langsung mengatur password baru — kode lama langsung gugur dan diganti kode baru.</span>
+            </p>
+            <Input label="Email akun Owner" type="email" value={recEmail} onChange={(e) => setRecEmail(e.target.value)} placeholder="email@anda.id" autoComplete="email" />
+            <Input label="Kode pemulihan" value={recCode} onChange={(e) => setRecCode(e.target.value.toUpperCase())} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="one-time-code" />
+            <Input label="Password / PIN baru" type="password" value={recNewPw} onChange={(e) => setRecNewPw(e.target.value)} placeholder="Minimal 4 karakter" autoComplete="new-password" />
+            <Input label="Ulangi password / PIN baru" type="password" value={recConfirm} onChange={(e) => setRecConfirm(e.target.value)} placeholder="Ketik ulang password baru" autoComplete="new-password" />
+            {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
+            <Button type="submit" className="w-full" disabled={busy || !recEmail.trim() || !recCode.trim() || !recNewPw}>
+              {busy ? <Loader2 size={15} className="animate-spin" /> : <KeyRound size={15} />} Reset password & masuk
+            </Button>
+            <button type="button" onClick={() => { setError(''); setMode('login') }} className="btn btn-ghost w-full">Kembali ke login</button>
+            <p className="text-center text-[11px] leading-relaxed text-slate-400">
+              Pemulihan dengan kode hanya untuk akun Owner. Akun Admin yang lupa password minta diatur ulang oleh Owner dari menu Akun.
+            </p>
+          </form>
         ) : (
-          <Card>
-            <h2 className="font-display text-lg font-bold text-slate-900">Lupa password</h2>
-            <p className="mt-1 text-sm leading-relaxed text-slate-500">
-              Minta kode pemulihan kepada Owner yang sedang masuk (Owner menerbitkannya dari halaman Akun &amp; Audit).
-              Kode berbentuk XXXX-XXXX-XXXX-XXXX dan hanya berlaku sekali.
-            </p>
-            <form onSubmit={handleForgot} className="mt-4 space-y-3">
-              <Input label="Email akun staf" type="email" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="nama@contoh.id" autoComplete="email" required />
-              <Input label="Kode pemulihan" value={forgotCode} onChange={(e) => setForgotCode(e.target.value.toUpperCase())} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="one-time-code" required />
-              <Input label="Kata sandi baru" type="password" value={forgotPass} onChange={(e) => setForgotPass(e.target.value)} placeholder="Minimal 8 karakter" autoComplete="new-password" required />
-              <Input label="Ulangi kata sandi baru" type="password" value={forgotRetype} onChange={(e) => setForgotRetype(e.target.value)} placeholder="Ketik ulang kata sandi" autoComplete="new-password" required />
-              {error && <p role="alert" className="text-xs font-medium text-rose-600">{error}</p>}
-              <Button type="submit" className="w-full">Atur kata sandi baru</Button>
-            </form>
-            <button type="button" onClick={() => { setMode('login'); setError('') }} className="mt-3 w-full text-center text-xs font-semibold text-brand-600 hover:text-brand-700">
-              Kembali masuk
+          <form onSubmit={(e) => void submitLogin(e)} className="card space-y-3">
+            <Input label="Email akun staf" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@anda.id" autoComplete="email" />
+            <Input label="Password / PIN" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password akun Anda" autoComplete="current-password" />
+            {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
+            <Button type="submit" className="w-full" disabled={busy || !email.trim() || !password}>
+              {busy ? <Loader2 size={15} className="animate-spin" /> : <LogIn size={15} />} Masuk
+            </Button>
+            <button type="button" onClick={startRecover} className="w-full text-center text-xs font-semibold text-brand-700 underline-offset-2 transition hover:text-brand-800 hover:underline">
+              Lupa password
             </button>
-          </Card>
+            <p className="text-center text-[11px] leading-relaxed text-slate-400">
+              Akun Admin dibuat dan diatur passwordnya oleh Owner dari menu Akun &amp; Audit.
+            </p>
+          </form>
         )}
 
-        <button
-          type="button"
-          onClick={() => { setRole('PUBLIC'); navigate(roleHome.PUBLIC) }}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:border-brand-300 hover:text-brand-700"
-        >
-          <UserRound size={16} /> Masuk sebagai publik
-        </button>
-        <p className="mt-6 text-center text-xs text-slate-400">{gasEnabled ? 'Mode online · data tersimpan di Google Sheets (backend Apps Script)' : 'Prototype interaktif · data tersimpan di browser (localStorage)'}</p>
+        <Link to="/public/beranda" className="btn btn-ghost mt-3 w-full">
+          <UserRound size={15} /> Buka portal publik (tanpa login)
+        </Link>
+        <p className="mt-4 text-center text-[11px] text-slate-400">Area publik — Beranda, Daftar, Cek Status, Galeri, Pemenang, Testimoni — selalu terbuka tanpa login.</p>
       </div>
     </div>
   )

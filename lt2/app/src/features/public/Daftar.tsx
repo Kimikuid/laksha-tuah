@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, ChevronLeft, ChevronRight, Crown, Gift, ImagePlus, Landmark, Loader2, QrCode, ShieldCheck, Sparkles, Ticket, UploadCloud, Wallet, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, ChevronLeft, ChevronRight, Crown, Gift, ImagePlus, Landmark, Loader2, QrCode, ShieldCheck, Sparkles, Ticket, Trophy, UploadCloud, Wallet, X } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, Input, Modal, SectionTitle, useToast } from '../../components/ui'
-import { Lightbox } from '../../components/Lightbox'
+import { Badge, Button, Card, Input, Lightbox, Modal, SectionTitle, useToast } from '../../components/ui'
+import { PackageDetailModal, cheapestPackageId, groupPackages, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { resolveArtwork } from '../../lib/assetStore'
 import { catalogPackageCode } from '../../lib/gasMap'
-import { checkCooldown, checkPhotoQuota, classifyAge, couponDiscount, eventCouponDiscount, eventCouponClaimError, isDuplicateRegistration, normalizeHandle, readFileAsDataURL, rupiah, uid, validateAgeAtEvent, validateWaNumber } from '../../lib/utils'
-import type { CatalogPackage, ContestEvent, Coupon, EventCoupon, RegistrationPhoto } from '../../types'
+import { packageIconFor } from '../../lib/packageIcons'
+import { checkCooldown, classifyAge, couponDiscount, eventCouponClaimError, eventCouponDiscount, mainPrizes, normalizeHandle, readFileAsDataURL, rupiah, uid } from '../../lib/utils'
+import type { CatalogPackage, ContestEvent, Coupon, EventCoupon, EventPackage, RegistrationPhoto } from '../../types'
 
 interface PickedPhoto { id: string; name: string; size: number; dataUrl: string }
 
@@ -21,23 +22,27 @@ export const PAYMENT_METHODS = [
   { id: 'EWALLET', label: 'E-Wallet', desc: 'GoPay, OVO, DANA, ShopeePay', icon: Wallet },
 ] as const
 
-type PaymentMethod = typeof PAYMENT_METHODS[number]['id']
+/* ADAPTASI PORT (W3): alias `PaymentMethod` live dihapus — di live pun
+   hanya deklarasi tanpa pemakaian, dan tsconfig lt2 (noUnusedLocals)
+   menolaknya (TS6196). Tidak ada perilaku yang berubah. */
 
-const PACKAGE_STYLE: Record<string, { icon: typeof Camera; color: string; badge?: string }> = {
-  REG_1: { icon: Camera, color: 'bg-slate-100 text-slate-600' },
-  REG_3: { icon: Sparkles, color: 'bg-brand-100 text-brand-700', badge: 'Paling dipilih' },
-  REG_6: { icon: ImagePlus, color: 'bg-violet-100 text-violet-600' },
-  ANTI_ZONK_1LEG: { icon: Gift, color: 'bg-emerald-100 text-emerald-600', badge: 'Dapat piala' },
-  ANTI_ZONK_2LEGS: { icon: Crown, color: 'bg-amber-100 text-amber-600', badge: 'Dapat piala' },
+const PACKAGE_STYLE: Record<string, { icon: typeof Camera; color: string }> = {
+  REG_1: { icon: Camera, color: 'bg-brand-50 text-brand-600 ring-1 ring-brand-100' },
+  REG_3: { icon: Sparkles, color: 'bg-brand-500 text-white' },
+  REG_6: { icon: ImagePlus, color: 'bg-brand-100 text-brand-700 ring-1 ring-brand-200' },
+  ANTI_ZONK_1LEG: { icon: Gift, color: 'bg-gold-100 text-gold-700 ring-1 ring-gold-200' },
+  ANTI_ZONK_2LEGS: { icon: Crown, color: 'bg-gold-500 text-white' },
 }
 
 /**
+ * ADAPTASI PORT (W3) — dipertahankan dari Daftar lt2 (ccab4ea):
  * Paket legacy yang ditampilkan di wizard = cermin paket katalog aktif.
  * Pencocokan memakai KODE paket (`catalogPackageCode`), bukan id katalog
  * mentah — id dari GAS (`pkg-reg_1`) dan dari seed lokal (`cat-3-REG_1`)
  * berbeda bentuknya tapi kodenya sama (`REG_1`). Pencocokan id mentah
  * (`c.id === 'cat-<eventId>-<kode>'`) membuat wizard kosong di mode GAS
  * padahal paket yang sama tampil di Beranda dan Owner > Paket.
+ * Tanpa katalog (fallback), paket legacy tampil apa adanya.
  */
 export const wizardPackagesFor = (
   event: ContestEvent | undefined,
@@ -56,6 +61,11 @@ export const hasValidPackageSelection = (
 ): boolean => packageId !== 0 && wizardPackages.some((p) => p.id === packageId)
 
 export function Daftar() {
+  // ADAPTASI PORT (W3): claimEventCoupon/releaseEventCoupon + gasEnabled/
+  // gasStatus/gasError/gasRefresh dipertahankan dari Daftar lt2 (ccab4ea)
+  // — kupon event (Golden Ticket/Voucher kelolaan Owner) hanya ada di
+  // state.eventCoupons (GAS Coupons tidak mengisi state.coupons), dan
+  // guard hidrasi GAS mencegah seed lokal tampil saat memuat.
   const { state, gasEnabled, gasStatus, gasError, gasRefresh, addRegistration, claimCoupon, claimEventCoupon, releaseEventCoupon } = useStore()
   const toast = useToast()
   const event = state.events.find((e) => e.status === 'OPEN')
@@ -64,24 +74,35 @@ export function Daftar() {
 
   const [step, setStep] = useState(0)
   const [childName, setChildName] = useState('')
+  const [isTwin, setIsTwin] = useState(false)
+  const [twinName, setTwinName] = useState('')
   const [birthDate, setBirthDate] = useState('')
   const [domicile, setDomicile] = useState('')
   const [handle, setHandle] = useState('')
   const [whatsapp, setWhatsapp] = useState('')
-  const [isTwin, setIsTwin] = useState(false)
-  const [twinName, setTwinName] = useState('')
-  const [packageId, setPackageId] = useState<number>(event?.packages[1]?.id ?? 0)
-  const [detailPkg, setDetailPkg] = useState<CatalogPackage | null>(null)
+  // ADAPTASI PORT (W3): initializer default paket live disalin VERBATIM —
+  // `(ps.find(p => p.isFeatured) ?? ps[1] ?? ps[0])?.id ?? 0` — hanya saja
+  // `ps` di sini adalah wizardPackages (cermin katalog lewat kode, §3),
+  // bukan `event.packages` aktif: paket legacy GAS/seed saat ini belum
+  // membawa isActive/isFeatured (celah data seed/gasMap — lihat laporan),
+  // sehingga filter isActive di sini akan mengosongkan wizard. Pencarian
+  // isFeatured tetap jalan bila data sudah terisi; hari ini hasilnya
+  // jatuh ke ps[1] = Reguler 3 Foto, sama seperti live dan seperti lt2.
+  const [packageId, setPackageId] = useState<number>(() => {
+    const ps = wizardPackagesFor(event, state.eventPackages ?? [])
+    return (ps.find((p) => p.isFeatured) ?? ps[1] ?? ps[0])?.id ?? 0
+  })
+  const [detailPkg, setDetailPkg] = useState<EventPackage | null>(null)
   const [couponQuery, setCouponQuery] = useState('')
   const [coupon, setCoupon] = useState<Coupon | null>(null)
   const [eventCouponCode, setEventCouponCode] = useState('')
   const [eventCoupon, setEventCoupon] = useState<EventCoupon | null>(null)
   const [eventCouponError, setEventCouponError] = useState('')
-  const [selectedMethodId, setSelectedMethodId] = useState<string>('')
+  const [paymentMethodId, setPaymentMethodId] = useState<number>(0)
   const [qrisUrl, setQrisUrl] = useState('')
   const [qrisOpen, setQrisOpen] = useState(false)
   const [photos, setPhotos] = useState<PickedPhoto[]>([])
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
+  const [photoPreview, setPhotoPreview] = useState<number | null>(null)
   const [proofUrl, setProofUrl] = useState('')
   const [agreed, setAgreed] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -90,84 +111,103 @@ export function Daftar() {
   const [submitted, setSubmitted] = useState(false)
 
   const pkg = event?.packages.find((p) => p.id === packageId)
+  // ADAPTASI PORT (W3): paket katalog aktif event ini + paket katalog
+  // yang bersesuaian dengan paket legacy terpilih (lewat kode) — dipakai
+  // kupon event, yang cakupannya dinyatakan dalam id katalog.
   const catalogPackages = useMemo(() => event
-    ? state.eventPackages.filter((p) => p.eventId === event.id && p.active).sort((a, b) => a.sortOrder - b.sortOrder)
+    ? (state.eventPackages ?? []).filter((p) => p.eventId === event.id && p.active).sort((a, b) => a.sortOrder - b.sortOrder)
     : [], [event, state.eventPackages])
   const catalogForLegacy = (legacyCode: string) => catalogPackages.find((c) => catalogPackageCode(c.id) === legacyCode || c.name === event?.packages.find((p) => p.packageCode === legacyCode)?.packageName)
   const catalogPkg = pkg ? catalogForLegacy(pkg.packageCode) : undefined
   const catalogPkgId = catalogPkg?.id ?? (pkg ? String(pkg.id) : '')
-  const groupedPackages = useMemo(() => {
-    const order = ['Reguler', 'Promo Anti Zonk']
-    const map = new Map<string, CatalogPackage[]>()
-    for (const c of catalogPackages) {
-      const list = map.get(c.group) ?? []
-      list.push(c)
-      map.set(c.group, list)
-    }
-    return [...map.entries()].sort((a, b) => {
-      const ai = order.indexOf(a[0]); const bi = order.indexOf(b[0])
-      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi)
-    })
-  }, [catalogPackages])
-  // Paket legacy yang ditampilkan di wizard = cermin paket katalog aktif
-  // (pencocokan lewat kode paket — lihat wizardPackagesFor).
+  // ADAPTASI PORT (W3): paket yang ditampilkan wizard = cermin katalog
+  // lewat kode (wizardPackagesFor), bukan event.packages mentah — §3.
   const wizardPackages = useMemo(
     () => wizardPackagesFor(event, catalogPackages),
     [event, catalogPackages],
   )
-
-  const paymentMethods = useMemo(() => event
-    ? state.paymentMethods.filter((m) => m.eventId === event.id && m.active)
-    : [], [event, state.paymentMethods])
-  const selectedMethod = paymentMethods.find((m) => m.id === selectedMethodId)
-  const legacyMethodId: PaymentMethod = selectedMethod
-    ? (selectedMethod.kind === 'QRIS' ? 'QRIS' : selectedMethod.kind === 'Bank' ? 'TRANSFER' : 'EWALLET')
-    : (PAYMENT_METHODS.some((m) => m.id === selectedMethodId) ? selectedMethodId as PaymentMethod : 'QRIS')
-  const paymentLabel = selectedMethod?.label
-    ?? (paymentMethods.length === 0
-      ? (PAYMENT_METHODS.find((m) => m.id === selectedMethodId)?.label ?? 'QRIS')
-      : 'Lainnya')
-
   const today = new Date()
   const maxBirth = today.toISOString().slice(0, 10)
-  const minBirth = new Date(today.getFullYear() - 14, today.getMonth(), today.getDate()).toISOString().slice(0, 10)
+  // Batas tanggal lahir paling awal mengikuti batas usia event (baku 156
+  // bulan = 13 tahun) — date-picker tidak lagi mengizinkan usia 13–14 tahun.
+  const minBirthDate = new Date(today)
+  minBirthDate.setMonth(minBirthDate.getMonth() - (event?.kidsMaxMonths ?? 156))
+  const minBirth = minBirthDate.toISOString().slice(0, 10)
+  // ADAPTASI PORT (W3) — kolisi classifyAge: live menerima argumen ke-3
+  // { babyMaxMonths, kidsMaxMonths }; lt2 hanya (birthDate, reference?)
+  // dengan batas hardcode 30/156 bulan = nilai baku live (dan nilai event
+  // seed). Argumen ke-3 dibuang.
   const age = birthDate ? classifyAge(birthDate) : null
   const cooldown = useMemo(
     () => checkCooldown(childName, handle, event?.eventNumber ?? 0, state.winners, state.events, state.registrations),
     [childName, handle, event, state.winners, state.events, state.registrations],
   )
+  const twinCooldown = useMemo(
+    () => (isTwin && twinName.trim()
+      ? checkCooldown(twinName, handle, event?.eventNumber ?? 0, state.winners, state.events, state.registrations)
+      : { blocked: false } as ReturnType<typeof checkCooldown>),
+    [isTwin, twinName, handle, event, state.winners, state.events, state.registrations],
+  )
+  const effectiveCooldown = cooldown.blocked ? cooldown : twinCooldown
+  // Nama yang tersimpan untuk satu entri: pasangan kembar digabung dalam
+  // SATU pendaftaran (satu paket, satu nomor peserta, harga satu paket).
+  const displayChildName = isTwin && twinName.trim()
+    ? `${childName.trim()} & ${twinName.trim()} (Kembar)`
+    : childName.trim()
   const legacyDiscount = useMemo(() => couponDiscount(coupon, pkg), [coupon, pkg])
+  // ADAPTASI PORT (W3): kupon event kelolaan Owner (state.eventCoupons)
+  // ditambahkan ke diskon legacy — tanpa ini kupon Golden Ticket/Voucher
+  // tidak bisa diklaim di mode GAS (state.coupons kosong di sana).
   const eventDiscount = useMemo(
     () => eventCouponDiscount(eventCoupon, pkg ? { id: catalogPkgId, price: pkg.price } : undefined),
     [eventCoupon, pkg, catalogPkgId],
   )
-  const couponNotice = coupon?.couponType === 'FREE_3_PHOTO' && pkg?.packageCode !== 'REG_3'
-    ? 'Golden Ticket hanya berlaku untuk paket Reguler 3 Foto.' : ''
   const discount = Math.min(pkg?.price ?? 0, legacyDiscount + eventDiscount)
+  // Kupon yang diklaim tetapi tidak memberi potongan pada paket terpilih
+  // (mis. paket diganti setelah klaim dan paket baru di luar cakupan
+  // kupon) — ditandai jelas; server tetap penegak terakhir saat kirim.
+  const couponNotice = coupon && pkg && discount === 0
+    ? 'Kupon ini tidak memberi potongan untuk paket yang dipilih — paket ini di luar cakupan kupon. Ganti paket atau lepas kuponnya.' : ''
   const finalAmount = Math.max(0, (pkg?.price ?? 0) - discount)
   const needProof = finalAmount > 0
+  // Metode pembayaran aktif milik Owner untuk event ini. Bila Owner sudah
+  // mengaturnya, daftar inilah yang dipilih peserta (dan ditautkan ke
+  // pendaftaran); bila belum ada, pemilih generik lama dipakai sebagai
+  // cadangan agar wizard tetap bisa selesai.
+  const ownerMethods = event ? state.paymentMethods.filter((m) => m.eventId === event.id && m.isActive) : []
+  const selectedMethod = ownerMethods.find((m) => m.id === paymentMethodId) ?? ownerMethods[0]
+  const paymentSummary = ownerMethods.length
+    ? ownerMethods.map((m) => m.label).join(' · ')
+    : undefined
 
   useEffect(() => {
     let alive = true
-    const key = selectedMethod?.kind === 'QRIS' ? selectedMethod.qrisImageKey : undefined
-    void resolveArtwork(key ?? event?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
+    void resolveArtwork(event?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
     return () => { alive = false }
-  }, [event?.qrisImageKey, selectedMethod])
+  }, [event?.qrisImageKey])
 
-  // Bila event berganti (mis. hidrasi GAS mengganti seed Event Ke-3 dengan
-  // Event Ke-1 dari server), paket terpilih lama tidak lagi berlaku —
-  // pilih default event baru supaya `pkg` tidak hilang dan wizard tidak
-  // jatuh ke layar "Pendaftaran sedang ditutup" yang palsu.
   useEffect(() => {
-    if (event && !event.packages.some((p) => p.id === packageId)) {
-      setPackageId(event.packages[1]?.id ?? event.packages[0]?.id ?? 0)
-    }
-  }, [event, packageId])
+    if (selectedMethod && selectedMethod.id !== paymentMethodId) setPaymentMethodId(selectedMethod.id)
+  }, [selectedMethod, paymentMethodId])
 
-  // --- Mode GAS: seed lokal TIDAK BOLEH tampil. Selama hidrasi berjalan
-  // tampilkan layar loading; bila hidrasi gagal tampilkan layar error
-  // dengan tombol coba lagi — jangan pernah menampilkan Event Ke-3 demo
-  // atau pesan "ditutup" dari data seed yang belum terganti.
+  // Pilihan paket harus selalu paket yang tampil (cermin katalog lewat
+  // kode; paket Anti Zonk hanya saat promo event aktif). Bila paket
+  // terpilih tidak lagi tampil, pindah otomatis ke paket unggulan atau
+  // paket tampil pertama. ADAPTASI PORT (W3): sumber `visible` adalah
+  // wizardPackages (kode), bukan event.packages — §3.
+  useEffect(() => {
+    if (!event) return
+    const visible = wizardPackages
+    if (visible.length > 0 && !visible.some((p) => p.id === packageId)) {
+      setPackageId((visible.find((p) => p.isFeatured) ?? visible[0] as EventPackage).id)
+    }
+  }, [event, wizardPackages, packageId])
+
+  // ADAPTASI PORT (W3): guard hidrasi GAS dari Daftar lt2 (ccab4ea) —
+  // live tidak punya ini karena datanya selalu dari server. Selama
+  // hidrasi berjalan tampilkan loading; bila gagal tampilkan error +
+  // tombol coba lagi — jangan pernah menampilkan Event Ke-3 demo atau
+  // pesan "ditutup" dari data seed yang belum terganti.
   if (gasEnabled && gasStatus === 'loading') return (
     <div className="mx-auto max-w-xl p-4 pt-6">
       <Card className="text-center">
@@ -198,9 +238,9 @@ export function Daftar() {
     </div>
   )
 
-  // Paket terpilih belum sinkron dengan event yang baru dihidrasi — efek di
-  // atas akan memperbaikinya pada render berikut; jangan tampilkan pesan
-  // "ditutup" untuk kondisi sementara ini.
+  // ADAPTASI PORT (W3): paket terpilih belum sinkron dengan event yang
+  // baru dihidrasi — efek di atas akan memperbaikinya pada render
+  // berikut; jangan tampilkan pesan "ditutup" untuk kondisi sementara ini.
   if (!pkg) return (
     <div className="mx-auto max-w-xl p-4 pt-6">
       <Card className="text-center">
@@ -212,45 +252,38 @@ export function Daftar() {
 
   const validate = (target: number) => {
     const errs: Record<string, string> = {}
-    // Langkah 1 lolos hanya bila paket yang dipilih benar-benar ada di
-    // daftar yang ditampilkan wizard (bukan sekadar packageId terisi).
+    // ADAPTASI PORT (W3): langkah 1 lolos hanya bila paket yang dipilih
+    // benar-benar ada di daftar yang ditampilkan wizard (bukan sekadar
+    // packageId terisi) — dari Daftar lt2.
     if (target === 0 && !hasValidPackageSelection(packageId, wizardPackages)) errs.package = 'Pilih paket terlebih dahulu.'
     if (target === 1) {
       if (!childName.trim()) errs.childName = 'Nama anak wajib diisi.'
       if (!birthDate) errs.birthDate = 'Tanggal lahir wajib diisi.'
-      else {
-        const ageCheck = validateAgeAtEvent(birthDate, event.openDate)
-        if (!ageCheck.ok) errs.birthDate = ageCheck.message ?? 'Usia di luar rentang lomba (0–13 tahun).'
-      }
       if (!domicile.trim()) errs.domicile = 'Domisili wajib diisi.'
       if (!normalizeHandle(handle)) errs.handle = 'Akun Instagram wajib diisi.'
       if (!whatsapp.trim()) errs.whatsapp = 'Nomor WhatsApp wajib diisi.'
       else {
-        const waCheck = validateWaNumber(whatsapp)
-        if (!waCheck.ok) errs.whatsapp = waCheck.message ?? 'Nomor WhatsApp tidak valid.'
-      }
-      if (isTwin && !twinName.trim()) errs.twinName = 'Nama anak kembar kedua wajib diisi.'
-      if (isTwin && twinName.trim() && twinName.trim().toLowerCase() === childName.trim().toLowerCase()) {
-        errs.twinName = 'Nama anak kembar kedua harus berbeda dari nama anak pertama.'
-      }
-      if (childName.trim() && handle.trim() && isDuplicateRegistration(state.registrations, event.id, childName, handle)) {
-        errs.duplicate = 'Nama anak dan akun Instagram ini sudah terdaftar di event ini.'
+        // Selaras validasi server: nomor HP Indonesia (08…/62…/+62…).
+        let digits = whatsapp.replace(/\D/g, '')
+        if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
+        if (!/^628\d{7,11}$/.test(digits)) errs.whatsapp = 'Gunakan nomor HP Indonesia yang benar, contoh 081234567890.'
       }
       if (age && !age.eligible) errs.birthDate = 'Usia di luar rentang lomba (0–13 tahun).'
-      if (cooldown.blocked) errs.cooldown = cooldown.message ?? 'Pendaftaran diblokir.'
+      if (isTwin && !twinName.trim()) errs.twinName = 'Nama anak kembar kedua wajib diisi.'
+      else if (isTwin && twinName.trim().toLowerCase() === childName.trim().toLowerCase()) errs.twinName = 'Nama anak kembar kedua harus berbeda dari nama pertama.'
+      if (effectiveCooldown.blocked) errs.cooldown = effectiveCooldown.message ?? 'Pendaftaran diblokir.'
     }
-    if (target === 2) {
-      const quota = checkPhotoQuota(photos.length, pkg.photoQuota)
-      if (!quota.ok) errs.photos = quota.message ?? `Unggah tepat ${pkg.photoQuota} foto.`
-    }
+    if (target === 2 && photos.length !== pkg.photoQuota) errs.photos = `Unggah tepat ${pkg.photoQuota} foto.`
     if (target === 3) {
+      if (ownerMethods.length > 0 && !selectedMethod) errs.paymentMethod = 'Pilih metode pembayaran terlebih dahulu.'
       if (needProof && !proofUrl) errs.proof = 'Bukti pembayaran wajib diunggah.'
       if (couponNotice) errs.coupon = couponNotice
       if (eventCouponError) errs.eventCoupon = eventCouponError
       if (!agreed) errs.agreed = 'Centang pernyataan untuk mengirim.'
     }
     setErrors(errs)
-    if (Object.keys(errs).length) toast(Object.values(errs)[0], 'error')
+    const firstError = Object.values(errs)[0]
+    if (firstError) toast(firstError, 'error')
     return Object.keys(errs).length === 0
   }
 
@@ -277,17 +310,6 @@ export function Daftar() {
     e.target.value = ''
   }
 
-  const movePhoto = (index: number, dir: -1 | 1) => {
-    setPhotos((prev) => {
-      const nextPhotos = [...prev]
-      const target = index + dir
-      if (target < 0 || target >= nextPhotos.length) return prev
-      const [moved] = nextPhotos.splice(index, 1)
-      nextPhotos.splice(target, 0, moved)
-      return nextPhotos
-    })
-  }
-
   const onProof = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -296,6 +318,9 @@ export function Daftar() {
     setProofUrl(await readFileAsDataURL(file))
   }
 
+  // ADAPTASI PORT (W3) — kolisi claimCoupon: live `await
+  // claimCoupon(couponQuery, pkg.id)`; lt2 `claimCoupon(query)` sinkron
+  // (argumen paket tidak ada — cakupan paket dicek di couponDiscount).
   const onClaim = () => {
     setClaiming(true)
     try {
@@ -305,11 +330,11 @@ export function Daftar() {
     } finally { setClaiming(false) }
   }
 
-  /** Validasi kupon event (tanpa mengunci dulu); klaim dilakukan saat submit. */
+  /** ADAPTASI PORT (W3): validasi kupon event (tanpa mengunci dulu); klaim dilakukan saat submit — dari Daftar lt2. */
   const onCheckEventCoupon = () => {
     const code = eventCouponCode.trim()
     if (!code) { setEventCoupon(null); setEventCouponError('Masukkan kode kupon event.'); return }
-    const found = state.eventCoupons.find((c) => c.code.trim().toLowerCase() === code.toLowerCase())
+    const found = (state.eventCoupons ?? []).find((c) => c.code.trim().toLowerCase() === code.toLowerCase())
     const err = eventCouponClaimError(found, catalogPkgId)
     if (err) { setEventCoupon(null); setEventCouponError(err); return }
     setEventCoupon(found ?? null)
@@ -319,7 +344,8 @@ export function Daftar() {
 
   const submit = () => {
     for (let s = 0; s < STEPS.length; s++) if (!validate(s)) { setStep(s); return }
-    // Klaim kupon event saat submit (bila ada yang sudah divalidasi).
+    // ADAPTASI PORT (W3): klaim kupon event saat submit (bila ada yang
+    // sudah divalidasi) — dari Daftar lt2.
     let claimedEventCouponId: string | undefined
     if (eventCoupon) {
       const claimed = claimEventCoupon(eventCoupon.code, catalogPkgId)
@@ -335,17 +361,24 @@ export function Daftar() {
       id: uid('photo'), photoIndex: i + 1, rawPhotoUrl: p.dataUrl, isShortlisted: false,
     }))
     setSubmitting(true)
+    // ADAPTASI PORT (W3) — kolisi addRegistration: live async mengembalikan
+    // { ok, message }; lt2 sinkron mengembalikan boolean (false bila kupon
+    // tidak ACTIVE). couponId hanya dikirim bila memberi diskon — bila
+    // tidak, addRegistration lt2 menolak pendaftaran karena kuponnya tidak
+    // ACTIVE. isTwin/twinName/eventCouponId/paymentMethodLabel adalah
+    // field opsional lt2 yang dipertahankan dari Daftar lt2.
     const ok = addRegistration({
       id: uid('reg'), eventId: event.id,
-      childFullName: childName.trim(), birthDate,
+      childFullName: displayChildName, birthDate,
       ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
       domicile: domicile.trim(), instagramHandle: `@${normalizeHandle(handle)}`,
-      whatsappNumber: whatsapp.trim(), packageId, couponId: legacyDiscount > 0 ? coupon?.id : undefined,
+      whatsappNumber: whatsapp.trim(), packageId,
+      couponId: legacyDiscount > 0 ? coupon?.id : undefined,
       eventCouponId: claimedEventCouponId ?? null,
       originalAmount: pkg.price, discountAmount: discount, finalAmount,
-      paymentMethod: paymentMethods.length > 0 ? (selectedMethod ? legacyMethodId : 'Lainnya') : legacyMethodId,
-      paymentMethodId: selectedMethod?.id ?? null,
-      paymentMethodLabel: paymentLabel,
+      paymentMethod: selectedMethod?.methodType,
+      paymentMethodId: selectedMethod?.id,
+      paymentMethodLabel: selectedMethod?.label,
       paymentProofUrl: proofUrl || undefined,
       intakeSource: 'SELF_SERVICE', status: 'PENDING_VERIFY', isPostedToIg: false,
       isTwin: isTwin || undefined,
@@ -364,31 +397,25 @@ export function Daftar() {
   }
 
   const resetForm = () => {
-    setSubmitted(false); setStep(0); setChildName(''); setBirthDate(''); setDomicile(''); setHandle('')
-    setWhatsapp(''); setIsTwin(false); setTwinName(''); setPhotos([]); setProofUrl(''); setCoupon(null); setCouponQuery('')
-    setEventCoupon(null); setEventCouponCode(''); setEventCouponError(''); setSelectedMethodId(''); setAgreed(false)
+    setSubmitted(false); setStep(0); setChildName(''); setIsTwin(false); setTwinName(''); setBirthDate(''); setDomicile(''); setHandle('')
+    setWhatsapp(''); setPhotos([]); setProofUrl(''); setCoupon(null); setCouponQuery(''); setEventCoupon(null); setEventCouponCode(''); setEventCouponError(''); setAgreed(false)
   }
 
   if (submitted) {
     return (
-      <div className="mx-auto max-w-xl p-4 pt-6">
-        <Card className="relative overflow-hidden text-center !p-8">
-          <div className="pointer-events-none absolute inset-0">
-            {['bg-brand-400', 'bg-emerald-400', 'bg-violet-400', 'bg-amber-400', 'bg-rose-400', 'bg-sky-400'].map((color, i) => (
-              <span key={color} className={`animate-pop absolute h-2.5 w-2.5 rounded-full ${color}`} style={{ left: `${8 + i * 15}%`, top: `${12 + (i % 3) * 9}%`, animationDelay: `${i * 90}ms` }} />
-            ))}
-          </div>
-          <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600"><CheckCircle2 size={36} /></div>
-          <h2 className="mt-5 font-display text-2xl font-bold text-slate-900">Pendaftaran Berhasil Dikirim</h2>
-          <p className="mt-2 text-sm text-slate-500">Terima kasih, {childName}. Tunggu verifikasi admin; nomor peserta akan diterbitkan setelah disetujui. E-Sertifikat tersedia setelah pemenang diumumkan dan bisa diunduh sendiri di halaman Cek Status.</p>
-          <div className="mt-6 space-y-2 rounded-2xl bg-slate-50 p-4 text-left text-sm">
+      <div className="mx-auto max-w-xl p-3 pt-4">
+        <Card className="text-center p-5 sm:p-8">
+          <div className="rounded-2xl mx-auto flex h-16 w-13 items-center justify-center bg-brand-700 text-white sm:h-20 sm:w-16"><CheckCircle2 size={30} /></div>
+          <h2 className="mt-4 font-display text-xl font-bold text-slate-900 sm:mt-5 sm:text-2xl">Pendaftaran Berhasil Dikirim</h2>
+          <p className="mt-1.5 break-words text-[13px] leading-relaxed text-slate-500 sm:text-sm">Terima kasih, {displayChildName}. Tunggu verifikasi admin; nomor peserta akan diterbitkan setelah disetujui{isTwin ? ' — satu nomor peserta untuk pasangan kembar ini' : ''}. E-Sertifikat peserta tersedia di halaman Cek Status setelah pemenang diumumkan.</p>
+          <div className="mt-4 space-y-1.5 rounded-2xl bg-slate-50 p-3.5 text-left text-[13px] sm:mt-6 sm:space-y-2 sm:p-4 sm:text-sm">
+            <p className="flex justify-between gap-3"><span className="shrink-0 text-slate-500">Nama</span><span className="break-words text-right font-semibold">{displayChildName}</span></p>
             <p className="flex justify-between"><span className="text-slate-500">Event</span><span className="font-semibold">Event Ke-{event.eventNumber}</span></p>
             <p className="flex justify-between"><span className="text-slate-500">Paket</span><span className="font-semibold">{pkg.packageName}</span></p>
-            {isTwin && <p className="flex justify-between"><span className="text-slate-500">Anak kembar</span><span className="font-semibold">{twinName}</span></p>}
-            <p className="flex justify-between"><span className="text-slate-500">Pembayaran</span><span className="font-semibold">{paymentLabel}</span></p>
+            <p className="flex justify-between"><span className="text-slate-500">Pembayaran</span><span className="font-semibold">{selectedMethod ? selectedMethod.label : 'Belum diatur — panitia akan menghubungi via WhatsApp'}</span></p>
             <p className="flex justify-between"><span className="text-slate-500">Total</span><span className="font-semibold text-brand-600">{rupiah(finalAmount)}</span></p>
           </div>
-          <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
+          <div className="mt-4 flex flex-col gap-2 sm:mt-6 sm:flex-row sm:justify-center">
             <Link to="/public/status" className="btn-primary text-center">Cek Status Pendaftaran</Link>
             <Button variant="ghost" onClick={resetForm}>Daftar Lagi</Button>
           </div>
@@ -398,173 +425,225 @@ export function Daftar() {
   }
 
   return (
-    <div className="flex h-[calc(100dvh-7rem)] flex-col lg:h-[calc(100dvh-4rem)]">
-      <div className="shrink-0 border-b border-[var(--line)] bg-white px-4 pb-3 pt-3.5 sm:px-6">
+    <div className="flex h-full flex-col">
+      <div className="shrink-0 border-b border-[var(--line)] bg-white px-3.5 pb-2.5 pt-2.5 sm:px-6">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600"><Sparkles size={15} /></span>
+          <div className="flex items-center gap-2">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-50 text-brand-600"><Sparkles size={14} /></span>
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-brand-600">{`Event Ke-${event.eventNumber} · ${event.theme}`}</p>
-              <h1 className="font-display text-lg font-bold leading-tight text-slate-900">Daftar Photo Contest</h1>
+              <p className="text-[11px] font-semibold text-brand-600">{`Event Ke-${event.eventNumber} · Tema ${event.theme}`}</p>
+              <h1 className="font-display text-base font-bold leading-tight text-slate-900 sm:text-lg">Daftar Photo Contest</h1>
             </div>
           </div>
           <Badge tone={event.status === 'OPEN' ? 'green' : 'amber'}>{event.status === 'OPEN' ? 'Dibuka' : event.status.replace(/_/g, ' ')}</Badge>
         </div>
-        <div className="mt-3 flex items-center">
+        <div className="mt-2.5 flex items-center">
           {STEPS.map((label, i) => (
             <div key={label} className="flex flex-1 items-center last:flex-none">
-              <button onClick={() => { if (i < step) { setErrors({}); setStep(i) } }} aria-current={i === step ? 'step' : undefined} className="flex flex-col items-center gap-1" disabled={i > step}>
-                <span className={`flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold transition ${i === step ? 'bg-brand-500 text-white ring-4 ring-brand-100' : i < step ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-400'}`}>
-                  {i < step ? <Check size={14} /> : i + 1}
+              <button onClick={() => { if (i < step) { setErrors({}); setStep(i) } }} aria-current={i === step ? 'step' : undefined} className="flex flex-col items-center gap-0.5" disabled={i > step}>
+                <span className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold transition-all duration-300 ${i === step ? 'scale-110 bg-brand-700 text-white ring-4 ring-brand-100' : i < step ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-400'}`}>
+                  {i < step ? <Check size={13} /> : i + 1}
                 </span>
-                <span className={`whitespace-nowrap text-[10px] font-semibold ${i === step ? 'text-brand-700' : 'text-slate-400'}`}>{label}</span>
+                <span className={`whitespace-nowrap text-[9px] font-semibold transition-colors duration-300 ${i === step ? 'text-brand-700' : 'text-slate-400'}`}>{label}</span>
               </button>
-              {i < STEPS.length - 1 && <div className={`mx-1 mb-2 h-0.5 flex-1 ${i < step ? 'bg-emerald-500' : 'bg-slate-200'}`} />}
+              {i < STEPS.length - 1 && <div className={`mx-1 mb-2 h-0.5 flex-1 transition-colors duration-500 ${i < step ? 'bg-brand-500' : 'bg-slate-200'}`} />}
             </div>
           ))}
         </div>
       </div>
 
-      <div className="mx-auto min-h-0 w-full max-w-3xl flex-1 overflow-y-auto overscroll-contain px-3 py-2.5 sm:px-6">
+      <div className="fit-scroll mx-auto min-h-0 w-full max-w-3xl flex-1 overflow-y-auto px-2.5 py-2 sm:px-6">
         <div key={step} className="animate-in h-full space-y-2.5">
-          {step === 0 && (
-            <Card className="!p-3.5 [&_.mb-5]:!mb-2.5">
-              <SectionTitle title="Pilih Paket" subtitle="1 pendaftar = 1 nomor peserta untuk semua foto" />
-              {groupedPackages.length > 0 ? groupedPackages.map(([group, pkgs]) => (
-                <div key={group} className="mb-3 last:mb-0">
-                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">{group}</p>
-                  <div className="space-y-2">
-                    {pkgs.map((c) => {
-                      const legacy = wizardPackages.find((p) => p.packageCode === catalogPackageCode(c.id))
-                      if (!legacy) return null
-                      const style = PACKAGE_STYLE[legacy.packageCode] ?? { icon: Camera, color: 'bg-slate-100 text-slate-600' }
-                      const Icon = style.icon
-                      const active = packageId === legacy.id
-                      return (
-                        <div key={c.id} className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left ${active ? 'border-brand-500 bg-brand-50/60' : 'border-[var(--line)] bg-white'}`}>
-                          <button onClick={() => setPackageId(legacy.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-                            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${style.color}`}><Icon size={17} /></span>
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-center gap-2">
-                                <span className="line-clamp-2 text-xs font-bold leading-snug text-slate-800">{c.name}</span>
-                                {style.badge && <span className="shrink-0 rounded bg-brand-100 px-1.5 py-0.5 text-[8px] font-bold uppercase text-brand-700">{style.badge}</span>}
-                              </span>
-                              <span className="mt-0.5 block text-[10px] text-slate-500">{c.photoQuota} foto{c.trophyText ? ` · ${c.trophyText}` : ''}</span>
+          {step === 0 && (() => {
+            // ADAPTASI PORT (W3): daftar tampil = wizardPackages (cermin
+            // katalog lewat kode), bukan event.packages — §3.
+            const visible = wizardPackages
+            const cheapestId = cheapestPackageId(visible)
+            const groups = groupPackages(visible)
+            const renderCard = (p: EventPackage, gold?: boolean) => {
+              const style = PACKAGE_STYLE[p.packageCode] ?? { icon: p.isFeatured ? Sparkles : p.includesTrophy ? Gift : Camera, color: gold ? 'bg-gold-100 text-gold-700 ring-1 ring-gold-200' : 'bg-brand-50 text-brand-600 ring-1 ring-brand-100' }
+              // Ikon pilihan Owner (bila diatur) mengalahkan gaya bawaan per kode paket.
+              const Icon = p.icon ? packageIconFor(p) : style.icon
+              const active = packageId === p.id
+              const badge = p.isFeatured ? 'Paling dipilih' : p.id === cheapestId ? 'Paling hemat per foto' : undefined
+              return (
+                <div
+                  key={p.id}
+                  className={`group relative overflow-hidden rounded-2xl border-2 bg-white transition-colors duration-300 ${active
+                    ? gold ? 'border-gold-400 shadow-[0_14px_34px_-18px_rgba(161,118,31,0.55)]' : 'border-brand-400 shadow-[0_14px_34px_-18px_rgba(94,20,46,0.45)]'
+                    : 'border-[var(--line)] hover:border-brand-200'}`}
+                >
+                  {active && <span className={`animate-fade absolute inset-x-0 top-0 h-1 ${gold ? 'bg-gold-400' : 'bg-brand-700'}`} aria-hidden="true" />}
+                  <button onClick={() => setPackageId(p.id)} aria-pressed={active} className="block w-full px-3 pb-2 pt-2.5 text-left sm:px-4 sm:pb-3 sm:pt-4">
+                    <span className="flex items-start gap-2.5">
+                      <span className={`rounded-xl flex h-11 w-11 shrink-0 items-center justify-center sm:h-12 sm:w-12 ${style.color}`}><Icon size={18} /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block line-clamp-2 text-sm font-bold leading-snug text-slate-900 sm:text-[15px]">{p.packageName}</span>
+                        <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {badge && <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${gold ? 'bg-gold-100 text-gold-800' : 'bg-brand-500 text-white'}`}>{badge}</span>}
+                          {p.includesTrophy && packageTrophyText(p) && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-gold-50 px-2 py-0.5 text-[10px] font-bold text-gold-700 ring-1 ring-gold-200">
+                              <Trophy size={11} /> {packageTrophyText(p)} termasuk
                             </span>
-                            <span className="shrink-0 text-right">
-                              <span className="block font-display text-sm font-bold text-brand-600">{rupiah(c.price)}</span>
-                              {active && <span className="mt-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-brand-500 text-white"><Check size={11} /></span>}
-                            </span>
-                          </button>
-                          <button onClick={() => setDetailPkg(c)} className="shrink-0 rounded-lg border border-[var(--line)] px-2 py-1 text-[10px] font-semibold text-brand-700">Detail</button>
-                        </div>
-                      )
-                    })}
+                          )}
+                        </span>
+                      </span>
+                      <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition-all duration-300 ${active ? (gold ? 'scale-110 border-gold-500 bg-gold-500 text-white' : 'scale-110 border-brand-500 bg-brand-500 text-white') : 'border-slate-200 bg-white text-transparent'}`}>
+                        <Check size={13} strokeWidth={3.5} />
+                      </span>
+                    </span>
+                    <span className="mt-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1 sm:mt-3.5">
+                      <span>
+                        <span className={`block font-display text-xl font-extrabold leading-none sm:text-[26px] ${gold ? 'text-gold-700' : 'text-brand-700'}`}>{rupiah(p.price)}</span>
+                        <span className="mt-0.5 block text-[10px] font-medium text-slate-500 sm:mt-1 sm:text-[11px]">≈ {rupiah(pricePerPhoto(p))} per foto</span>
+                      </span>
+                      <span className="flex items-center gap-1.5 pb-0.5" aria-label={`${p.photoQuota} foto`}>
+                        <span className="flex items-center gap-[3px]">
+                          {Array.from({ length: p.photoQuota }).map((_, i) => (
+                            <span key={i} className={`h-1.5 w-1.5 rounded-full ${gold ? 'bg-gold-400' : 'bg-brand-300'}`} />
+                          ))}
+                        </span>
+                        <span className="text-xs font-bold text-slate-700">{p.photoQuota} foto</span>
+                      </span>
+                    </span>
+                  </button>
+                  <div className={`flex items-center justify-between gap-2 border-t px-3 py-1.5 transition-colors duration-300 sm:px-4 sm:py-2 ${active ? (gold ? 'border-gold-100 bg-gold-50/60' : 'border-brand-100 bg-brand-50/60') : 'border-[var(--line)] bg-[var(--surface-alt)]/60'}`}>
+                    <button
+                      onClick={() => setDetailPkg(p)}
+                      aria-label={`Lihat detail ${p.packageName}`}
+                      className={`app-press inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-bold ${gold ? 'text-gold-700' : 'text-brand-700'}`}
+                    >
+                      Lihat detail paket <ChevronRight size={14} />
+                    </button>
+                    {active
+                      ? <span className={`inline-flex items-center gap-1 text-xs font-bold ${gold ? 'text-gold-700' : 'text-brand-700'}`}><Check size={13} strokeWidth={3} /> Terpilih</span>
+                      : <span className="whitespace-nowrap text-xs font-medium text-slate-400">Ketuk untuk memilih</span>}
                   </div>
                 </div>
-              )) : (
-                <div className="space-y-2">
-                  {wizardPackages.map((p) => {
-                    const style = PACKAGE_STYLE[p.packageCode] ?? { icon: Camera, color: 'bg-slate-100 text-slate-600' }
-                    const Icon = style.icon
-                    const active = packageId === p.id
-                    return (
-                      <button key={p.id} onClick={() => setPackageId(p.id)} className={`app-press flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left ${active ? 'border-brand-500 bg-brand-50/60' : 'border-[var(--line)] bg-white hover:border-brand-300'}`}>
-                        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${style.color}`}><Icon size={17} /></span>
-                        <span className="min-w-0 flex-1">
-                          <span className="line-clamp-2 text-xs font-bold leading-snug text-slate-800">{p.packageName}</span>
-                          <span className="mt-0.5 block text-[10px] text-slate-500">{p.photoQuota} foto{p.includesTrophy ? ` · piala ${p.trophyType?.replace(/_/g, ' ')}` : ''}</span>
-                        </span>
-                        <span className="shrink-0 font-display text-sm font-bold text-brand-600">{rupiah(p.price)}</span>
-                      </button>
-                    )
-                  })}
+              )
+            }
+            return (
+              <Card className="p-3 sm:p-5 [&_.mb-5]:mb-3">
+                <SectionTitle title="Pilih Paket Pendaftaran" subtitle="1 pendaftar = 1 nomor peserta untuk semua foto · sepasang anak kembar = 1 entri, harga tetap 1 paket" />
+                <div className="space-y-4">
+                  {groups.map((g) => (
+                    <section key={g.label} aria-label={g.label}>
+                      <div className="mb-2 flex items-baseline gap-2.5">
+                        <h3 className={`font-display text-[13px] font-extrabold sm:text-sm ${g.gold ? 'text-gold-700' : 'text-slate-900'}`}>{g.label}</h3>
+                        <span className={`h-px flex-1 ${g.gold ? 'bg-gold-200' : 'bg-[var(--line)]'}`} aria-hidden="true" />
+                      </div>
+                      {g.hint && <p className="-mt-1 mb-2.5 text-[11px] leading-snug text-slate-500 sm:text-xs">{g.hint}</p>}
+                      <div className="grid gap-2 sm:grid-cols-2 sm:gap-3">
+                        {g.items.map((p) => renderCard(p, g.gold))}
+                      </div>
+                    </section>
+                  ))}
                 </div>
-              )}
-              {wizardPackages.length === 0 && (
-                <p className="rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-800" role="alert">
-                  Belum ada paket yang bisa dipilih untuk event ini. Coba lagi nanti atau hubungi panitia.
+                <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl bg-brand-50/70 px-2.5 py-2.5 text-center sm:px-3 sm:py-3">
+                  {[
+                    { icon: Check, label: 'Frame resmi otomatis' },
+                    { icon: Check, label: 'E-sertifikat peserta' },
+                    { icon: Gift, label: 'Kupon bisa dipakai' },
+                  ].map((f) => (
+                    <span key={f.label} className="flex flex-col items-center gap-1 text-[11px] font-semibold leading-tight text-brand-900">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-brand-600 ring-1 ring-brand-100"><f.icon size={12} /></span>
+                      {f.label}
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-2.5 break-words rounded-xl border border-[var(--line)] bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-600 sm:text-xs sm:leading-relaxed">
+                  Paket terpilih: <strong className="text-slate-900">{pkg.packageName}</strong> — <strong className={pkg.includesTrophy ? 'text-gold-700' : 'text-brand-700'}>{rupiah(pkg.price)}</strong> untuk {pkg.photoQuota} foto.
                 </p>
-              )}
-              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-slate-50 px-2.5 py-2 text-[10px] font-medium text-slate-600">
-                <span className="flex items-center gap-1"><Check size={11} className="text-emerald-500" /> Frame otomatis</span>
-                <span className="flex items-center gap-1"><Check size={11} className="text-emerald-500" /> 1 nomor untuk semua foto</span>
-                <span className="flex items-center gap-1"><Check size={11} className="text-emerald-500" /> E-sertifikat setelah pengumuman</span>
-                <span className="flex items-center gap-1"><Gift size={11} className="text-brand-500" /> Kupon bisa dipakai nanti</span>
-              </div>
-              <p className="mt-2 rounded-lg bg-brand-50 px-2.5 py-2 text-[10px] leading-relaxed text-brand-900">
-                <strong>Anak kembar — daftarkan sebagai satu.</strong> Satu paket, satu nomor peserta, satu kuota foto, dan satu harga untuk anak kembar.
-              </p>
-              {errors.package && <p className="mt-2 text-[11px] font-medium text-rose-600" role="alert">{errors.package}</p>}
-            </Card>
-          )}
+                <p className="mt-2 break-words rounded-xl bg-brand-50 px-3 py-2 text-[11px] leading-relaxed text-brand-900 sm:text-xs">
+                  Anak kembar? Sepasang kembar cukup pilih satu paket di sini — nanti tandai opsi <strong>anak kembar</strong> di langkah Data Anak. Tidak perlu daftar dua kali dan tidak dihitung per anak.
+                </p>
+              </Card>
+            )
+          })()}
 
           {step === 1 && (
-            <Card className="!p-3.5 [&_.mb-5]:!mb-2.5">
+            <Card className="p-3.5 [&_.mb-5]:mb-2.5">
               <SectionTitle title="Data Anak" subtitle="Kategori dihitung otomatis dari tanggal lahir" />
               <div className="mb-2.5 flex items-center gap-2 rounded-lg bg-brand-50 px-2.5 py-2">
-                <ShieldCheck size={16} className="text-brand-600" />
-                <p className="text-[10px] text-slate-600">Pastikan nama dan IG sesuai identitas anak.</p>
+                <ShieldCheck size={16} className="shrink-0 text-brand-600" />
+                <p className="min-w-0 flex-1 break-words text-[10px] leading-relaxed text-slate-600">Pastikan nama dan IG sesuai identitas anak.</p>
+              </div>
+              <div className="mb-2.5 rounded-xl border border-gold-200 bg-gold-50/70 p-2.5">
+                <label className="flex cursor-pointer items-start gap-2.5">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#7c1d3e]"
+                    checked={isTwin}
+                    onChange={(e) => setIsTwin(e.target.checked)}
+                    aria-label="Anak kembar — daftarkan sebagai satu"
+                    aria-describedby="twin-help"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-xs font-bold text-slate-900">Anak kembar — daftarkan sebagai satu</span>
+                    <span id="twin-help" className="mt-0.5 block break-words text-[11px] leading-relaxed text-slate-600">
+                      Sepasang kembar boleh jadi satu entri: satu paket, satu nomor peserta, dan satu kuota foto untuk berdua. Harga tetap dihitung satu paket — bukan per anak. Keduanya boleh berfoto berdua dalam satu frame, dan tanggal lahir diisi sekali (sama untuk keduanya).
+                    </span>
+                  </span>
+                </label>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <Input className="col-span-2" label="Nama Lengkap Anak *" value={childName} onChange={(e) => setChildName(e.target.value)} placeholder="Contoh: Cinta Aulia" error={errors.childName} />
+                <Input className="col-span-2" label={isTwin ? 'Nama Anak Kembar Pertama *' : 'Nama Lengkap Anak *'} value={childName} onChange={(e) => setChildName(e.target.value)} placeholder="Contoh: Cinta Aulia" error={errors.childName} />
+                {isTwin && (
+                  <Input className="col-span-2" label="Nama Anak Kembar Kedua *" value={twinName} onChange={(e) => setTwinName(e.target.value)} placeholder="Contoh: Cahaya Aulia" error={errors.twinName} />
+                )}
                 <Input label="Tanggal Lahir *" type="date" min={minBirth} max={maxBirth} value={birthDate} onChange={(e) => setBirthDate(e.target.value)} error={errors.birthDate} />
                 <Input label="Domisili *" value={domicile} onChange={(e) => setDomicile(e.target.value)} placeholder="Contoh: Surabaya" error={errors.domicile} />
                 <Input label="Instagram *" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@username" error={errors.handle} />
                 <Input label="WhatsApp *" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="08xxxxxxxxxx" inputMode="numeric" error={errors.whatsapp} />
               </div>
-              <label className="mt-2.5 flex items-start gap-2 rounded-lg border border-[var(--line)] px-2.5 py-2 text-[11px] leading-relaxed text-slate-700">
-                <input type="checkbox" className="mt-0.5" checked={isTwin} onChange={(e) => setIsTwin(e.target.checked)} />
-                <span><strong>Anak kembar — daftarkan sebagai satu.</strong> Satu pendaftaran, satu paket, satu nomor peserta, satu kuota foto, dan satu harga untuk kedua anak kembar.</span>
-              </label>
-              {isTwin && (
-                <div className="mt-2">
-                  <Input label="Nama Anak Kembar Kedua *" value={twinName} onChange={(e) => setTwinName(e.target.value)} placeholder="Contoh: Cinta Aulia Kembar" error={errors.twinName} />
-                </div>
-              )}
-              {errors.duplicate && <p className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-rose-600" role="alert"><AlertTriangle size={13} /> {errors.duplicate}</p>}
               {age && (
-                <div className={`mt-2.5 flex items-center gap-2 rounded-lg px-2.5 py-2 text-[11px] ${age.eligible ? 'bg-brand-50 text-brand-900' : 'bg-rose-50 text-rose-800'}`}>
+                <div className={`mt-2.5 flex flex-wrap items-center gap-2 rounded-lg px-2.5 py-2 text-[11px] ${age.eligible ? 'bg-brand-50 text-brand-900' : 'bg-rose-50 text-rose-800'}`}>
                   <Badge tone={age.eligible ? 'purple' : 'red'}>{age.category}</Badge>
                   <span>Usia: <strong>{age.ageDisplay}</strong></span>
+                  {isTwin && <span className="break-words">· Kembar — 1 entri, kategori sama untuk keduanya</span>}
                 </div>
               )}
-              {cooldown.blocked && (
+              {effectiveCooldown.blocked && (
                 <div className="mt-2 flex gap-2 rounded-lg bg-rose-50 p-2.5 text-[11px] text-rose-800">
                   <AlertTriangle size={15} className="shrink-0" />
-                  <span>{cooldown.message}</span>
+                  <span>{effectiveCooldown.message}</span>
                 </div>
               )}
             </Card>
           )}
 
           {step === 2 && (
-            <Card className="!p-3.5 [&_.mb-5]:!mb-2.5">
+            <Card className="p-3.5 [&_.mb-5]:mb-2.5">
               <SectionTitle title="Unggah Foto" subtitle={`${pkg.photoQuota} foto · JPG/PNG/WEBP · maks 10 MB`} />
+              {isTwin && (
+                <p className="mb-2.5 break-words rounded-lg bg-gold-50 px-2.5 py-2 text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200">
+                  Untuk pasangan kembar, kuota foto tetap {pkg.photoQuota} foto untuk berdua (bukan dobel per anak) — keduanya boleh tampil berdua dalam satu frame di setiap foto.
+                </p>
+              )}
               <div className="mb-2.5 flex items-center gap-2">
                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
                   <div className="h-full rounded-full bg-brand-500 transition-all" style={{ width: `${Math.min(100, (photos.length / pkg.photoQuota) * 100)}%` }} />
                 </div>
                 <span className="text-[11px] font-bold text-brand-600">{photos.length}/{pkg.photoQuota}</span>
               </div>
-              <p className="mb-2 text-[10px] text-slate-500">Ketuk foto untuk melihat penuh. Gunakan tombol panah untuk mengubah urutan foto.</p>
-              <div className="flex flex-wrap gap-2">
+              <p className="mb-1.5 text-[10px] text-slate-400">Ketuk foto untuk pratinjau besar · urutan foto bisa digeser dengan panah</p>
+              <div className="flex flex-wrap gap-1.5">
                 {photos.map((p, i) => (
-                  <div key={p.id} className="relative h-20 w-16 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                    <button onClick={() => setLightboxIndex(i)} className="absolute inset-0" aria-label={`Lihat foto ${i + 1}`}>
-                      <img src={p.dataUrl} alt={p.name} className="h-full w-full object-cover" />
+                  <div key={p.id} className="group relative h-16 w-13 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 sm:h-20 sm:w-16">
+                    <button onClick={() => setPhotoPreview(i)} aria-label={`Pratinjau foto ${i + 1}`} className="block h-full w-full">
+                      <img src={p.dataUrl} alt={p.name} className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
                     </button>
                     <span className="absolute left-1 top-1 rounded bg-slate-900/70 px-1 text-[9px] font-bold text-white">{i + 1}</span>
-                    <button onClick={() => setPhotos((prev) => prev.filter((x) => x.id !== p.id))} aria-label="Hapus foto" className="absolute right-1 top-1 rounded bg-rose-600/80 p-0.5 text-white"><X size={11} /></button>
-                    <span className="absolute bottom-1 left-1 flex gap-0.5">
-                      <button onClick={() => movePhoto(i, -1)} disabled={i === 0} aria-label="Geser foto ke kiri" className="rounded bg-slate-900/70 p-0.5 text-white disabled:opacity-30"><ChevronLeft size={11} /></button>
-                      <button onClick={() => movePhoto(i, 1)} disabled={i === photos.length - 1} aria-label="Geser foto ke kanan" className="rounded bg-slate-900/70 p-0.5 text-white disabled:opacity-30"><ChevronRight size={11} /></button>
+                    <button onClick={() => setPhotos((prev) => prev.filter((x) => x.id !== p.id))} aria-label={`Hapus foto ${i + 1}`} className="app-press absolute right-1 top-1 rounded bg-rose-600/80 p-0.5 text-white transition hover:bg-rose-600"><X size={11} /></button>
+                    <span className="absolute inset-x-0 bottom-0 flex justify-between bg-slate-900/55 px-0.5 py-0.5">
+                      <button onClick={() => setPhotos((prev) => { const next = [...prev]; const [it] = next.splice(i, 1); if (it) next.splice(i - 1, 0, it); return next })} disabled={i === 0} aria-label={`Geser foto ${i + 1} ke depan`} className="app-press rounded p-0.5 text-white transition hover:bg-white/25 disabled:opacity-30"><ChevronLeft size={11} /></button>
+                      <button onClick={() => setPhotos((prev) => { const next = [...prev]; const [it] = next.splice(i, 1); if (it) next.splice(i + 1, 0, it); return next })} disabled={i === photos.length - 1} aria-label={`Geser foto ${i + 1} ke belakang`} className="app-press rounded p-0.5 text-white transition hover:bg-white/25 disabled:opacity-30"><ChevronRight size={11} /></button>
                     </span>
                   </div>
                 ))}
                 {photos.length < pkg.photoQuota && (
-                  <button onClick={() => photoInput.current?.click()} className="flex h-20 w-16 flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-dashed border-brand-300 bg-brand-50/40 text-brand-500">
-                    <ImagePlus size={18} /><span className="text-[9px] font-bold">Tambah</span>
+                  <button onClick={() => photoInput.current?.click()} className="app-press flex h-16 w-13 flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-dashed border-brand-300 bg-brand-50/40 text-brand-500 transition hover:border-brand-400 hover:bg-brand-50 sm:h-20 sm:w-16">
+                    <ImagePlus size={17} /><span className="text-[9px] font-bold">Tambah</span>
                   </button>
                 )}
               </div>
@@ -576,7 +655,7 @@ export function Daftar() {
 
           {step === 3 && (
             <div className="space-y-2.5">
-              <Card className="!p-3.5">
+              <Card className="p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="font-display text-sm font-bold text-slate-900">Konfirmasi & Pembayaran</p>
@@ -584,70 +663,102 @@ export function Daftar() {
                   </div>
                   <Badge tone="amber">Langkah terakhir</Badge>
                 </div>
-                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg bg-slate-50 p-2.5 text-[10px]">
-                  <p className="flex justify-between"><span className="text-slate-500">Nama</span><strong className="truncate pl-1">{childName}</strong></p>
-                  <p className="flex justify-between"><span className="text-slate-500">Kategori</span><strong>{age?.category ?? '-'}</strong></p>
-                  <p className="flex justify-between"><span className="text-slate-500">Paket</span><strong className="truncate pl-1">{pkg.photoQuota} foto</strong></p>
-                  <p className="flex justify-between"><span className="text-slate-500">Total</span><strong className="text-brand-600">{rupiah(finalAmount)}</strong></p>
+                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg bg-slate-50 p-2.5 text-[11px]">
+                  <p className="col-span-2 flex justify-between gap-2"><span className="shrink-0 text-slate-500">Nama</span><strong className="break-words text-right leading-snug">{displayChildName}</strong></p>
+                  {isTwin && <p className="col-span-2 flex justify-between gap-2"><span className="shrink-0 text-slate-500">Mode</span><strong className="text-right leading-snug">Anak kembar — 1 entri · 1 nomor peserta</strong></p>}
+                  <p className="flex justify-between gap-2"><span className="shrink-0 text-slate-500">Kategori</span><strong>{age?.category ?? '-'}</strong></p>
+                  <p className="flex justify-between gap-2"><span className="shrink-0 text-slate-500">Total bayar</span><strong className="text-brand-600">{rupiah(finalAmount)}</strong></p>
+                  <p className="col-span-2 flex justify-between gap-2"><span className="shrink-0 text-slate-500">Paket</span><strong className="break-words text-right leading-snug">{pkg.packageName} · {pkg.photoQuota} foto{isTwin ? ' · harga 1 paket untuk berdua' : ''}</strong></p>
                 </div>
-                {discount > 0 && (
-                  <p className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[10px] text-emerald-700">
-                    Diskon {rupiah(discount)} diterapkan · Harga paket {rupiah(pkg.price)} · Total bayar {rupiah(finalAmount)}
-                  </p>
-                )}
               </Card>
 
-              <Card className="!p-3.5">
+              <Card className="p-3.5">
                 <p className="label mb-1.5">Metode Pembayaran</p>
-                {paymentMethods.length > 0 ? (
-                  <div className="space-y-2">
-                    {paymentMethods.map((m) => {
-                      const active = selectedMethodId === m.id
-                      const Icon = m.kind === 'QRIS' ? QrCode : m.kind === 'Bank' ? Landmark : Wallet
-                      return (
-                        <button key={m.id} onClick={() => setSelectedMethodId(m.id)} className={`app-press flex w-full items-center gap-2.5 rounded-lg border-2 px-2.5 py-2 text-left ${active ? 'border-brand-500 bg-brand-50' : 'border-slate-200'}`}>
-                          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-brand-50 text-brand-600"><Icon size={14} /></span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-[11px] font-bold text-slate-700">{m.label}</span>
-                            {m.accountNumber && <span className="block text-[10px] text-slate-500">{m.accountNumber}{m.accountName ? ` · ${m.accountName}` : ''}</span>}
-                            {m.kind === 'QRIS' && <span className="block text-[10px] text-slate-500">Scan kode QRIS panitia</span>}
-                          </span>
-                          {active && <Check size={15} className="text-brand-600" />}
-                        </button>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-3 gap-2">
-                    {PAYMENT_METHODS.map((m) => {
-                      const color = m.id === 'QRIS' ? 'bg-emerald-50 text-emerald-600' : m.id === 'TRANSFER' ? 'bg-blue-50 text-blue-600' : 'bg-violet-50 text-violet-600'
-                      const active = selectedMethodId === m.id || (selectedMethodId === '' && m.id === 'QRIS')
-                      return (
-                        <button key={m.id} onClick={() => setSelectedMethodId(m.id)} className={`app-press flex items-center gap-1.5 rounded-lg border-2 px-2 py-2 ${active ? 'border-brand-500 bg-brand-50' : 'border-slate-200'}`}>
-                          <span className={`flex h-6 w-6 items-center justify-center rounded-md ${color}`}><m.icon size={13} /></span>
-                          <span className="text-[11px] font-bold text-slate-700">{m.label}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-                {(selectedMethod?.kind === 'QRIS' || (paymentMethods.length === 0 && legacyMethodId === 'QRIS')) && (
-                  <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-slate-50 p-2">
-                    {qrisUrl ? <img src={qrisUrl} alt="QRIS" className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
-                      : <span className="flex h-14 w-14 items-center justify-center rounded-lg border-2 border-dashed border-brand-300 text-brand-400"><QrCode size={22} /></span>}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-semibold text-slate-800">{qrisUrl ? 'QRIS siap dipakai' : 'QRIS belum diunggah'}</p>
-                      <p className="truncate text-[10px] text-slate-500">{qrisUrl ? 'Scan lalu simpan bukti transaksi' : 'Pilih transfer/e-wallet jika perlu'}</p>
+                {ownerMethods.length > 0 ? (
+                  <>
+                    <div className="space-y-1.5" role="radiogroup" aria-label="Metode pembayaran panitia">
+                      {ownerMethods.map((m) => {
+                        const meta = PAYMENT_METHODS.find((x) => x.id === m.methodType)
+                        const Icon = meta?.icon ?? Wallet
+                        const active = selectedMethod?.id === m.id
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => setPaymentMethodId(m.id)}
+                            className={`app-press flex w-full items-center gap-2.5 rounded-lg border-2 px-2.5 py-2 text-left transition-colors duration-200 ${active ? 'border-brand-700 bg-brand-50 shadow-[0_6px_16px_-10px_rgba(94,20,46,0.5)]' : 'border-[var(--line)] hover:border-brand-200'}`}
+                          >
+                            {m.methodType === 'QRIS' && m.qrisUrl
+                              ? <img src={m.qrisUrl} alt={`QRIS ${m.label}`} className="h-9 w-9 shrink-0 rounded-md border border-slate-200 bg-white object-contain" />
+                              : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-700"><Icon size={15} /></span>}
+                            <span className="min-w-0 flex-1">
+                              <span className="block break-words text-xs font-bold leading-snug text-slate-800">{m.label}</span>
+                              <span className="block break-words text-[11px] leading-snug text-slate-500">
+                                {meta?.label ?? m.methodType}{m.detail ? ` · ${m.detail}` : ''}{m.accountName ? ` · a.n. ${m.accountName}` : ''}
+                              </span>
+                            </span>
+                            <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-transparent'}`}>
+                              <Check size={11} strokeWidth={3.5} />
+                            </span>
+                          </button>
+                        )
+                      })}
                     </div>
-                    {qrisUrl && <Button size="sm" variant="ghost" onClick={() => setQrisOpen(true)}>Lihat</Button>}
-                  </div>
+                    {errors.paymentMethod && <p className="mt-1.5 text-[11px] font-medium text-rose-600" role="alert">{errors.paymentMethod}</p>}
+                    {selectedMethod?.methodType === 'QRIS' && (
+                      <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-slate-50 p-2">
+                        {selectedMethod.qrisUrl
+                          ? <img src={selectedMethod.qrisUrl} alt={`QRIS ${selectedMethod.label}`} className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
+                          : <span className="flex h-14 w-14 items-center justify-center rounded-lg border-2 border-dashed border-brand-300 text-brand-400"><QrCode size={22} /></span>}
+                        <div className="min-w-0 flex-1">
+                          <p className="break-words text-[11px] font-semibold text-slate-800">{selectedMethod.qrisUrl ? `${selectedMethod.label} siap dipakai` : selectedMethod.label}</p>
+                          <p className="break-words text-[11px] leading-relaxed text-slate-500">
+                            {selectedMethod.qrisUrl
+                              ? 'Scan QRIS ini lalu simpan bukti transaksi untuk diunggah di bawah'
+                              : 'Gambar QRIS belum diunggah panitia — bayar sesuai keterangan metode atau hubungi admin'}
+                          </p>
+                        </div>
+                        {selectedMethod.qrisUrl && <Button size="sm" variant="ghost" onClick={() => setQrisOpen(true)}>Lihat</Button>}
+                      </div>
+                    )}
+                    {selectedMethod && selectedMethod.methodType !== 'QRIS' && (selectedMethod.detail || selectedMethod.accountName) && (
+                      <p className="mt-2 break-words rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800">
+                        Bayar ke {selectedMethod.label}{selectedMethod.detail ? ` · ${selectedMethod.detail}` : ''}{selectedMethod.accountName ? ` a.n. ${selectedMethod.accountName}` : ''}, lalu unggah bukti bayar di bawah.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {/* Belum ada metode pembayaran yang diatur Owner: tampilkan
+                        keadaan itu apa adanya — BUKAN pemilih bank/e-wallet
+                        generik tanpa nomor tujuan yang nyata. */}
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-relaxed text-amber-900" role="note">
+                      <p className="font-bold">Metode pembayaran belum diatur Owner</p>
+                      <p className="mt-0.5">Panitia belum menambahkan metode pembayaran (QRIS / transfer / e-wallet) untuk event ini, jadi belum ada nomor tujuan atau QRIS resmi yang bisa ditampilkan di sini. Pendaftaran tetap bisa dikirim — panitia akan menghubungimu lewat WhatsApp dengan instruksi pembayaran resmi. Jangan transfer ke nomor mana pun yang tidak dikonfirmasi panitia.</p>
+                    </div>
+                    {event.paymentInfo && (
+                      <div className="mt-2">
+                        <p className="label mb-1">Instruksi pembayaran dari panitia</p>
+                        <p className="whitespace-pre-line rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] leading-relaxed text-slate-700">{event.paymentInfo}</p>
+                      </div>
+                    )}
+                    {qrisUrl && (
+                      <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-slate-50 p-2">
+                        <img src={qrisUrl} alt="QRIS" className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[11px] font-semibold text-slate-800">QRIS panitia</p>
+                          <p className="text-[11px] leading-relaxed text-slate-500">Scan lalu simpan bukti transaksi untuk diunggah di bawah</p>
+                        </div>
+                        <Button size="sm" variant="ghost" onClick={() => setQrisOpen(true)}>Lihat</Button>
+                      </div>
+                    )}
+                  </>
                 )}
-                {paymentMethods.length === 0 && event.paymentInfo && <p className="mt-2 line-clamp-2 rounded-lg bg-amber-50 px-2.5 py-2 text-[10px] leading-relaxed text-amber-800">{event.paymentInfo}</p>}
-                {paymentMethods.length === 0 && <p className="mt-2 text-[10px] text-slate-500">Bila tidak memilih metode di atas, pembayaran dicatat sebagai “Lainnya”.</p>}
               </Card>
 
-              <Card className="!p-3.5">
-                <p className="label mb-1.5">Kupon dari event sebelumnya</p>
+              <Card className="p-3.5">
                 <div className="flex gap-2">
                   <Input className="flex-1" value={couponQuery} onChange={(e) => setCouponQuery(e.target.value)} placeholder="Kode kupon / @IG (opsional)" />
                   <Button size="sm" onClick={onClaim} disabled={claiming}><Ticket size={14} /> {claiming ? 'Cek...' : 'Pakai'}</Button>
@@ -659,6 +770,10 @@ export function Daftar() {
                   </p>
                 )}
                 {couponNotice && <p className="mt-1.5 flex items-center gap-1.5 text-[10px] font-medium text-amber-700" role="alert"><AlertTriangle size={12} /> {couponNotice}</p>}
+                {/* ADAPTASI PORT (W3): baris kupon event dari Daftar lt2 —
+                    kupon Golden Ticket/Voucher kelolaan Owner hanya ada di
+                    state.eventCoupons; tanpa baris ini kupon itu tidak bisa
+                    dipakai di mode GAS. */}
                 <p className="label mb-1.5 mt-3">Kupon event (Golden Ticket / Voucher)</p>
                 <div className="flex gap-2">
                   <Input className="flex-1" value={eventCouponCode} onChange={(e) => { setEventCouponCode(e.target.value); setEventCouponError('') }} placeholder="Kode kupon event (opsional)" />
@@ -694,25 +809,25 @@ export function Daftar() {
         </div>
       </div>
 
-      <div className="relative z-10 shrink-0 px-3 pt-2" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
-        <div className="mx-auto max-w-3xl rounded-2xl border border-[var(--line)] bg-white/95 p-2 shadow-[0_12px_30px_-20px_rgba(15,23,42,0.45)] backdrop-blur">
-          {cooldown.blocked && step === STEPS.length - 1 && <p className="mb-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700" role="alert">{cooldown.message}</p>}
+      <div className="relative z-10 shrink-0 px-2.5 pb-2.5 pt-1.5">
+        <div className="mx-auto max-w-3xl rounded-2xl border border-[var(--line)] bg-white/95 p-1.5 shadow-[0_12px_30px_-20px_rgba(15,23,42,0.45)] backdrop-blur">
+          {effectiveCooldown.blocked && step === STEPS.length - 1 && <p className="mb-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700" role="alert">{effectiveCooldown.message}</p>}
           <div className="flex items-center gap-2">
-            <button onClick={back} disabled={step === 0} aria-label="Kembali" className="app-press flex h-12 w-14 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-[var(--line)] bg-white text-slate-600 disabled:opacity-40">
-              <ArrowLeft size={16} /><span className="text-[9px] font-semibold">Kembali</span>
+            <button onClick={back} disabled={step === 0} aria-label="Kembali" className="app-press flex h-11 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-[var(--line)] bg-white text-slate-600 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-40">
+              <ArrowLeft size={15} /><span className="text-[9px] font-semibold">Kembali</span>
             </button>
             <div className="min-w-0 flex-1 text-center">
-              <p className="truncate text-xs font-bold text-slate-800">{STEPS[step]}</p>
-              <div className="mt-1.5 flex items-center justify-center gap-1">
-                {STEPS.map((label, i) => <span key={label} className={`h-1.5 rounded-full transition-all ${i === step ? 'w-6 bg-brand-500' : i < step ? 'w-3 bg-emerald-400' : 'w-3 bg-slate-200'}`} />)}
+              <p className="truncate text-xs font-bold text-slate-800">{STEPS[step]} <span className="font-semibold text-brand-600">· {Math.round(((step + 1) / STEPS.length) * 100)}%</span></p>
+              <div className="mx-auto mt-1 h-1.5 w-full max-w-[180px] overflow-hidden rounded-full bg-slate-100">
+                <div className="h-full rounded-full bg-brand-700 transition-[width] duration-500 ease-out" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
               </div>
             </div>
             {step < STEPS.length - 1 ? (
-              <button onClick={next} disabled={step === 0 && !hasValidPackageSelection(packageId, wizardPackages)} className="app-press flex h-12 min-w-[132px] shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-500 px-5 text-sm font-bold text-white shadow-[0_6px_16px_-8px_rgba(238,125,12,0.9)] disabled:opacity-50">
+              <button onClick={next} className="app-press flex h-11 min-w-[120px] shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 text-sm font-bold text-white shadow-[0_6px_16px_-8px_rgba(94,20,46,0.5)] transition hover:bg-brand-800">
                 Lanjut <ArrowRight size={16} />
               </button>
             ) : (
-              <button onClick={submit} disabled={cooldown.blocked || submitting} className="app-press flex h-12 min-w-[140px] shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-500 px-5 text-sm font-bold text-white shadow-[0_6px_16px_-8px_rgba(238,125,12,0.9)] disabled:opacity-50">
+              <button onClick={submit} disabled={effectiveCooldown.blocked || submitting} className="app-press flex h-11 min-w-[128px] shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 text-sm font-bold text-white shadow-[0_6px_16px_-8px_rgba(94,20,46,0.5)] transition hover:bg-brand-800 disabled:opacity-50">
                 {submitting ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} {submitting ? 'Mengirim...' : 'Kirim'}
               </button>
             )}
@@ -720,51 +835,44 @@ export function Daftar() {
         </div>
       </div>
 
+      <Lightbox
+        images={photos.map((p, i) => ({ src: p.dataUrl, alt: p.name, caption: `Foto ke-${i + 1} dari ${photos.length} · ${p.name}` }))}
+        index={photoPreview}
+        onClose={() => setPhotoPreview(null)}
+        onIndex={setPhotoPreview}
+      />
+
+      <PackageDetailModal
+        pkg={detailPkg}
+        open={!!detailPkg}
+        onClose={() => setDetailPkg(null)}
+        giveawayActive={event.isGiveawayActive}
+        prizes={mainPrizes(event.id, state.prizes)}
+        paymentSummary={paymentSummary}
+        selected={detailPkg?.id === packageId}
+        onSelect={(p) => { setPackageId(p.id); setDetailPkg(null) }}
+      />
+
       <Modal open={qrisOpen} onClose={() => setQrisOpen(false)} title="QRIS Panitia">
         <div className="text-center">
-          {qrisUrl && <img src={qrisUrl} alt="QRIS panitia" className="mx-auto max-h-80 rounded-xl border border-slate-200" />}
-          <p className="mt-3 whitespace-pre-line text-xs text-slate-600">{event.paymentInfo}</p>
+          {selectedMethod?.methodType === 'QRIS' && selectedMethod.qrisUrl ? (
+            <>
+              <img src={selectedMethod.qrisUrl} alt={`QRIS ${selectedMethod.label}`} className="mx-auto max-h-80 rounded-xl border border-slate-200" />
+              <p className="mt-3 break-words text-xs font-semibold text-slate-800">{selectedMethod.label}</p>
+              <p className="mt-0.5 break-words text-xs text-slate-600">
+                {selectedMethod.detail ?? 'Scan QRIS ini dengan aplikasi pembayaran apa pun.'}
+                {selectedMethod.accountName ? ` · a.n. ${selectedMethod.accountName}` : ''}
+              </p>
+            </>
+          ) : (
+            <>
+              {qrisUrl && <img src={qrisUrl} alt="QRIS panitia" className="mx-auto max-h-80 rounded-xl border border-slate-200" />}
+              <p className="mt-3 whitespace-pre-line text-xs text-slate-600">{event.paymentInfo}</p>
+            </>
+          )}
           <Button className="mt-4 w-full" onClick={() => setQrisOpen(false)}>Tutup</Button>
         </div>
       </Modal>
-
-      <Modal open={!!detailPkg} onClose={() => setDetailPkg(null)} title="Detail paket">
-        {detailPkg && (
-          <div>
-            <p className="font-display text-lg font-bold text-slate-900">{detailPkg.name}</p>
-            <p className="mt-1 text-sm text-slate-500">{detailPkg.group} · {detailPkg.photoQuota} foto</p>
-            <p className="mt-3 font-display text-2xl font-bold text-brand-600">{rupiah(detailPkg.price)}</p>
-            {detailPkg.trophyText && <p className="mt-2 text-sm text-slate-700">Termasuk {detailPkg.trophyText}.</p>}
-            {detailPkg.benefits.length > 0 && (
-              <ul className="mt-3 space-y-1.5">
-                {detailPkg.benefits.map((b) => (
-                  <li key={b} className="flex items-center gap-2 text-sm text-slate-600"><Check size={14} className="text-emerald-500" /> {b}</li>
-                ))}
-              </ul>
-            )}
-            <p className="mt-4 rounded-xl bg-brand-50 px-4 py-3 text-xs leading-relaxed text-brand-900">
-              <strong>Anak kembar — daftarkan sebagai satu.</strong> Satu paket ini berlaku untuk satu pendaftaran kembar (satu nomor peserta, satu kuota foto, satu harga).
-            </p>
-            <div className="mt-4 flex gap-2">
-              <Button className="flex-1" onClick={() => {
-                const legacy = wizardPackages.find((p) => p.packageCode === catalogPackageCode(detailPkg.id))
-                if (legacy) setPackageId(legacy.id)
-                setDetailPkg(null)
-              }}>Pilih paket ini</Button>
-              <Button variant="ghost" onClick={() => setDetailPkg(null)}>Tutup</Button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {lightboxIndex !== null && (
-        <Lightbox
-          photos={photos.map((p, i) => ({ src: p.dataUrl, alt: `${childName || 'Foto peserta'} — foto ${i + 1}`, caption: p.name }))}
-          index={lightboxIndex}
-          onClose={() => setLightboxIndex(null)}
-          onIndexChange={setLightboxIndex}
-        />
-      )}
     </div>
   )
 }

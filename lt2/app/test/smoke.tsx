@@ -80,7 +80,7 @@ assert.equal(rupiah(30000), 'Rp 30.000')
 ok('helper format (handle, nomor, rupiah)')
 
 const pages: [string, () => ReactElement, string][] = [
-  ['/public/beranda', Beranda, 'Syarat Lomba'],
+  ['/public/beranda', Beranda, 'Syarat'],
   ['/public/daftar', Daftar, 'Daftar Photo Contest'],
   ['/public/status', Status, 'Cek Status Pendaftaran'],
   ['/public/galeri', Galeri, 'Galeri Peserta'],

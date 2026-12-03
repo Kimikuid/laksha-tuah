@@ -1,253 +1,331 @@
 import { useState } from 'react'
-import { KeyRound, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
-import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Toggle } from '../../components/ui'
-import { useToast } from '../../components/ui'
-import { downloadDataUrl, formatDate, uid } from '../../lib/utils'
-import type { StaffUser } from '../../types'
+import { AlertTriangle, Crown, KeyRound, Pencil, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
+import { useStore, type RecoveryResult, type StaffUserInput } from '../../store/store'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, RecoveryCodeDisplay, SectionTitle, Select, useToast } from '../../components/ui'
+import { formatDate } from '../../lib/utils'
+import type { AppUser, Role } from '../../types'
 
+/**
+ * Akun staf & audit (Owner): akun tersimpan di server dengan password/PIN
+ * hash. Owner membuat/mengedit/mengaktifkan/menonaktifkan/menghapus akun,
+ * mengatur ulang password staf, mengganti passwordnya sendiri, dan melihat
+ * siapa yang sedang login. Tidak ada kredensial bawaan.
+ *
+ * Pemulihan password ada dua lapis:
+ * 1. Kode pemulihan sekali pakai per akun Owner — diterbitkan saat Owner
+ *    mengatur/mengganti passwordnya (atau lewat "Buat kode baru" di sini),
+ *    ditampilkan SEKALI lalu tidak bisa dilihat lagi; dipakai lewat
+ *    "Lupa password" di layar login. Akun Admin tidak punya kode — password
+ *    Admin yang lupa diatur ulang Owner dari menu ini.
+ * 2. Akun Owner cadangan — Owner boleh punya lebih dari satu akun Owner;
+ *    akun Owner pertama adalah "Utama", sisanya "Cadangan", haknya sama
+ *    persis (termasuk mengatur ulang password Owner lain). Akun Owner
+ *    terakhir tidak dapat dihapus (ditegakkan server).
+ */
 export function Akun() {
-  const { state, saveStaffUser, deleteStaffUser, setPassword, changeOwnPassword, issueRecoveryCode, gasEnabled, gasCreateRecoveryCode, gasChangePassword, gasCreateStaffUser, gasSetStaffPassword } = useStore()
+  const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword } = useStore()
   const toast = useToast()
+  const [editing, setEditing] = useState<AppUser | null>(null)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
-  const [role, setRole] = useState<'OWNER' | 'ADMIN'>('ADMIN')
-  // Kata sandi akun baru — hanya dipakai dalam mode GAS (backend wajib
-  // menerima kata sandi saat membuat akun; mode lokal tetap tanpa sandi).
-  const [pw, setPw] = useState('')
-  const [pw2, setPw2] = useState('')
-  const [pendingDelete, setPendingDelete] = useState<StaffUser | null>(null)
-  const [editing, setEditing] = useState<StaffUser | null>(null)
-  const [editName, setEditName] = useState('')
-  const [editEmail, setEditEmail] = useState('')
-  const [editRole, setEditRole] = useState<'OWNER' | 'ADMIN'>('ADMIN')
-  const [editActive, setEditActive] = useState(true)
-  const [pwTarget, setPwTarget] = useState<StaffUser | null>(null)
+  const [role, setRole] = useState<Exclude<Role, 'PUBLIC'>>('ADMIN')
+  const [password, setPassword] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<AppUser | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [curPw, setCurPw] = useState('')
   const [newPw, setNewPw] = useState('')
-  const [newPw2, setNewPw2] = useState('')
-  const [recoveryShown, setRecoveryShown] = useState<Record<string, string>>({})
-  const [oldPw, setOldPw] = useState('')
-  const [ownPw, setOwnPw] = useState('')
-  const [ownPw2, setOwnPw2] = useState('')
+  const [pwBusy, setPwBusy] = useState(false)
+  const [showCode, setShowCode] = useState<{ code: string; note: string } | null>(null)
+  const [confirmRegen, setConfirmRegen] = useState(false)
+  const [codeBusy, setCodeBusy] = useState(false)
+  const [codeMade, setCodeMade] = useState(false)
 
-  const staff = state.staffUsers ?? []
-  const owners = staff.filter((u) => u.role === 'OWNER')
-  const primaryOwner = staff.find((u) => u.isPrimaryOwner) ?? owners[0]
-  const withoutPassword = staff.filter((u) => !u.passwordHash)
-  const currentStaff = staff.find((u) => u.id === state.currentUser?.id)
+  // ADAPTASI PORT: tanpa server actions (`api.listActiveSessions` /
+  // `api.getRecoveryStatus`) — sesi aktif & status kode pemulihan
+  // diturunkan dari state lokal. Sesi lt2 (`state.sessions`) hanya
+  // menyimpan userId + stempel waktu; nama/email/peran diambil dari
+  // `state.users`. Status kode hanya diketahui dari hash lokal
+  // (`staffUsers[].recoveryCodeHash`); di mode GAS hash tidak pernah
+  // dikirim server, jadi `codeMade` menandai kode yang dibuat di sesi ini.
+  const activeSessions = (state.sessions ?? []).map((ses) => {
+    const u = state.users.find((x) => x.id === ses.userId)
+    return {
+      userId: ses.userId,
+      name: u?.name ?? '-',
+      email: u?.email ?? '-',
+      role: (u?.role ?? 'ADMIN') as Exclude<Role, 'PUBLIC'>,
+      signedInAt: ses.lastActiveAt ?? ses.createdAt,
+    }
+  })
+  const myStaff = (state.staffUsers ?? []).find((u) => u.id === session?.userId)
+  const hasRecoveryCode = !!myStaff?.recoveryCodeHash || codeMade
   const audit = state.auditLog.slice(-12).reverse()
 
-  const create = () => {
-    if (!name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim())) { toast('Nama dan email valid wajib diisi.', 'error'); return }
-    if (staff.some((u) => u.email.toLowerCase() === email.trim().toLowerCase())) { toast('Email sudah terdaftar.', 'error'); return }
-    if (gasEnabled) {
-      // Mode GAS: akun dibuat di server (createStaffUser) — kata sandi
-      // wajib diisi karena backend tidak menerima akun tanpa sandi.
-      if (pw.length < 8) { toast('Kata sandi minimal 8 karakter.', 'error'); return }
-      if (pw !== pw2) { toast('Ulangi kata sandi tidak cocok.', 'error'); return }
-      void (async () => {
-        const res = await gasCreateStaffUser(name.trim(), email.trim(), pw, role)
-        toast(res.message, res.ok ? 'success' : 'error')
-        if (res.ok) { setName(''); setEmail(''); setPw(''); setPw2('') }
-      })()
-      return
-    }
-    saveStaffUser({
-      id: uid('usr'), name: name.trim(), email: email.trim(), role,
-      passwordHash: null, active: true, isPrimaryOwner: false,
-      recoveryCodeHash: null, recoverySalt: null, recoveryAttempts: 0, recoveryLockedUntil: null,
-    })
-    setName(''); setEmail('')
-    toast(`Akun ${role === 'OWNER' ? 'Owner' : 'Admin'} baru ditambahkan. Atur kata sandinya sebelum dipakai login (first-run setup).`)
+  // Akun Owner diurutkan server berdasarkan waktu dibuat — yang pertama
+  // adalah Owner utama, sisanya cadangan. Bila Owner utama dihapus dan
+  // tinggal satu, yang tersisa menjadi Owner utama.
+  const owners = state.users.filter((u) => u.role === 'OWNER')
+  const mainOwnerId = owners[0]?.id
+
+  const startEdit = (u: AppUser) => {
+    setEditing(u)
+    setName(u.name)
+    setEmail(u.email)
+    setRole(u.role)
+    setPassword('')
   }
 
-  const saveEdit = () => {
-    if (!editing) return
-    if (!editName.trim() || !/^\S+@\S+\.\S+$/.test(editEmail.trim())) { toast('Nama dan email valid wajib diisi.', 'error'); return }
-    if (staff.some((u) => u.id !== editing.id && u.email.toLowerCase() === editEmail.trim().toLowerCase())) { toast('Email sudah dipakai akun lain.', 'error'); return }
-    saveStaffUser({ ...editing, name: editName.trim(), email: editEmail.trim(), role: editRole, active: editActive })
+  const resetForm = () => {
     setEditing(null)
-    toast('Akun diperbarui.')
+    setName('')
+    setEmail('')
+    setRole('ADMIN')
+    setPassword('')
   }
 
-  const doDelete = () => {
-    if (!pendingDelete) return
-    const res = deleteStaffUser(pendingDelete.id)
-    toast(res.message, res.ok ? 'success' : 'error')
-    setPendingDelete(null)
+  const startBackupOwner = () => {
+    resetForm()
+    setRole('OWNER')
+    toast('Isi nama, email, dan password untuk akun Owner cadangan — haknya sama persis dengan Owner utama.')
   }
 
-  const doSetPassword = () => {
-    if (!pwTarget) return
-    if (newPw.length < 8) { toast('Kata sandi minimal 8 karakter.', 'error'); return }
-    if (newPw !== newPw2) { toast('Ulangi kata sandi tidak cocok.', 'error'); return }
-    if (gasEnabled) {
-      // Mode GAS: kata sandi diatur di server (setStaffPassword) — hash
-      // tidak pernah disimpan lokal.
-      void (async () => {
-        const res = await gasSetStaffPassword(pwTarget.id, newPw)
-        toast(res.message, res.ok ? 'success' : 'error')
-        if (res.ok) { setPwTarget(null); setNewPw(''); setNewPw2('') }
-      })()
-      return
+  const submit = async () => {
+    if (!name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim())) { toast('Nama dan email valid wajib diisi.', 'error'); return }
+    if (!editing && password.length < 4) { toast('Akun baru wajib punya password/PIN (minimal 4 karakter) agar bisa login.', 'error'); return }
+    if (password && password.length < 4) { toast('Password/PIN minimal 4 karakter.', 'error'); return }
+    const dupe = state.users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase() && u.id !== editing?.id)
+    if (dupe) { toast('Email sudah dipakai akun lain.', 'error'); return }
+    const input: StaffUserInput = {
+      id: editing?.id,
+      name: name.trim(),
+      email: email.trim(),
+      role,
+      ...(password ? { password } : {}),
     }
-    const res = setPassword(pwTarget.id, newPw)
-    toast(res.message, res.ok ? 'success' : 'error')
-    if (res.ok) { setPwTarget(null); setNewPw(''); setNewPw2('') }
-  }
-
-  const doIssueRecovery = (u: StaffUser) => {
-    if (gasEnabled) {
-      // Mode GAS: kode diterbitkan di server (tampil sekali).
-      void (async () => {
-        const res = await gasCreateRecoveryCode()
-        if (!res.ok || !res.code) { toast(res.message, 'error'); return }
-        setRecoveryShown((prev) => ({ ...prev, [u.id]: res.code as string }))
-        toast('Kode pemulihan diterbitkan — hanya tampil sekali.')
-      })()
-      return
+    setSaving(true)
+    const res = await saveUser(input)
+    setSaving(false)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    toast(res.message)
+    // Bila password baru diatur untuk akun Owner, server menerbitkan kode
+    // pemulihan sekali tampil untuk akun itu — teruskan ke pemilik akun.
+    if (res.recoveryCode) {
+      setCodeMade(true)
+      setShowCode({
+        code: res.recoveryCode,
+        note: `Ini kode pemulihan untuk akun Owner ${email.trim()} (dibuat/diatur barusan). Teruskan kode ini ke pemilik akun dan minta ia menyimpannya di tempat aman — kode ini TIDAK akan ditampilkan lagi, dan pemilik akun bisa membuat kode baru sendiri dari menu ini saat sudah masuk.`,
+      })
     }
-    const res = issueRecoveryCode(u.id)
-    if (!res.ok || !res.code) { toast(res.message, 'error'); return }
-    setRecoveryShown((prev) => ({ ...prev, [u.id]: res.code as string }))
-    toast('Kode pemulihan diterbitkan — hanya tampil sekali.')
+    resetForm()
   }
 
-  const doChangeOwn = () => {
-    if (!currentStaff) { toast('Tidak ada sesi staf aktif.', 'error'); return }
-    if (ownPw.length < 8) { toast('Kata sandi baru minimal 8 karakter.', 'error'); return }
-    if (ownPw !== ownPw2) { toast('Ulangi kata sandi baru tidak cocok.', 'error'); return }
-    if (gasEnabled) {
-      // Mode GAS: kata sandi lama diverifikasi di server (hash lokal null).
-      void (async () => {
-        const res = await gasChangePassword(oldPw, ownPw)
-        toast(res.message, res.ok ? 'success' : 'error')
-        if (res.ok) { setOldPw(''); setOwnPw(''); setOwnPw2('') }
-      })()
-      return
-    }
-    const res = changeOwnPassword(currentStaff.id, oldPw, ownPw)
+  const toggleActive = async (u: AppUser) => {
+    setBusyId(u.id)
+    const res = await setUserActive(u.id, !u.isActive)
+    setBusyId(null)
     toast(res.message, res.ok ? 'success' : 'error')
-    if (res.ok) { setOldPw(''); setOwnPw(''); setOwnPw2('') }
   }
 
-  const backup = () => {
-    downloadDataUrl(`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(state, null, 2))}`, `cadangan-laksha-${new Date().toISOString().slice(0, 10)}.json`)
-    toast('Cadangan data diunduh.')
+  const submitOwnPassword = async () => {
+    if (newPw.length < 4) { toast('Password baru minimal 4 karakter.', 'error'); return }
+    setPwBusy(true)
+    // ADAPTASI PORT: `changeOwnPassword` live 2 argumen (server); shim lt2
+    // 3 argumen sinkron `(userId, lama, baru)` dan TIDAK menerbitkan kode
+    // pemulihan baru saat ganti password (lihat laporan). Mode GAS memakai
+    // `gasChangePassword` (server memegang hash; lookup lokal akan gagal
+    // karena passwordHash null hasil hydrate).
+    const res: RecoveryResult = gasEnabled
+      ? await gasChangePassword(curPw, newPw)
+      : changeOwnPassword(session?.userId ?? '', curPw, newPw)
+    setPwBusy(false)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    toast(res.message)
+    setCurPw('')
+    setNewPw('')
+    // Ganti password menerbitkan kode pemulihan BARU (kode lama gugur) —
+    // tunjukkan sekali di sini.
+    if (res.recoveryCode) {
+      setCodeMade(true)
+      setShowCode({
+        code: res.recoveryCode,
+        note: 'Password Anda sudah diganti, jadi kode pemulihan lama sudah tidak berlaku. Simpan kode baru ini di tempat yang aman (catat / tangkapan layar) — kode ini TIDAK akan ditampilkan lagi.',
+      })
+    }
+  }
+
+  const submitGenerateCode = async () => {
+    setConfirmRegen(false)
+    setCodeBusy(true)
+    const res = await generateRecoveryCode()
+    setCodeBusy(false)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    if (res.recoveryCode) {
+      setCodeMade(true)
+      setShowCode({
+        code: res.recoveryCode,
+        note: 'Ini kode pemulihan baru Anda. Kode lama sudah tidak berlaku. Simpan kode ini di tempat yang aman (catat / tangkapan layar) — kode ini TIDAK akan ditampilkan lagi.',
+      })
+    }
   }
 
   return (
-    <div className="space-y-6">
-      {primaryOwner && !primaryOwner.passwordHash && !gasEnabled && (
-        <Card className="!border-amber-300 !bg-amber-50">
-          <SectionTitle title="Pengaturan Awal Owner" subtitle="Tidak ada kata sandi default di mana pun — Owner utama belum punya kata sandi. Atur sekarang sebelum akun dipakai." />
-          <p className="mb-3 text-sm text-amber-800">Owner utama: <strong>{primaryOwner.name}</strong> ({primaryOwner.email}). Pengaturan kata sandi memerlukan peran Owner aktif — bila Anda belum masuk sebagai Owner, ganti peran lewat pengalih peran di sidebar terlebih dahulu.</p>
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => setPwTarget(primaryOwner)}><KeyRound size={15} /> Atur Kata Sandi Owner</Button>
-          </div>
-        </Card>
-      )}
-
-      {owners.length === 1 && (
-        <Card className="!border-amber-300 !bg-amber-50">
-          <SectionTitle title="Owner Cadangan" subtitle="Hanya ada 1 akun Owner. Bila Owner utama kehilangan akses, tidak ada yang bisa memulihkan akun." />
-          <Button onClick={() => { setRole('OWNER'); document.getElementById('field-nama')?.focus() }}>Tambah Owner Cadangan</Button>
-        </Card>
-      )}
-
+    <div className="space-y-3">
       <Card>
-        <SectionTitle title="Akun & Audit" subtitle="Kelola akun staf Owner/Admin, kata sandi, sesi aktif, dan kode pemulihan" action={<Button size="sm" variant="ghost" onClick={backup}><ShieldCheck size={14} /> Ekspor Cadangan</Button>} />
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div>
-            <p className="label">Tambah Akun</p>
-            <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-              <Input label="Nama" value={name} onChange={(e) => setName(e.target.value)} />
-              <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-              <Select label="Peran" value={role} onChange={(e) => setRole(e.target.value as 'OWNER' | 'ADMIN')}><option value="ADMIN">Admin</option><option value="OWNER">Owner</option></Select>
-              {gasEnabled && (
-                <>
-                  <Input label="Kata sandi (min. 8 karakter)" type="password" value={pw} onChange={(e) => setPw(e.target.value)} />
-                  <Input label="Ulangi kata sandi" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
-                </>
-              )}
-              <Button className="w-full" onClick={create}><UserPlus size={16} /> Tambah Akun</Button>
-              {gasEnabled ? (
-                <p className="text-[11px] text-slate-400">Mode GAS: akun langsung dibuat di Google Sheets dan bisa dipakai login setelah dibuat.</p>
-              ) : (
-                <p className="text-[11px] text-slate-400">Akun baru dibuat tanpa kata sandi (first-run setup). Owner mengatur kata sandi lewat tombol "Atur sandi" di daftar akun.</p>
-              )}
+        <SectionTitle title="Sesi Login" subtitle="Siapa yang sedang masuk ke area staf saat ini" />
+        <div className="grid gap-3 lg:grid-cols-2">
+          <div className="min-w-0 rounded-xl border border-brand-100 bg-brand-50/60 p-3.5">
+            <p className="flex min-w-0 items-start gap-2 text-sm font-bold text-slate-900">
+              {session?.role === 'OWNER' ? <Crown size={16} className="mt-0.5 shrink-0 text-gold-600" /> : <ShieldCheck size={16} className="mt-0.5 shrink-0 text-brand-600" />}
+              <span className="min-w-0 break-words [overflow-wrap:anywhere]">Anda: {session?.name ?? '-'}</span>
+            </p>
+            <p className="mt-0.5 break-words text-xs text-slate-500 [overflow-wrap:anywhere]">{session?.email} · peran {session?.role === 'OWNER' ? 'Owner' : 'Admin'} · sesi berlaku 30 hari sejak login</p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <Input label="Password saat ini" type="password" value={curPw} onChange={(e) => setCurPw(e.target.value)} autoComplete="current-password" />
+              <Input label="Password baru" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" />
             </div>
-            {currentStaff && (
-              <div className="mt-4">
-                <p className="label">Ubah Kata Sandi Saya ({currentStaff.name})</p>
-                <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-                  <Input label="Kata sandi lama" type="password" value={oldPw} onChange={(e) => setOldPw(e.target.value)} />
-                  <Input label="Kata sandi baru (min. 8 karakter)" type="password" value={ownPw} onChange={(e) => setOwnPw(e.target.value)} />
-                  <Input label="Ulangi kata sandi baru" type="password" value={ownPw2} onChange={(e) => setOwnPw2(e.target.value)} />
-                  <Button className="w-full" variant="dark" onClick={doChangeOwn}>Ubah Kata Sandi</Button>
-                </div>
+            <Button size="sm" className="mt-2" onClick={() => void submitOwnPassword()} disabled={pwBusy || !curPw || !newPw}>
+              <KeyRound size={13} /> {pwBusy ? 'Menyimpan…' : 'Ganti password saya'}
+            </Button>
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Mengganti password menerbitkan kode pemulihan baru — kode lama langsung gugur dan kode baru ditampilkan sekali di sini.</p>
+          </div>
+          <div className="min-w-0">
+            <p className="label">Sesi aktif di server</p>
+            {activeSessions.length === 0 ? (
+              <p className="text-sm text-slate-500">Tidak ada sesi aktif tercatat.</p>
+            ) : (
+              <div className="space-y-1.5">
+                {activeSessions.map((s, i) => (
+                  <div key={`${s.userId}-${s.signedInAt}-${i}`} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                    <span className="min-w-0 flex-1 basis-36 break-words text-slate-700 [overflow-wrap:anywhere]"><strong>{s.name}</strong> · {s.email}</span>
+                    <Badge tone={s.role === 'OWNER' ? 'amber' : 'blue'}>{s.role}</Badge>
+                    <span className="shrink-0 text-[11px] text-slate-400">{formatDate(s.signedInAt, true)}</span>
+                  </div>
+                ))}
               </div>
             )}
-          </div>
-          <div>
-            <p className="label">Daftar Akun Staf</p>
-            <div className="space-y-2">
-              {staff.map((u) => (
-                <div key={u.id} className="rounded-xl border border-slate-200 p-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-500"><ShieldCheck size={18} /></div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-slate-800">{u.name} {state.currentUser?.id === u.id && <Badge tone="amber">Anda</Badge>}</p>
-                      <p className="truncate text-xs text-slate-400">{u.email}</p>
-                    </div>
-                    <Badge tone={u.role === 'OWNER' ? 'purple' : 'blue'}>{u.role}</Badge>
-                    {u.role === 'OWNER' && <Badge tone={u.isPrimaryOwner ? 'amber' : 'slate'}>{u.isPrimaryOwner ? 'Utama' : 'Cadangan'}</Badge>}
-                    {!u.active && <Badge tone="slate">Nonaktif</Badge>}
-                    {!u.passwordHash && <Badge tone="red">Belum ada sandi</Badge>}
-                  </div>
-                  {recoveryShown[u.id] && (
-                    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-                      <p className="text-xs font-semibold text-amber-900">Kode pemulihan {u.name} — hanya tampil sekali</p>
-                      <code className="mt-1 block font-mono text-sm font-bold tracking-wider text-slate-900">{recoveryShown[u.id]}</code>
-                      <p className="mt-1 text-[11px] text-amber-800">Simpan di tempat aman. Kode dipakai sekali di alur "Lupa password" (email + kode + kata sandi baru).</p>
-                      <Button size="sm" variant="ghost" className="mt-2" onClick={() => setRecoveryShown((prev) => { const next = { ...prev }; delete next[u.id]; return next })}>Saya sudah menyimpan</Button>
-                    </div>
-                  )}
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <Button size="sm" variant="ghost" onClick={() => { setEditing(u); setEditName(u.name); setEditEmail(u.email); setEditRole(u.role); setEditActive(u.active) }}>Edit</Button>
-                    <Button size="sm" variant="ghost" onClick={() => { setPwTarget(u); setNewPw(''); setNewPw2('') }}><KeyRound size={13} /> Atur sandi</Button>
-                    <Button size="sm" variant="ghost" onClick={() => doIssueRecovery(u)}>Buat kode pemulihan</Button>
-                    {u.recoveryCodeHash && <Button size="sm" variant="ghost" onClick={() => doIssueRecovery(u)}>Buat kode baru</Button>}
-                    {state.currentUser?.id !== u.id && <Button size="sm" variant="ghost" onClick={() => setPendingDelete(u)} aria-label={`Hapus ${u.name}`}><Trash2 size={13} /> Hapus</Button>}
-                  </div>
-                </div>
-              ))}
-              {staff.length === 0 && <p className="text-sm text-slate-500">Belum ada akun staf.</p>}
-            </div>
-            {!gasEnabled && withoutPassword.length > 0 && (
-              <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{withoutPassword.length} akun belum punya kata sandi: {withoutPassword.map((u) => u.name).join(', ')}. Akun tanpa kata sandi tidak bisa login.</p>
-            )}
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Menonaktifkan akun memutus akses loginnya; sesi yang sudah berjalan berhenti berlaku pada pemeriksaan berikutnya.</p>
           </div>
         </div>
       </Card>
 
       <Card>
-        <SectionTitle title="Sesi Aktif" subtitle="Sesi login staf yang tercatat" />
-        {(state.sessions ?? []).length === 0 ? (
-          <p className="text-sm text-slate-500">Belum ada sesi staf tercatat. Sesi dibuat saat login staf berhasil.</p>
+        <SectionTitle title="Kode Pemulihan (Lupa Password)" subtitle="Jalan masuk cadangan bila Anda lupa password — hanya untuk akun Owner" />
+        {!hasRecoveryCode ? (
+          <div className="space-y-3">
+            <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
+              <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+              <span><strong>Anda belum punya kode pemulihan.</strong> Bila lupa password, Anda tidak bisa masuk lagi dan tidak ada jalan kembali. Buat kodenya sekarang dan simpan di tempat yang aman.</span>
+            </p>
+            <Button size="sm" onClick={() => void submitGenerateCode()} disabled={codeBusy}>
+              <KeyRound size={13} /> {codeBusy ? 'Membuat…' : 'Buat kode pemulihan'}
+            </Button>
+          </div>
         ) : (
-          <div className="space-y-2">
-            {[...(state.sessions ?? [])].reverse().slice(0, 20).map((s) => {
-              const u = staff.find((x) => x.id === s.userId)
-              return (
-                <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-4 py-2.5 text-sm">
-                  <span className="text-slate-700"><strong>{u?.name ?? s.userId}</strong> <span className="text-xs text-slate-400">({u?.role ?? '-'})</span></span>
-                  <span className="text-xs text-slate-400">Masuk {formatDate(s.createdAt, true)} · aktif terakhir {formatDate(s.lastActiveAt, true)}</span>
-                </div>
-              )
-            })}
+          <div className="space-y-3">
+            <p className="flex items-start gap-2 rounded-xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-900 ring-1 ring-emerald-200">
+              <ShieldCheck size={15} className="mt-0.5 shrink-0" />
+              <span><strong>Kode pemulihan sudah dibuat.</strong> Kode itu hanya Anda yang tahu — tidak tersimpan sebagai teks di mana pun dan tidak bisa dilihat lagi di sini. Bila lupa di mana menyimpannya, buat kode baru (kode lama langsung gugur).</span>
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setConfirmRegen(true)} disabled={codeBusy}>
+                <KeyRound size={13} /> {codeBusy ? 'Membuat…' : 'Buat kode baru'}
+              </Button>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-400">Dipakai lewat “Lupa password” di layar login: email akun Owner + kode ini → atur password baru dan langsung masuk. Setelah 5 kode salah, pemulihan akun ini dikunci 30 menit dan setiap percobaan tercatat di audit log.</p>
           </div>
         )}
+      </Card>
+
+      <Card>
+        <SectionTitle title="Akun Staf" subtitle="Akun Owner/Admin tersimpan di server — password tidak pernah ditampilkan, hanya statusnya" />
+        {owners.length <= 1 && (
+          <p className="mb-3 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
+            <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+            <span><strong>Hanya ada {owners.length} akun Owner.</strong> Buat akun Owner cadangan supaya tidak terkunci bila lupa password — akun cadangan punya hak yang sama persis, termasuk mengatur ulang password Owner lain.</span>
+            <button type="button" onClick={startBackupOwner} className="app-press ml-auto shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-amber-700">
+              Tambah Owner cadangan
+            </button>
+          </p>
+        )}
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="min-w-0">
+            <p className="label break-words [overflow-wrap:anywhere]">{editing ? `Edit akun ${editing.name}` : 'Tambah Akun'}</p>
+            <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+              <Input label="Nama" value={name} onChange={(e) => setName(e.target.value)} />
+              <Input label="Email (untuk login)" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <Select label="Peran" value={role} onChange={(e) => setRole(e.target.value as Exclude<Role, 'PUBLIC'>)}>
+                <option value="ADMIN">Admin — operasional (verifikasi, aset, pengiriman)</option>
+                <option value="OWNER">Owner — kendali penuh</option>
+              </Select>
+              {role === 'OWNER' && !editing && (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 ring-1 ring-amber-200">
+                  Akun Owner baru berfungsi sebagai <strong>Owner cadangan</strong>: haknya sama persis dengan Owner utama, termasuk mengatur ulang password Owner lain dari menu ini. Setelah dibuat, teruskan kode pemulihannya ke pemilik akun.
+                </p>
+              )}
+              <Input
+                label={editing ? 'Password/PIN baru (kosongkan bila tidak diganti)' : 'Password/PIN (wajib, minimal 4 karakter)'}
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+              />
+              <div className="flex gap-2">
+                {editing && <Button variant="ghost" className="flex-1" onClick={resetForm}>Batal edit</Button>}
+                <Button className="flex-1" onClick={() => void submit()} disabled={saving}>
+                  {editing ? <Pencil size={15} /> : <UserPlus size={15} />} {saving ? 'Menyimpan…' : editing ? 'Simpan perubahan' : 'Tambah Akun'}
+                </Button>
+              </div>
+            </div>
+          </div>
+          <div className="min-w-0">
+            <p className="label">Daftar Akun</p>
+            <div className="space-y-2">
+              {state.users.map((u) => (
+                <div key={u.id} className={`rounded-xl border p-3 ${u.isActive ? 'border-slate-200' : 'border-slate-200 bg-slate-50 opacity-70'}`}>
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500"><ShieldCheck size={18} /></div>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words text-sm font-semibold leading-snug text-slate-800 [overflow-wrap:anywhere]">{u.name}</p>
+                      <p className="mt-0.5 break-words text-xs leading-snug text-slate-400 [overflow-wrap:anywhere]">{u.email} · {u.isActive ? 'Aktif' : 'Nonaktif'}</p>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        <Badge tone={u.role === 'OWNER' ? 'amber' : 'blue'}>{u.role}</Badge>
+                        {u.role === 'OWNER' && (
+                          u.id === mainOwnerId
+                            ? <Badge tone="amber">Utama</Badge>
+                            : <Badge tone="purple">Cadangan</Badge>
+                        )}
+                        {session?.userId === u.id && <Badge tone="amber">Anda</Badge>}
+                        <Badge tone={u.hasPassword ? 'green' : 'red'}>{u.hasPassword ? 'Password diatur' : 'Belum ada password'}</Badge>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+                    <button aria-label={`Edit ${u.name}`} onClick={() => startEdit(u)} className="app-press inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-600 transition hover:bg-brand-50 hover:text-brand-700">
+                      <Pencil size={13} /> Edit
+                    </button>
+                    <button
+                      aria-label={`${u.isActive ? 'Nonaktifkan' : 'Aktifkan'} ${u.name}`}
+                      onClick={() => void toggleActive(u)}
+                      disabled={busyId === u.id || session?.userId === u.id}
+                      className={`app-press rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition disabled:opacity-40 ${u.isActive ? 'bg-slate-100 text-slate-500 hover:bg-rose-50 hover:text-rose-600' : 'bg-emerald-50 text-emerald-700'}`}
+                    >
+                      {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                    </button>
+                    {session?.userId !== u.id && (
+                      <button aria-label={`Hapus ${u.name}`} onClick={() => setPendingDelete(u)} className="app-press ml-auto inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
+                        <Trash2 size={13} /> Hapus
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {state.users.length === 0 && <p className="text-sm text-slate-500">Belum ada akun staf.</p>}
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Akun tanpa password tidak bisa login — atur lewat tombol Edit. Akun Owner terakhir tidak dapat dihapus (ditegakkan server).</p>
+          </div>
+        </div>
       </Card>
 
       <Card>
@@ -255,54 +333,49 @@ export function Akun() {
         {audit.length === 0 ? <p className="text-sm text-slate-500">Belum ada aktivitas tercatat.</p> : (
           <div className="space-y-2">
             {audit.map((a) => (
-              <div key={a.id} className="flex items-center gap-3 rounded-lg bg-slate-50 px-4 py-2.5 text-sm">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-brand-400" />
-                <span className="flex-1 text-slate-700"><strong>{a.action}</strong> · {a.detail} <span className="text-xs text-slate-400">oleh {a.actor}</span></span>
-                <span className="text-xs text-slate-400">{formatDate(a.at, true)}</span>
+              <div key={a.id} className="flex items-start gap-3 rounded-lg bg-slate-50 px-4 py-2.5 text-sm">
+                <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-400" />
+                <span className="min-w-0 flex-1 break-words text-slate-700 [overflow-wrap:anywhere]"><strong>{a.action}</strong> · {a.detail} <span className="text-xs text-slate-400">oleh {a.actor}</span></span>
+                <span className="shrink-0 text-xs text-slate-400">{formatDate(a.at, true)}</span>
               </div>
             ))}
           </div>
         )}
       </Card>
 
-      <Modal open={!!editing} onClose={() => setEditing(null)} title={editing ? `Edit Akun — ${editing.name}` : 'Edit Akun'}>
-        {editing && (
-          <div className="space-y-4">
-            <Input label="Nama" value={editName} onChange={(e) => setEditName(e.target.value)} />
-            <Input label="Email" type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
-            <Select label="Peran" value={editRole} onChange={(e) => setEditRole(e.target.value as 'OWNER' | 'ADMIN')}><option value="ADMIN">Admin</option><option value="OWNER">Owner</option></Select>
-            <Toggle checked={editActive} onChange={setEditActive} label="Akun aktif" />
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setEditing(null)}>Batal</Button>
-              <Button onClick={saveEdit}>Simpan Perubahan</Button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      <Modal open={!!pwTarget} onClose={() => setPwTarget(null)} title={pwTarget ? `Atur Kata Sandi — ${pwTarget.name}` : 'Atur Kata Sandi'}>
-        {pwTarget && (
-          <div className="space-y-4">
-            <p className="text-sm text-slate-600">Hanya Owner yang boleh mengatur kata sandi staf. Minimal 8 karakter.</p>
-            <Input label="Kata sandi baru" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} />
-            <Input label="Ulangi kata sandi baru" type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} />
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setPwTarget(null)}>Batal</Button>
-              <Button onClick={doSetPassword}>Simpan Kata Sandi</Button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
       <ConfirmDialog
         open={!!pendingDelete}
         onClose={() => setPendingDelete(null)}
-        title="Hapus akun staf?"
-        message={pendingDelete ? `Akun ${pendingDelete.name} (${pendingDelete.role}) akan dihapus. Owner utama dan Owner aktif terakhir tidak bisa dihapus.` : ''}
+        title={`Hapus akun ${pendingDelete?.name ?? ''}?`}
+        message="Akun yang dihapus tidak dapat dikembalikan dan sesi loginnya langsung tidak berlaku. Aktivitas ini tercatat di audit log."
         confirmLabel="Ya, hapus"
         danger
-        onConfirm={doDelete}
+        onConfirm={async () => {
+          if (!pendingDelete) return
+          const res = await removeUser(pendingDelete.id)
+          toast(res.message, res.ok ? 'success' : 'error')
+          setPendingDelete(null)
+        }}
       />
+
+      <ConfirmDialog
+        open={confirmRegen}
+        onClose={() => setConfirmRegen(false)}
+        title="Buat kode pemulihan baru?"
+        message="Kode pemulihan Anda yang sekarang langsung tidak berlaku dan diganti kode baru yang ditampilkan sekali di sini. Lanjutkan hanya bila Anda siap menyimpan kode barunya."
+        confirmLabel="Ya, buat kode baru"
+        onConfirm={() => void submitGenerateCode()}
+      />
+
+      <Modal open={!!showCode} onClose={() => setShowCode(null)} title="Simpan kode pemulihan ini">
+        {showCode && (
+          <RecoveryCodeDisplay
+            code={showCode.code}
+            note={showCode.note}
+            onDone={() => setShowCode(null)}
+          />
+        )}
+      </Modal>
     </div>
   )
 }

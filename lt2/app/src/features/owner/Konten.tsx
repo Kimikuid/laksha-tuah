@@ -1,52 +1,346 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { ChevronDown, ChevronUp, Eye, EyeOff, ImagePlus, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Eye, EyeOff, ImagePlus, MessagesSquare, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select, Textarea, Toggle } from '../../components/ui'
-import { useToast } from '../../components/ui'
-import { deleteArtwork, resolveArtwork, saveArtwork } from '../../lib/assetStore'
-import { defaultHomeConfig, readFileAsDataURL, uid, validateTestimonial } from '../../lib/utils'
-import { HOME_SECTION_IDS } from '../../types'
-import type { FaqItem, HomeConfig, HomeSlide, Testimonial, TestimonialStatus } from '../../types'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
+import { resolveArtwork } from '../../lib/assetStore'
+import { formatDate, readFileAsDataURL, uid } from '../../lib/utils'
+import { resolveHomeConfig } from '../../lib/homeConfig'
+import type { FaqItem, HomeConfig, HomeSlide, TestimonialItem } from '../../types'
 
-const SECTION_LABELS: Record<string, string> = {
-  hero: 'Hero',
-  howTo: 'Cara Ikut',
-  packages: 'Paket',
-  requirements: 'Syarat Lomba',
-  criteria: 'Kriteria Penilaian',
-  prizes: 'Hadiah',
-  gallery: 'Galeri',
-  testimonials: 'Testimoni',
+// ADAPTASI PORT: live memakai react-query + api.listAllTestimonials dan
+// mengimpor 3 gambar .webp dari src/assets; di lt2 gambar bawaan tinggal
+// di public/slides/ (path relatif, sama seperti seed) dan testimoni dibaca
+// dari store yang sudah terhidrasi.
+// ADAPTASI: slide bawaan live memakai `builtin` + `url`; slide lt2 memakai
+// `imageUrl` (builtin) atau `imageKey` (blob IndexedDB, diselesaikan lewat
+// resolveArtwork ke pratinjau lokal — pola Konten lt2 lama).
+const BUILTIN_SRC: Record<string, string> = { hero: 'slides/hero-lomba.webp', foto: 'slides/carousel-foto.webp', piala: 'slides/carousel-piala.webp' }
+
+/** Slide tampil bila tidak disembunyikan — lt2 memakai dua flag: isActive
+ *  (live) dan visible (dipakai Beranda publik + setHomeSlideActive). */
+const slideVisible = (s: HomeSlide) => s.visible !== false && s.isActive !== false
+
+/**
+ * Pengaturan tampilan Beranda per event: judul & teks hero, label tombol,
+ * saklar tampil tiap bagian, langkah Cara Ikut, catatan kategori, dan teks
+ * kartu kontak. Formulir menampilkan nilai yang sedang berlaku (pengaturan
+ * Owner atau baku), jadi yang disimpan Owner adalah yang ia lihat.
+ */
+function HomeSettingsCard() {
+  const { state, saveHomeConfig, restoreHomeConfig } = useStore()
+  const toast = useToast()
+  const activeEvent = state.events.find((e) => e.id === state.activeEventId)
+    ?? state.events.find((e) => e.status === 'OPEN')
+    ?? state.events[state.events.length - 1]
+  const [eventId, setEventId] = useState(0)
+  const event = state.events.find((e) => e.id === eventId) ?? activeEvent
+  // ADAPTASI: Beranda publik lt2 membaca konfigurasi dari
+  // state.homeConfigs (per eventId), bukan event.homeConfig — dan
+  // saveHomeConfig lt2 pun menulis ke sana. Formulir memakai sumber yang
+  // sama agar yang disimpan benar-benar tampil.
+  const storedConfig = event ? (state.homeConfigs ?? []).find((c) => c.eventId === event.id) ?? event.homeConfig : undefined
+  const resolved = resolveHomeConfig(storedConfig)
+  // "Kustom" bila nilai yang berlaku berbeda dari tampilan baku.
+  const isCustom = JSON.stringify(resolved) !== JSON.stringify(resolveHomeConfig(null))
+  const [form, setForm] = useState(() => ({
+    heroTitle: resolved.heroTitle,
+    heroText: resolved.heroText ?? '',
+    ctaPrimaryLabel: resolved.ctaPrimaryLabel,
+    ctaSecondaryLabel: resolved.ctaSecondaryLabel,
+    showCountdown: resolved.showCountdown,
+    showStats: resolved.showStats,
+    showSchedule: resolved.showSchedule,
+    showSteps: resolved.showSteps,
+    stepsTitle: resolved.stepsTitle,
+    stepsSubtitle: resolved.stepsSubtitle,
+    steps: resolved.steps,
+    showCategories: resolved.showCategories,
+    categoryNote: resolved.categoryNote,
+    showContact: resolved.showContact,
+    contactTitle: resolved.contactTitle,
+    contactText: resolved.contactText,
+    showSeries: resolved.showSeries,
+    showFaq: resolved.showFaq,
+  }))
+  const [saving, setSaving] = useState(false)
+  const [resetOpen, setResetOpen] = useState(false)
+
+  // Ganti event → formulir mengikuti pengaturan event itu.
+  useEffect(() => {
+    if (!event) return
+    const r = resolveHomeConfig((state.homeConfigs ?? []).find((c) => c.eventId === event.id) ?? event.homeConfig)
+    setForm({
+      heroTitle: r.heroTitle,
+      heroText: r.heroText ?? '',
+      ctaPrimaryLabel: r.ctaPrimaryLabel,
+      ctaSecondaryLabel: r.ctaSecondaryLabel,
+      showCountdown: r.showCountdown,
+      showStats: r.showStats,
+      showSchedule: r.showSchedule,
+      showSteps: r.showSteps,
+      stepsTitle: r.stepsTitle,
+      stepsSubtitle: r.stepsSubtitle,
+      steps: r.steps,
+      showCategories: r.showCategories,
+      categoryNote: r.categoryNote,
+      showContact: r.showContact,
+      contactTitle: r.contactTitle,
+      contactText: r.contactText,
+      showSeries: r.showSeries,
+      showFaq: r.showFaq,
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [event?.id])
+
+  if (!event) return null
+
+  const save = async () => {
+    const steps = form.steps.map((s) => ({ title: s.title.trim(), text: s.text.trim() })).filter((s) => s.title && s.text)
+    if (form.showSteps && steps.length === 0) { toast('Bagian Cara Ikut aktif tetapi langkahnya kosong — isi minimal satu langkah atau matikan bagiannya.', 'error'); return }
+    const config: HomeConfig = {
+      ...(form.heroTitle.trim() ? { heroTitle: form.heroTitle.trim() } : {}),
+      ...(form.heroText.trim() ? { heroText: form.heroText.trim() } : {}),
+      ...(form.ctaPrimaryLabel.trim() ? { ctaPrimaryLabel: form.ctaPrimaryLabel.trim() } : {}),
+      ...(form.ctaSecondaryLabel.trim() ? { ctaSecondaryLabel: form.ctaSecondaryLabel.trim() } : {}),
+      showCountdown: form.showCountdown,
+      showStats: form.showStats,
+      showSchedule: form.showSchedule,
+      showSteps: form.showSteps,
+      ...(form.stepsTitle.trim() ? { stepsTitle: form.stepsTitle.trim() } : {}),
+      ...(form.stepsSubtitle.trim() ? { stepsSubtitle: form.stepsSubtitle.trim() } : {}),
+      steps,
+      showCategories: form.showCategories,
+      ...(form.categoryNote.trim() ? { categoryNote: form.categoryNote.trim() } : {}),
+      showContact: form.showContact,
+      ...(form.contactTitle.trim() ? { contactTitle: form.contactTitle.trim() } : {}),
+      ...(form.contactText.trim() ? { contactText: form.contactText.trim() } : {}),
+      showSeries: form.showSeries,
+      showFaq: form.showFaq,
+    }
+    setSaving(true)
+    // ADAPTASI KOLISI: saveHomeConfig live (eventId, config|null) =>
+    // Promise<ActionResult>; lt2 saveHomeConfig(config: HomeConfig) =>
+    // void dan eventId dibawa di dalam config (sesuai arahan port).
+    saveHomeConfig({ ...config, eventId: event.id })
+    setSaving(false)
+    toast('Tampilan Beranda disimpan.')
+  }
+
+  const toggleRow = (key: 'showCountdown' | 'showStats' | 'showSchedule' | 'showSteps' | 'showCategories' | 'showContact' | 'showSeries' | 'showFaq', label: string) => (
+    <Toggle checked={form[key]} onChange={(v) => setForm({ ...form, [key]: v })} label={label} />
+  )
+
+  return (
+    <Card>
+      <SectionTitle
+        title="Tampilan Beranda"
+        subtitle="Atur judul, teks, tombol, dan bagian yang tampil di Beranda portal publik untuk event ini"
+        action={
+          <Select value={event.id} onChange={(e) => setEventId(Number(e.target.value))} className="w-40" aria-label="Pilih event untuk pengaturan Beranda">
+            {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
+          </Select>
+        }
+      />
+      <div className="space-y-3">
+        <Input label="Judul besar Beranda" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder="Lomba Foto Anak Laksha Tuah" hint="Kosongkan untuk kembali ke judul baku." />
+        <div>
+          <Textarea label="Teks pembuka di bawah judul" value={form.heroText} onChange={(e) => setForm({ ...form, heroText: e.target.value })} rows={3} placeholder="Kosongkan untuk memakai deskripsi event + rentang usia otomatis" />
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Bila diisi, teks ini menggantikan paragraf pembuka Beranda apa adanya.</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input label="Label tombol utama" value={form.ctaPrimaryLabel} onChange={(e) => setForm({ ...form, ctaPrimaryLabel: e.target.value })} placeholder="Daftar Sekarang" />
+          <Input label="Label tombol kedua" value={form.ctaSecondaryLabel} onChange={(e) => setForm({ ...form, ctaSecondaryLabel: e.target.value })} placeholder="Cek Status" />
+        </div>
+
+        <div className="rounded-xl border border-[var(--line)] p-3">
+          <p className="text-xs font-bold text-slate-900">Bagian yang tampil di Beranda</p>
+          <div className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">
+            {toggleRow('showCountdown', 'Hitung mundur penutupan')}
+            {toggleRow('showStats', 'Statistik pendaftar & hadiah')}
+            {toggleRow('showSchedule', 'Strip jadwal (buka/tutup/pengumuman)')}
+            {toggleRow('showSteps', 'Cara Ikut Lomba')}
+            {toggleRow('showCategories', 'Kategori Peserta')}
+            {toggleRow('showContact', 'Kartu kontak bantuan')}
+            {toggleRow('showSeries', 'Seri Event Laksha Tuah')}
+            {toggleRow('showFaq', 'Sering Ditanyakan (FAQ)')}
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Carousel, tab Paket, tab Hadiah, dan tab Syarat selalu tampil — isinya diatur dari menu masing-masing (Paket Pendaftaran, Daftar Hadiah, Manajemen Event).</p>
+        </div>
+
+        {form.showSteps && (
+          <div className="rounded-xl border border-[var(--line)] p-3">
+            <p className="text-xs font-bold text-slate-900">Langkah Cara Ikut</p>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              <Input label="Judul bagian" value={form.stepsTitle} onChange={(e) => setForm({ ...form, stepsTitle: e.target.value })} />
+              <Input label="Subjudul bagian" value={form.stepsSubtitle} onChange={(e) => setForm({ ...form, stepsSubtitle: e.target.value })} />
+            </div>
+            <div className="mt-2 space-y-2">
+              {form.steps.map((s, i) => (
+                <div key={i} className="rounded-lg bg-[var(--canvas)] p-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-700 text-[11px] font-bold text-white">{i + 1}</span>
+                    <Input aria-label={`Judul langkah ${i + 1}`} value={s.title} onChange={(e) => setForm({ ...form, steps: form.steps.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)) })} placeholder="Judul langkah" className="flex-1" />
+                    <button type="button" onClick={() => setForm({ ...form, steps: form.steps.filter((_, j) => j !== i) })} disabled={form.steps.length <= 1} aria-label={`Hapus langkah ${i + 1}`} className="app-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--line)] bg-white text-slate-400 transition hover:border-rose-200 hover:text-rose-600 disabled:opacity-40">
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                  <Textarea aria-label={`Isi langkah ${i + 1}`} value={s.text} onChange={(e) => setForm({ ...form, steps: form.steps.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)) })} rows={2} placeholder="Penjelasan singkat langkah ini" className="mt-2" />
+                </div>
+              ))}
+            </div>
+            {form.steps.length < 6 && (
+              <Button size="sm" variant="ghost" className="mt-2" onClick={() => setForm({ ...form, steps: [...form.steps, { title: '', text: '' }] })}>
+                <Plus size={13} /> Tambah langkah
+              </Button>
+            )}
+          </div>
+        )}
+
+        {form.showCategories && (
+          <div>
+            <Textarea label="Catatan di bawah kartu Kategori" value={form.categoryNote} onChange={(e) => setForm({ ...form, categoryNote: e.target.value })} rows={3} />
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Catatan tampil persis seperti ditulis, di bawah kartu Baby &amp; Kids.</p>
+          </div>
+        )}
+
+        {form.showContact && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input label="Judul kartu kontak" value={form.contactTitle} onChange={(e) => setForm({ ...form, contactTitle: e.target.value })} />
+            <Input label="Teks kartu kontak" value={form.contactText} onChange={(e) => setForm({ ...form, contactText: e.target.value })} />
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-3">
+          <Button disabled={saving} onClick={() => void save()}>{saving ? 'Menyimpan…' : 'Simpan Tampilan Beranda'}</Button>
+          <Button variant="ghost" onClick={() => setResetOpen(true)}><RotateCcw size={14} /> Kembalikan ke tampilan baku</Button>
+          {isCustom
+            ? <span className="text-[11px] text-slate-400">Event ini memakai pengaturan Beranda kustom.</span>
+            : <span className="text-[11px] text-slate-400">Event ini masih memakai tampilan baku — formulir di atas menampilkan nilai bakunya.</span>}
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        title="Kembalikan Beranda ke tampilan baku?"
+        message={`Semua pengaturan tampilan Beranda Event Ke-${event.eventNumber} (judul, teks, saklar bagian, langkah Cara Ikut, catatan, dan teks kontak) akan dihapus dan Beranda kembali seperti tampilan baku. Isi event, paket, dan hadiah tidak berubah.`}
+        confirmLabel="Ya, kembalikan"
+        danger
+        onConfirm={() => {
+          setResetOpen(false)
+          // ADAPTASI KOLISI: reset live = saveHomeConfig(event.id, null);
+          // padanan lt2 adalah restoreHomeConfig(eventId) (sinkron) yang
+          // menulis ulang config baku event itu.
+          restoreHomeConfig(event.id)
+          toast('Tampilan Beranda dipulihkan ke default.')
+        }}
+      />
+    </Card>
+  )
 }
 
 export function Konten() {
-  const { state, saveHomeSlide, deleteHomeSlide, saveFaqItem, deleteFaqItem, setTestimonialStatus, saveHomeConfig, restoreHomeConfig } = useStore()
+  const {
+    state, addHomeSlide, deleteHomeSlide, moveHomeSlide, setHomeSlideActive,
+    saveFaqItem, deleteFaqItem, moveFaqItem, setTestimonialStatus, deleteTestimonial,
+  } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
-  const [slideAlt, setSlideAlt] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [alt, setAlt] = useState('')
+  const [uploading, setUploading] = useState(false)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [deleteSlide, setDeleteSlide] = useState<HomeSlide | null>(null)
+  const [faqFormOpen, setFaqFormOpen] = useState(false)
+  const [editingFaq, setEditingFaq] = useState<FaqItem | null>(null)
+  const [faqQuestion, setFaqQuestion] = useState('')
+  const [faqAnswer, setFaqAnswer] = useState('')
+  const [deleteFaq, setDeleteFaq] = useState<FaqItem | null>(null)
+  const [deleteTesti, setDeleteTesti] = useState<TestimonialItem | null>(null)
+  // ADAPTASI: pratinjau slide unggahan (imageKey IndexedDB) diselesaikan
+  // lewat resolveArtwork; slide builtin memakai imageUrl langsung.
   const [slidePreviews, setSlidePreviews] = useState<Record<string, string>>({})
-  const slideRef = useRef<HTMLInputElement>(null)
-  const [faqForm, setFaqForm] = useState<FaqItem | null>(null)
-  const [faqOpen, setFaqOpen] = useState(false)
-  const [faqQ, setFaqQ] = useState('')
-  const [faqA, setFaqA] = useState('')
-  const [faqOrder, setFaqOrder] = useState(1)
-  const [pendingDeleteSlide, setPendingDeleteSlide] = useState<HomeSlide | null>(null)
-  const [pendingDeleteFaq, setPendingDeleteFaq] = useState<FaqItem | null>(null)
-  const [restoreOpen, setRestoreOpen] = useState(false)
-  const [homeForm, setHomeForm] = useState<HomeConfig | null>(null)
+  const slideSrc = (s: HomeSlide) =>
+    s.imageUrl ?? s.url ?? (s.builtin ? BUILTIN_SRC[s.builtin] : undefined) ?? slidePreviews[s.id] ?? ''
 
-  const slides = (state.homeSlides ?? []).filter((s) => s.eventId === eventId).sort((a, b) => a.sortOrder - b.sortOrder)
-  const faqs = (state.faqItems ?? []).filter((f) => f.eventId === eventId).sort((a, b) => a.sortOrder - b.sortOrder)
-  const testimonials = (state.testimonials ?? []).filter((t) => t.eventId === eventId)
-  const homeConfig = (state.homeConfigs ?? []).find((c) => c.eventId === eventId) ?? defaultHomeConfig(eventId)
+  // ADAPTASI: live memakai api.listAllTestimonials via react-query; di lt2
+  // testimoni dibaca dari store yang sudah terhidrasi.
+  const testimonials: TestimonialItem[] = [...(state.testimonials ?? [])]
+  const pendingCount = testimonials.filter((t) => t.status === 'PENDING').length
+
+  // ADAPTASI: sebagian aksi lt2 sinkron void (setTestimonialStatus) dan
+  // sebagian async ActionResult (move/set slide & FAQ) — run() menormalkan
+  // keduanya; tidak ada invalidateQueries karena state store reaktif.
+  // Pesan fallback hanya terpakai untuk aksi sinkron (status testimoni).
+  const run = async (id: string, fn: () => Promise<{ ok: boolean; message: string }> | { ok: boolean; message: string } | void) => {
+    setBusyId(id)
+    const res = (await fn()) ?? { ok: true, message: 'Status testimoni diperbarui.' }
+    setBusyId(null)
+    toast(res.message, res.ok ? 'success' : 'error')
+  }
+
+  const onUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { toast('Format gambar harus JPG, PNG, atau WEBP.', 'error'); return }
+    if (file.size > 10 * 1024 * 1024) { toast('Ukuran gambar maksimal 10 MB.', 'error'); return }
+    setUploading(true)
+    try {
+      const dataUrl = await readFileAsDataURL(file)
+      const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
+      if (!match) throw new Error('Format gambar tidak dikenal.')
+      const res = await addHomeSlide(
+        { dataBase64: match[2] ?? '', mimeType: match[1] ?? 'image/png' },
+        alt.trim() || 'Gambar carousel Beranda',
+      )
+      toast(res.message, res.ok ? 'success' : 'error')
+      if (res.ok) setAlt('')
+    } catch {
+      toast('Gagal membaca berkas gambar.', 'error')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const openFaqForm = (f?: FaqItem) => {
+    setEditingFaq(f ?? null)
+    setFaqQuestion(f?.question ?? '')
+    setFaqAnswer(f?.answer ?? '')
+    setFaqFormOpen(true)
+  }
+
+  const submitFaq = () => {
+    if (!faqQuestion.trim() || !faqAnswer.trim()) { toast('Pertanyaan dan jawaban wajib diisi.', 'error'); return }
+    // ADAPTASI KOLISI: saveFaqItem live ({id?, question, answer,
+    // isActive}) => Promise<ActionResult>; lt2 (item: FaqItem) => void —
+    // FaqItem lengkap dibangun di sini (id, sortOrder, eventId). Event
+    // pemilik = event aktif (FAQ lt2 per-event, bukan global seperti live).
+    const faqEventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0
+    const allFaqs = state.faqItems ?? state.faqs ?? []
+    saveFaqItem({
+      id: editingFaq?.id ?? uid('faq'),
+      eventId: editingFaq?.eventId ?? faqEventId,
+      question: faqQuestion.trim(),
+      answer: faqAnswer.trim(),
+      sortOrder: editingFaq?.sortOrder ?? (allFaqs.reduce((m, f) => Math.max(m, f.sortOrder), 0) + 1),
+      isActive: editingFaq?.isActive ?? true,
+    })
+    toast('FAQ disimpan.')
+    setFaqFormOpen(false)
+  }
+
+  const slides = [...(state.homeSlides ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)
+  // ADAPTASI: store lt2 menulis FAQ ke `faqItems` (alias lt2 untuk `faqs`
+  // live); `state.faqs` tidak pernah diisi di lt2, jadi dibaca faqItems
+  // dulu dengan faqs sebagai cadangan.
+  const faqs = [...(state.faqItems ?? state.faqs ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)
 
   useEffect(() => {
     let alive = true
     const load = async () => {
       const next: Record<string, string> = {}
       for (const s of slides) {
-        if (s.imageUrl) { next[s.id] = s.imageUrl; continue }
+        if (s.imageUrl || s.url || s.builtin) continue
         const url = await resolveArtwork(s.imageKey)
         if (url) next[s.id] = url
       }
@@ -55,242 +349,175 @@ export function Konten() {
     void load()
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.homeSlides, eventId])
-
-  useEffect(() => { setHomeForm(null) }, [eventId])
-  const cfg = homeForm ?? homeConfig
-
-  const onSlideUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { toast('Gunakan PNG, JPG, atau WEBP.', 'error'); return }
-    const dataUrl = await readFileAsDataURL(file)
-    const key = await saveArtwork(file, dataUrl)
-    saveHomeSlide({
-      id: uid('sld'), eventId, imageKey: key,
-      alt: slideAlt.trim() || file.name, sortOrder: slides.length + 1, visible: true,
-    })
-    setSlideAlt('')
-    toast('Slide carousel ditambahkan.')
-  }
-
-  const moveSlide = (slide: HomeSlide, dir: -1 | 1) => {
-    const sorted = [...slides]
-    const i = sorted.findIndex((s) => s.id === slide.id)
-    const j = i + dir
-    if (i < 0 || j < 0 || j >= sorted.length) return
-    const a = { ...sorted[i], sortOrder: sorted[j].sortOrder }
-    const b = { ...sorted[j], sortOrder: sorted[i].sortOrder }
-    saveHomeSlide(a); saveHomeSlide(b)
-  }
-
-  const saveFaq = () => {
-    if (!faqQ.trim() || !faqA.trim()) { toast('Pertanyaan dan jawaban wajib diisi.', 'error'); return }
-    saveFaqItem({ id: faqForm?.id ?? uid('faq'), eventId, question: faqQ.trim(), answer: faqA.trim(), sortOrder: faqForm?.sortOrder ?? faqOrder })
-    setFaqForm(null); setFaqOpen(false); setFaqQ(''); setFaqA('')
-    toast('FAQ disimpan.')
-  }
-
-  const moderate = (t: Testimonial, status: TestimonialStatus) => {
-    setTestimonialStatus(t.id, status)
-    toast(status === 'APPROVED' ? 'Testimoni disetujui dan tampil di Beranda.' : status === 'HIDDEN' ? 'Testimoni disembunyikan dari publik (baris tetap di moderasi).' : 'Testimoni dikembalikan ke antrean.')
-  }
-
-  const saveHome = () => {
-    if (!homeForm) return
-    saveHomeConfig(homeForm)
-    setHomeForm(null)
-    toast('Tampilan Beranda disimpan.')
-  }
-
-  const setSection = (id: string, v: boolean) =>
-    setHomeForm({ ...cfg, sections: { ...cfg.sections, [id]: v } })
-  const setStep = (i: number, v: string) => {
-    const steps = [...cfg.howToSteps]
-    steps[i] = v
-    setHomeForm({ ...cfg, howToSteps: steps })
-  }
+  }, [state.homeSlides])
 
   return (
-    <div className="space-y-6">
-      {state.currentRole !== 'OWNER' && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">Anda masuk sebagai {state.currentRole}. Halaman ini khusus Owner; aksi sensitif memerlukan sesi Owner.</p>
-      )}
-
-      <Card>
-        <SectionTitle
-          title="Konten Beranda — Carousel"
-          subtitle="Slide carousel Beranda per event"
-          action={<div className="flex flex-wrap items-center gap-2">
-            <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-44" aria-label="Pilih event">
-              {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
-            </Select>
-            <Input className="w-44" value={slideAlt} onChange={(e) => setSlideAlt(e.target.value)} placeholder="Teks alt slide…" aria-label="Teks alt slide" />
-            <Button size="sm" onClick={() => slideRef.current?.click()}><ImagePlus size={15} /> Tambah Slide</Button>
-            <input ref={slideRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onSlideUpload} />
-          </div>}
-        />
-        {slides.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-500">Belum ada slide carousel untuk event ini.</p>
-        ) : (
-          <div className="space-y-3">
-            {slides.map((s, i) => (
-              <div key={s.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 p-3">
-                {slidePreviews[s.id]
-                  ? <img src={slidePreviews[s.id]} alt={s.alt} className="h-16 w-24 rounded-lg border border-slate-200 object-cover" />
-                  : <div className="flex h-16 w-24 items-center justify-center rounded-lg bg-slate-100 text-xs text-slate-400">Tanpa gambar</div>}
+    <div className="space-y-3">
+      <HomeSettingsCard />
+      <Card dense>
+        <SectionTitle dense title="Gambar Carousel Beranda" subtitle="Tampil penuh 3:2 dengan putar otomatis 4 detik — tambah, susun ulang, sembunyikan, atau hapus" />
+        <div className="space-y-1.5">
+          {slides.map((s, i) => (
+            <div key={s.id} className="flex flex-col gap-2 rounded-xl border border-[var(--line)] p-2 sm:flex-row sm:items-center">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <img src={slideSrc(s)} alt={s.alt} className={`aspect-[3/2] w-16 shrink-0 rounded-lg object-cover sm:w-20 ${slideVisible(s) ? '' : 'opacity-40 grayscale'}`} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-slate-800">{s.alt}</p>
-                  <p className="text-xs text-slate-400">Urutan {s.sortOrder} · {s.visible ? 'Tampil' : 'Disembunyikan'}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  <button aria-label="Naik" disabled={i === 0} onClick={() => moveSlide(s, -1)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronUp size={16} /></button>
-                  <button aria-label="Turun" disabled={i === slides.length - 1} onClick={() => moveSlide(s, 1)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronDown size={16} /></button>
-                  <button aria-label={s.visible ? 'Sembunyikan' : 'Tampilkan'} onClick={() => saveHomeSlide({ ...s, visible: !s.visible })} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">{s.visible ? <Eye size={16} /> : <EyeOff size={16} />}</button>
-                  <button aria-label={`Hapus slide ${s.alt}`} onClick={() => setPendingDeleteSlide(s)} className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={16} /></button>
+                  <p className="break-words text-xs font-semibold leading-snug text-slate-800">{s.alt}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                    Urutan {i + 1} dari {slides.length} · {s.builtin ? 'Ilustrasi bawaan' : 'Unggahan Owner'} · {slideVisible(s) ? 'Tampil' : 'Disembunyikan'}
+                  </p>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </Card>
-
-      <Card>
-        <SectionTitle title="FAQ" subtitle="Pertanyaan yang sering ditanyakan per event" action={<Button size="sm" onClick={() => { setFaqForm(null); setFaqOpen(true); setFaqQ(''); setFaqA(''); setFaqOrder(faqs.length + 1) }}><Plus size={15} /> Tambah FAQ</Button>} />
-        {faqs.length === 0 ? (
-          <p className="py-4 text-center text-sm text-slate-500">Belum ada FAQ untuk event ini.</p>
-        ) : (
-          <div className="space-y-3">
-            {faqs.map((f) => (
-              <div key={f.id} className="rounded-xl border border-slate-200 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <p className="text-sm font-semibold text-slate-800">{f.question}</p>
-                  <div className="flex gap-1">
-                    <button aria-label={`Edit ${f.question}`} onClick={() => { setFaqForm(f); setFaqOpen(true); setFaqQ(f.question); setFaqA(f.answer); setFaqOrder(f.sortOrder) }} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Pencil size={15} /></button>
-                    <button aria-label={`Hapus ${f.question}`} onClick={() => setPendingDeleteFaq(f)} className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={15} /></button>
-                  </div>
-                </div>
-                <p className="mt-1 text-sm text-slate-600">{f.answer}</p>
+              <div className="flex shrink-0 items-center gap-1 self-end sm:self-center">
+                <button onClick={() => void run(s.id, () => moveHomeSlide(s.id, 'UP'))} disabled={i === 0 || busyId === s.id} aria-label={`Naikkan gambar ${i + 1}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-40">
+                  <ArrowUp size={14} />
+                </button>
+                <button onClick={() => void run(s.id, () => moveHomeSlide(s.id, 'DOWN'))} disabled={i === slides.length - 1 || busyId === s.id} aria-label={`Turunkan gambar ${i + 1}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-40">
+                  <ArrowDown size={14} />
+                </button>
+                <button onClick={() => void run(s.id, () => setHomeSlideActive(s.id, !slideVisible(s)))} disabled={busyId === s.id} aria-label={`${slideVisible(s) ? 'Sembunyikan' : 'Tampilkan'} gambar ${i + 1}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700">
+                  {slideVisible(s) ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+                <button onClick={() => setDeleteSlide(s)} aria-label={`Hapus gambar ${i + 1}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-400 transition hover:border-rose-200 hover:text-rose-600">
+                  <Trash2 size={14} />
+                </button>
               </div>
-            ))}
-          </div>
-        )}
-        {faqOpen && (
-          <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
-            <Input label="Pertanyaan" value={faqQ} onChange={(e) => setFaqQ(e.target.value)} />
-            <Textarea label="Jawaban" value={faqA} onChange={(e) => setFaqA(e.target.value)} />
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => { setFaqForm(null); setFaqOpen(false); setFaqQ(''); setFaqA('') }}>Batal</Button>
-              <Button onClick={saveFaq}>Simpan FAQ</Button>
             </div>
-          </div>
-        )}
+          ))}
+          {slides.length === 0 && <p className="py-4 text-center text-sm text-slate-500">Memuat gambar carousel…</p>}
+        </div>
+        <div className="mt-2.5 flex flex-col gap-2 rounded-xl bg-[var(--canvas)] p-2.5 sm:flex-row sm:items-end">
+          <Input label="Keterangan gambar baru (alt)" value={alt} onChange={(e) => setAlt(e.target.value)} placeholder="Contoh: Anak-anak memotret di studio" className="flex-1" />
+          <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => void onUpload(e)} aria-label="Pilih gambar carousel baru" />
+          <Button onClick={() => fileRef.current?.click()} disabled={uploading}>
+            <ImagePlus size={15} /> {uploading ? 'Mengunggah…' : 'Unggah gambar baru'}
+          </Button>
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Gunakan gambar lanskap 3:2 agar tampil utuh tanpa terpotong, sama seperti tiga gambar bawaan.</p>
       </Card>
 
-      <Card>
-        <SectionTitle title="Moderasi Testimoni" subtitle="Testimoni hanya dari data yang masuk — tidak ada contoh hardcode. Yang disetujui tapi bermasalah disembunyikan dari publik, barisnya tetap di sini." />
-        {testimonials.length === 0 ? (
-          <p className="py-4 text-center text-sm text-slate-500">Belum ada testimoni masuk untuk event ini.</p>
-        ) : (
-          <div className="space-y-3">
-            {testimonials.map((t) => {
-              const junk = !validateTestimonial(t.body).ok
-              return (
-                <div key={t.id} className="rounded-xl border border-slate-200 p-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-semibold text-slate-800">{t.name}</p>
-                    <span className="text-xs text-slate-400">{t.role} · {t.eventLabel}</span>
-                    <Badge tone={t.status === 'APPROVED' ? 'green' : t.status === 'HIDDEN' ? 'slate' : 'amber'}>{t.status}</Badge>
-                    {junk && t.status === 'APPROVED' && <Badge tone="red">Tidak lolos filter publik</Badge>}
-                  </div>
-                  <p className="mt-1 text-sm text-slate-600">{t.body}</p>
-                  {junk && t.status === 'APPROVED' && (
-                    <p className="mt-1 text-xs text-rose-600">Testimoni ini sudah disetujui sebelumnya tapi tidak lolos filter kualitas, jadi tidak tampil di Beranda publik. Baris tidak dihapus — sembunyikan atau perbaiki isinya.</p>
-                  )}
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {t.status !== 'APPROVED' && <Button size="sm" variant="ghost" onClick={() => moderate(t, 'APPROVED')}>Setujui</Button>}
-                    {t.status !== 'HIDDEN' && <Button size="sm" variant="ghost" onClick={() => moderate(t, 'HIDDEN')}><EyeOff size={14} /> Sembunyikan</Button>}
-                    {t.status !== 'PENDING' && <Button size="sm" variant="ghost" onClick={() => moderate(t, 'PENDING')}>Kembalikan ke antrean</Button>}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </Card>
-
-      <Card>
+      <Card dense>
         <SectionTitle
-          title="Tampilan Beranda"
-          subtitle={`Pengaturan Beranda untuk Event Ke-${state.events.find((e) => e.id === eventId)?.eventNumber ?? eventId}`}
-          action={<Button size="sm" variant="ghost" onClick={() => setRestoreOpen(true)}>Pulihkan default</Button>}
+          dense
+          title="Sering Ditanyakan (FAQ)"
+          subtitle="Item tanya-jawab di tab Info Beranda — perubahan langsung tampil"
+          action={<Button size="sm" onClick={() => openFaqForm()}><Plus size={14} /> Tambah FAQ</Button>}
         />
-        <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Input label="Judul hero" value={cfg.heroTitle ?? ''} onChange={(e) => setHomeForm({ ...cfg, heroTitle: e.target.value })} />
-            <Input label="Label tombol (CTA)" value={cfg.ctaLabel ?? ''} onChange={(e) => setHomeForm({ ...cfg, ctaLabel: e.target.value })} />
-          </div>
-          <Textarea label="Teks hero" value={cfg.heroText ?? ''} onChange={(e) => setHomeForm({ ...cfg, heroText: e.target.value })} />
-          <div>
-            <p className="label">Bagian yang ditampilkan (8 seksi)</p>
-            <div className="grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-2">
-              {HOME_SECTION_IDS.map((id) => (
-                <Toggle key={id} checked={cfg.sections[id] !== false} onChange={(v) => setSection(id, v)} label={SECTION_LABELS[id] ?? id} />
-              ))}
+        <div className="space-y-1.5">
+          {faqs.map((f, i) => (
+            <div key={f.id} className="flex flex-wrap items-start gap-2 rounded-xl border border-[var(--line)] p-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="break-words text-sm font-bold text-slate-900">{f.question}</p>
+                <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">{f.answer}</p>
+                {!f.isActive && <Badge tone="slate">Disembunyikan</Badge>}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button onClick={() => void run(f.id, () => moveFaqItem(f.id, 'UP'))} disabled={i === 0 || busyId === f.id} aria-label={`Naikkan FAQ ${f.question}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-40"><ArrowUp size={14} /></button>
+                <button onClick={() => void run(f.id, () => moveFaqItem(f.id, 'DOWN'))} disabled={i === faqs.length - 1 || busyId === f.id} aria-label={`Turunkan FAQ ${f.question}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-40"><ArrowDown size={14} /></button>
+                <Button size="sm" variant="ghost" onClick={() => openFaqForm(f)}>Edit</Button>
+                <button onClick={() => setDeleteFaq(f)} aria-label={`Hapus FAQ ${f.question}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-400 transition hover:border-rose-200 hover:text-rose-600"><Trash2 size={14} /></button>
+              </div>
             </div>
-          </div>
-          <div>
-            <p className="label">Cara Ikut (maksimal 6 langkah)</p>
-            <div className="space-y-2">
-              {cfg.howToSteps.slice(0, 6).map((step, i) => (
-                <Input key={i} value={step} onChange={(e) => setStep(i, e.target.value)} placeholder={`Langkah ${i + 1}`} />
-              ))}
-              {cfg.howToSteps.length < 6 && (
-                <Button size="sm" variant="ghost" onClick={() => setHomeForm({ ...cfg, howToSteps: [...cfg.howToSteps, ''] })}><Plus size={14} /> Tambah langkah</Button>
-              )}
-              {cfg.howToSteps.length > 1 && (
-                <Button size="sm" variant="ghost" onClick={() => setHomeForm({ ...cfg, howToSteps: cfg.howToSteps.slice(0, -1) })}>Hapus langkah terakhir</Button>
-              )}
-            </div>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Input label="Catatan kategori" value={cfg.categoryNote ?? ''} onChange={(e) => setHomeForm({ ...cfg, categoryNote: e.target.value })} />
-            <Input label="Judul kartu kontak" value={cfg.contactTitle ?? ''} onChange={(e) => setHomeForm({ ...cfg, contactTitle: e.target.value })} />
-          </div>
-          <Textarea label="Teks kartu kontak" value={cfg.contactText ?? ''} onChange={(e) => setHomeForm({ ...cfg, contactText: e.target.value })} />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setHomeForm(null)}>Batalkan perubahan</Button>
-            <Button onClick={saveHome} disabled={!homeForm}>Simpan Tampilan Beranda</Button>
-          </div>
+          ))}
+          {faqs.length === 0 && <p className="py-4 text-center text-sm text-slate-500">Memuat FAQ…</p>}
         </div>
       </Card>
 
+      <Card dense>
+        <SectionTitle
+          dense
+          title="Moderasi Testimoni"
+          subtitle="Testimoni kiriman publik mulai sebagai menunggu persetujuan — hanya yang disetujui yang tampil"
+          action={pendingCount > 0 ? <Badge tone="amber">{pendingCount} menunggu</Badge> : undefined}
+        />
+        {testimonials.length === 0 ? (
+          <EmptyState icon={<MessagesSquare size={26} />} title="Belum ada testimoni masuk" description="Testimoni yang dikirim peserta dari halaman Testimoni akan muncul di sini untuk disetujui, disembunyikan, atau dihapus." />
+        ) : (
+          <div className="space-y-1.5">
+            {testimonials.map((t) => (
+              <div key={t.id} className="rounded-xl border border-[var(--line)] p-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="flex items-center gap-1 text-sm font-bold text-slate-900"><Star size={13} className="text-gold-500" /> {t.name}</span>
+                  <span className="text-[11px] text-slate-400">{t.role} · {t.eventLabel} · {formatDate(t.createdAt)}</span>
+                  <Badge tone={t.status === 'APPROVED' ? 'green' : t.status === 'PENDING' ? 'amber' : 'slate'}>
+                    {t.status === 'APPROVED' ? 'Tampil' : t.status === 'PENDING' ? 'Menunggu persetujuan' : 'Disembunyikan'}
+                  </Badge>
+                </div>
+                <p className="mt-1 break-words text-xs leading-relaxed text-slate-600">“{t.quote}”</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {t.status !== 'APPROVED' && (
+                    <Button size="sm" onClick={() => void run(t.id, () => setTestimonialStatus(t.id, 'APPROVED'))} disabled={busyId === t.id}><Check size={13} /> Setujui & tampilkan</Button>
+                  )}
+                  {t.status !== 'HIDDEN' && (
+                    <Button size="sm" variant="ghost" onClick={() => void run(t.id, () => setTestimonialStatus(t.id, 'HIDDEN'))} disabled={busyId === t.id}><EyeOff size={13} /> Sembunyikan</Button>
+                  )}
+                  {t.status === 'HIDDEN' && (
+                    <Button size="sm" variant="ghost" onClick={() => void run(t.id, () => setTestimonialStatus(t.id, 'PENDING'))} disabled={busyId === t.id}>Kembalikan ke menunggu</Button>
+                  )}
+                  <Button size="sm" variant="danger" onClick={() => setDeleteTesti(t)}><Trash2 size={13} /> Hapus</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Modal open={faqFormOpen} onClose={() => setFaqFormOpen(false)} title={editingFaq ? 'Edit FAQ' : 'Tambah FAQ'}>
+        <div className="space-y-3">
+          <Input label="Pertanyaan" value={faqQuestion} onChange={(e) => setFaqQuestion(e.target.value)} placeholder="Contoh: Apakah foto lama boleh dipakai?" />
+          <Textarea label="Jawaban" value={faqAnswer} onChange={(e) => setFaqAnswer(e.target.value)} placeholder="Tulis jawaban yang jelas untuk peserta…" rows={4} />
+          <div className="flex gap-2">
+            <Button variant="ghost" className="flex-1" onClick={() => setFaqFormOpen(false)}>Batal</Button>
+            <Button className="flex-1" onClick={() => void submitFaq()}>{editingFaq ? 'Simpan perubahan' : 'Tambah FAQ'}</Button>
+          </div>
+        </div>
+      </Modal>
+
       <ConfirmDialog
-        open={!!pendingDeleteSlide}
-        onClose={() => setPendingDeleteSlide(null)}
-        title="Hapus slide?"
-        message={pendingDeleteSlide ? `Slide "${pendingDeleteSlide.alt}" akan dihapus dari carousel.` : ''}
+        open={!!deleteSlide}
+        onClose={() => setDeleteSlide(null)}
+        title="Hapus gambar carousel ini?"
+        message="Gambar akan hilang dari carousel Beranda."
         confirmLabel="Ya, hapus"
         danger
-        onConfirm={() => { if (pendingDeleteSlide) { const s = pendingDeleteSlide; deleteHomeSlide(s.id); if (s.imageKey) void deleteArtwork(s.imageKey); toast('Slide dihapus.'); setPendingDeleteSlide(null) } }}
+        onConfirm={() => {
+          if (!deleteSlide) return
+          // ADAPTASI KOLISI: deleteHomeSlide lt2 sinkron (id) => void.
+          // (Pesan live soal "server menolak bila gambar aktif terakhir"
+          // tidak berlaku di lt2 — deleteHomeSlide lt2 tanpa guard itu.)
+          deleteHomeSlide(deleteSlide.id)
+          toast('Gambar carousel dihapus.')
+          setDeleteSlide(null)
+        }}
       />
       <ConfirmDialog
-        open={!!pendingDeleteFaq}
-        onClose={() => setPendingDeleteFaq(null)}
-        title="Hapus FAQ?"
-        message={pendingDeleteFaq ? `FAQ "${pendingDeleteFaq.question}" akan dihapus.` : ''}
+        open={!!deleteFaq}
+        onClose={() => setDeleteFaq(null)}
+        title="Hapus item FAQ ini?"
+        message={deleteFaq ? `"${deleteFaq.question}" akan hilang dari Beranda.` : ''}
         confirmLabel="Ya, hapus"
         danger
-        onConfirm={() => { if (pendingDeleteFaq) { deleteFaqItem(pendingDeleteFaq.id); toast('FAQ dihapus.'); setPendingDeleteFaq(null) } }}
+        onConfirm={() => {
+          if (!deleteFaq) return
+          // ADAPTASI KOLISI: deleteFaqItem lt2 sinkron (id) => void.
+          deleteFaqItem(deleteFaq.id)
+          toast('FAQ dihapus.')
+          setDeleteFaq(null)
+        }}
       />
       <ConfirmDialog
-        open={restoreOpen}
-        onClose={() => setRestoreOpen(false)}
-        title="Pulihkan Tampilan Beranda?"
-        message="Semua pengaturan Beranda event ini kembali ke default (hero, 8 seksi aktif, 4 langkah Cara Ikut)."
-        confirmLabel="Ya, pulihkan"
-        onConfirm={() => { restoreHomeConfig(eventId); setHomeForm(null); toast('Tampilan Beranda dipulihkan ke default.') }}
+        open={!!deleteTesti}
+        onClose={() => setDeleteTesti(null)}
+        title="Hapus testimoni ini?"
+        message={deleteTesti ? `Testimoni dari ${deleteTesti.name} akan dihapus permanen.` : ''}
+        confirmLabel="Ya, hapus"
+        danger
+        onConfirm={async () => {
+          if (!deleteTesti) return
+          const res = await deleteTestimonial(deleteTesti.id)
+          toast(res.message, res.ok ? 'success' : 'error')
+          setDeleteTesti(null)
+        }}
       />
     </div>
   )

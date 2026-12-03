@@ -3,15 +3,15 @@ import { ClipboardCopy, Download, Megaphone, MessageSquareText, Phone } from 'lu
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { downloadDataUrl, OFFICIAL_IG, OFFICIAL_WA, padNumber } from '../../lib/utils'
+import { downloadDataUrl, eventIg, eventWa, padNumber } from '../../lib/utils'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters, renderPosterPng, type SopPoster } from '../../lib/publication'
 import type { ContestEvent } from '../../types'
 
 const posterPreview = (poster: SopPoster, event: ContestEvent) => {
   const small = poster.lines.length > 7
   return (
-    <div className="overflow-hidden rounded-xl border border-[var(--line)] bg-[#FAF6EF]">
-      <div className="bg-brand-500 px-4 py-3 text-center text-white">
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-[#fdf6ec]">
+      <div className="bg-brand-500 px-4 py-4 text-center text-white">
         <p className="text-[10px] font-bold uppercase tracking-[0.18em]">Laksha Tuah Photo Contest</p>
         <p className="mt-1 text-xs font-semibold">Event Ke-{event.eventNumber} · Tema: {event.theme}</p>
         <p className="mt-0.5 text-[11px] opacity-90">{poster.waktuTayang}</p>
@@ -28,7 +28,7 @@ const posterPreview = (poster: SopPoster, event: ContestEvent) => {
           ))}
         </ul>
         <p className="mt-4 border-t border-slate-100 pt-3 text-center text-[11px] text-slate-400">
-          WA {OFFICIAL_WA} · {OFFICIAL_IG}
+          WA {eventWa(event)} · {eventIg(event)}
         </p>
       </div>
     </div>
@@ -41,8 +41,8 @@ export function Publikasi() {
   const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
   const [downloading, setDownloading] = useState('')
   const event = state.events.find((e) => e.id === eventId) ?? state.events[0]
-  const posters = useMemo(() => (event ? getSopPosters(event) : []), [event])
-  const catalog = useMemo(() => (event ? getCaptionCatalog(event) : []), [event])
+  const posters = useMemo(() => (event ? getSopPosters(event, state.prizes) : []), [event, state.prizes])
+  const catalog = useMemo(() => (event ? getCaptionCatalog(event, state.prizes) : []), [event, state.prizes])
   const sampleRegs = useMemo(
     () => state.registrations.filter((r) => r.eventId === eventId && r.participantNumber != null).slice(0, 3),
     [state.registrations, eventId],
@@ -70,7 +70,7 @@ export function Publikasi() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <Card>
         <SectionTitle
           title="Publikasi SOP"
@@ -84,7 +84,7 @@ export function Publikasi() {
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-100 bg-brand-50/60 px-4 py-3 text-sm text-brand-900">
           <Phone size={15} />
           <span>
-            Kontak resmi pendaftaran: <strong>WA {OFFICIAL_WA}</strong> · DM Instagram <strong>{OFFICIAL_IG}</strong>
+            Kontak resmi pendaftaran: <strong>WA {eventWa(event)}</strong> · DM Instagram <strong>{eventIg(event)}</strong>
           </span>
           <Badge tone="green">Event Ke-{event.eventNumber} · {event.theme}</Badge>
         </div>
@@ -95,7 +95,7 @@ export function Publikasi() {
         {posters.length === 0 ? (
           <EmptyState title="Belum ada poster" description="Pilih event lain." />
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
             {posters.map((poster) => (
               <div key={poster.id} className="flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-2">
@@ -124,7 +124,7 @@ export function Publikasi() {
         <SectionTitle title="Katalog Caption" subtitle="10 jenis postingan SOP (Bagian III) — caption inti siap salin" />
         <div className="space-y-3">
           {catalog.map((item) => (
-            <div key={item.no} className="rounded-xl border border-[var(--line)] bg-white p-3">
+            <div key={item.no} className="rounded-xl border border-slate-100 p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <p className="flex items-center gap-2 text-sm font-semibold text-slate-800">
@@ -157,7 +157,7 @@ export function Publikasi() {
         ) : (
           <div className="space-y-3">
             {sampleRegs.map((reg) => (
-              <div key={reg.id} className="rounded-xl border border-[var(--line)] bg-white p-3">
+              <div key={reg.id} className="rounded-xl border border-slate-100 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-slate-800">
                     #{padNumber(reg.participantNumber ?? 0)} · {reg.childFullName}
