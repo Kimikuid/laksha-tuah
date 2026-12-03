@@ -25,11 +25,13 @@ import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPasswo
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
 import { buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
-import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi } from '../src/lib/canvasEngine'
-import { saveArtwork, resolveArtwork } from '../src/lib/assetStore'
-import { buildFinance } from '../src/lib/finance'
-import { buildRows, generateType } from '../src/lib/assetGenerator'
-import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, mostCommonColor, psdFontStack, psdColorCss } from '../src/lib/psdEngine'
+import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL } from '../src/lib/canvasEngine'
+import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
+import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
+import { buildFinance, costItemTotal } from '../src/lib/finance'
+import { buildSectionCsv } from '../src/lib/exportData'
+import { buildRows, buildRowsDetailed, generateType } from '../src/lib/assetGenerator'
+import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont } from '../src/lib/psdEngine'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, Registration, RegistrationPhoto, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
@@ -988,7 +990,7 @@ test('renderTemplate menghasilkan PNG dengan ukuran canvas sesuai template', asy
   assert.ok(graphics.includes('text:#001'))
 })
 
-test('renderTemplate memotong bentuk ARCH dan RECT dengan benar', async () => {
+test('renderTemplate memotong bentuk RECT; ARCH lama dirender sebagai RECT (A13)', async () => {
   const photo = 'data:image/png;base64,AAAA'
   graphics.length = 0
   // Seed live memakai RECT (arch ditolak): frame peserta + grid memotong sudut membulat.
@@ -997,11 +999,17 @@ test('renderTemplate memotong bentuk ARCH dan RECT dengan benar', async () => {
   graphics.length = 0
   await renderTemplate({ template: templateOf('GRID_20_GOLDEN_TICKET'), photoUrl: photo, data: {} })
   assert.ok(graphics.includes('arcTo'))
-  // Bentuk ARCH lama tetap didukung mesin render bila layout lama memakainya.
+  // Bentuk ARCH lama TIDAK lagi dirender sebagai arch — dinormalisasi ke
+  // rounded-rectangle (A13): jumlah pemanggilan ctx.arc sama dengan template
+  // RECT (hanya 4 titik sudut latar generik), tanpa busur arch tambahan.
   graphics.length = 0
   const archTpl = { ...templateOf('PARTICIPANT_FRAME'), layoutConfig: { ...templateOf('PARTICIPANT_FRAME').layoutConfig, photoBox: { ...templateOf('PARTICIPANT_FRAME').layoutConfig.photoBox, shape: 'ARCH' as const } } }
   await renderTemplate({ template: archTpl, photoUrl: photo, data: { nama_anak: 'Test' } })
-  assert.ok(graphics.includes('arc'))
+  assert.ok(graphics.includes('arcTo'))
+  assert.equal(graphics.filter((g) => g === 'arc').length, 4)
+  graphics.length = 0
+  await renderTemplate({ template: templateOf('PARTICIPANT_FRAME'), photoUrl: photo, data: { nama_anak: 'Test' } })
+  assert.equal(graphics.filter((g) => g === 'arc').length, 4)
 })
 
 test('renderTemplate tahan terhadap gambar rusak dan overlay gagal', async () => {
@@ -1087,6 +1095,65 @@ test('withDpi menyisipkan metadata resolusi cetak ke PNG', () => {
   assert.ok(out.startsWith('data:image/png;base64,'))
   assert.notEqual(out, png)
   assert.equal(withDpi('data:image/png;base64,AAAA', 300), 'data:image/png;base64,AAAA')
+})
+
+test('A4: withDpi menulis chunk pHYs 300 DPI pada PNG berfoto (>125 KB, dulu RangeError)', () => {
+  // PNG sintetis >125 KB: signature + IHDR + satu chunk tEXt besar + IDAT + IEND.
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const chunk = (type: string, data: Buffer) => {
+    const out = Buffer.alloc(12 + data.length)
+    out.writeUInt32BE(data.length, 0)
+    out.write(type, 4, 'ascii')
+    data.copy(out, 8)
+    out.writeUInt32BE(0, 8 + data.length)
+    return out
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(1, 0)
+  ihdr.writeUInt32BE(1, 4)
+  ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0
+  const big = Buffer.alloc(200 * 1024, 0x61)
+  const pngBytes = Buffer.concat([sig, chunk('IHDR', ihdr), chunk('tEXt', big), chunk('IDAT', Buffer.from([0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01])), chunk('IEND', Buffer.alloc(0))])
+  assert.ok(pngBytes.length > 125 * 1024)
+  const png = `data:image/png;base64,${pngBytes.toString('base64')}`
+  assert.equal(readPngDpi(png), null)
+  const out = withDpi(png, 300)
+  assert.notEqual(out, png)
+  // 300 DPI = 11811 px/m; verifikasi dengan membaca kembali chunk pHYs.
+  assert.equal(readPngDpi(out), 300)
+  assert.equal(readPngDpi(withDpi(png, 150)), 150)
+})
+
+test('A6: template seed tanpa artwork adalah fallback generik + berlabel jujur', async () => {
+  const tpl = templateOf('PARTICIPANT_FRAME')
+  assert.equal(isGenericFallbackTemplate(tpl), true)
+  assert.equal(isGenericFallbackTemplate(templateOf('E_CERTIFICATE')), false)
+  assert.equal(GENERIC_FALLBACK_LABEL, 'Desain sederhana (master PSD tidak termuat)')
+  graphics.length = 0
+  const detail = await renderTemplateDetailed({ template: tpl, data: { nama_anak: 'Test' } })
+  assert.equal(detail.usedGenericFallback, true)
+  assert.equal(detail.photoFailed, false)
+  assert.ok(graphics.includes(`text:${GENERIC_FALLBACK_LABEL}`))
+})
+
+test('A8: renderGrid20Detailed melaporkan sel yang fotonya gagal (bukan diam-diam)', async () => {
+  // Stub Image di test selalu onload — sel gagal disimulasikan lewat URL
+  // kosong di tengah daftar (tidak digambar) + perilaku catch diuji di
+  // generateType. Di sini: 1 foto valid → 0 gagal, 20 sel tetap digambar.
+  graphics.length = 0
+  const detail = await renderGrid20Detailed(templateOf('GRID_20_GOLDEN_TICKET'), ['data:image/png;base64,AAAA'], '20 GOLDEN TICKET', 'Bebas')
+  assert.deepEqual(detail.failedIndexes, [])
+  assert.equal(graphics.filter((g) => g === 'drawImage').length, 1)
+})
+
+test('A12: splitZipParts memecah ZIP melewati batas file', () => {
+  const files = Array.from({ length: 250 }, (_, i) => ({ name: `f-${i}.png`, dataUrl: 'data:image/png;base64,AAAA' }))
+  const parts = splitZipParts(files)
+  assert.equal(parts.length, 3)
+  assert.equal(parts[0].length, 100)
+  assert.equal(parts[1].length, 100)
+  assert.equal(parts[2].length, 50)
+  assert.equal(splitZipParts([{ name: 'a.png', dataUrl: 'data:image/png;base64,AAAA' }]).length, 1)
 })
 
 test('downloadCertificate menghasilkan unduhan sertifikat cetak', async () => {
@@ -1287,7 +1354,10 @@ test('buildRowsframe peserta membuat satu aset per foto peserta', () => {
   assert.equal(own[0].values.nama_anak, 'Cinta Aulia')
   assert.equal(own[0].values.nomor_peserta, '#001')
   const certs = buildRows(state, 3, 'E_CERTIFICATE')
-  assert.equal(certs.length, rows.length)
+  // A5: satu sertifikat per peserta (bukan per foto) — 3 peserta disetujui
+  // event 3 (Cinta 3 foto, Daffa 6 foto, Gita 10 foto) = 3 sertifikat.
+  assert.equal(certs.length, 3)
+  assert.ok(certs.every((c) => c.photos.length <= 1))
 })
 
 console.log('\n=== 7. STATUS SOP 5 TAHAP, ENGAGEMENT & PUBLIKASI ===')
@@ -3046,6 +3116,140 @@ test('generateType lokal: 19 PNG frame event 3, PSD menyusul di latar belakang',
   assert.ok(files[0].dataUrl.startsWith('data:image/png;base64,'))
   assert.ok(saved[0].pngKey)
   assert.equal(saved[0].psdKey, undefined)
+})
+
+test('A7/A8: generateType gagalkan baris tanpa foto dengan alasan, baris itu tidak masuk ZIP', async () => {
+  const s = demoState()
+  const masterDataUrl = bytesToDataUrl(masterV2Bytes, 'image/vnd.adobe.photoshop')
+  const masterKey = await saveArtwork(new Blob([masterV2Bytes], { type: 'image/vnd.adobe.photoshop' }), masterDataUrl)
+  const seedTpl = s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
+  const template = {
+    ...seedTpl,
+    photopea: {
+      assetKey: masterKey,
+      layers: { foto: 'foto', nama_anak: 'nama_anak', nomor_peserta: 'nomor_peserta', kategori: 'kategori', predikat_juara: 'predikat_juara', tema_event: 'tema_event' },
+    },
+  }
+  const good = buildRows(s, 3, 'PARTICIPANT_FRAME')[0]
+  const bad = { ...good, key: 'tanpa-foto', title: 'Tanpa Foto — Anak Uji', photos: [] as string[] }
+  const saved: any[] = []
+  const { files, failed, warnings } = await generateType(template, [good, bad], (d) => { saved.push(d) }, () => {}, { actor: 'uji@laksha' })
+  assert.equal(files.length, 1)
+  assert.equal(failed.length, 1)
+  assert.match(failed[0], /Tanpa Foto/)
+  assert.match(failed[0], /Tidak ada foto/)
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].generatedBy, 'uji@laksha')
+  assert.equal(saved[0].psdStatus, 'pending')
+  assert.ok(Array.isArray(warnings))
+  // Jejak audit lokal tercatat untuk baris sukses + gagal (A11).
+  const log = readAssetAuditLog()
+  assert.ok(log.some((e) => e.action === 'GENERATE_PNG' && e.result === 'sukses'))
+  assert.ok(log.some((e) => e.action === 'GENERATE_GAGAL' && e.result === 'gagal'))
+})
+
+test('A7: buildRowsDetailed lewati pemenang yang foto terpilihnya sudah tidak ada (tanpa fallback diam-diam)', () => {
+  const s = demoState()
+  const winner = s.winners[0]
+  const changed = { ...s, winners: s.winners.map((w) => (w.id === winner.id ? { ...w, selectedPhotoId: 'foto-asing' } : w)) }
+  const { rows, skipped } = buildRowsDetailed(changed, 2, 'WINNER_SINGLE_FRAME')
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].title.includes('Bima Pratama'), true)
+  assert.equal(skipped.length, 1)
+  assert.match(skipped[0].reason, /foto terpilih tidak ditemukan/)
+  const normal = buildRowsDetailed(s, 2, 'WINNER_SINGLE_FRAME')
+  assert.equal(normal.rows.length, 2)
+  assert.equal(normal.skipped.length, 0)
+})
+
+test('A9: render PSD mengosongkan layer data pribadi yang tidak terpetakan (bukan data contoh)', async () => {
+  const s = demoState()
+  const photo = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!.photos[0].rawPhotoUrl
+  const detail = await renderPsdPngFromParsedDetailed(loadMasterPsd(masterV2Bytes), {
+    nama_anak: 'Cinta Aulia', nomor_peserta: '#001', kategori: 'BABY',
+    predikat_juara: 'Peserta', tema_event: 'Bebas',
+  }, [{ layerName: 'foto', dataUrl: photo }])
+  assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
+  // Master v2 punya layer 'usia'/'domisili'/'biaya_daftar' berisi data
+  // contoh anak asli — tanpa nilai, ketiganya wajib dikosongkan.
+  assert.ok(detail.blankedLayers.includes('usia'))
+  assert.ok(detail.blankedLayers.includes('domisili'))
+  assert.ok(detail.blankedLayers.includes('biaya_daftar'))
+  // Layer statis desain (label/hadiah) bukan data pribadi — dibiarkan.
+  assert.equal(detail.blankedLayers.includes('judul'), false)
+  assert.equal(isSubstitutedPsdFont('DejaVuSans'), true)
+  assert.equal(isSubstitutedPsdFont('Inter'), false)
+})
+
+test('A11: jejak audit aset tercatat lokal dan bisa dibaca pekerja store', () => {
+  clearAssetAuditLog()
+  recordAssetEvent({ actor: 'admin@laksha', action: 'GENERATE_PNG', templateType: 'PARTICIPANT_FRAME', title: 'Uji', result: 'sukses' })
+  const log = readAssetAuditLog()
+  assert.equal(log.length, 1)
+  assert.equal(log[0].actor, 'admin@laksha')
+  assert.equal(log[0].action, 'GENERATE_PNG')
+  assert.ok(log[0].at)
+  clearAssetAuditLog()
+  assert.equal(readAssetAuditLog().length, 0)
+})
+
+test('A2/A3: metadata hasil generate tahan hidrasi + blob yatim bisa dibersihkan', async () => {
+  const key = await saveArtwork(new Blob(['x'], { type: 'image/png' }), 'data:image/png;base64,AAAA')
+  saveGeneratedDesignMeta({ key, kind: 'png', eventId: 3, templateType: 'PARTICIPANT_FRAME', title: 'Uji Meta', createdAt: new Date().toISOString() })
+  assert.ok(loadGeneratedDesignMeta().some((m) => m.key === key))
+  assert.ok((await listArtworkKeys()).includes(key))
+  assert.ok(LOCAL_ONLY_GENERATED_LABEL.includes('hanya tersimpan di browser ini'))
+  // Kunci yang dikenal dipertahankan; kunci lain (yatim) dihapus.
+  const orphan = await saveArtwork(new Blob(['y'], { type: 'image/png' }), 'data:image/png;base64,AAAA')
+  const cleaned = await cleanupOrphanArtwork([key])
+  assert.ok(cleaned.removed.includes(orphan))
+  assert.equal(cleaned.removed.includes(key), false)
+  assert.equal(loadGeneratedDesignMeta().some((m) => m.key === orphan), false)
+  removeGeneratedDesignMeta(key)
+  assert.equal(loadGeneratedDesignMeta().some((m) => m.key === key), false)
+})
+
+test('OM-2: costItemTotal menghitung emas PER_GRAM (qty × gram × harga/gram)', () => {
+  // Kasus audit: 2 keping × 0,5 gram × Rp 1.900.000 = Rp 1.900.000
+  // (bukan 2 × Rp 1.900.000 = Rp 3.800.000).
+  assert.equal(costItemTotal({ quantity: 2, unitCost: 1900000, unitBasis: 'PER_GRAM', gramsPerUnit: 0.5 }), 1900000)
+  assert.equal(costItemTotal({ quantity: 2, unitCost: 1900000, unitBasis: 'PER_GRAM', gramsPerUnit: 0.5, totalCost: 3800000 }), 1900000)
+  assert.equal(costItemTotal({ quantity: 3, unitCost: 150000, unitBasis: 'PER_UNIT', totalCost: 450000 }), 450000)
+  assert.equal(costItemTotal({ quantity: 3, unitCost: 150000 }), 450000)
+})
+
+test('OM-2: buildFinance tidak double-count biaya emas terkait hadiah', () => {
+  const s = demoState()
+  const prizeId = s.prizes.find((p) => p.title === 'Best of the Best')!.id
+  const gold = {
+    id: 999001, eventId: 2, name: 'Emas Best of the Best 0,5g', category: 'EMAS' as const,
+    quantity: 2, unitCost: 1900000, unitBasis: 'PER_GRAM' as const, gramsPerUnit: 0.5,
+    totalCost: 3800000, status: 'DIBELI' as const, prizeId,
+  }
+  const f = buildFinance({ ...s, costItems: [...s.costItems, gold as never] }, 2)
+  // Biaya emas dihitung sekali Rp 1.900.000 (bukan Rp 3.800.000 dari
+  // totalCost basi); hadiah tunai sekali Rp 200.000 — tidak dobel.
+  assert.equal(f.costItemsTotal, 1900000)
+  assert.equal(f.prizeCash, 300000)
+  assert.equal(f.totalCosts, 2200000)
+})
+
+test('OM-4: CSV buku biaya memakai total emas + kolom Basis/Gram', () => {
+  const s = demoState()
+  const gold = {
+    id: 999002, eventId: 3, name: 'Emas Juara 0,5g', category: 'EMAS' as const,
+    quantity: 2, unitCost: 1900000, unitBasis: 'PER_GRAM' as const, gramsPerUnit: 0.5,
+    totalCost: 3800000, status: 'RENCANA' as const,
+  }
+  const csv = buildSectionCsv({ ...s, costItems: [...s.costItems, gold as never] }, 'costs', 3)
+  assert.match(csv.filename, /buku-biaya-event-3\.csv/)
+  assert.ok(csv.content.includes('Basis'))
+  assert.ok(csv.content.includes('Gram per Unit'))
+  const line = csv.content.split('\n').find((l) => l.includes('Emas Juara'))!
+  assert.ok(line.includes('PER_GRAM'))
+  assert.ok(line.includes('0.5'))
+  assert.ok(line.includes('1900000'))
+  assert.equal(line.includes('3800000'), false)
 })
 
 // ===== BAGIAN 13 — INTEGRASI KOORDINATOR (2026-12-03): kupon event ditebus/dilepas

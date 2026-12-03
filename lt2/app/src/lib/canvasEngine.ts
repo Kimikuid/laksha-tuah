@@ -23,27 +23,19 @@ const coverParams = (img: HTMLImageElement, box: BoxConfig) => {
   }
 }
 
+/* A13 — bentuk ARCH sudah ditolak user (identitas = rounded-rectangle).
+ * Cabang ARCH dihapus: kotak foto SELALU rounded-rectangle, apa pun nilai
+ * `shape` yang tersimpan di layout lama. `BoxConfig.shape` dipertahankan
+ * di tipe demi data lama, tetapi tidak lagi memengaruhi render. */
 const traceBox = (ctx: CanvasRenderingContext2D, box: BoxConfig) => {
   const { x, y, width: w, height: h } = box
   ctx.beginPath()
-  if (box.shape === 'ARCH') {
-    const r = Math.min(w / 2, h / 2)
-    ctx.moveTo(x, y + h)
-    ctx.lineTo(x, y + r)
-    if (typeof ctx.ellipse === 'function') {
-      ctx.ellipse(x + w / 2, y + r, w / 2, r, 0, Math.PI, 0)
-    } else {
-      ctx.arc(x + r, y + r, r, Math.PI, 0)
-    }
-    ctx.lineTo(x + w, y + h)
-  } else {
-    const radius = Math.min(w, h) * 0.03
-    ctx.moveTo(x + radius, y)
-    ctx.arcTo(x + w, y, x + w, y + h, radius)
-    ctx.arcTo(x + w, y + h, x, y + h, radius)
-    ctx.arcTo(x, y + h, x, y, radius)
-    ctx.arcTo(x, y, x + w, y, radius)
-  }
+  const radius = Math.min(w, h) * 0.03
+  ctx.moveTo(x + radius, y)
+  ctx.arcTo(x + w, y, x + w, y + h, radius)
+  ctx.arcTo(x + w, y + h, x, y + h, radius)
+  ctx.arcTo(x, y + h, x, y, radius)
+  ctx.arcTo(x, y, x + w, y, radius)
   ctx.closePath()
 }
 
@@ -144,25 +136,77 @@ const crc32 = (bytes: Uint8Array) => {
   return (c ^ 0xffffffff) >>> 0
 }
 
+/* A4 — chunk pHYs 300 DPI ditulis dengan benar (300 DPI = 11811 px/m).
+ * Dulu: `btoa(String.fromCharCode(...result))` melempar RangeError di atas
+ * ~125 ribu argumen (PNG berfoto praktis selalu lebih besar) → metadata
+ * DPI hilang diam-diam. Kini konversi base64 dilakukan per blok (chunked)
+ * dan hasilnya bisa diverifikasi dengan `readPngDpi()`. */
+const bytesToBase64Chunked = (bytes: Uint8Array): string => {
+  const CHUNK = 0x8000
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+  }
+  return btoa(binary)
+}
+
+const base64ToBytes = (base64: string): Uint8Array => {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+export const withDpiBytes = (source: Uint8Array, dpi: number): Uint8Array => {
+  if (source.length < 33) return source
+  const ppm = Math.round(dpi / 0.0254)
+  const chunk = new Uint8Array(21)
+  const view = new DataView(chunk.buffer)
+  view.setUint32(0, 9)
+  chunk.set([112, 72, 89, 115], 4)
+  view.setUint32(8, ppm)
+  view.setUint32(12, ppm)
+  chunk[16] = 1
+  view.setUint32(17, crc32(chunk.subarray(4, 17)))
+  const result = new Uint8Array(source.length + chunk.length)
+  result.set(source.subarray(0, 33))
+  result.set(chunk, 33)
+  result.set(source.subarray(33), 33 + chunk.length)
+  return result
+}
+
+/** Baca kembali DPI dari chunk pHYs PNG (null bila tidak ada / bukan PNG).
+ *  Dipakai untuk memverifikasi klaim "300 DPI" pada file hasil generate. */
+export const readPngDpi = (dataUrl: string): number | null => {
+  try {
+    const bytes = base64ToBytes(dataUrl.split(',')[1] ?? '')
+    if (bytes.length < 8 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return null
+    let offset = 8
+    while (offset + 8 <= bytes.length) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset + offset, 8)
+      const length = view.getUint32(0)
+      const type = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7])
+      if (type === 'pHYs' && length >= 9) {
+        const dataView = new DataView(bytes.buffer, bytes.byteOffset + offset + 8, 9)
+        const ppmX = dataView.getUint32(0)
+        const unit = bytes[offset + 16]
+        if (unit !== 1 || ppmX <= 0) return null
+        return Math.round(ppmX * 0.0254)
+      }
+      if (type === 'IEND') return null
+      offset += 12 + length
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 export const withDpi = (dataUrl: string, dpi: number): string => {
   try {
-    const binary = atob(dataUrl.split(',')[1])
-    const source = Uint8Array.from(binary, (ch) => ch.charCodeAt(0))
+    const source = base64ToBytes(dataUrl.split(',')[1] ?? '')
     if (source.length < 33) return dataUrl
-    const ppm = Math.round(dpi / 0.0254)
-    const chunk = new Uint8Array(21)
-    const view = new DataView(chunk.buffer)
-    view.setUint32(0, 9)
-    chunk.set([112, 72, 89, 115], 4)
-    view.setUint32(8, ppm)
-    view.setUint32(12, ppm)
-    chunk[16] = 1
-    view.setUint32(17, crc32(chunk.subarray(4, 17)))
-    const result = new Uint8Array(source.length + chunk.length)
-    result.set(source.subarray(0, 33))
-    result.set(chunk, 33)
-    result.set(source.subarray(33), 33 + chunk.length)
-    return `data:image/png;base64,${btoa(String.fromCharCode(...result))}`
+    return `data:image/png;base64,${bytesToBase64Chunked(withDpiBytes(source, dpi))}`
   } catch {
     return dataUrl
   }
@@ -176,7 +220,28 @@ export interface RenderOptions {
   dpi?: number
 }
 
-export const renderTemplate = async (opts: RenderOptions): Promise<string> => {
+export interface RenderDetail {
+  dataUrl: string
+  /** A6 — true bila hasil memakai latar generik (master PSD/artwork tidak terpasang). */
+  usedGenericFallback: boolean
+  /** A8 — true bila foto gagal dimuat (digambar teks "Foto gagal dimuat"). */
+  photoFailed: boolean
+}
+
+/** A6 — template tanpa artwork/master PSD: render jatuh ke latar generik
+ *  (bukan desain PSD resmi). Sertifikat punya desain kertas sendiri, jadi
+ *  tidak dihitung fallback generik. */
+export const isGenericFallbackTemplate = (template: EventTemplate): boolean =>
+  template.templateType !== 'E_CERTIFICATE'
+  && !template.customBackground
+  && !template.artworkKey
+  && !template.overlayImageUrl
+  && !template.photopea?.assetKey
+
+/** Label jujur yang dicetak di hasil fallback generik (A6). */
+export const GENERIC_FALLBACK_LABEL = 'Desain sederhana (master PSD tidak termuat)'
+
+export const renderTemplateDetailed = async (opts: RenderOptions): Promise<RenderDetail> => {
   const { template, photoUrl, data, previewScale = 1 } = opts
   const w = Math.round(template.canvasWidth * previewScale)
   const h = Math.round(template.canvasHeight * previewScale)
@@ -184,10 +249,12 @@ export const renderTemplate = async (opts: RenderOptions): Promise<string> => {
   canvas.width = w
   canvas.height = h
   const ctx = canvas.getContext('2d')!
+  const usedGenericFallback = isGenericFallbackTemplate(template)
   paintBackdrop(ctx, w, h, template)
   await paintArtwork(ctx, w, h, template)
 
   const box = template.layoutConfig.photoBox
+  let photoFailed = false
   if (photoUrl && box.width > 0 && box.height > 0) {
     const px = { x: (box.x / 100) * w, y: (box.y / 100) * h, width: (box.width / 100) * w, height: (box.height / 100) * h, shape: box.shape }
     try {
@@ -199,6 +266,10 @@ export const renderTemplate = async (opts: RenderOptions): Promise<string> => {
       ctx.drawImage(img, dx, dy, iw, ih)
       ctx.restore()
     } catch {
+      // A8: kegagalan foto dilaporkan lewat `photoFailed` — pemanggil
+      // (batch/ZIP) wajib menggagalkan baris ini, bukan membakar teks
+      // error ke dalam arsip tanpa peringatan.
+      photoFailed = true
       ctx.save()
       ctx.fillStyle = '#fee2e2'
       ctx.font = `bold ${Math.max(12, w * 0.018)}px Arial`
@@ -222,17 +293,35 @@ export const renderTemplate = async (opts: RenderOptions): Promise<string> => {
   }
 
   template.layoutConfig.texts.forEach((cfg) => drawText(ctx, cfg, data[cfg.key] ?? '', w, h))
+  if (usedGenericFallback) {
+    ctx.save()
+    ctx.fillStyle = 'rgba(15,23,42,0.75)'
+    ctx.font = `${Math.max(12, Math.round(w * 0.016))}px Inter, Arial, sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(GENERIC_FALLBACK_LABEL, w / 2, h - Math.max(16, h * 0.025))
+    ctx.restore()
+  }
   const output = canvas.toDataURL('image/png')
-  return opts.dpi ? withDpi(output, opts.dpi) : output
+  return { dataUrl: opts.dpi ? withDpi(output, opts.dpi) : output, usedGenericFallback, photoFailed }
 }
 
-export const renderGrid20 = async (
+export const renderTemplate = async (opts: RenderOptions): Promise<string> =>
+  (await renderTemplateDetailed(opts)).dataUrl
+
+export interface GridRenderDetail {
+  dataUrl: string
+  /** A8 — indeks sel (0–19) yang fotonya gagal dimuat (sel dibiarkan kosong). */
+  failedIndexes: number[]
+}
+
+export const renderGrid20Detailed = async (
   template: EventTemplate,
   photoUrls: string[],
   title: string,
   theme: string,
   previewScale = 1,
-): Promise<string> => {
+): Promise<GridRenderDetail> => {
   const w = Math.round(template.canvasWidth * previewScale)
   const h = Math.round(template.canvasHeight * previewScale)
   const canvas = document.createElement('canvas')
@@ -255,6 +344,7 @@ export const renderGrid20 = async (
   const gap = aw * 0.008
   const cellW = (aw - gap * 3) / 4
   const cellH = (ah - gap * 4) / 5
+  const failedIndexes: number[] = []
 
   for (let i = 0; i < 20; i++) {
     const col = i % 4
@@ -278,7 +368,11 @@ export const renderGrid20 = async (
         const { dx, dy, w: iw, h: ih } = coverParams(img, cell)
         ctx.drawImage(img, dx, dy, iw, ih)
         ctx.restore()
-      } catch { /* ignore broken image */ }
+      } catch {
+        // A8: sel gagal dicatat (dulu: diabaikan diam-diam) — pemanggil
+        // wajib memperingatkan Admin sebelum grid diunduh/dipublikasikan.
+        failedIndexes.push(i)
+      }
     }
     ctx.strokeStyle = 'rgba(251,186,88,0.55)'
     ctx.lineWidth = Math.max(1, w * 0.001)
@@ -291,8 +385,16 @@ export const renderGrid20 = async (
     ctx.textBaseline = 'middle'
     ctx.fillText(String(i + 1).padStart(2, '0'), cell.x + cell.width / 2, cell.y + cell.height - cellH * 0.08)
   }
-  return canvas.toDataURL('image/png')
+  return { dataUrl: canvas.toDataURL('image/png'), failedIndexes }
 }
+
+export const renderGrid20 = async (
+  template: EventTemplate,
+  photoUrls: string[],
+  title: string,
+  theme: string,
+  previewScale = 1,
+): Promise<string> => (await renderGrid20Detailed(template, photoUrls, title, theme, previewScale)).dataUrl
 
 export const generateTemplateGuide = (template: EventTemplate): string => {
   const w = template.canvasWidth
@@ -332,7 +434,7 @@ export const generateTemplateGuide = (template: EventTemplate): string => {
     label('AREA FOTO 4 x 5', area.x, Math.max(h * 0.02, area.y - h * 0.03))
   } else {
     ctx.strokeRect(box.x, box.y, box.width, box.height)
-    label(template.layoutConfig.photoBox.shape === 'ARCH' ? 'FOTO - ARCH' : 'FOTO - RECT', box.x, Math.max(h * 0.02, box.y - h * 0.03))
+    label('FOTO - RECT', box.x, Math.max(h * 0.02, box.y - h * 0.03))
   }
 
   template.layoutConfig.texts.forEach((cfg) => {
@@ -346,21 +448,60 @@ export const generateTemplateGuide = (template: EventTemplate): string => {
   return canvas.toDataURL('image/png')
 }
 
+/* A12 — batas ZIP: satu arsip dibatasi jumlah file + perkiraan ukuran agar
+ * tab tidak kehabisan memori pada batch besar (100 peserta × 10 foto).
+ * Bila melebihi batas, file dipecah menjadi beberapa ZIP bernomor
+ * (`nama.zip`, `nama-bag2.zip`, ...) yang diunduh berurutan.
+ * Perkiraan ukuran dari panjang base64 (tanpa decode): len × 3/4. */
+export const MAX_ZIP_FILES_PER_PART = 100
+export const MAX_ZIP_BYTES_PER_PART = 200 * 1024 * 1024
+
+export const estimateDataUrlBytes = (dataUrl: string): number => {
+  const base64 = dataUrl.split(',')[1] ?? ''
+  return Math.floor(base64.length * 3 / 4)
+}
+
+export const splitZipParts = (files: { name: string; dataUrl: string }[]): { name: string; dataUrl: string }[][] => {
+  const parts: { name: string; dataUrl: string }[][] = []
+  let current: { name: string; dataUrl: string }[] = []
+  let currentBytes = 0
+  for (const file of files) {
+    const size = estimateDataUrlBytes(file.dataUrl)
+    if (current.length > 0 && (current.length >= MAX_ZIP_FILES_PER_PART || currentBytes + size > MAX_ZIP_BYTES_PER_PART)) {
+      parts.push(current)
+      current = []
+      currentBytes = 0
+    }
+    current.push(file)
+    currentBytes += size
+  }
+  if (current.length) parts.push(current)
+  return parts
+}
+
 export const downloadZip = async (files: { name: string; dataUrl: string }[], zipName: string) => {
-  const zip = new JSZip()
-  files.forEach((file) => {
-    const base64 = file.dataUrl.split(',')[1]
-    if (base64) zip.file(file.name, base64, { base64: true })
-  })
-  const blob = await zip.generateAsync({ type: 'blob' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = zipName
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  const parts = splitZipParts(files)
+  const base = zipName.replace(/\.zip$/i, '')
+  let totalBytes = 0
+  for (let i = 0; i < parts.length; i++) {
+    const partFiles = parts[i]
+    const zip = new JSZip()
+    partFiles.forEach((file) => {
+      const base64 = file.dataUrl.split(',')[1]
+      if (base64) zip.file(file.name, base64, { base64: true })
+      totalBytes += estimateDataUrlBytes(file.dataUrl)
+    })
+    const blob = await zip.generateAsync({ type: 'blob' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = parts.length === 1 ? zipName : `${base}-bag${i + 1}.zip`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  return { parts: parts.length, files: files.length, totalBytes }
 }
 
 export const renderAndDownload = async (options: RenderOptions, filename: string) => {

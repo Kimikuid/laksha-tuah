@@ -1,7 +1,8 @@
 import type { AppState, EventTemplate, GeneratedDesign, Registration, TemplateType, TextKey, Winner } from '../types'
-import { resolveArtwork, saveArtwork } from './assetStore'
+import { resolveArtwork, saveArtwork, saveGeneratedDesignMeta } from './assetStore'
+import { recordAssetEvent } from './assetAudit'
 import { downloadZip, withDpi } from './canvasEngine'
-import { generatePsd, loadMasterPsd, renderPsdPngFromParsed } from './psdEngine'
+import { generatePsd, loadMasterPsd, renderPsdPngFromParsedDetailed } from './psdEngine'
 import { bytesToDataUrl, getEvent, isApprovedStatus, padNumber, uid } from './utils'
 
 export interface AssetRow {
@@ -9,8 +10,20 @@ export interface AssetRow {
   registrationId?: string
   variant?: string
   title: string
-  values: Record<TextKey, string>
+  /** Nilai teks per token (termasuk 'usia'/'domisili' untuk layer PSD — A9). */
+  values: Record<string, string>
   photos: string[]
+}
+
+/** Baris yang dilewati saat membangun daftar (A7): judul + alasan jelas. */
+export interface SkippedRow {
+  title: string
+  reason: string
+}
+
+export interface BuildRowsResult {
+  rows: AssetRow[]
+  skipped: SkippedRow[]
 }
 
 export const TEMPLATE_LABELS: Record<TemplateType, string> = {
@@ -31,12 +44,16 @@ export const TEMPLATE_LABELS: Record<TemplateType, string> = {
   CLOSE_BANNER: 'Banner Penutup',
 }
 
-const valuesOf = (reg: Registration, state: AppState, title: string): Record<TextKey, string> => ({
+const valuesOf = (reg: Registration, state: AppState, title: string): Record<string, string> => ({
   nama_anak: reg.childFullName,
   nomor_peserta: `#${padNumber(reg.participantNumber ?? 0)}`,
   kategori: reg.category,
   predikat_juara: title,
   tema_event: getEvent(state.events, reg.eventId)?.theme ?? '',
+  // A9: layer PSD 'usia'/'domisili' membawa data contoh anak asli bila
+  // tidak terpetakan — isi dari data pendaftar agar tidak bocor.
+  usia: reg.ageDisplay,
+  domisili: reg.domicile,
 })
 
 const perPhoto = (reg: Registration, state: AppState, title: string, prefix: string): AssetRow[] =>
@@ -49,59 +66,134 @@ const perPhoto = (reg: Registration, state: AppState, title: string, prefix: str
     photos: [photo.rawPhotoUrl],
   }))
 
-export const buildRows = (state: AppState, eventId: number, type: TemplateType): AssetRow[] => {
+/**
+ * A5 — SATU sumber kebenaran untuk aset pemenang: SATU poster/sertifikat/
+ * stiker per pemenang (bukan per foto), memakai foto terpilih. Frame
+ * peserta (PARTICIPANT_FRAME) tetap per foto — itu produknya.
+ * Satu sertifikat per peserta (bukan per foto) — peserta 10 foto tidak
+ * lagi mendapat 10 sertifikat nyaris identik.
+ */
+const perWinner = (
+  winner: Winner, reg: Registration, state: AppState, prefix: string,
+): AssetRow => ({
+  key: `${prefix}`,
+  registrationId: reg.id,
+  variant: `${prefix}`,
+  title: `${winner.awardTitle} — ${reg.childFullName}`,
+  values: valuesOf(reg, state, winner.awardTitle),
+  photos: [],
+})
+
+export const buildRowsDetailed = (state: AppState, eventId: number, type: TemplateType): BuildRowsResult => {
   const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
   const winners = state.winners.filter((w) => w.eventId === eventId)
   const regOf = (id: string) => state.registrations.find((r) => r.id === id)
-  const photoOf = (winner: Winner) => {
+  const skipped: SkippedRow[] = []
+  /**
+   * A7 — foto pemenang: `selectedPhotoId` yang menunjuk foto yang sudah
+   * tidak ada TIDAK boleh jatuh diam-diam ke foto lain; baris dilewati
+   * dengan alasan. Bila belum ada foto terpilih, foto pertama dipakai
+   * (perilaku lama yang sah) — dicatat sebagai pilihan default, bukan
+   * sebagai foto kemenangan yang salah.
+   */
+  const winnerPhoto = (winner: Winner): { url?: string; skip?: string } => {
     const reg = regOf(winner.registrationId)
-    return reg?.photos.find((p) => p.id === winner.selectedPhotoId)?.rawPhotoUrl ?? reg?.photos[0]?.rawPhotoUrl
+    if (!reg) return { skip: `Pendaftaran pemenang '${winner.awardTitle}' tidak ditemukan.` }
+    if (winner.selectedPhotoId) {
+      const chosen = reg.photos.find((p) => p.id === winner.selectedPhotoId)
+      if (!chosen) return { skip: `'${winner.awardTitle} — ${reg.childFullName}': foto terpilih tidak ditemukan (sudah dihapus?).` }
+      return { url: chosen.rawPhotoUrl }
+    }
+    const first = reg.photos[0]
+    if (!first) return { skip: `'${winner.awardTitle} — ${reg.childFullName}': pemenang tidak punya foto.` }
+    return { url: first.rawPhotoUrl }
   }
 
   if (type === 'PARTICIPANT_FRAME') {
-    return approved.flatMap((reg) => perPhoto(reg, state, reg.childFullName, reg.id))
+    return { rows: approved.flatMap((reg) => perPhoto(reg, state, reg.childFullName, reg.id)), skipped }
   }
   if (type === 'E_CERTIFICATE') {
-    return approved.flatMap((reg) => perPhoto(reg, state, 'Sertifikat Partisipasi', `cert-${reg.id}`))
+    // Satu sertifikat per peserta (A5) — foto pertama bila ada (opsional).
+    return {
+      rows: approved.map((reg) => ({
+        key: `cert-${reg.id}`,
+        registrationId: reg.id,
+        variant: `cert-${reg.id}`,
+        title: `Sertifikat Partisipasi — ${reg.childFullName}`,
+        values: valuesOf(reg, state, 'Sertifikat Partisipasi'),
+        photos: reg.photos[0] ? [reg.photos[0].rawPhotoUrl] : [],
+      })),
+      skipped,
+    }
   }
   if (type === 'WINNER_SINGLE_FRAME') {
-    return winners.flatMap((winner) => {
+    const rows: AssetRow[] = []
+    for (const winner of winners) {
       const reg = regOf(winner.registrationId)
-      return reg ? perPhoto(reg, state, winner.awardTitle, `${winner.id}-poster`) : []
-    })
+      if (!reg) { skipped.push({ title: winner.awardTitle, reason: `Pendaftaran pemenang '${winner.awardTitle}' tidak ditemukan.` }); continue }
+      const photo = winnerPhoto(winner)
+      if (!photo.url) { skipped.push({ title: `${winner.awardTitle} — ${reg.childFullName}`, reason: photo.skip ?? 'Foto pemenang tidak ditemukan.' }); continue }
+      const row = perWinner(winner, reg, state, `${winner.id}-poster`)
+      rows.push({ ...row, photos: [photo.url] })
+    }
+    return { rows, skipped }
   }
   if (type === 'GRID_20_GOLDEN_TICKET' || type === 'GRID_20_VOUCHER') {
     const group = type === 'GRID_20_GOLDEN_TICKET' ? 'GOLDEN_TICKET' : 'VOUCHER_EXTRA'
-    const photos = winners.filter((w) => w.awardGroup === group).slice(0, 20).map(photoOf).filter((url): url is string => !!url)
-    if (!photos.length) return []
-    return [{
-      key: `event-${eventId}`, title: type === 'GRID_20_GOLDEN_TICKET' ? '20 Golden Ticket' : '20 Juara Tambahan',
-      values: {
-        nama_anak: '', nomor_peserta: '', kategori: 'ALL',
-        predikat_juara: type === 'GRID_20_GOLDEN_TICKET' ? '20 GOLDEN TICKET' : '20 JUARA TAMBAHAN',
-        tema_event: getEvent(state.events, eventId)?.theme ?? '',
-      },
-      photos,
-    }]
+    const photos: string[] = []
+    for (const w of winners.filter((w) => w.awardGroup === group).slice(0, 20)) {
+      const photo = winnerPhoto(w)
+      if (photo.url) photos.push(photo.url)
+      else skipped.push({ title: w.awardTitle, reason: photo.skip ?? 'Foto tidak ditemukan.' })
+    }
+    if (!photos.length) return { rows: [], skipped }
+    return {
+      rows: [{
+        key: `event-${eventId}`, title: type === 'GRID_20_GOLDEN_TICKET' ? '20 Golden Ticket' : '20 Juara Tambahan',
+        values: {
+          nama_anak: '', nomor_peserta: '', kategori: 'ALL',
+          predikat_juara: type === 'GRID_20_GOLDEN_TICKET' ? '20 GOLDEN TICKET' : '20 JUARA TAMBAHAN',
+          tema_event: getEvent(state.events, eventId)?.theme ?? '',
+          usia: '', domisili: '',
+        },
+        photos,
+      }],
+      skipped,
+    }
   }
   if (type.startsWith('TROPHY_STICKER')) {
     const suffix = type.replace('TROPHY_STICKER_', '')
     const event = getEvent(state.events, eventId)
-    const rows: AssetRow[] = winners
-      .filter((w) => w.trophyType === suffix)
-      .flatMap((winner) => {
-        const reg = regOf(winner.registrationId)
-        return reg ? perPhoto(reg, state, winner.awardTitle, `${winner.id}-stiker`) : []
-      })
+    const rows: AssetRow[] = []
+    for (const winner of winners.filter((w) => w.trophyType === suffix)) {
+      const reg = regOf(winner.registrationId)
+      if (!reg) { skipped.push({ title: winner.awardTitle, reason: `Pendaftaran pemenang '${winner.awardTitle}' tidak ditemukan.` }); continue }
+      const photo = winnerPhoto(winner)
+      if (!photo.url) { skipped.push({ title: `${winner.awardTitle} — ${reg.childFullName}`, reason: photo.skip ?? 'Foto pemenang tidak ditemukan.' }); continue }
+      const row = perWinner(winner, reg, state, `${winner.id}-stiker`)
+      rows.push({ ...row, photos: [photo.url] })
+    }
     for (const reg of approved) {
       const pkg = event?.packages.find((p) => p.id === reg.packageId)
       if (pkg?.trophyType !== suffix) continue
-      rows.push(...perPhoto(reg, state, 'PESERTA ANTI ZONK', `anti-${reg.id}`))
+      // Satu stiker per peserta Anti Zonk (A5), foto pertama bila ada.
+      rows.push({
+        key: `anti-${reg.id}`,
+        registrationId: reg.id,
+        variant: `anti-${reg.id}`,
+        title: `PESERTA ANTI ZONK — ${reg.childFullName}`,
+        values: valuesOf(reg, state, 'PESERTA ANTI ZONK'),
+        photos: reg.photos[0] ? [reg.photos[0].rawPhotoUrl] : [],
+      })
     }
-    return rows
+    return { rows, skipped }
   }
-  return []
+  return { rows: [], skipped }
 }
+
+/** Kompatibilitas: pemanggil lama hanya memakai `rows`. */
+export const buildRows = (state: AppState, eventId: number, type: TemplateType): AssetRow[] =>
+  buildRowsDetailed(state, eventId, type).rows
 
 const photoSlots = (template: EventTemplate) => {
   const layers = template.photopea?.layers ?? {}
@@ -128,12 +220,48 @@ export const loadMasterBytes = async (masterKey: string): Promise<ArrayBuffer> =
   return bytes
 }
 
+export interface GenerateTypeResult {
+  files: { name: string; dataUrl: string }[]
+  /** "Judul baris — alasan" (string, agar pemanggil lama yang memakai
+   *  `failed.join(', ')` tetap jalan) — A7: tiap baris gagal membawa alasan. */
+  failed: string[]
+  psdPending: boolean
+  /** Peringatan non-gagal per baris (layer dikosongkan, font disubstitusi, latar tidak solid). */
+  warnings: string[]
+}
+
+export interface GenerateTypeOptions {
+  /** Nama/email pelaku untuk jejak audit (A11); default 'staf'. */
+  actor?: string
+}
+
+const buildPsdValues = (row: AssetRow, mapping: Record<string, string>): { values: Record<string, string>; missingTokens: string[] } => {
+  const values: Record<string, string> = {}
+  const missingTokens: string[] = []
+  for (const [token, layer] of Object.entries(mapping)) {
+    if (/^foto(_\d+)?$/i.test(token) || !layer) continue
+    const value = row.values[token as TextKey] ?? row.values[token]
+    if (value === undefined) missingTokens.push(token)
+    else values[layer] = value
+  }
+  return { values, missingTokens }
+}
+
+const buildPsdPhotos = (row: AssetRow, slots: { key: string; layer: string | undefined }[]) =>
+  slots.flatMap((slot, index) => {
+    const url = row.photos[index]
+    if (!url || !slot.layer) return []
+    return [{ layerName: slot.layer, dataUrl: url }]
+  })
+
 export const generateType = async (
   template: EventTemplate,
   rows: AssetRow[],
   onSave: (design: GeneratedDesign) => void,
   onProgress: (done: number, total: number, title: string) => void,
-): Promise<{ files: { name: string; dataUrl: string }[]; failed: string[]; psdPending: boolean }> => {
+  opts: GenerateTypeOptions = {},
+): Promise<GenerateTypeResult> => {
+  const actor = opts.actor ?? 'staf'
   const masterKey = template.photopea?.assetKey
   if (!masterKey) throw new Error('Master PSD belum tersedia.')
   const masterBytes = await loadMasterBytes(masterKey)
@@ -143,44 +271,78 @@ export const generateType = async (
   const slots = photoSlots(template)
   const files: { name: string; dataUrl: string }[] = []
   const failed: string[] = []
+  const warnings: string[] = []
   const designByRow: Array<GeneratedDesign | undefined> = []
 
   // Fase 1 (ditunggu): render PNG lokal per baris → langsung jadi ZIP.
+  // A7: per baris try/catch — satu baris gagal TIDAK menggagalkan batch;
+  // tiap kegagalan dicatat dengan alasan (bukan hanya judul).
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
     onProgress(i + 1, rows.length, row.title)
     try {
-      const values: Record<string, string> = {}
-      for (const [token, layer] of Object.entries(mapping)) {
-        if (/^foto(_\d+)?$/i.test(token) || !layer) continue
-        const value = row.values[token as TextKey]
-        if (value !== undefined) values[layer] = value
+      // Foto wajib untuk frame/poster/stiker; sertifikat boleh tanpa foto
+      // (foto hanya hiasan bila template punya slot foto).
+      const photoRequired = template.templateType !== 'E_CERTIFICATE'
+      if (photoRequired && !row.photos.length && slots.length > 0) {
+        throw new Error('Tidak ada foto untuk baris ini — lewati, jangan render poster kosong.')
       }
-      const photos = slots.flatMap((slot, index) => {
-        const url = row.photos[index]
-        if (!url || !slot.layer) return []
-        return [{ layerName: slot.layer, dataUrl: url }]
-      })
-      let pngDataUrl = await renderPsdPngFromParsed(master, values, photos)
+      const { values, missingTokens } = buildPsdValues(row, mapping)
+      if (missingTokens.length) {
+        // A9: token yang dipetakan tapi tak punya nilai → gagalkan baris
+        // dengan pesan, JANGAN render dengan teks contoh master.
+        throw new Error(`Token belum terpetakan nilainya: ${missingTokens.join(', ')} — perbaiki mapping template sebelum generate.`)
+      }
+      const photos = buildPsdPhotos(row, slots)
+      const detail = await renderPsdPngFromParsedDetailed(master, values, photos)
+      let pngDataUrl = detail.dataUrl
       if (template.templateType.startsWith('TROPHY_STICKER')) pngDataUrl = withDpi(pngDataUrl, 300)
+      for (const layer of detail.blankedLayers) {
+        warnings.push(`${row.title}: layer '${layer}' tidak terpetakan — dikosongkan (bukan data contoh).`)
+      }
+      for (const layer of detail.unsolidLayers) {
+        warnings.push(`${row.title}: latar layer '${layer}' tidak solid — mungkin tersisa bayangan kotak tipis.`)
+      }
+      for (const warning of detail.fontWarnings) warnings.push(`${row.title}: ${warning}`)
       const pngBytes = Uint8Array.from(atob(pngDataUrl.split(',')[1]), (ch) => ch.charCodeAt(0))
       files.push({ name: `${String(i + 1).padStart(3, '0')}-${row.title.replace(/[^a-z0-9]+/gi, '-')}.png`, dataUrl: pngDataUrl })
+      const pngKey = await saveArtwork(new Blob([pngBytes], { type: 'image/png' }), pngDataUrl)
       const design: GeneratedDesign = {
         id: uid('gen'), eventId: template.eventId, registrationId: row.registrationId,
         templateType: template.templateType, variant: row.variant, title: row.title,
-        pngKey: await saveArtwork(new Blob([pngBytes], { type: 'image/png' }), pngDataUrl),
+        pngKey,
+        // A11: pelaku + status PSD (menyusul) tercatat di desain.
+        generatedBy: actor,
+        psdStatus: 'pending',
         createdAt: new Date().toISOString(),
       }
       designByRow[i] = design
+      // A2/A3: metadata hasil generate disimpan tahan hidrasi (bukan blob).
+      saveGeneratedDesignMeta({
+        key: pngKey, kind: 'png', eventId: template.eventId, registrationId: row.registrationId,
+        templateType: template.templateType, variant: row.variant, title: row.title, createdAt: design.createdAt,
+      })
       onSave(design)
-    } catch {
+      recordAssetEvent({
+        actor, action: 'GENERATE_PNG', templateType: template.templateType,
+        registrationId: row.registrationId, title: row.title, result: 'sukses',
+      })
+    } catch (err) {
+      // A8: baris gagal TIDAK masuk ZIP dan TIDAK masuk `files`.
       designByRow[i] = undefined
-      failed.push(row.title)
+      const reason = err instanceof Error ? err.message : 'Gagal generate.'
+      failed.push(`${row.title} — ${reason}`)
+      recordAssetEvent({
+        actor, action: 'GENERATE_GAGAL', templateType: template.templateType,
+        registrationId: row.registrationId, title: row.title, result: 'gagal', detail: reason,
+      })
     }
   }
 
   // Fase 2 (latar belakang, tidak menghambat ZIP): PSD editable per baris yang
   // berhasil; begitu jadi, desain yang sama disimpan ulang dengan psdKey.
+  // A11: tidak lagi fire-and-forget tanpa jejak — tiap hasil PSD dicatat,
+  // dan statusnya ditulis kembali ke desain (pending → ready/failed).
   const psdPending = designByRow.some((d) => !!d)
   if (psdPending) {
     void (async () => {
@@ -189,40 +351,48 @@ export const generateType = async (
         const design = designByRow[i]
         if (!design) continue
         try {
-          const values: Record<string, string> = {}
-          for (const [token, layer] of Object.entries(mapping)) {
-            if (/^foto(_\d+)?$/i.test(token) || !layer) continue
-            const value = row.values[token as TextKey]
-            if (value !== undefined) values[layer] = value
-          }
-          const photos = slots.flatMap((slot, index) => {
-            const url = row.photos[index]
-            if (!url || !slot.layer) return []
-            return [{ layerName: slot.layer, dataUrl: url }]
-          })
+          const { values } = buildPsdValues(row, mapping)
+          const photos = buildPsdPhotos(row, slots)
           const psdBytes = await generatePsd(masterBytes, values, photos)
           const psdDataUrl = bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop')
-          onSave({
-            ...design,
-            psdKey: await saveArtwork(new Blob([psdBytes], { type: 'image/vnd.adobe.photoshop' }), psdDataUrl),
+          const psdKey = await saveArtwork(new Blob([psdBytes], { type: 'image/vnd.adobe.photoshop' }), psdDataUrl)
+          saveGeneratedDesignMeta({
+            key: psdKey, kind: 'psd', eventId: template.eventId, registrationId: row.registrationId,
+            templateType: template.templateType, variant: row.variant, title: row.title, createdAt: design.createdAt,
           })
-        } catch {
-          // PSD menyusul gagal untuk baris ini — PNG-nya sudah ada, jangan gagalkan ZIP.
+          onSave({ ...design, psdKey, psdStatus: 'ready' })
+          recordAssetEvent({
+            actor, action: 'GENERATE_PSD', templateType: template.templateType,
+            registrationId: row.registrationId, title: row.title, result: 'sukses',
+          })
+        } catch (err) {
+          // PSD menyusul gagal untuk baris ini — PNG-nya sudah ada, jangan
+          // gagalkan ZIP; tetapi statusnya dicatat, bukan ditelan diam-diam.
+          onSave({ ...design, psdStatus: 'failed' })
+          recordAssetEvent({
+            actor, action: 'PSD_GAGAL', templateType: template.templateType,
+            registrationId: row.registrationId, title: row.title, result: 'gagal',
+            detail: err instanceof Error ? err.message : 'Gagal generate PSD.',
+          })
         }
       }
     })()
   }
-  return { files, failed, psdPending }
+  return { files, failed, psdPending, warnings }
 }
 
 export const downloadTypeZip = async (type: TemplateType, files: { name: string; dataUrl: string }[]) => {
-  if (!files.length) return
+  if (!files.length) return { parts: 0, files: 0, totalBytes: 0 }
   const slug = type.toLowerCase()
-  await downloadZip(files, `laksha-${slug}.zip`)
+  const result = await downloadZip(files, `laksha-${slug}.zip`)
+  recordAssetEvent({ actor: 'staf', action: 'UNDUH_ZIP', templateType: type, result: 'sukses', detail: `${files.length} file, ${result.parts} ZIP.` })
+  return result
 }
 
 export const downloadAllZip = async (groups: { type: TemplateType; files: { name: string; dataUrl: string }[] }[]) => {
   const files = groups.flatMap((group) => group.files.map((file) => ({ ...file, name: `${group.type}/${file.name}` })))
-  if (!files.length) return
-  await downloadZip(files, 'laksha-semua-aset.zip')
+  if (!files.length) return { parts: 0, files: 0, totalBytes: 0 }
+  const result = await downloadZip(files, 'laksha-semua-aset.zip')
+  recordAssetEvent({ actor: 'staf', action: 'UNDUH_ZIP', result: 'sukses', detail: `${files.length} file, ${result.parts} ZIP.` })
+  return result
 }

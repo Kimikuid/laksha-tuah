@@ -82,3 +82,119 @@ export const deleteArtwork = async (key?: string) => {
     // Nothing else to clean up.
   }
 }
+
+/* ============================================================================
+ * A2/A3 — METADATA HASIL GENERATE (tahan hidrasi) + BERSIH-BERSIH BLOB YATIM
+ *
+ * Masalah: `generatedDesigns` di state dikosongkan setiap hidrasi GAS, dan
+ * blob PNG/PSD di IndexedDB tidak pernah dihapus (yatim). Modul ini
+ * menyimpan METADATA hasil generate (bukan blob besar) di localStorage
+ * dengan kunci stabil, agar pekerja store bisa memulihkan daftar hasil
+ * setelah hidrasi tanpa menunggu penyimpanan bersama (server/Drive).
+ * Label jujur sampai penyimpanan bersama ada, lihat
+ * `LOCAL_ONLY_GENERATED_LABEL` + FIX-SPEC-ASET-KEUANGAN.md (A2/A3).
+ * ========================================================================== */
+
+/** Label jujur untuk UI generator sampai hasil tersimpan bersama (server). */
+export const LOCAL_ONLY_GENERATED_LABEL =
+  'Hasil generate hanya tersimpan di browser ini (belum tersimpan bersama).'
+
+export interface GeneratedDesignMeta {
+  /** Kunci blob di IndexedDB (`pngKey`/`psdKey`). */
+  key: string
+  kind: 'png' | 'psd'
+  eventId: number
+  registrationId?: string
+  templateType: string
+  variant?: string
+  title: string
+  createdAt: string
+}
+
+const META_KEY = 'laksha-tuah-generated-designs-v1'
+const MAX_META = 500
+
+const metaStorageAvailable = (): boolean => {
+  try {
+    return typeof localStorage !== 'undefined' && !!localStorage
+  } catch {
+    return false
+  }
+}
+
+let memoryMeta: GeneratedDesignMeta[] = []
+
+export const saveGeneratedDesignMeta = (meta: GeneratedDesignMeta): void => {
+  const all = loadGeneratedDesignMeta().filter((m) => m.key !== meta.key)
+  all.push(meta)
+  const trimmed = all.slice(-MAX_META)
+  if (metaStorageAvailable()) {
+    try {
+      localStorage.setItem(META_KEY, JSON.stringify(trimmed))
+    } catch {
+      memoryMeta = trimmed
+    }
+  } else {
+    memoryMeta = trimmed
+  }
+}
+
+export const loadGeneratedDesignMeta = (): GeneratedDesignMeta[] => {
+  if (metaStorageAvailable()) {
+    try {
+      const raw = localStorage.getItem(META_KEY)
+      if (!raw) return [...memoryMeta]
+      const parsed = JSON.parse(raw) as GeneratedDesignMeta[]
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return [...memoryMeta]
+    }
+  }
+  return [...memoryMeta]
+}
+
+export const removeGeneratedDesignMeta = (key: string): void => {
+  const kept = loadGeneratedDesignMeta().filter((m) => m.key !== key)
+  memoryMeta = kept
+  if (metaStorageAvailable()) {
+    try {
+      localStorage.setItem(META_KEY, JSON.stringify(kept))
+    } catch {
+      // Abaikan — salinan memori sudah diperbarui.
+    }
+  }
+}
+
+/** Daftar semua kunci blob di IndexedDB (fallback: kunci salinan memori). */
+export const listArtworkKeys = async (): Promise<string[]> => {
+  if (typeof indexedDB === 'undefined') return [...memory.keys()]
+  try {
+    const db = await openDb()
+    const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+      const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys()
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    return keys.map((k) => String(k))
+  } catch {
+    return [...memory.keys()]
+  }
+}
+
+/**
+ * Hapus blob yatim: kunci blob yang tidak ada di `knownKeys`.
+ * `knownKeys` WAJIB memuat SEMUA kunci yang masih dipakai — termasuk kunci
+ * master PSD (`photopea.assetKey`) dan kunci metadata hasil generate —
+ * karena satu store dipakai bersama. Kembalikan kunci yang dihapus.
+ */
+export const cleanupOrphanArtwork = async (knownKeys: string[]): Promise<{ removed: string[] }> => {
+  const known = new Set(knownKeys)
+  const removed: string[] = []
+  for (const key of await listArtworkKeys()) {
+    if (known.has(key)) continue
+    await deleteArtwork(key)
+    removeGeneratedDesignMeta(key)
+    removed.push(key)
+  }
+  return { removed }
+}

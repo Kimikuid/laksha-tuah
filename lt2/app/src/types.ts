@@ -88,6 +88,8 @@ export interface BoxConfig {
   y: number
   width: number
   height: number
+  /** 'ARCH' warisan — ditolak user; render selalu rounded-rectangle (A13).
+   *  Nilai 'ARCH' di data lama tetap dibaca, tetapi tidak lagi memengaruhi bentuk. */
   shape: 'RECT' | 'ARCH'
 }
 
@@ -143,6 +145,11 @@ export interface GeneratedDesign {
   title: string
   pngKey: string
   psdKey?: string
+  /** A11 — pelaku generate (nama/email staf) untuk jejak audit. */
+  generatedBy?: string
+  /** A11 — status PSD menyusul: 'pending' saat PNG jadi, 'ready' bila PSD
+   *  berhasil dibuat, 'failed' bila PSD gagal (PNG tetap ada). */
+  psdStatus?: 'pending' | 'ready' | 'failed'
   createdAt: string
 }
 

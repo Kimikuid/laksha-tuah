@@ -6,13 +6,33 @@ export const isAntiZonk = (pkg?: EventPackage) => !!pkg?.includesTrophy
 export const packageOf = (state: AppState, registration: Registration) =>
   state.events.flatMap((e) => e.packages).find((p) => p.id === registration.packageId)
 
+/** Total satu baris buku biaya — SATU-SATUNYA rumus total biaya (OM-2).
+ *  - PER_GRAM: quantity × gramsPerUnit × unitCost (harga per gram).
+ *  - PER_UNIT: totalCost tersimpan bila ada, jika tidak quantity × unitCost.
+ *  Sengaja TIDAK memakai `totalCost` apa adanya untuk PER_GRAM: nilai itu
+ *  bisa basi/salah setelah round-trip Sheets (OM-2: 2 × 0,5 g × Rp 1,9 jt
+ *  tersimpan sebagai 2 × Rp 1,9 jt = Rp 3,8 jt). Hitung ulang dari basis
+ *  + gram selalu benar selama kedua field itu ada; bila gramsPerUnit
+ *  hilang, jatuh ke 1 gram/unit (perilaku lama) dan dicatat di spek. */
+export const costItemTotal = (c: {
+  totalCost?: number
+  quantity: number
+  unitCost: number
+  unitBasis?: string
+  gramsPerUnit?: number
+}): number => {
+  if (c.unitBasis === 'PER_GRAM') {
+    return Math.round(c.quantity * (c.gramsPerUnit ?? 1) * c.unitCost)
+  }
+  return c.totalCost ?? c.quantity * c.unitCost
+}
+
 /** Pembacaan defensif dua bentuk (jembatan migrasi F1): data runtime
  *  (seed/test) masih berbentuk lt2 lama (kategori/status Indonesia,
  *  tanpa totalCost, Prize.name/cash, id string), sedangkan tipe kini
  *  berbentuk live. Setelah seed/gasMap termigrasi ke bentuk live,
  *  fallback lama di bawah bisa dihapus. */
-const costTotal = (c: { totalCost?: number; quantity: number; unitCost: number }) =>
-  c.totalCost ?? c.quantity * c.unitCost
+const costTotal = costItemTotal
 const isPromoCategory = (category: string) =>
   category === 'VOUCHER' || category === 'GOLDEN_TICKET'
   || category === 'Voucher' || category === 'Golden Ticket'

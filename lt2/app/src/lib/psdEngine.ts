@@ -53,10 +53,26 @@ export const readPsdLayers = (bytes: ArrayBuffer): { width: number; height: numb
   return { width: psd.width, height: psd.height, layers }
 }
 
+/* A1/CA-5 — crossOrigin WAJIB: foto peserta adalah URL Telegram
+ * (api.telegram.org) cross-origin. Tanpa `crossOrigin='anonymous'`,
+ * menggambar ke canvas menodai (taint) canvas dan `toDataURL()` /
+ * `getImageData()` melempar SecurityError → semua generate gagal.
+ * Pesan error hanya menyebut HOST (bukan URL lengkap — URL Telegram
+ * mengandung token bot, jangan pernah dicetak/log). */
+const photoHost = (dataUrl: string): string => {
+  try {
+    const u = new URL(dataUrl)
+    return u.protocol === 'data:' ? 'data:' : u.host
+  } catch {
+    return 'tidak diketahui'
+  }
+}
+
 const loadImage = (dataUrl: string): Promise<HTMLImageElement> => new Promise((resolve, reject) => {
   const img = new Image()
+  img.crossOrigin = 'anonymous'
   img.onload = () => resolve(img)
-  img.onerror = () => reject(new Error('Gagal memuat foto.'))
+  img.onerror = () => reject(new Error(`Gagal memuat foto (host: ${photoHost(dataUrl)}). Periksa tautan foto / izin CORS host tersebut.`))
   img.src = dataUrl
 })
 
@@ -145,10 +161,15 @@ export const generatePsd = async (
  *   composite, render melempar error yang jelas — tidak ada hasil palsu.
  * - Penghapusan teks mengasumsikan latar di sekitar teks berupa warna solid
  *   (kartu/pita) — benar untuk master v2; pada latar gradien/tekstur bisa
- *   tersisa bayangan kotak tipis.
+ *   tersisa bayangan kotak tipis. Sejak perbaikan A10, render melaporkan
+ *   layer yang latarnya tidak solid lewat `unsolidLayers` (bukan diam-diam).
  * - Font PSD (DejaVu/Liberation) tidak selalu tersedia di browser; dipetakan
  *   ke stack web (Inter/Georgia/cursive) — tampilan huruf mendekati, bukan
- *   identik piksel-per-piksel.
+ *   identik piksel-per-piksel. Sejak perbaikan A10, substitusi dilaporkan
+ *   lewat `fontWarnings` (`isSubstitutedPsdFont`).
+ * - A9: layer teks data pribadi (nama/usia/domisili/...) yang tidak
+ *   terpetakan ke nilai TIDAK dibiarkan menampilkan data contoh master —
+ *   dikosongkan dan dicatat di `blankedLayers`.
  * ========================================================================== */
 
 /** Parse master PSD lengkap (termasuk composite) — di-cache per ArrayBuffer. */
@@ -203,18 +224,30 @@ export const mostCommonColor = (samples: Array<readonly [number, number, number]
   return best
 }
 
+/**
+ * A10 — penghapusan teks mengasumsikan latar solid. `solid` false bila
+ * sebaran warna cincin lebar (gradien/tekstur): penghapusan tetap dilakukan
+ * (A9 lebih penting — teks contoh anak asli tidak boleh tertinggal), tetapi
+ * pemanggil WAJIB mencatat peringatan bahwa bisa tersisa bayangan kotak tipis.
+ */
+export interface RingSample {
+  color: [number, number, number]
+  /** true bila latar di sekitar kotak teks praktis satu warna. */
+  solid: boolean
+}
+
 const sampleRingColor = (
   ctx: CanvasRenderingContext2D,
   box: PsdLayer['bounds'],
   canvasW: number,
   canvasH: number,
-): [number, number, number] => {
+): RingSample => {
   const pad = 6
   const x0 = Math.max(0, Math.floor(box.x) - pad)
   const y0 = Math.max(0, Math.floor(box.y) - pad)
   const x1 = Math.min(canvasW, Math.ceil(box.x + box.width) + pad)
   const y1 = Math.min(canvasH, Math.ceil(box.y + box.height) + pad)
-  if (x1 <= x0 || y1 <= y0) return [255, 255, 255]
+  if (x1 <= x0 || y1 <= y0) return { color: [255, 255, 255], solid: true }
   const { data } = ctx.getImageData(x0, y0, x1 - x0, y1 - y0)
   const w = x1 - x0
   const samples: Array<readonly [number, number, number]> = []
@@ -228,7 +261,15 @@ const sampleRingColor = (
       samples.push([data[i], data[i + 1], data[i + 2]])
     }
   }
-  return samples.length ? mostCommonColor(samples) : [255, 255, 255]
+  if (!samples.length) return { color: [255, 255, 255], solid: true }
+  let minR = 255; let maxR = 0; let minG = 255; let maxG = 0; let minB = 255; let maxB = 0
+  for (const [r, g, b] of samples) {
+    if (r < minR) minR = r; if (r > maxR) maxR = r
+    if (g < minG) minG = g; if (g > maxG) maxG = g
+    if (b < minB) minB = b; if (b > maxB) maxB = b
+  }
+  const spread = Math.max(maxR - minR, maxG - minG, maxB - minB)
+  return { color: mostCommonColor(samples), solid: spread <= 32 }
 }
 
 const roundedRectPath = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
@@ -266,34 +307,25 @@ const drawPsdText = (ctx: CanvasRenderingContext2D, layer: Layer, value: string)
   lines.forEach((line, i) => ctx.fillText(line, x, startY + i * leading))
 }
 
+/* A8 — foto yang gagal dimuat TIDAK boleh dibakar ke hasil (dulu: kotak
+ * merah "Foto gagal dimuat" ikut tercetak/ter-ZIP). Fungsi ini melempar;
+ * pemanggil (generateType) menggagalkan baris itu dengan alasan, dan
+ * baris gagal dikeluarkan dari ZIP. */
 const drawPsdPhoto = async (ctx: CanvasRenderingContext2D, box: PsdLayer['bounds'], dataUrl: string) => {
   const w = Math.max(1, Math.round(box.width))
   const h = Math.max(1, Math.round(box.height))
   const radius = Math.min(w, h) * 0.04
-  try {
-    const img = await loadImage(dataUrl)
-    const iw0 = img.naturalWidth || img.width
-    const ih0 = img.naturalHeight || img.height
-    const scale = Math.max(w / iw0, h / ih0)
-    const iw = iw0 * scale
-    const ih = ih0 * scale
-    ctx.save()
-    roundedRectPath(ctx, box.x, box.y, w, h, radius)
-    ctx.clip()
-    ctx.drawImage(img, box.x + (w - iw) / 2, box.y + (h - ih) / 2, iw, ih)
-    ctx.restore()
-  } catch {
-    ctx.save()
-    ctx.fillStyle = '#fee2e2'
-    ctx.fillRect(box.x, box.y, w, h)
-    ctx.fillStyle = '#991b1b'
-    ctx.font = `bold ${Math.max(12, w * 0.03)}px Inter, Arial, sans-serif`
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('Foto gagal dimuat', box.x + w / 2, box.y + h / 2)
-    ctx.restore()
-    return
-  }
+  const img = await loadImage(dataUrl)
+  const iw0 = img.naturalWidth || img.width
+  const ih0 = img.naturalHeight || img.height
+  const scale = Math.max(w / iw0, h / ih0)
+  const iw = iw0 * scale
+  const ih = ih0 * scale
+  ctx.save()
+  roundedRectPath(ctx, box.x, box.y, w, h, radius)
+  ctx.clip()
+  ctx.drawImage(img, box.x + (w - iw) / 2, box.y + (h - ih) / 2, iw, ih)
+  ctx.restore()
   // Bingkai resmi Laksha: rim marun + pita emas.
   const rim = Math.max(3, w * 0.008)
   ctx.save()
@@ -308,11 +340,63 @@ const drawPsdPhoto = async (ctx: CanvasRenderingContext2D, box: PsdLayer['bounds
   ctx.restore()
 }
 
-export const renderPsdPngFromParsed = async (
+/**
+ * A9 — token layer teks yang membawa DATA PRIBADI anak/event. Bila sebuah
+ * layer bernama seperti ini TIDAK terpetakan ke nilai (tidak ada di
+ * `values`), isi contoh dari master (mis. master v2: nama "Arabelle Keysha
+ * Putri Syarif", "Usia : 5,5 th", "Domisili : Jember, Jawa Timur") TIDAK
+ * boleh tampil di hasil: layer itu dikosongkan dan dicatat di
+ * `blankedLayers`. Layer teks lain (label statis desain, mis. "HADIAH
+ * PEMENANG") dibiarkan apa adanya.
+ */
+export const PERSONAL_PSD_LAYER_TOKENS = [
+  'nama_anak', 'nomor_peserta', 'kategori', 'usia', 'domisili',
+  'predikat_juara', 'tema_event', 'biaya_daftar',
+] as const
+
+export const isPersonalDataLayer = (layerName: string): boolean => {
+  // Bandingkan tanpa pemisah ('biaya_daftar' == 'biaya daftar' == 'biaya-daftar').
+  const flat = layerName.toLowerCase().replace(/[^a-z0-9]/g, '')
+  return (PERSONAL_PSD_LAYER_TOKENS as readonly string[]).some((token) => {
+    const flatToken = token.replace(/[^a-z0-9]/g, '')
+    return flat === flatToken || flat.includes(flatToken)
+  })
+}
+
+/**
+ * A10 — font PSD (DejaVu/Liberation) tidak tersedia sebagai font web di
+ * aplikasi ini (hanya Inter self-hosted) → selalu disubstitusi via
+ * `psdFontStack`. Kembalikan true bila font itu akan disubstitusi, agar
+ * pemanggil bisa menampilkan peringatan, bukan diam-diam mengubah huruf.
+ */
+export const isSubstitutedPsdFont = (fontName?: string): boolean => {
+  const name = (fontName ?? '').toLowerCase()
+  if (!name) return false
+  if (/^(inter|georgia|dancing script|arial)$/.test(name)) return false
+  try {
+    const fonts = (globalThis as { document?: { fonts?: { check: (font: string, text?: string) => boolean } } }).document?.fonts
+    if (fonts) return !fonts.check(`16px "${fontName}"`)
+  } catch {
+    // document.fonts tidak tersedia — pakai daftar substitusi yang diketahui.
+  }
+  return /dejavu|liberation/.test(name)
+}
+
+export interface PsdRenderDetail {
+  dataUrl: string
+  /** Layer data pribadi yang tidak terpetakan → dikosongkan (A9). */
+  blankedLayers: string[]
+  /** Layer teks yang latarnya tidak solid → bisa tersisa bayangan kotak tipis (A10). */
+  unsolidLayers: string[]
+  /** Font PSD yang disubstitusi saat render (A10). */
+  fontWarnings: string[]
+}
+
+export const renderPsdPngFromParsedDetailed = async (
   psd: Psd,
   values: PsdValues,
   photos: PsdPhoto[] = [],
-): Promise<string> => {
+): Promise<PsdRenderDetail> => {
   const composite = psd.canvas
   if (!composite) {
     throw new Error('Master PSD tidak memiliki gambar gabungan (composite). Render lokal butuh PSD dengan composite utuh.')
@@ -332,17 +416,37 @@ export const renderPsdPngFromParsed = async (
   }
   collect(psd.children)
 
-  for (const layer of flat) {
-    if (!layer.text || layer.hidden) continue
-    const name = layer.name ?? ''
-    if (!Object.prototype.hasOwnProperty.call(values, name)) continue
+  const blankedLayers: string[] = []
+  const unsolidLayers: string[] = []
+  const fontWarnings: string[] = []
+  const eraseBox = (layer: Layer) => {
     const box = boundsOf(layer)
-    const [r, g, b] = sampleRingColor(ctx, box, psd.width, psd.height)
+    const ring = sampleRingColor(ctx, box, psd.width, psd.height)
+    if (!ring.solid) unsolidLayers.push(layer.name ?? '')
+    const [r, g, b] = ring.color
     ctx.save()
     ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
     ctx.fillRect(box.x, box.y, box.width, box.height)
     ctx.restore()
-    drawPsdText(ctx, layer, String(values[name]))
+  }
+
+  for (const layer of flat) {
+    if (!layer.text || layer.hidden) continue
+    const name = layer.name ?? ''
+    if (Object.prototype.hasOwnProperty.call(values, name)) {
+      // A9/A10: hapus teks lama lalu gambar teks baru; catat bila latar
+      // tidak solid atau font disubstitusi — JANGAN diam-diam.
+      eraseBox(layer)
+      if (isSubstitutedPsdFont(layer.text.style?.font?.name)) {
+        fontWarnings.push(`Font PSD '${layer.text.style?.font?.name}' (layer '${name}') disubstitusi — tampilan huruf mendekati, bukan identik.`)
+      }
+      drawPsdText(ctx, layer, String(values[name]))
+    } else if (isPersonalDataLayer(name)) {
+      // A9: layer data pribadi tanpa nilai → kosongkan, jangan tampilkan
+      // data contoh master (nama/usia/domisili anak contoh).
+      eraseBox(layer)
+      blankedLayers.push(name)
+    }
   }
 
   for (const photo of photos) {
@@ -351,8 +455,14 @@ export const renderPsdPngFromParsed = async (
     if (!target || target.hidden) continue
     await drawPsdPhoto(ctx, boundsOf(target), photo.dataUrl)
   }
-  return canvas.toDataURL('image/png')
+  return { dataUrl: canvas.toDataURL('image/png'), blankedLayers, unsolidLayers, fontWarnings }
 }
+
+export const renderPsdPngFromParsed = async (
+  psd: Psd,
+  values: PsdValues,
+  photos: PsdPhoto[] = [],
+): Promise<string> => (await renderPsdPngFromParsedDetailed(psd, values, photos)).dataUrl
 
 /** Render PNG lokal penuh dari master PSD (parse sekali via cache) + nilai teks + foto. */
 export const renderPsdPng = async (
