@@ -362,7 +362,8 @@ berjalan persis seperti sebelumnya (localStorage) dan semua kode GAS no-op.
   `gasSetupOwner`, `gasCreateRecoveryCode`, `gasChangePassword`,
   `gasResetPasswordWithCode`, `gasLookupRegistration`, `gasValidateCoupon`,
   `gasSubmitWinnerAddress`, `gasExportBackup` (backup JSON dari GAS +
-  `recordExport`).
+  `recordExport`), `gasCreateStaffUser` (buat akun staf — Owner saja),
+  `gasSetStaffPassword` (atur kata sandi staf — Owner saja).
 
 ### Yang ter-wire (mirror) vs yang masih lokal
 - **Ter-wire:** `saveEvent`/`setEventStatus` (upsertRow Events),
@@ -377,7 +378,14 @@ berjalan persis seperti sebelumnya (localStorage) dan semua kode GAS no-op.
   testimoni, `submitWinnerAddress` (aksi publik, tanpa sesi),
   `changeOwnPassword` (via `gasChangePassword`), kode pemulihan (via
   `gasCreateRecoveryCode` / `gasResetPasswordWithCode`), ekspor backup
-  (via `gasExportBackup`).
+  (via `gasExportBackup`), **akun staf: buat akun (via
+  `gasCreateStaffUser`) + atur kata sandi (via `gasSetStaffPassword`)**
+  — keduanya Owner saja, butuh sesi. Halaman Akun memakai keduanya bila
+  mode GAS: form "Tambah Akun" menampilkan kolom kata sandi (wajib,
+  min. 8 karakter) karena backend tidak menerima akun tanpa sandi;
+  tombol "Atur sandi" memanggil `gasSetStaffPassword`. Hash kata sandi
+  tetap tidak pernah ada di lokal (server memegangnya), seperti semua
+  akun hasil hydrate GAS.
 - **Masih lokal (tanpa padanan GAS):** `createEvent`, `saveTemplate`
   (template PSD tidak ada di Sheets), `saveHomeConfig`/`restoreHomeConfig`
   (tidak ada tabel HomeConfig di GAS), `setRegistrationStatus` (transisi
@@ -385,10 +393,10 @@ berjalan persis seperti sebelumnya (localStorage) dan semua kode GAS no-op.
   `updateEngagement`/`toggleShortlist` (tidak ada aksi update GAS),
   `deleteWinner` (tidak ada aksi hapus pemenang di GAS),
   `deleteRegistration` (tidak ada aksi hapus pendaftaran di GAS),
-  `saveStaffUser`/`deleteStaffUser`/`setPassword` (**celah backend**:
-  GAS tidak menyediakan aksi membuat akun staf — `upsertRow` menolak
-  tabel Users; Admin baru saat ini hanya bisa dibuat manual di Sheet
-  atau lewat `setupOwner` untuk Owner pertama),
+  edit akun staf (`saveStaffUser` untuk akun yang sudah ada — ubah
+  nama/email/peran/aktif) dan `deleteStaffUser` (tidak ada aksi
+  update/hapus akun staf di GAS; edit/hapus hanya tersimpan lokal dan
+  akan tertimpa saat `gasRefresh`),
   `seedTestData`/`deleteTestEvent`/laporan uji (Mode Uji tetap lokal),
   notifikasi, kupon legacy (`Coupon` GT/VO — tidak ada tabelnya di GAS;
   `publishWinners` GAS juga tidak menerbitkan kupon GT/VO),

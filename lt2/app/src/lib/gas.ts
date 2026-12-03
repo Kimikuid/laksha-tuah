@@ -212,3 +212,29 @@ export const uploadPhotoToGas = async (
     photoIndex: opts.photoIndex ?? 0,
   })
 }
+
+// --- Akun staf (Owner saja, butuh sesi) ---
+
+/** Buat akun staf baru di GAS (createStaffUser — Owner saja). */
+export const gasCreateStaffUser = async (
+  name: string,
+  email: string,
+  password: string,
+  role: 'OWNER' | 'ADMIN',
+): Promise<{ userId: string; message: string }> =>
+  gas<{ userId: string; message: string }>(
+    'createStaffUser',
+    { name, email, password, role },
+    { withSession: true },
+  )
+
+/** Atur kata sandi akun staf di GAS (setStaffPassword — Owner saja). */
+export const gasSetStaffPassword = async (
+  userId: string,
+  password: string,
+): Promise<{ message: string }> =>
+  gas<{ message: string }>(
+    'setStaffPassword',
+    { userId, password },
+    { withSession: true },
+  )

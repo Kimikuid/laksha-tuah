@@ -8,7 +8,7 @@ import type {
 import { createSeedState, makeCatalogPackages, makePackages, makeTemplates } from '../data/seed'
 import { buildBackupJson, buildSectionCsv, type ExportSection } from '../lib/exportData'
 import { hashPassword, hashRecoveryCode, randomPassword, randomRecoveryCode, randomSalt, verifyPassword } from '../lib/hash'
-import { clearGasSession, gas, isGasEnabled, setGasSession } from '../lib/gas'
+import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, isGasEnabled, setGasSession } from '../lib/gas'
 import {
   announcementToGasRow, applyGasHydration, buildPackageIdMap, buildReversePackageIdMap,
   catalogPackageToGasRow, costItemToGasRow, eventCouponToGasRow, eventToGasRow,
@@ -159,6 +159,10 @@ interface StoreValue {
   gasChangePassword: (oldPassword: string, newPassword: string) => Promise<ActionResult>
   /** Reset kata sandi dengan kode pemulihan lewat GAS (sekali pakai). */
   gasResetPasswordWithCode: (email: string, code: string, newPassword: string) => Promise<ActionResult>
+  /** Buat akun staf baru lewat GAS (createStaffUser — Owner saja, butuh sesi). */
+  gasCreateStaffUser: (name: string, email: string, password: string, role: 'OWNER' | 'ADMIN') => Promise<{ ok: boolean; userId?: string; message: string }>
+  /** Atur kata sandi akun staf lewat GAS (setStaffPassword — Owner saja, butuh sesi). */
+  gasSetStaffPassword: (userId: string, password: string) => Promise<ActionResult>
   /** Cek Status lewat GAS (lookupRegistration — cocok-persis WA). */
   gasLookupRegistration: (whatsappNumber: string) => Promise<{ ok: boolean; registrations: Registration[]; message: string }>
   /** Validasi kupon lewat GAS (validateCoupon). */
@@ -1707,6 +1711,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return { ok: true, message: res.message ?? 'Kata sandi berhasil direset. Silakan login dengan kata sandi baru.' }
       } catch (e) {
         return { ok: false, message: e instanceof Error ? e.message : 'Gagal mereset kata sandi.' }
+      }
+    },
+
+    gasCreateStaffUser: async (name, email, password, role) => {
+      try {
+        const res = await createStaffUserOnGas(name, email, password, role)
+        // Hash kata sandi tidak pernah ada di lokal (server memegangnya) —
+        // akun baru dicerminkan dengan passwordHash null, seperti hasil
+        // hydrate GAS. Audit dicatat; gasRefresh menyelaraskan ulang.
+        setState((s) => ({
+          ...s,
+          staffUsers: [
+            ...(s.staffUsers ?? []),
+            {
+              id: res.userId, name, email, role, passwordHash: null, active: true, isPrimaryOwner: false,
+              recoveryCodeHash: null, recoverySalt: null, recoveryAttempts: 0, recoveryLockedUntil: null,
+            },
+          ],
+          users: [...s.users, { id: res.userId, name, email, role, isActive: true }],
+          auditLog: audit(s, 'Akun staf dibuat', `${name} (${role})`),
+        }))
+        void gasRefresh()
+        return { ok: true, userId: res.userId, message: res.message ?? 'Akun staf berhasil dibuat.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal membuat akun staf.' }
+      }
+    },
+
+    gasSetStaffPassword: async (userId, password) => {
+      try {
+        const res = await setStaffPasswordOnGas(userId, password)
+        setState((s) => ({
+          ...s,
+          auditLog: audit(s, 'Kata sandi staf diatur', (s.staffUsers ?? []).find((u) => u.id === userId)?.name ?? userId),
+        }))
+        return { ok: true, message: res.message ?? 'Kata sandi berhasil diatur.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal mengatur kata sandi.' }
       }
     },
 

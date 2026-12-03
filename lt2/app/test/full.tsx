@@ -21,7 +21,7 @@ import {
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
-import { buildGasPayload, computeResizeDimensions, dataUrlToBase64, isGasEnabled, unwrapGasResponse, GasError } from '../src/lib/gas'
+import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError } from '../src/lib/gas'
 import { buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi } from '../src/lib/canvasEngine'
@@ -2388,6 +2388,83 @@ test('gas: store mengekspos mode GAS mati secara default (tanpa env)', () => {
   assert.equal(typeof store.gasRefresh, 'function')
   assert.equal(typeof store.gasLogin, 'function')
   assert.equal(typeof store.gasExportBackup, 'function')
+  assert.equal(typeof store.gasCreateStaffUser, 'function')
+  assert.equal(typeof store.gasSetStaffPassword, 'function')
+})
+
+// Pembantu: pasang env GAS + sesi + stub fetch untuk satu pemanggilan,
+// kembalikan pemulihan + daftar pemanggilan yang terekam.
+const withMockGasFetch = (reply: Record<string, unknown>) => {
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  const calls: { url: unknown; body: string }[] = []
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  setGasSession('SES-UJI')
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown, init: { body?: string }) => {
+    calls.push({ url, body: String(init?.body ?? '') })
+    return { json: async () => reply }
+  }
+  const restore = () => {
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+  }
+  return { calls, restore }
+}
+
+test('gas: gasCreateStaffUser mengirim aksi createStaffUser + sesi ke backend', async () => {
+  const { calls, restore } = withMockGasFetch({ ok: true, userId: 'usr_baru', message: 'Akun staf Dina berhasil dibuat.' })
+  try {
+    const res = await gasCreateStaffUser('Dina Rahmawati', 'dina@laksha.id', 'rahasia123', 'ADMIN')
+    assert.equal(res.userId, 'usr_baru')
+    assert.equal(calls.length, 1)
+    const body = JSON.parse(calls[0].body) as Record<string, unknown>
+    assert.equal(body.action, 'createStaffUser')
+    assert.equal(body.token, 'TOKEN-UJI')
+    assert.equal(body.session, 'SES-UJI')
+    assert.equal(body.name, 'Dina Rahmawati')
+    assert.equal(body.email, 'dina@laksha.id')
+    assert.equal(body.password, 'rahasia123')
+    assert.equal(body.role, 'ADMIN')
+  } finally {
+    restore()
+  }
+})
+
+test('gas: gasCreateStaffUser melempar pesan backend bila email sudah dipakai', async () => {
+  const { restore } = withMockGasFetch({ ok: false, error: 'Email ini sudah dipakai akun staf lain.' })
+  try {
+    await assert.rejects(() => gasCreateStaffUser('Dina', 'dina@laksha.id', 'rahasia123', 'ADMIN'), /sudah dipakai/)
+  } finally {
+    restore()
+  }
+})
+
+test('gas: gasSetStaffPassword mengirim aksi setStaffPassword dengan userId', async () => {
+  const { calls, restore } = withMockGasFetch({ ok: true, message: 'Kata sandi akun Dina berhasil diatur.' })
+  try {
+    const res = await gasSetStaffPassword('usr_dina', 'sandi-baru-123')
+    assert.equal(res.message, 'Kata sandi akun Dina berhasil diatur.')
+    assert.equal(calls.length, 1)
+    const body = JSON.parse(calls[0].body) as Record<string, unknown>
+    assert.equal(body.action, 'setStaffPassword')
+    assert.equal(body.token, 'TOKEN-UJI')
+    assert.equal(body.session, 'SES-UJI')
+    assert.equal(body.userId, 'usr_dina')
+    assert.equal(body.password, 'sandi-baru-123')
+  } finally {
+    restore()
+  }
 })
 
 

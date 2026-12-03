@@ -7,11 +7,15 @@ import { downloadDataUrl, formatDate, uid } from '../../lib/utils'
 import type { StaffUser } from '../../types'
 
 export function Akun() {
-  const { state, saveStaffUser, deleteStaffUser, setPassword, changeOwnPassword, issueRecoveryCode, gasEnabled, gasCreateRecoveryCode, gasChangePassword } = useStore()
+  const { state, saveStaffUser, deleteStaffUser, setPassword, changeOwnPassword, issueRecoveryCode, gasEnabled, gasCreateRecoveryCode, gasChangePassword, gasCreateStaffUser, gasSetStaffPassword } = useStore()
   const toast = useToast()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<'OWNER' | 'ADMIN'>('ADMIN')
+  // Kata sandi akun baru — hanya dipakai dalam mode GAS (backend wajib
+  // menerima kata sandi saat membuat akun; mode lokal tetap tanpa sandi).
+  const [pw, setPw] = useState('')
+  const [pw2, setPw2] = useState('')
   const [pendingDelete, setPendingDelete] = useState<StaffUser | null>(null)
   const [editing, setEditing] = useState<StaffUser | null>(null)
   const [editName, setEditName] = useState('')
@@ -36,6 +40,18 @@ export function Akun() {
   const create = () => {
     if (!name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim())) { toast('Nama dan email valid wajib diisi.', 'error'); return }
     if (staff.some((u) => u.email.toLowerCase() === email.trim().toLowerCase())) { toast('Email sudah terdaftar.', 'error'); return }
+    if (gasEnabled) {
+      // Mode GAS: akun dibuat di server (createStaffUser) — kata sandi
+      // wajib diisi karena backend tidak menerima akun tanpa sandi.
+      if (pw.length < 8) { toast('Kata sandi minimal 8 karakter.', 'error'); return }
+      if (pw !== pw2) { toast('Ulangi kata sandi tidak cocok.', 'error'); return }
+      void (async () => {
+        const res = await gasCreateStaffUser(name.trim(), email.trim(), pw, role)
+        toast(res.message, res.ok ? 'success' : 'error')
+        if (res.ok) { setName(''); setEmail(''); setPw(''); setPw2('') }
+      })()
+      return
+    }
     saveStaffUser({
       id: uid('usr'), name: name.trim(), email: email.trim(), role,
       passwordHash: null, active: true, isPrimaryOwner: false,
@@ -65,6 +81,16 @@ export function Akun() {
     if (!pwTarget) return
     if (newPw.length < 8) { toast('Kata sandi minimal 8 karakter.', 'error'); return }
     if (newPw !== newPw2) { toast('Ulangi kata sandi tidak cocok.', 'error'); return }
+    if (gasEnabled) {
+      // Mode GAS: kata sandi diatur di server (setStaffPassword) — hash
+      // tidak pernah disimpan lokal.
+      void (async () => {
+        const res = await gasSetStaffPassword(pwTarget.id, newPw)
+        toast(res.message, res.ok ? 'success' : 'error')
+        if (res.ok) { setPwTarget(null); setNewPw(''); setNewPw2('') }
+      })()
+      return
+    }
     const res = setPassword(pwTarget.id, newPw)
     toast(res.message, res.ok ? 'success' : 'error')
     if (res.ok) { setPwTarget(null); setNewPw(''); setNewPw2('') }
@@ -138,8 +164,18 @@ export function Akun() {
               <Input label="Nama" value={name} onChange={(e) => setName(e.target.value)} />
               <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
               <Select label="Peran" value={role} onChange={(e) => setRole(e.target.value as 'OWNER' | 'ADMIN')}><option value="ADMIN">Admin</option><option value="OWNER">Owner</option></Select>
+              {gasEnabled && (
+                <>
+                  <Input label="Kata sandi (min. 8 karakter)" type="password" value={pw} onChange={(e) => setPw(e.target.value)} />
+                  <Input label="Ulangi kata sandi" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+                </>
+              )}
               <Button className="w-full" onClick={create}><UserPlus size={16} /> Tambah Akun</Button>
-              <p className="text-[11px] text-slate-400">Akun baru dibuat tanpa kata sandi (first-run setup). Owner mengatur kata sandi lewat tombol "Atur sandi" di daftar akun.</p>
+              {gasEnabled ? (
+                <p className="text-[11px] text-slate-400">Mode GAS: akun langsung dibuat di Google Sheets dan bisa dipakai login setelah dibuat.</p>
+              ) : (
+                <p className="text-[11px] text-slate-400">Akun baru dibuat tanpa kata sandi (first-run setup). Owner mengatur kata sandi lewat tombol "Atur sandi" di daftar akun.</p>
+              )}
             </div>
             {currentStaff && (
               <div className="mt-4">
