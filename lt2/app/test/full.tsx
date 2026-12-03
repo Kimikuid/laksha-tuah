@@ -21,6 +21,8 @@ import {
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
+import { buildGasPayload, computeResizeDimensions, dataUrlToBase64, isGasEnabled, unwrapGasResponse, GasError } from '../src/lib/gas'
+import { buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork } from '../src/lib/assetStore'
@@ -2277,6 +2279,115 @@ test('releaseCoupon melepas kupon legacy yang terkunci tanpa menolak pendaftaran
   assert.equal(call(() => store.releaseCoupon(coupon.id)).ok, true)
   assert.equal(store.state.coupons.find((c) => c.id === coupon.id)?.status, 'ACTIVE')
   assert.equal(call(() => store.releaseCoupon(coupon.id)).ok, false)
+})
+
+
+console.log('\n=== 17. BACKEND GOOGLE APPS SCRIPT (wiring GAS, 2026-12-03) ===')
+
+test('gas: buildGasPayload menyertakan action + token + sesi (bila ada)', () => {
+  const p = buildGasPayload('getEvent', { eventId: 1 }, 'TOKEN-CONTOH')
+  assert.equal(p.action, 'getEvent')
+  assert.equal(p.token, 'TOKEN-CONTOH')
+  assert.equal(p.eventId, 1)
+  assert.equal((p as { session?: string }).session, undefined)
+  const withSession = buildGasPayload('listRegistrations', {}, 'TOKEN-CONTOH', 'SES-123')
+  assert.equal(withSession.session, 'SES-123')
+})
+
+test('gas: unwrapGasResponse mengembalikan data bila ok, melempar pesan Indonesia bila gagal', () => {
+  assert.deepEqual(unwrapGasResponse({ ok: true, event: { id: 1 } }), { ok: true, event: { id: 1 } })
+  assert.throws(() => unwrapGasResponse({ ok: false, error: 'Token API tidak valid.' }), /Token API tidak valid/)
+  assert.throws(() => unwrapGasResponse({ ok: false }), /tidak dikenal/)
+  assert.throws(() => unwrapGasResponse(null), GasError)
+})
+
+test('gas: isGasEnabled false bila VITE_GAS_API_URL kosong (mode lokal)', () => {
+  assert.equal(isGasEnabled(), false)
+})
+
+test('gas: computeResizeDimensions mengecilkan sisi terpanjang ke 1600px', () => {
+  assert.deepEqual(computeResizeDimensions(4000, 3000), { width: 1600, height: 1200 })
+  assert.deepEqual(computeResizeDimensions(3000, 4000), { width: 1200, height: 1600 })
+  assert.deepEqual(computeResizeDimensions(1600, 1200), { width: 1600, height: 1200 })
+  assert.deepEqual(computeResizeDimensions(800, 600), { width: 800, height: 600 })
+  assert.deepEqual(computeResizeDimensions(1601, 100), { width: 1600, height: 100 })
+})
+
+test('gas: dataUrlToBase64 membuang prefix data URL', () => {
+  assert.equal(dataUrlToBase64('data:image/jpeg;base64,/9j/abc'), '/9j/abc')
+  assert.equal(dataUrlToBase64('sudah-base64'), 'sudah-base64')
+  assert.equal(dataUrlToBase64(''), '')
+})
+
+test('gasMap: mapGasPrizeToLocal memetakan hadiah SOP (sertifikat kosong → null)', () => {
+  const prize = mapGasPrizeToLocal({ id: 'prz-best', eventId: 1, name: 'Best of the Best', kind: 'Uang Tunai', cash: 200000, trophyText: 'Piala 4 Kaki', certificate: 'Piagam', scope: 'Semua', groupName: 'Utama', sortOrder: 1, medalMaterial: '', medalFinish: '', goldGrams: '', linkedCostId: '' })
+  assert.equal(prize.cash, 200000)
+  assert.equal(prize.certificate, 'Piagam')
+  assert.equal(prize.linkedCostId, null)
+  assert.equal(prize.goldGrams, undefined)
+  const noCert = mapGasPrizeToLocal({ id: 'prz-x', eventId: 1, name: 'X', kind: 'Piala', cash: 0, trophyText: '', certificate: '', scope: 'Semua', groupName: 'Giveaway', sortOrder: 6 })
+  assert.equal(noCert.certificate, null)
+  assert.equal(noCert.group, 'Giveaway')
+})
+
+test('gasMap: mapGasCouponToLocal memecah appliesToPackageIds dan memetakan full → fixed 0', () => {
+  const coupon = mapGasCouponToLocal({ id: 'cpn-1', eventId: 1, kind: 'Golden Ticket', code: 'GT-1', discountType: 'full', discountValue: 0, appliesToPackageIds: 'pkg-reg_3,pkg-reg_1', limit: 20, usedCount: 0, expiresAt: '', status: 'ACTIVE', lockedByRegistrationId: '', lockedAt: '' })
+  assert.deepEqual(coupon.appliesToPackageIds, ['pkg-reg_3', 'pkg-reg_1'])
+  assert.equal(coupon.discountType, 'fixed')
+  assert.equal(coupon.discountValue, 0)
+  const pct = mapGasCouponToLocal({ id: 'cpn-2', eventId: 1, kind: 'Voucher', code: 'VO-25', discountType: 'percent', discountValue: 25, appliesToPackageIds: '', limit: 0, usedCount: 0, status: 'ACTIVE' })
+  assert.equal(pct.discountType, 'percent')
+  assert.equal(pct.discountValue, 25)
+  assert.deepEqual(pct.appliesToPackageIds, [])
+})
+
+test('gasMap: eventCouponToGasRow menggabung appliesToPackageIds dengan koma', () => {
+  const row = eventCouponToGasRow({ id: 'ec-1', eventId: 1, kind: 'Voucher', code: 'VO-1', discountType: 'percent', discountValue: 10, appliesToPackageIds: ['pkg-reg_3', 'pkg-reg_1'], limit: 5, usedCount: 1, status: 'ACTIVE', lockedByRegistrationId: null, lockedAt: null })
+  assert.equal(row.appliesToPackageIds, 'pkg-reg_3,pkg-reg_1')
+  assert.equal(row.discountType, 'percent')
+})
+
+test('gasMap: buildPackageIdMap + buildReversePackageIdMap memetakan id GAS ↔ legacy', () => {
+  const seed = createSeedState()
+  const event = seed.events[2] // Event Ke-3 (id 3)
+  const cats = seed.eventPackages.filter((p) => p.eventId === 3)
+  const map = buildPackageIdMap([event], cats)
+  const legacyReg3 = event.packages.find((p) => p.packageCode === 'REG_3')!
+  assert.equal(map.get('cat-3-REG_3'), legacyReg3.id)
+  const reverse = buildReversePackageIdMap([event], cats)
+  assert.equal(reverse.get(legacyReg3.id), 'cat-3-REG_3')
+  assert.equal(catalogPackageCode('cat-3-REG_3'), 'REG_3')
+  assert.equal(catalogPackageCode('pkg-reg_1'), 'REG_1')
+})
+
+test('gasMap: mapGasRegistrationToLocal memetakan pendaftaran + foto terurut', () => {
+  const pkgMap = new Map<string, number>([['pkg-reg_3', 301]])
+  const reg = mapGasRegistrationToLocal(
+    { id: 'reg-1', eventId: 1, participantNumber: 7, childFullName: 'Uji Anak', birthDate: '2021-05-10', ageDisplay: '5 tahun', category: 'KIDS', domicile: 'Jember', instagramHandle: '@uji', whatsappNumber: '6281234567890', packageId: 'pkg-reg_3', couponId: '', originalAmount: 30000, discountAmount: 0, finalAmount: 30000, paymentMethod: 'QRIS', paymentMethodLabel: 'QRIS', paymentProofUrl: '', intakeSource: 'SELF_SERVICE', status: 'REGISTERED', rejectionReason: '', isPostedToIg: true, likes: 5, comments: 2, approvedBy: 'owner@laksha.id', approvedAt: '2026-12-03T00:00:00.000Z', createdAt: '2026-12-03T00:00:00.000Z', isTwin: false, twinName: '' },
+    [
+      { id: 'pho-2', registrationId: 'reg-1', photoIndex: 1, telegramFileId: 'f2', telegramFileUrl: 'https://example.invalid/f2.jpg', isShortlisted: false },
+      { id: 'pho-1', registrationId: 'reg-1', photoIndex: 0, telegramFileId: 'f1', telegramFileUrl: 'https://example.invalid/f1.jpg', isShortlisted: true },
+    ],
+    pkgMap,
+  )
+  assert.equal(reg.packageId, 301)
+  assert.equal(reg.participantNumber, 7)
+  assert.equal(reg.status, 'REGISTERED')
+  assert.equal(reg.photos.length, 2)
+  assert.equal(reg.photos[0].id, 'pho-1', 'foto harus terurut berdasarkan photoIndex')
+  assert.equal(reg.photos[0].isShortlisted, true)
+  assert.equal(reg.photos[0].rawPhotoUrl, 'https://example.invalid/f1.jpg')
+  assert.equal(reg.paymentMethodId, null, 'GAS tidak menyimpan paymentMethodId')
+})
+
+test('gas: store mengekspos mode GAS mati secara default (tanpa env)', () => {
+  reset2()
+  assert.equal(store.gasEnabled, false)
+  assert.equal(store.gasStatus, 'off')
+  assert.equal(store.gasError, '')
+  assert.equal(typeof store.gasRefresh, 'function')
+  assert.equal(typeof store.gasLogin, 'function')
+  assert.equal(typeof store.gasExportBackup, 'function')
 })
 
 

@@ -312,3 +312,124 @@ Catatan verifikasi:
   sebelum porting; ikut dalam ZIP dari working tree).
 - Rute-rute baru terdaftar di `App.tsx`; bila menambah halaman Owner baru,
   daftarkan di `App.tsx` + `NAV` di `Layout.tsx`.
+
+## 7. Backend Google Apps Script — wiring GAS (2026-12-03)
+
+Backend GAS lengkap sudah ada di `~/workspace/laksha-gas/` (Code.gs 1.458
+baris, 32 aksi, test 39/39). Wiring ini menyambungkan lt2 ke backend itu —
+**tanpa mengubah perilaku mode lokal**: mode GAS aktif hanya bila
+`VITE_GAS_API_URL` terisi (lihat `.env.example`). Bila kosong, aplikasi
+berjalan persis seperti sebelumnya (localStorage) dan semua kode GAS no-op.
+
+### File baru
+- `src/lib/gas.ts` — klien GAS bertipe: `gas(action, params)` (POST,
+  `Content-Type: text/plain` agar tanpa preflight CORS, body
+  `{action, token, session?, ...params}`, respons `{ok, error}` berbahasa
+  Indonesia → `GasError`), `buildGasPayload` / `unwrapGasResponse` (murni,
+  diuji unit), sesi staf (`getGasSession`/`setGasSession`, kunci
+  localStorage `laksha-gas-session`, terpisah dari state utama), foto:
+  `computeResizeDimensions` (sisi terpanjang 1600px, murni),
+  `resizeImageToJpeg` (canvas, JPEG 0.8), `dataUrlToBase64`,
+  `uploadPhotoToGas` (ke channel Telegram via GAS).
+- `src/lib/gasMap.ts` — pemetaan GAS ↔ tipe lokal (event, paket legacy +
+  katalog, hadiah, metode bayar, biaya, kupon event, pengumuman, FAQ,
+  testimoni, slide, akun staf, pendaftaran + foto, pemenang), pemetaan
+  balik untuk `upsertRow`, `loadGasState()` (hydrate: `getEvent` per event
+  + `listGallery`/`listTestimonials`/`listWinners`/`listAnnouncements`
+  publik; bila ada sesi staf ditambah `listRegistrations` per event +
+  `listTable` Winners/Users/CostItems/Coupons),
+  `applyGasHydration()` (ganti slice GAS, pertahankan template lokal +
+  HomeConfig default, kosongkan notifikasi/laporan uji/desain yang
+  menunjuk id lokal lama), `mirrorRegistrationToGas()` (unggah foto
+  data-URL ke Telegram + `submitRegistration`, best-effort).
+
+### Cara kerja mode GAS (hibrida — baca ini sebelum menganggapnya "online penuh")
+- **Muat awal:** saat mount, `StoreProvider` memanggil `loadGasState()`
+  dan mengganti state lokal dengan data Sheets. GAS adalah sumber
+  kebenaran untuk slice yang ada di Sheets; localStorage menjadi cache.
+- **Tulis:** aksi store tetap sinkron dan menulis lokal dulu (UI tidak
+  berubah), lalu **dicerminkan** ke GAS secara fire-and-forget
+  (`mirrorGas`). Kegagalan mirror TIDAK menggagalkan aksi lokal — hanya
+  dicatat di `gasError` (diekspos store sebagai `gasStatus`/`gasError`).
+  Nomor peserta saat approve: GAS menetapkan nomornya sendiri (max+1 di
+  server) — samakan lewat `gasRefresh()` setelah approve.
+- **Login staf** tidak bisa sinkron: `Login.tsx` memakai `gasLogin`
+  (async, `staffLogin` server) bila mode GAS; `Akun.tsx` memakai
+  `gasChangePassword` / `gasCreateRecoveryCode` bila mode GAS; lupa
+  password mode GAS memakai `gasResetPasswordWithCode` (verifikasi +
+  reset sekali jalan di server). Jalur lokal tidak berubah.
+- **Metode async baru di store:** `gasRefresh`, `gasLogin`, `gasLogout`,
+  `gasSetupOwner`, `gasCreateRecoveryCode`, `gasChangePassword`,
+  `gasResetPasswordWithCode`, `gasLookupRegistration`, `gasValidateCoupon`,
+  `gasSubmitWinnerAddress`, `gasExportBackup` (backup JSON dari GAS +
+  `recordExport`).
+
+### Yang ter-wire (mirror) vs yang masih lokal
+- **Ter-wire:** `saveEvent`/`setEventStatus` (upsertRow Events),
+  `duplicateEvent` (GAS membuat event TEST-nya sendiri, id berbeda —
+  muncul setelah refresh), `addRegistration` (foto → Telegram +
+  `submitRegistration`), `approveRegistration`/`rejectRegistration`
+  (`verifyRegistration`), `markPosted` (`publishRegistration`),
+  `publishWinners` (`setWinner` per seleksi + `publishWinners`),
+  `updateWinner`/`updateFulfillment`, hadiah ↔ biaya (upsert/deleteRow
+  Prizes/CostItems + tautan), paket katalog, metode bayar, kupon event
+  (upsert/deleteRow Coupons, `releaseCoupon`), pengumuman, slide, FAQ,
+  testimoni, `submitWinnerAddress` (aksi publik, tanpa sesi),
+  `changeOwnPassword` (via `gasChangePassword`), kode pemulihan (via
+  `gasCreateRecoveryCode` / `gasResetPasswordWithCode`), ekspor backup
+  (via `gasExportBackup`).
+- **Masih lokal (tanpa padanan GAS):** `createEvent`, `saveTemplate`
+  (template PSD tidak ada di Sheets), `saveHomeConfig`/`restoreHomeConfig`
+  (tidak ada tabel HomeConfig di GAS), `setRegistrationStatus` (transisi
+  selain publish — tidak ada aksi GAS-nya),
+  `updateEngagement`/`toggleShortlist` (tidak ada aksi update GAS),
+  `deleteWinner` (tidak ada aksi hapus pemenang di GAS),
+  `deleteRegistration` (tidak ada aksi hapus pendaftaran di GAS),
+  `saveStaffUser`/`deleteStaffUser`/`setPassword` (**celah backend**:
+  GAS tidak menyediakan aksi membuat akun staf — `upsertRow` menolak
+  tabel Users; Admin baru saat ini hanya bisa dibuat manual di Sheet
+  atau lewat `setupOwner` untuk Owner pertama),
+  `seedTestData`/`deleteTestEvent`/laporan uji (Mode Uji tetap lokal),
+  notifikasi, kupon legacy (`Coupon` GT/VO — tidak ada tabelnya di GAS;
+  `publishWinners` GAS juga tidak menerbitkan kupon GT/VO),
+  `releaseStaleEventCouponClaims` (GAS melepas klaim basi sendiri),
+  `exportCsv` (CSV tetap dihitung dari state lokal).
+
+### Batas yang diketahui (jujur)
+- **Token API terlihat di bundle publik** (DevTools) — token bukan kata
+  sandi; aksi sensitif tetap butuh sesi staf 24 jam. Rotasi: ganti
+  `API_TOKEN` di Script Properties + env frontend, deploy ulang.
+- **Sheets melambat di atas ~2.000–5.000 baris per sheet**; kuota GAS:
+  6 menit/eksekusi, ±20.000 URL Fetch/hari; foto maks. 20 MB (frontend
+  wajib resize dulu — sudah dilakukan `mirrorRegistrationToGas`).
+- **Kupon GAS `discountType: 'full'`** dipetakan ke `fixed` nilai 0 di
+  lokal (tidak ada padanan di `EventCoupon`); diskon yang benar tetap
+  dihitung GAS saat `validateCoupon`.
+- **GAS tidak menyimpan `paymentMethodId`** (hanya kind + label) —
+  setelah hydrate nilainya null; label tetap tampil.
+- **Galeri publik tidak membawa status** — dipetakan sebagai PUBLISHED;
+  pemenang publik dicocokkan ke pendaftaran lewat nomor peserta.
+- **Template PSD + HomeConfig tidak tersinkron** — tetap lokal per
+  browser; Template Designer bekerja di data lokal.
+- **Konflik tulis:** dua perangkat yang mengubah baris yang sama
+  bersamaan — yang terakhir menang di Sheets (tidak ada merge).
+  Nomor peserta + klaim kupon aman (LockService di server).
+- **Mode uji end-to-end GAS belum dijalankan** (butuh Web App live +
+  bot Telegram + channel): verifikasi di sini hanya tsc + test unit
+  lokal + build. Checklist live ada di `laksha-gas/SETUP.md` langkah 6–9.
+
+### Verifikasi wiring (2026-12-03)
+| Perintah | Hasil |
+|---|---|
+| `node node_modules/typescript/bin/tsc -b --pretty false` | ✅ Bersih |
+| `npm test` (`NODE_OPTIONS=--max-old-space-size=3072`) | ✅ **205/205 passed, 0 failed** (194 lama + 11 baru GAS) |
+| `npm run test:smoke` | ✅ **27/27 passed** |
+| `node node_modules/vite/bin/vite.js build` | ✅ Lolos; chunk 1,1 MB (warning lama, non-blocking) |
+
+### Env yang harus diisi pengguna (mode GAS)
+```
+VITE_GAS_API_URL=https://script.google.com/macros/s/AKfyc.../exec
+VITE_GAS_API_TOKEN=<token yang sama dengan Script Property API_TOKEN>
+```
+Tanpa keduanya, aplikasi tetap mode lokal. Token JANGAN di-commit —
+isi lewat `.env` lokal (di-gitignore) atau GitHub Secrets saat deploy.

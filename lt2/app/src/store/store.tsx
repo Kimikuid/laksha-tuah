@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type {
   Announcement, AppState, AppUser, AuditEntry, CatalogPackage, ContestEvent, CostItem,
   CouponType, EventCoupon, EventTemplate, FaqItem, FulfillmentStatus, GeneratedDesign,
@@ -8,6 +8,13 @@ import type {
 import { createSeedState, makeCatalogPackages, makePackages, makeTemplates } from '../data/seed'
 import { buildBackupJson, buildSectionCsv, type ExportSection } from '../lib/exportData'
 import { hashPassword, hashRecoveryCode, randomPassword, randomRecoveryCode, randomSalt, verifyPassword } from '../lib/hash'
+import { clearGasSession, gas, isGasEnabled, setGasSession } from '../lib/gas'
+import {
+  announcementToGasRow, applyGasHydration, buildPackageIdMap, buildReversePackageIdMap,
+  catalogPackageToGasRow, costItemToGasRow, eventCouponToGasRow, eventToGasRow,
+  faqItemToGasRow, homeSlideToGasRow, loadGasState, mapGasRegistrationToLocal,
+  mirrorRegistrationToGas, paymentMethodToGasRow, prizeToGasRow, testimonialToGasRow,
+} from '../lib/gasMap'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
@@ -131,6 +138,35 @@ interface StoreValue {
   exportBackup: () => { filename: string; content: string }
   // --- Fondasi baru: alamat pemenang ---
   submitWinnerAddress: (winnerId: string, whatsappNumber: string, input: WinnerAddressInput) => { ok: boolean; message: string; errors?: Partial<Record<keyof WinnerAddressInput, string>> }
+  // --- Backend Google Apps Script (opsional; aktif bila VITE_GAS_API_URL terisi) ---
+  /** Mode GAS aktif (VITE_GAS_API_URL terisi). Bila false, semua aksi di bawah no-op / tidak dipakai. */
+  gasEnabled: boolean
+  /** Status pemuatan awal dari GAS: 'off' = mode lokal; 'loading' | 'ready' | 'error'. */
+  gasStatus: 'off' | 'loading' | 'ready' | 'error'
+  /** Pesan sinkronisasi GAS terakhir yang gagal (kosong bila tidak ada). */
+  gasError: string
+  /** Muat ulang seluruh state dari GAS (publik + staf bila ada sesi). */
+  gasRefresh: () => Promise<void>
+  /** Login staf lewat GAS (staffLogin) — menggantikan loginStaff lokal saat mode GAS. */
+  gasLogin: (email: string, password: string) => Promise<{ ok: boolean; message: string; role?: Role }>
+  /** Keluar: hapus sesi GAS + kembali ke PUBLIC. */
+  gasLogout: () => void
+  /** Buat Owner pertama di GAS (setupOwner — hanya bila belum ada Owner). */
+  gasSetupOwner: (name: string, email: string, password: string) => Promise<ActionResult>
+  /** Terbitkan kode pemulihan lewat GAS (createRecoveryCode — Owner saja, tampil sekali). */
+  gasCreateRecoveryCode: () => Promise<{ ok: boolean; code?: string; message: string }>
+  /** Ganti kata sandi sendiri lewat GAS (changePassword — butuh sesi). */
+  gasChangePassword: (oldPassword: string, newPassword: string) => Promise<ActionResult>
+  /** Reset kata sandi dengan kode pemulihan lewat GAS (sekali pakai). */
+  gasResetPasswordWithCode: (email: string, code: string, newPassword: string) => Promise<ActionResult>
+  /** Cek Status lewat GAS (lookupRegistration — cocok-persis WA). */
+  gasLookupRegistration: (whatsappNumber: string) => Promise<{ ok: boolean; registrations: Registration[]; message: string }>
+  /** Validasi kupon lewat GAS (validateCoupon). */
+  gasValidateCoupon: (code: string, packageId: number | string) => Promise<{ ok: boolean; discount: number; couponId?: string; message: string }>
+  /** Isi alamat pemenang lewat GAS (submitWinnerAddress — cocok-persis WA). */
+  gasSubmitWinnerAddress: (winnerId: string, whatsappNumber: string, input: WinnerAddressInput) => Promise<ActionResult>
+  /** Unduh backup JSON penuh dari GAS (exportData + recordExport). */
+  gasExportBackup: () => Promise<{ filename: string; content: string }>
 }
 
 const StoreContext = createContext<StoreValue | null>(null)
@@ -240,6 +276,9 @@ const TEST_PHOTO_SVG = (label: string) =>
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(loadState)
   const [storageError, setStorageError] = useState('')
+  // --- Backend Google Apps Script (opsional) ---
+  const [gasStatus, setGasStatus] = useState<'off' | 'loading' | 'ready' | 'error'>('off')
+  const [gasError, setGasError] = useState('')
 
   useEffect(() => {
     try {
@@ -249,6 +288,61 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setStorageError('Penyimpanan penuh. Foto/bukti besar mungkin tidak tersimpan; ekspor cadangan dari halaman Akun & Audit.')
     }
   }, [state])
+
+  /**
+   * Cerminkan satu aksi tulis ke GAS (fire-and-forget). No-op total bila mode
+   * GAS mati. Kegagalan TIDAK menggagalkan aksi lokal — hanya dicatat di
+   * `gasError` supaya Admin tahu sinkronisasi tertinggal. Aksi staf butuh
+   * sesi GAS (`withSession`); aksi publik tidak.
+   */
+  const mirrorGas = useCallback((action: string, params: Record<string, unknown>, staff = true) => {
+    if (!isGasEnabled()) return
+    gas(action, params, { withSession: staff }).catch((e) => {
+      setGasError(`Sinkronisasi ke Google Sheets gagal (${action}): ${e instanceof Error ? e.message : 'kesalahan tidak dikenal'}`)
+    })
+  }, [])
+
+  /** Muat ulang state dari GAS dan terapkan ke state lokal. */
+  const gasRefresh = useCallback(async () => {
+    if (!isGasEnabled()) return
+    setGasStatus('loading')
+    try {
+      const hydrated = await loadGasState()
+      setState((s) => applyGasHydration(s, hydrated))
+      setGasStatus('ready')
+      setGasError('')
+    } catch (e) {
+      setGasStatus('error')
+      setGasError(e instanceof Error ? e.message : 'Gagal memuat data dari Google Sheets.')
+    }
+  }, [])
+
+  // Saat mode GAS aktif: sekali saat mount, ganti state lokal (seed/cache)
+  // dengan data server — GAS adalah sumber kebenaran untuk slice yang ada
+  // di Sheets (event, pendaftaran, pemenang, hadiah, paket, biaya, kupon,
+  // pengumuman, FAQ, testimoni, slide, akun staf).
+  useEffect(() => {
+    if (!isGasEnabled()) return
+    let cancelled = false
+    setGasStatus('loading')
+    loadGasState()
+      .then((hydrated) => {
+        if (cancelled) return
+        setState((s) => applyGasHydration(s, hydrated))
+        setGasStatus('ready')
+        setGasError('')
+      })
+      .catch((e) => {
+        if (cancelled) return
+        setGasStatus('error')
+        setGasError(e instanceof Error ? e.message : 'Gagal memuat data dari Google Sheets.')
+      })
+    return () => {
+      cancelled = true
+    }
+    // Sengaja hanya saat mount — refresh manual lewat gasRefresh().
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const value = useMemo<StoreValue>(() => ({
     state,
@@ -265,12 +359,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       currentUser: s.users.find((u) => u.role === role) ?? null,
     })),
 
-    logout: () => setState((s) => ({
-      ...s,
-      currentRole: 'PUBLIC',
-      currentUser: null,
-      sessions: (s.sessions ?? []).filter((ses) => ses.userId !== s.currentUser?.id),
-    })),
+    logout: () => {
+      if (isGasEnabled()) clearGasSession()
+      setState((s) => ({
+        ...s,
+        currentRole: 'PUBLIC',
+        currentUser: null,
+        sessions: (s.sessions ?? []).filter((ses) => ses.userId !== s.currentUser?.id),
+      }))
+    },
 
     resetData: () => setState(createSeedState()),
 
@@ -295,11 +392,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       activeEventId: s.events.some((e) => e.id === eventId) ? eventId : s.activeEventId,
     })),
 
-    saveEvent: (event) => setState((s) => ({
-      ...s,
-      events: s.events.map((e) => (e.id === event.id ? event : e)),
-      auditLog: audit(s, 'Event diperbarui', event.title),
-    })),
+    saveEvent: (event) => {
+      setState((s) => ({
+        ...s,
+        events: s.events.map((e) => (e.id === event.id ? event : e)),
+        auditLog: audit(s, 'Event diperbarui', event.title),
+      }))
+      mirrorGas('upsertRow', { table: 'Events', row: eventToGasRow(event) })
+    },
 
     createEvent: (eventNumber, theme, duplicateFrom) => setState((s) => {
       const source = s.events.find((e) => e.id === duplicateFrom)
@@ -419,6 +519,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           auditLog: audit(s, 'Event diduplikasi', `${src.title} → ${newEvent.title}`),
         }
       })
+      // GAS membuat event TEST-nya sendiri (id berbeda) — muncul setelah refresh.
+      mirrorGas('duplicateEvent', { eventId })
       return id
     },
 
@@ -432,6 +534,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         events: s.events.map((e) => (e.id === eventId ? { ...e, status } : e)),
         auditLog: audit(s, 'Status event diubah', `Event #${eventId} → ${status}`),
       }))
+      mirrorGas('upsertRow', { table: 'Events', row: { id: eventId, status } })
       return { ok: true, message: 'Status event diperbarui.' }
     },
 
@@ -459,10 +562,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           } : c),
         }
       })
+      // Mode GAS: unggah foto ke Telegram + kirim pendaftaran ke Sheets
+      // (async, best-effort — pendaftaran lokal tetap tersimpan bila gagal).
+      const eventCoupon = (state.eventCoupons ?? []).find((c) => c.id === registration.eventCouponId)
+      const legacyCoupon = state.coupons.find((c) => c.id === registration.couponId)
+      void mirrorRegistrationToGas(registration, {
+        reversePkgMap: buildReversePackageIdMap(state.events, state.eventPackages ?? []),
+        couponCode: eventCoupon?.code ?? legacyCoupon?.couponCode ?? '',
+        onError: (message) => setGasError(`Sinkronisasi pendaftaran ke Google Sheets gagal: ${message}`),
+      })
       return true
     },
 
-    approveRegistration: (id, approverId) => setState((s) => {
+    approveRegistration: (id, approverId) => {
+      setState((s) => {
       const target = s.registrations.find((r) => r.id === id)
       if (!target) return s
       const usedNumber = s.registrations
@@ -487,9 +600,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         notifications: pushNotification(s, id, `Pendaftaran ${target.childFullName} disetujui. Nomor peserta #${number}.`),
         auditLog: audit(s, 'Pendaftar disetujui', `${target.childFullName} · #${number}`),
       }
-    }),
+      })
+      // GAS menetapkan nomornya sendiri (max+1 di server) — samakan lewat refresh.
+      mirrorGas('verifyRegistration', { registrationId: id, decision: 'APPROVE' })
+    },
 
-    rejectRegistration: (id, reason) => setState((s) => {
+    rejectRegistration: (id, reason) => {
+      setState((s) => {
       const target = s.registrations.find((r) => r.id === id)
       if (!target) return s
       return {
@@ -510,7 +627,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         notifications: pushNotification(s, id, `Pendaftaran ${target.childFullName} ditolak: ${reason}.`),
         auditLog: audit(s, 'Pendaftar ditolak', `${target.childFullName} · ${reason}`),
       }
-    }),
+      })
+      mirrorGas('verifyRegistration', { registrationId: id, decision: 'REJECT', rejectionReason: reason })
+    },
 
     setRegistrationStatus: (id, status) => setState((s) => {
       const target = s.registrations.find((r) => r.id === id)
@@ -544,7 +663,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       })),
     })),
 
-    markPosted: (id) => setState((s) => {
+    markPosted: (id) => {
+      setState((s) => {
       const target = s.registrations.find((r) => r.id === id)
       if (!target) return s
       return {
@@ -557,7 +677,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         } : r),
         notifications: pushNotification(s, id, `Foto ${target.childFullName} sudah diposting ke Instagram.`),
       }
-    }),
+      })
+      mirrorGas('publishRegistration', { registrationId: id })
+    },
 
     claimCoupon: (query) => {
       const q = normalizeHandle(query)
@@ -571,7 +693,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return { ok: true, coupon, message: 'Kupon valid dan siap digunakan.' }
     },
 
-    publishWinners: (eventId, selections) => setState((s) => {
+    publishWinners: (eventId, selections) => {
+      setState((s) => {
       const now = new Date().toISOString()
       const seen = new Map<Winner['awardGroup'], Set<string>>()
       const allowed = selections.filter((sel) => {
@@ -662,9 +785,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         notifications,
         auditLog: audit(s, 'Pemenang diterbitkan', `${newWinners.length} pemenang · Event #${eventId}`),
       }
-    }),
+      })
+      // GAS: tetapkan tiap pemenang lewat setWinner, lalu terbitkan sekaligus.
+      // Kupon GT/VO legacy TIDAK dibuat di GAS (publishWinners GAS tidak
+      // menerbitkan kupon) — kupon pemenang tetap lokal saja.
+      void (async () => {
+        try {
+          for (const sel of selections) {
+            await gas('setWinner', {
+              registrationId: sel.registrationId,
+              awardTitle: sel.awardTitle,
+              awardGroup: sel.awardGroup,
+              categoryScope: sel.categoryScope,
+              cashPrize: sel.cashPrize,
+              trophyType: sel.trophyType ?? '',
+              selectedPhotoId: sel.photoId,
+            }, { withSession: true })
+          }
+          await gas('publishWinners', { eventId }, { withSession: true })
+        } catch (e) {
+          setGasError(`Sinkronisasi pemenang ke Google Sheets gagal: ${e instanceof Error ? e.message : 'kesalahan tidak dikenal'}`)
+        }
+      })()
+    },
 
-    updateWinner: (id, patch) => setState((s) => {
+    updateWinner: (id, patch) => {
+      setState((s) => {
       const target = s.winners.find((w) => w.id === id)
       if (!target) return s
       // Foto pemenang harus milik peserta itu; bila tidak valid → foto pertama peserta.
@@ -681,9 +827,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         next.notifications = pushNotification(next, target.registrationId, `Hadiah ${target.awardTitle} sudah selesai dikirim.`)
       }
       return next
-    }),
+      })
+      const target = state.winners.find((w) => w.id === id)
+      if (target) {
+        if (patch.fulfillmentStatus !== undefined || patch.trackingNumber !== undefined) {
+          mirrorGas('updateFulfillment', {
+            winnerId: id,
+            fulfillmentStatus: patch.fulfillmentStatus ?? target.fulfillmentStatus,
+            trackingNumber: patch.trackingNumber ?? target.trackingNumber,
+          })
+        }
+        const winnerFields: Record<string, unknown> = {}
+        if (patch.selectedPhotoId !== undefined) {
+          winnerFields.selectedPhotoId = resolveWinnerPhoto(state.registrations, target.registrationId, patch.selectedPhotoId) || patch.selectedPhotoId
+        }
+        if (patch.awardTitle !== undefined) winnerFields.awardTitle = patch.awardTitle
+        if (patch.awardGroup !== undefined) winnerFields.awardGroup = patch.awardGroup
+        if (patch.categoryScope !== undefined) winnerFields.categoryScope = patch.categoryScope
+        if (patch.cashPrize !== undefined) winnerFields.cashPrize = patch.cashPrize
+        if (patch.trophyType !== undefined) winnerFields.trophyType = patch.trophyType
+        if (patch.prizeId !== undefined) winnerFields.prizeId = patch.prizeId
+        if (Object.keys(winnerFields).length > 0) mirrorGas('updateWinner', { winnerId: id, ...winnerFields })
+      }
+    },
 
-    updateFulfillment: (id, status, trackingNumber) => setState((s) => {
+    updateFulfillment: (id, status, trackingNumber) => {
+      setState((s) => {
       const target = s.winners.find((w) => w.id === id)
       if (!target) return s
       const next: AppState = {
@@ -698,7 +867,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         next.notifications = pushNotification(next, target.registrationId, `Hadiah ${target.awardTitle} sudah selesai dikirim.`)
       }
       return next
-    }),
+      })
+      mirrorGas('updateFulfillment', { winnerId: id, fulfillmentStatus: status, trackingNumber: trackingNumber ?? '' })
+    },
 
     deleteWinner: (id) => setState((s) => ({ ...s, winners: s.winners.filter((w) => w.id !== id) })),
 
@@ -718,50 +889,68 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }),
 
     // --- Hadiah ---
-    savePrize: (prize) => setState((s) => ({
-      ...s,
-      prizes: (s.prizes ?? []).some((p) => p.id === prize.id)
-        ? (s.prizes ?? []).map((p) => (p.id === prize.id ? prize : p))
-        : [...(s.prizes ?? []), prize],
-      auditLog: audit(s, 'Hadiah disimpan', `${prize.name} · Event #${prize.eventId}`),
-    })),
-
-    deletePrize: (id) => setState((s) => {
-      const target = (s.prizes ?? []).find((p) => p.id === id)
-      if (!target) return s
-      return {
+    savePrize: (prize) => {
+      setState((s) => ({
         ...s,
-        prizes: (s.prizes ?? []).filter((p) => p.id !== id),
-        // Baris biaya yang terkait dilepas kaitannya (tidak dihapus).
-        costItems: (s.costItems ?? []).map((c) => c.prizeId === id ? { ...c, prizeId: null } : c),
-        auditLog: audit(s, 'Hadiah dihapus', target.name),
-      }
-    }),
+        prizes: (s.prizes ?? []).some((p) => p.id === prize.id)
+          ? (s.prizes ?? []).map((p) => (p.id === prize.id ? prize : p))
+          : [...(s.prizes ?? []), prize],
+        auditLog: audit(s, 'Hadiah disimpan', `${prize.name} · Event #${prize.eventId}`),
+      }))
+      mirrorGas('upsertRow', { table: 'Prizes', row: prizeToGasRow(prize) })
+    },
 
-    linkPrizeCost: (prizeId, costId) => setState((s) => ({
-      ...s,
-      prizes: (s.prizes ?? []).map((p) => (p.id === prizeId ? { ...p, linkedCostId: costId } : p)),
-      costItems: (s.costItems ?? []).map((c) => {
-        if (c.id === costId) return { ...c, prizeId }
-        if (c.prizeId === prizeId) return { ...c, prizeId: null }
-        return c
-      }),
-    })),
+    deletePrize: (id) => {
+      setState((s) => {
+        const target = (s.prizes ?? []).find((p) => p.id === id)
+        if (!target) return s
+        return {
+          ...s,
+          prizes: (s.prizes ?? []).filter((p) => p.id !== id),
+          // Baris biaya yang terkait dilepas kaitannya (tidak dihapus).
+          costItems: (s.costItems ?? []).map((c) => c.prizeId === id ? { ...c, prizeId: null } : c),
+          auditLog: audit(s, 'Hadiah dihapus', target.name),
+        }
+      })
+      mirrorGas('deleteRow', { table: 'Prizes', id })
+    },
 
-    unlinkPrizeCost: (prizeId) => setState((s) => ({
-      ...s,
-      prizes: (s.prizes ?? []).map((p) => (p.id === prizeId ? { ...p, linkedCostId: null } : p)),
-      costItems: (s.costItems ?? []).map((c) => (c.prizeId === prizeId ? { ...c, prizeId: null } : c)),
-    })),
+    linkPrizeCost: (prizeId, costId) => {
+      setState((s) => ({
+        ...s,
+        prizes: (s.prizes ?? []).map((p) => (p.id === prizeId ? { ...p, linkedCostId: costId } : p)),
+        costItems: (s.costItems ?? []).map((c) => {
+          if (c.id === costId) return { ...c, prizeId }
+          if (c.prizeId === prizeId) return { ...c, prizeId: null }
+          return c
+        }),
+      }))
+      mirrorGas('upsertRow', { table: 'Prizes', row: { id: prizeId, linkedCostId: costId } })
+      mirrorGas('upsertRow', { table: 'CostItems', row: { id: costId, prizeId } })
+    },
+
+    unlinkPrizeCost: (prizeId) => {
+      const linked = (state.costItems ?? []).find((c) => c.prizeId === prizeId)
+      setState((s) => ({
+        ...s,
+        prizes: (s.prizes ?? []).map((p) => (p.id === prizeId ? { ...p, linkedCostId: null } : p)),
+        costItems: (s.costItems ?? []).map((c) => (c.prizeId === prizeId ? { ...c, prizeId: null } : c)),
+      }))
+      mirrorGas('upsertRow', { table: 'Prizes', row: { id: prizeId, linkedCostId: '' } })
+      if (linked) mirrorGas('upsertRow', { table: 'CostItems', row: { id: linked.id, prizeId: '' } })
+    },
 
     // --- Paket katalog ---
-    saveCatalogPackage: (pkg) => setState((s) => ({
-      ...s,
-      eventPackages: (s.eventPackages ?? []).some((p) => p.id === pkg.id)
-        ? (s.eventPackages ?? []).map((p) => (p.id === pkg.id ? pkg : p))
-        : [...(s.eventPackages ?? []), pkg],
-      auditLog: audit(s, 'Paket disimpan', `${pkg.name} · Event #${pkg.eventId}`),
-    })),
+    saveCatalogPackage: (pkg) => {
+      setState((s) => ({
+        ...s,
+        eventPackages: (s.eventPackages ?? []).some((p) => p.id === pkg.id)
+          ? (s.eventPackages ?? []).map((p) => (p.id === pkg.id ? pkg : p))
+          : [...(s.eventPackages ?? []), pkg],
+        auditLog: audit(s, 'Paket disimpan', `${pkg.name} · Event #${pkg.eventId}`),
+      }))
+      mirrorGas('upsertRow', { table: 'Packages', row: catalogPackageToGasRow(pkg) })
+    },
 
     deleteCatalogPackage: (id) => {
       const pkg = (state.eventPackages ?? []).find((p) => p.id === id)
@@ -778,6 +967,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         eventPackages: (s.eventPackages ?? []).filter((p) => p.id !== id),
         auditLog: audit(s, 'Paket dihapus', pkg.name),
       }))
+      mirrorGas('deleteRow', { table: 'Packages', id })
       return { ok: true, message: 'Paket dihapus.' }
     },
 
@@ -792,17 +982,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ...s,
         eventPackages: (s.eventPackages ?? []).map((p) => (p.id === id ? { ...p, active } : p)),
       }))
+      mirrorGas('upsertRow', { table: 'Packages', row: { id, active } })
       return { ok: true, message: active ? 'Paket diaktifkan.' : 'Paket dinonaktifkan.' }
     },
 
     // --- Metode bayar ---
-    savePaymentMethod: (method) => setState((s) => ({
-      ...s,
-      paymentMethods: (s.paymentMethods ?? []).some((m) => m.id === method.id)
-        ? (s.paymentMethods ?? []).map((m) => (m.id === method.id ? method : m))
-        : [...(s.paymentMethods ?? []), method],
-      auditLog: audit(s, 'Metode bayar disimpan', `${method.label} · Event #${method.eventId}`),
-    })),
+    savePaymentMethod: (method) => {
+      setState((s) => ({
+        ...s,
+        paymentMethods: (s.paymentMethods ?? []).some((m) => m.id === method.id)
+          ? (s.paymentMethods ?? []).map((m) => (m.id === method.id ? method : m))
+          : [...(s.paymentMethods ?? []), method],
+        auditLog: audit(s, 'Metode bayar disimpan', `${method.label} · Event #${method.eventId}`),
+      }))
+      mirrorGas('upsertRow', { table: 'PaymentMethods', row: paymentMethodToGasRow(method) })
+    },
 
     deletePaymentMethod: (id) => {
       const method = (state.paymentMethods ?? []).find((m) => m.id === id)
@@ -816,6 +1010,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         paymentMethods: (s.paymentMethods ?? []).filter((m) => m.id !== id),
         auditLog: audit(s, 'Metode bayar dihapus', method.label),
       }))
+      mirrorGas('deleteRow', { table: 'PaymentMethods', id })
       return { ok: true, message: 'Metode bayar dihapus.' }
     },
 
@@ -830,36 +1025,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ...s,
         paymentMethods: (s.paymentMethods ?? []).map((m) => (m.id === id ? { ...m, active } : m)),
       }))
+      mirrorGas('upsertRow', { table: 'PaymentMethods', row: { id, active } })
       return { ok: true, message: active ? 'Metode bayar diaktifkan.' : 'Metode bayar dinonaktifkan.' }
     },
 
     // --- Buku biaya ---
-    saveCostItem: (item) => setState((s) => ({
-      ...s,
-      costItems: (s.costItems ?? []).some((c) => c.id === item.id)
-        ? (s.costItems ?? []).map((c) => (c.id === item.id ? item : c))
-        : [...(s.costItems ?? []), item],
-    })),
+    saveCostItem: (item) => {
+      setState((s) => ({
+        ...s,
+        costItems: (s.costItems ?? []).some((c) => c.id === item.id)
+          ? (s.costItems ?? []).map((c) => (c.id === item.id ? item : c))
+          : [...(s.costItems ?? []), item],
+      }))
+      mirrorGas('upsertRow', { table: 'CostItems', row: costItemToGasRow(item) })
+    },
 
-    deleteCostItem: (id) => setState((s) => ({
-      ...s,
-      costItems: (s.costItems ?? []).filter((c) => c.id !== id),
-      prizes: (s.prizes ?? []).map((p) => (p.linkedCostId === id ? { ...p, linkedCostId: null } : p)),
-    })),
+    deleteCostItem: (id) => {
+      setState((s) => ({
+        ...s,
+        costItems: (s.costItems ?? []).filter((c) => c.id !== id),
+        prizes: (s.prizes ?? []).map((p) => (p.linkedCostId === id ? { ...p, linkedCostId: null } : p)),
+      }))
+      mirrorGas('deleteRow', { table: 'CostItems', id })
+    },
 
     // --- Kupon event ---
-    saveEventCoupon: (coupon) => setState((s) => ({
-      ...s,
-      eventCoupons: (s.eventCoupons ?? []).some((c) => c.id === coupon.id)
-        ? (s.eventCoupons ?? []).map((c) => (c.id === coupon.id ? coupon : c))
-        : [...(s.eventCoupons ?? []), coupon],
-      auditLog: audit(s, 'Kupon disimpan', `${coupon.code} · Event #${coupon.eventId}`),
-    })),
+    saveEventCoupon: (coupon) => {
+      setState((s) => ({
+        ...s,
+        eventCoupons: (s.eventCoupons ?? []).some((c) => c.id === coupon.id)
+          ? (s.eventCoupons ?? []).map((c) => (c.id === coupon.id ? coupon : c))
+          : [...(s.eventCoupons ?? []), coupon],
+        auditLog: audit(s, 'Kupon disimpan', `${coupon.code} · Event #${coupon.eventId}`),
+      }))
+      mirrorGas('upsertRow', { table: 'Coupons', row: eventCouponToGasRow(coupon) })
+    },
 
-    deleteEventCoupon: (id) => setState((s) => ({
-      ...s,
-      eventCoupons: (s.eventCoupons ?? []).filter((c) => c.id !== id),
-    })),
+    deleteEventCoupon: (id) => {
+      setState((s) => ({
+        ...s,
+        eventCoupons: (s.eventCoupons ?? []).filter((c) => c.id !== id),
+      }))
+      mirrorGas('deleteRow', { table: 'Coupons', id })
+    },
 
     claimEventCoupon: (code, packageId) => {
       const coupon = (state.eventCoupons ?? []).find((c) => c.code.trim().toLowerCase() === code.trim().toLowerCase())
@@ -887,6 +1095,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           lockedByRegistrationId: null, lockedAt: null,
         } : c),
       }))
+      mirrorGas('releaseCoupon', { couponId: id })
       return { ok: true, message: 'Klaim kupon dilepas; kupon kembali aktif.' }
     },
 
@@ -937,42 +1146,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
 
     // --- Konten ---
-    saveAnnouncement: (announcement) => setState((s) => ({
-      ...s,
-      announcements: (s.announcements ?? []).some((a) => a.id === announcement.id)
-        ? (s.announcements ?? []).map((a) => (a.id === announcement.id ? announcement : a))
-        : [...(s.announcements ?? []), announcement],
-      auditLog: audit(s, 'Pengumuman disimpan', announcement.title),
-    })),
+    saveAnnouncement: (announcement) => {
+      setState((s) => ({
+        ...s,
+        announcements: (s.announcements ?? []).some((a) => a.id === announcement.id)
+          ? (s.announcements ?? []).map((a) => (a.id === announcement.id ? announcement : a))
+          : [...(s.announcements ?? []), announcement],
+        auditLog: audit(s, 'Pengumuman disimpan', announcement.title),
+      }))
+      mirrorGas('upsertRow', { table: 'Announcements', row: announcementToGasRow(announcement) })
+    },
 
-    deleteAnnouncement: (id) => setState((s) => ({
-      ...s,
-      announcements: (s.announcements ?? []).filter((a) => a.id !== id),
-    })),
+    deleteAnnouncement: (id) => {
+      setState((s) => ({
+        ...s,
+        announcements: (s.announcements ?? []).filter((a) => a.id !== id),
+      }))
+      mirrorGas('deleteRow', { table: 'Announcements', id })
+    },
 
-    saveHomeSlide: (slide) => setState((s) => ({
-      ...s,
-      homeSlides: (s.homeSlides ?? []).some((x) => x.id === slide.id)
-        ? (s.homeSlides ?? []).map((x) => (x.id === slide.id ? slide : x))
-        : [...(s.homeSlides ?? []), slide],
-    })),
+    saveHomeSlide: (slide) => {
+      setState((s) => ({
+        ...s,
+        homeSlides: (s.homeSlides ?? []).some((x) => x.id === slide.id)
+          ? (s.homeSlides ?? []).map((x) => (x.id === slide.id ? slide : x))
+          : [...(s.homeSlides ?? []), slide],
+      }))
+      mirrorGas('upsertRow', { table: 'HomeSlides', row: homeSlideToGasRow(slide) })
+    },
 
-    deleteHomeSlide: (id) => setState((s) => ({
-      ...s,
-      homeSlides: (s.homeSlides ?? []).filter((x) => x.id !== id),
-    })),
+    deleteHomeSlide: (id) => {
+      setState((s) => ({
+        ...s,
+        homeSlides: (s.homeSlides ?? []).filter((x) => x.id !== id),
+      }))
+      mirrorGas('deleteRow', { table: 'HomeSlides', id })
+    },
 
-    saveFaqItem: (item) => setState((s) => ({
-      ...s,
-      faqItems: (s.faqItems ?? []).some((f) => f.id === item.id)
-        ? (s.faqItems ?? []).map((f) => (f.id === item.id ? item : f))
-        : [...(s.faqItems ?? []), item],
-    })),
+    saveFaqItem: (item) => {
+      setState((s) => ({
+        ...s,
+        faqItems: (s.faqItems ?? []).some((f) => f.id === item.id)
+          ? (s.faqItems ?? []).map((f) => (f.id === item.id ? item : f))
+          : [...(s.faqItems ?? []), item],
+      }))
+      mirrorGas('upsertRow', { table: 'FaqItems', row: faqItemToGasRow(item) })
+    },
 
-    deleteFaqItem: (id) => setState((s) => ({
-      ...s,
-      faqItems: (s.faqItems ?? []).filter((f) => f.id !== id),
-    })),
+    deleteFaqItem: (id) => {
+      setState((s) => ({
+        ...s,
+        faqItems: (s.faqItems ?? []).filter((f) => f.id !== id),
+      }))
+      mirrorGas('deleteRow', { table: 'FaqItems', id })
+    },
 
     saveTestimonial: (testimonial) => {
       const check = validateTestimonial(testimonial.body)
@@ -983,13 +1210,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ? (s.testimonials ?? []).map((t) => (t.id === testimonial.id ? testimonial : t))
           : [...(s.testimonials ?? []), testimonial],
       }))
+      mirrorGas('upsertRow', { table: 'Testimonials', row: testimonialToGasRow(testimonial) })
       return { ok: true, message: 'Testimoni disimpan.' }
     },
 
-    setTestimonialStatus: (id, status) => setState((s) => ({
-      ...s,
-      testimonials: (s.testimonials ?? []).map((t) => (t.id === id ? { ...t, status } : t)),
-    })),
+    setTestimonialStatus: (id, status) => {
+      setState((s) => ({
+        ...s,
+        testimonials: (s.testimonials ?? []).map((t) => (t.id === id ? { ...t, status } : t)),
+      }))
+      mirrorGas('upsertRow', { table: 'Testimonials', row: { id, status } })
+    },
 
     saveHomeConfig: (config) => setState((s) => ({
       ...s,
@@ -1395,9 +1626,157 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         } : w),
         auditLog: audit(s, 'Alamat pemenang diisi', `${reg.childFullName} · ${winner.awardTitle}`),
       }))
+      // Mode GAS: alamat juga dikirim ke server (aksi publik, tanpa sesi).
+      mirrorGas('submitWinnerAddress', {
+        registrationId: reg.id,
+        whatsappNumber,
+        recipientName: input.recipientName.trim(),
+        addressLine: input.addressLine.trim(),
+        districtCity: input.districtCity.trim(),
+        postalCode: input.postalCode.trim(),
+        recipientPhone: input.recipientPhone.trim(),
+      }, false)
       return { ok: true, message: 'Alamat pengiriman tersimpan.' }
     },
-  }), [state, storageError])
+
+    // --- Backend Google Apps Script (async; no-op bila mode GAS mati) ---
+    gasEnabled: isGasEnabled(),
+    gasStatus,
+    gasError,
+    gasRefresh,
+
+    gasLogin: async (email, password) => {
+      try {
+        const res = await gas<{
+          session: string
+          expiresAt: string
+          user: { id: string; name: string; email: string; role: 'OWNER' | 'ADMIN'; active: boolean; isPrimaryOwner: boolean }
+        }>('staffLogin', { email, password })
+        setGasSession(res.session)
+        const role = res.user.role
+        setState((s) => ({
+          ...s,
+          currentRole: role,
+          currentUser: s.users.find((u) => u.id === res.user.id)
+            ?? { id: res.user.id, name: res.user.name, email: res.user.email, role, isActive: res.user.active },
+          sessions: [...(s.sessions ?? []), { id: uid('ses'), userId: res.user.id, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString() }],
+        }))
+        // Muat ulang data staf (pendaftaran lengkap, biaya, kupon, pengguna).
+        void gasRefresh()
+        return { ok: true, message: `Selamat datang, ${res.user.name}.`, role }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Login gagal.' }
+      }
+    },
+
+    gasLogout: () => {
+      clearGasSession()
+      setState((s) => ({ ...s, currentRole: 'PUBLIC', currentUser: null }))
+    },
+
+    gasSetupOwner: async (name, email, password) => {
+      try {
+        await gas('setupOwner', { name, email, password })
+        return { ok: true, message: 'Owner berhasil dibuat. Simpan kata sandi ini baik-baik dan buat kode pemulihan.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal membuat Owner.' }
+      }
+    },
+
+    gasCreateRecoveryCode: async () => {
+      try {
+        const res = await gas<{ recoveryCode: string }>('createRecoveryCode', {}, { withSession: true })
+        return { ok: true, code: res.recoveryCode, message: 'Simpan kode ini di tempat aman. Kode hanya ditampilkan sekali.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal menerbitkan kode pemulihan.' }
+      }
+    },
+
+    gasChangePassword: async (oldPassword, newPassword) => {
+      try {
+        await gas('changePassword', { currentPassword: oldPassword, newPassword }, { withSession: true })
+        return { ok: true, message: 'Kata sandi berhasil diubah.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal mengubah kata sandi.' }
+      }
+    },
+
+    gasResetPasswordWithCode: async (email, code, newPassword) => {
+      try {
+        const res = await gas<{ message: string }>('resetPasswordWithCode', { email, code, newPassword })
+        return { ok: true, message: res.message ?? 'Kata sandi berhasil direset. Silakan login dengan kata sandi baru.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal mereset kata sandi.' }
+      }
+    },
+
+    gasLookupRegistration: async (whatsappNumber) => {
+      try {
+        const res = await gas<{ registrations: Record<string, unknown>[] }>('lookupRegistration', { whatsappNumber })
+        const pkgIdMap = buildPackageIdMap(state.events, state.eventPackages ?? [])
+        const registrations = (res.registrations ?? []).map((r) =>
+          mapGasRegistrationToLocal(r, (r.photos as Record<string, unknown>[] | undefined) ?? [], pkgIdMap),
+        )
+        return { ok: true, registrations, message: registrations.length > 0 ? 'Pendaftaran ditemukan.' : 'Tidak ada pendaftaran dengan nomor WhatsApp tersebut.' }
+      } catch (e) {
+        return { ok: false, registrations: [], message: e instanceof Error ? e.message : 'Gagal memeriksa status.' }
+      }
+    },
+
+    gasValidateCoupon: async (code, packageId) => {
+      try {
+        const res = await gas<{ valid: boolean; discount: number; couponId?: string; finalAmount?: number; message?: string }>(
+          'validateCoupon',
+          { code, packageId },
+        )
+        return {
+          ok: res.valid,
+          discount: res.discount ?? 0,
+          couponId: res.couponId,
+          message: res.message ?? (res.valid ? 'Kupon valid.' : 'Kupon tidak valid.'),
+        }
+      } catch (e) {
+        return { ok: false, discount: 0, message: e instanceof Error ? e.message : 'Gagal memvalidasi kupon.' }
+      }
+    },
+
+    gasSubmitWinnerAddress: async (winnerId, whatsappNumber, input) => {
+      const winner = state.winners.find((w) => w.id === winnerId)
+      if (!winner) return { ok: false, message: 'Data pemenang tidak ditemukan.' }
+      try {
+        const res = await gas<{ message: string }>('submitWinnerAddress', {
+          registrationId: winner.registrationId,
+          whatsappNumber,
+          recipientName: input.recipientName.trim(),
+          addressLine: input.addressLine.trim(),
+          districtCity: input.districtCity.trim(),
+          postalCode: input.postalCode.trim(),
+          recipientPhone: input.recipientPhone.trim(),
+        })
+        return { ok: true, message: res.message ?? 'Alamat pengiriman tersimpan.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal menyimpan alamat.' }
+      }
+    },
+
+    gasExportBackup: async () => {
+      const res = await gas<{ exportedAt: string; data: Record<string, unknown> }>(
+        'exportData',
+        {},
+        { withSession: true },
+      )
+      const content = JSON.stringify(
+        { exportedAt: res.exportedAt, schemaVersion: SCHEMA_VERSION, gasData: res.data },
+        null,
+        2,
+      )
+      const filename = `laksha-backup-gas-${new Date().toISOString().slice(0, 10)}.json`
+      setState((s) => ({ ...s, appMeta: { lastExportAt: new Date().toISOString() } }))
+      // Catat lastExportAt di server (best-effort — backup tetap valid bila gagal).
+      gas('recordExport', {}, { withSession: true }).catch(() => undefined)
+      return { filename, content }
+    },
+  }), [state, storageError, gasStatus, gasError])
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }

@@ -1,0 +1,214 @@
+/**
+ * Klien backend Google Apps Script (GAS) untuk Laksha Tuah Photo Contest.
+ *
+ * Arsitektur: frontend (GitHub Pages) → Apps Script Web App (API JSON)
+ * → Google Sheets (database) + channel Telegram privat (penyimpanan foto).
+ * Detail setup + kuota ada di `~/workspace/laksha-gas/SETUP.md`.
+ *
+ * Mode GAS aktif hanya bila `VITE_GAS_API_URL` terisi. Bila kosong, aplikasi
+ * berjalan dalam mode lokal (localStorage) seperti biasa — file ini tidak
+ * dipakai sama sekali. Token API (`VITE_GAS_API_TOKEN`) ikut terbawa ke
+ * bundle frontend publik dan BISA dilihat lewat DevTools; token ini bukan
+ * kata sandi — aksi sensitif tetap butuh sesi staf (`staffLogin`, 24 jam).
+ */
+
+export interface GasConfig {
+  url: string
+  token: string
+}
+
+/** Kunci localStorage untuk token sesi staf GAS (terpisah dari state utama). */
+export const GAS_SESSION_KEY = 'laksha-gas-session'
+/** Foto di-resize dulu di browser: sisi terpanjang maks. 1600px, JPEG 0.8. */
+export const GAS_MAX_PHOTO_SIDE = 1600
+export const GAS_JPEG_QUALITY = 0.8
+/** Batas Bot API Telegram: 20 MB per foto. */
+export const GAS_MAX_PHOTO_BYTES = 20 * 1024 * 1024
+
+const readEnv = (key: string): string => {
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+    if (env && typeof env[key] === 'string') return env[key] as string
+  } catch {
+    // Bukan lingkungan Vite — lanjut ke process.env.
+  }
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  if (proc?.env && typeof proc.env[key] === 'string') return proc.env[key] as string
+  return ''
+}
+
+export const getGasConfig = (): GasConfig => ({
+  url: readEnv('VITE_GAS_API_URL').trim(),
+  token: readEnv('VITE_GAS_API_TOKEN').trim(),
+})
+
+/** Mode GAS aktif bila URL backend terisi (token dicek saat memanggil). */
+export const isGasEnabled = (): boolean => getGasConfig().url.length > 0
+
+export class GasError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'GasError'
+  }
+}
+
+/** Bangun body JSON untuk satu aksi GAS (murni — bisa diuji unit). */
+export const buildGasPayload = (
+  action: string,
+  params: Record<string, unknown>,
+  token: string,
+  session?: string | null,
+): Record<string, unknown> => ({
+  action,
+  token,
+  ...(session ? { session } : {}),
+  ...params,
+})
+
+/** Petakan respons GAS `{ok, error}` menjadi nilai, atau lempar GasError (murni). */
+export const unwrapGasResponse = <T>(json: unknown): T => {
+  const r = (json ?? {}) as { ok?: boolean; error?: string }
+  if (r.ok !== true) {
+    throw new GasError(
+      typeof r.error === 'string' && r.error
+        ? r.error
+        : 'Backend mengembalikan respons yang tidak dikenal.',
+    )
+  }
+  return json as T
+}
+
+// --- Sesi staf GAS (token dari staffLogin, berlaku 24 jam) ---
+let sessionMemory: string | null = null
+
+export const getGasSession = (): string | null => {
+  if (sessionMemory) return sessionMemory
+  try {
+    sessionMemory = localStorage.getItem(GAS_SESSION_KEY)
+  } catch {
+    sessionMemory = null
+  }
+  return sessionMemory
+}
+
+export const setGasSession = (token: string | null): void => {
+  sessionMemory = token
+  try {
+    if (token) localStorage.setItem(GAS_SESSION_KEY, token)
+    else localStorage.removeItem(GAS_SESSION_KEY)
+  } catch {
+    // Penyimpanan tidak tersedia — sesi hanya di memori.
+  }
+}
+
+export const clearGasSession = (): void => setGasSession(null)
+
+/**
+ * Panggil satu aksi GAS. `withSession: true` untuk aksi staf (wajib login
+ * dulu lewat `staffLogin`); aksi publik cukup membawa token API.
+ * `Content-Type: text/plain` dipakai supaya tidak ada preflight CORS.
+ */
+export async function gas<T>(
+  action: string,
+  params: Record<string, unknown> = {},
+  opts: { withSession?: boolean } = {},
+): Promise<T> {
+  const cfg = getGasConfig()
+  if (!cfg.url) {
+    throw new GasError('Backend Google Apps Script belum dikonfigurasi (VITE_GAS_API_URL kosong).')
+  }
+  if (!cfg.token) {
+    throw new GasError('Token API backend belum dikonfigurasi (VITE_GAS_API_TOKEN kosong).')
+  }
+  const session = opts.withSession ? getGasSession() : null
+  if (opts.withSession && !session) {
+    throw new GasError('Sesi login staf tidak ditemukan. Silakan login dulu.')
+  }
+  let res: Response
+  try {
+    res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify(buildGasPayload(action, params, cfg.token, session)),
+    })
+  } catch {
+    throw new GasError('Tidak bisa menghubungi backend Google Apps Script. Periksa koneksi internet Anda.')
+  }
+  let json: unknown
+  try {
+    json = await res.json()
+  } catch {
+    throw new GasError('Backend mengembalikan respons yang bukan JSON.')
+  }
+  return unwrapGasResponse<T>(json)
+}
+
+// --- Foto: resize + kompres di browser sebelum diunggah (wajib per SETUP.md) ---
+
+/** Hitung dimensi baru dengan sisi terpanjang = maxSide (murni). */
+export const computeResizeDimensions = (
+  width: number,
+  height: number,
+  maxSide: number = GAS_MAX_PHOTO_SIDE,
+): { width: number; height: number } => {
+  const longest = Math.max(width, height)
+  if (longest <= maxSide || longest <= 0) return { width, height }
+  const scale = maxSide / longest
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }
+}
+
+/** Ambil base64 murni dari data URL (`data:image/jpeg;base64,...` → `...`) — murni. */
+export const dataUrlToBase64 = (dataUrl: string): string => {
+  const s = String(dataUrl || '')
+  const idx = s.indexOf(',')
+  if (s.indexOf('data:') === 0 && idx > 0) return s.slice(idx + 1)
+  return s
+}
+
+/**
+ * Resize + kompres gambar menjadi data URL JPEG (maks. 1600px sisi
+ * terpanjang, kualitas 0.8). Hanya berjalan di browser (butuh canvas).
+ */
+export const resizeImageToJpeg = async (source: Blob | string): Promise<string> => {
+  if (typeof document === 'undefined') {
+    throw new GasError('Resize foto hanya bisa dilakukan di browser.')
+  }
+  const dataUrl =
+    typeof source === 'string'
+      ? source
+      : await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result))
+          reader.onerror = () => reject(new Error('Gagal membaca file foto.'))
+          reader.readAsDataURL(source)
+        })
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image()
+    el.onload = () => resolve(el)
+    el.onerror = () => reject(new Error('File bukan gambar yang valid.'))
+    el.src = dataUrl
+  })
+  const { width, height } = computeResizeDimensions(img.naturalWidth || img.width, img.naturalHeight || img.height)
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new GasError('Browser tidak mendukung canvas untuk resize foto.')
+  ctx.drawImage(img, 0, 0, width, height)
+  return canvas.toDataURL('image/jpeg', GAS_JPEG_QUALITY)
+}
+
+/** Unggah satu foto (data URL / base64) ke channel Telegram via GAS. */
+export const uploadPhotoToGas = async (
+  dataUrlOrBase64: string,
+  opts: { caption?: string; registrationId?: string; photoIndex?: number } = {},
+): Promise<{ photoId: string; url: string }> => {
+  const base64 = dataUrlToBase64(dataUrlOrBase64)
+  if (!base64) throw new GasError('Data foto tidak ditemukan.')
+  return gas<{ photoId: string; url: string }>('uploadPhoto', {
+    base64,
+    caption: opts.caption ?? 'Foto peserta Laksha',
+    registrationId: opts.registrationId ?? '',
+    photoIndex: opts.photoIndex ?? 0,
+  })
+}

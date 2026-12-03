@@ -7,7 +7,7 @@ import { downloadDataUrl, formatDate, uid } from '../../lib/utils'
 import type { StaffUser } from '../../types'
 
 export function Akun() {
-  const { state, saveStaffUser, deleteStaffUser, setPassword, changeOwnPassword, issueRecoveryCode } = useStore()
+  const { state, saveStaffUser, deleteStaffUser, setPassword, changeOwnPassword, issueRecoveryCode, gasEnabled, gasCreateRecoveryCode, gasChangePassword } = useStore()
   const toast = useToast()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -71,6 +71,16 @@ export function Akun() {
   }
 
   const doIssueRecovery = (u: StaffUser) => {
+    if (gasEnabled) {
+      // Mode GAS: kode diterbitkan di server (tampil sekali).
+      void (async () => {
+        const res = await gasCreateRecoveryCode()
+        if (!res.ok || !res.code) { toast(res.message, 'error'); return }
+        setRecoveryShown((prev) => ({ ...prev, [u.id]: res.code as string }))
+        toast('Kode pemulihan diterbitkan — hanya tampil sekali.')
+      })()
+      return
+    }
     const res = issueRecoveryCode(u.id)
     if (!res.ok || !res.code) { toast(res.message, 'error'); return }
     setRecoveryShown((prev) => ({ ...prev, [u.id]: res.code as string }))
@@ -81,6 +91,15 @@ export function Akun() {
     if (!currentStaff) { toast('Tidak ada sesi staf aktif.', 'error'); return }
     if (ownPw.length < 8) { toast('Kata sandi baru minimal 8 karakter.', 'error'); return }
     if (ownPw !== ownPw2) { toast('Ulangi kata sandi baru tidak cocok.', 'error'); return }
+    if (gasEnabled) {
+      // Mode GAS: kata sandi lama diverifikasi di server (hash lokal null).
+      void (async () => {
+        const res = await gasChangePassword(oldPw, ownPw)
+        toast(res.message, res.ok ? 'success' : 'error')
+        if (res.ok) { setOldPw(''); setOwnPw(''); setOwnPw2('') }
+      })()
+      return
+    }
     const res = changeOwnPassword(currentStaff.id, oldPw, ownPw)
     toast(res.message, res.ok ? 'success' : 'error')
     if (res.ok) { setOldPw(''); setOwnPw(''); setOwnPw2('') }
@@ -93,7 +112,7 @@ export function Akun() {
 
   return (
     <div className="space-y-6">
-      {primaryOwner && !primaryOwner.passwordHash && (
+      {primaryOwner && !primaryOwner.passwordHash && !gasEnabled && (
         <Card className="!border-amber-300 !bg-amber-50">
           <SectionTitle title="Pengaturan Awal Owner" subtitle="Tidak ada kata sandi default di mana pun — Owner utama belum punya kata sandi. Atur sekarang sebelum akun dipakai." />
           <p className="mb-3 text-sm text-amber-800">Owner utama: <strong>{primaryOwner.name}</strong> ({primaryOwner.email}). Pengaturan kata sandi memerlukan peran Owner aktif — bila Anda belum masuk sebagai Owner, ganti peran lewat pengalih peran di sidebar terlebih dahulu.</p>
@@ -169,7 +188,7 @@ export function Akun() {
               ))}
               {staff.length === 0 && <p className="text-sm text-slate-500">Belum ada akun staf.</p>}
             </div>
-            {withoutPassword.length > 0 && (
+            {!gasEnabled && withoutPassword.length > 0 && (
               <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{withoutPassword.length} akun belum punya kata sandi: {withoutPassword.map((u) => u.name).join(', ')}. Akun tanpa kata sandi tidak bisa login.</p>
             )}
           </div>
