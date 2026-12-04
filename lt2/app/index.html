@@ -10,9 +10,15 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon-v2.svg" />
     <title>Laksha Tuah Photo Contest Studio</title>
+    <style>
+      /* Splash statis: tampil seketika sebelum JS dimuat, diganti React saat mount. */
+      @keyframes laksha-splash-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+      #laksha-splash { min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: #FAF6EF; }
+      #laksha-splash svg { width: 96px; height: 96px; animation: laksha-splash-pulse 1.6s ease-in-out infinite; }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div id="laksha-splash"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Laksha Tuah Photo Contest"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C1D3E"/><stop offset="1" stop-color="#5E142E"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="url(#bg)"/><path d="M128 192h56l24-32h96l24 32h56a32 32 0 0 1 32 32v144a32 32 0 0 1-32 32H128a32 32 0 0 1-32-32V224a32 32 0 0 1 32-32z" fill="#fff" opacity="0.96"/><circle cx="256" cy="281" r="66" fill="#BD8A24"/><circle cx="256" cy="281" r="42" fill="#fffaf0"/><circle cx="256" cy="281" r="20" fill="#5E142E"/></svg></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

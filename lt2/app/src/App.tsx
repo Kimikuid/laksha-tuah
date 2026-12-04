@@ -86,10 +86,10 @@ export function RequireStaff({ role, children }: { role: 'ADMIN' | 'OWNER'; chil
 export function GasHydrationGate({ children }: { children: ReactNode }) {
   const { gasEnabled, gasStatus } = useStore()
   if (gasEnabled && gasStatus === 'loading') {
+    // Splash logo saja (tanpa teks): logo Laksha di tengah layar krem.
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center gap-3 bg-[#FAF6EF] px-6 text-center">
-        <div className="text-lg font-bold text-[#7C1D3E]">Laksha Tuah Photo Contest</div>
-        <p className="text-sm text-[#5E142E]/70">Memuat data dari Google Sheets…</p>
+      <div className="min-h-dvh flex flex-col items-center justify-center bg-[#FAF6EF] px-6">
+        <img src="./icon-v2.svg" alt="Laksha Tuah Photo Contest" className="h-24 w-24 animate-pulse" />
       </div>
     )
   }

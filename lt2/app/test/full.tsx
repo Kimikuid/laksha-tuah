@@ -780,6 +780,14 @@ test('state tersimpan ke localStorage', () => {
   assert.equal(raw.events.length, 4)
 })
 
+// Splash logo: gerbang hidrasi menampilkan logo Laksha saja (tanpa teks).
+const hasSplashLogo = (node: any): boolean => {
+  if (!node || typeof node !== 'object') return false
+  if (Array.isArray(node)) return node.some(hasSplashLogo)
+  if (node.type === 'img' && typeof node.props?.src === 'string' && node.props.src.includes('icon-v2.svg')) return true
+  return hasSplashLogo(node.children)
+}
+
 test('Gerbang hidrasi aplikasi: selama hidrasi GAS berjalan tampil loading dan konten aplikasi tersembunyi', async () => {
   const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
   const prevUrl = proc?.env?.VITE_GAS_API_URL
@@ -808,7 +816,7 @@ test('Gerbang hidrasi aplikasi: selama hidrasi GAS berjalan tampil loading dan k
       )
     })
     const text = textOf(r.toJSON())
-    assert.ok(text.includes('Memuat data dari Google Sheets'), 'layar loading aplikasi harus tampil selama hidrasi GAS')
+    assert.ok(hasSplashLogo(r.toJSON()), 'splash logo Laksha harus tampil selama hidrasi GAS')
     assert.equal(text.includes('Event Ke-1'), false, 'konten Beranda (seed lokal) tidak boleh tampil sebelum hidrasi selesai')
   } finally {
     if (r) act(() => { r.unmount() })
@@ -860,7 +868,7 @@ test('Gerbang hidrasi aplikasi: setelah hidrasi selesai konten aplikasi tampil',
     const text = textOf(r.toJSON())
     assert.equal(store2!.gasStatus, 'ready', 'gasStatus harus ready setelah hidrasi')
     assert.ok(text.includes('Event Ke-1'), 'Beranda harus tampil setelah hidrasi GAS selesai')
-    assert.equal(text.includes('Memuat data dari Google Sheets'), false, 'layar loading harus hilang setelah hidrasi')
+    assert.equal(hasSplashLogo(r.toJSON()), false, 'splash logo harus hilang setelah hidrasi')
   } finally {
     if (r) act(() => { r.unmount() })
     if (prevWindow === undefined) delete g.window
