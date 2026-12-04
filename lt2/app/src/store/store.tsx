@@ -2276,6 +2276,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const event = state.events.find((e) => e.id === r.eventId)
         const regWinners = state.winners.filter((w) => w.registrationId === r.id)
         const primary = regWinners[0]
+        // Nama paket: utamakan yang dikirim server (lookup GAS); bila tidak
+        // ada (mode lokal / respons lama), cari dari paket event di state.
+        const packageName = r.packageName
+          || event?.packages.find((p) => p.id === r.packageId)?.packageName
+          || ''
         const serverInfo = serverWinnerInfo.get(r.id)
         // M2: bila server mengirim winnerInfo, pakai itu; addressLocked
         // diturunkan dari fulfillmentStatus === 'COMPLETED' (server tidak
@@ -2308,7 +2313,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               } : null,
             } : null
         return {
-          registration: r,
+          registration: { ...r, packageName },
           eventTitle: event?.title ?? '',
           eventNumber: event?.eventNumber ?? 0,
           eventStatus: event?.status ?? '',

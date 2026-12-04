@@ -7,7 +7,7 @@ import { downloadCertificate } from '../../lib/certificate'
 import { resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
 import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
-import { eventIg, eventWa, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateWaNumber } from '../../lib/utils'
+import { eventIg, eventWa, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateWaNumber } from '../../lib/utils'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration } from '../../types'
 
@@ -329,7 +329,13 @@ export function Status() {
                       <h3 className="font-display text-base font-bold text-slate-900 sm:text-lg">{r.childFullName}</h3>
                       <Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs">Event Ke-{res.eventNumber} · {r.ageDisplay} · {r.domicile} · {r.instagramHandle}</p>
+                    {/* Segmen kosong disembunyikan (domisili/IG bisa kosong
+                        bila pendaftaran lama tidak mengisinya). */}
+                    <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs">{[`Event Ke-${res.eventNumber}`, r.ageDisplay, r.domicile, r.instagramHandle].filter(Boolean).join(' · ')}</p>
+                    {/* Paket + harga yang dibayar (dikirim server lookup). */}
+                    {(r.packageName || r.finalAmount > 0) && (
+                      <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs">{[r.packageName, r.finalAmount > 0 ? rupiah(r.finalAmount) : ''].filter(Boolean).join(' · ')}</p>
+                    )}
                   </div>
                 </div>
                 <Badge tone={info.tone}><Icon size={13} /> {info.label}</Badge>

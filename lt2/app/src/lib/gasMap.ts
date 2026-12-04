@@ -526,11 +526,15 @@ export const mapGasRegistrationToLocal = (
   instagramHandle: toStr(row.instagramHandle),
   whatsappNumber: toStr(row.whatsappNumber),
   packageId: pkgIdMap.get(toStr(row.packageId)) ?? 0,
+  /** Nama paket dari server (lookup) / hidrasi; kosong bila tidak dikirim. */
+  packageName: optStr(row.packageName),
   couponId: undefined,
   eventCouponId: optStr(row.couponId) ?? null,
   originalAmount: toNum(row.originalAmount),
   discountAmount: toNum(row.discountAmount),
-  finalAmount: toNum(row.finalAmount),
+  // Lookup publik hanya mengirim `amount` (harga yang dibayar) — pakai itu
+  // bila finalAmount tidak ada; 0 untuk Golden Ticket tetap 0.
+  finalAmount: toNum(row.finalAmount ?? row.amount),
   paymentMethod: optStr(row.paymentMethod),
   paymentMethodId: null,
   paymentMethodLabel: optStr(row.paymentMethodLabel) ?? 'Lainnya',

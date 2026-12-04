@@ -1555,6 +1555,45 @@ test('halaman Status menyebut pencarian nomor peserta (bukan hanya WA)', () => {
   assert.ok(html.includes('nomor peserta'), 'penjelasan pencarian harus menyebut nomor peserta')
 })
 
+test('Cek Status: hasil pencarian "#001" menampilkan domisili, paket, dan harga', async () => {
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let r: any
+  try {
+    // Tes async jalan terakhir — localStorage stub bersama bisa berisi state
+    // live (0 pendaftar) dari tes lain; kembalikan dulu ke state demo agar
+    // provider baru di bawah memuat Cinta Aulia.
+    resetDemo()
+    await act(async () => {
+      r = TestRenderer.create(
+        <MemoryRouter initialEntries={['/public/status']}>
+          <StoreProvider><ToastProvider><Status /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    const input = r.root.findAllByType('input').find((i: any) => i.props.placeholder === 'Contoh: 081234567890 atau #001')
+    assert.ok(input, 'kolom pencarian tidak ditemukan')
+    act(() => { input.props.onChange({ target: { value: '#001' } }) })
+    const btn = r.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Cari Status'))
+    assert.ok(btn, 'tombol Cari Status tidak ditemukan')
+    await act(async () => { await btn.props.onClick() })
+    const text = textOf(r.toJSON())
+    assert.ok(text.includes('Cinta Aulia'), 'nama peserta tidak tampil')
+    assert.ok(text.includes('Surabaya'), 'domisili tidak tampil')
+    assert.ok(text.includes('Reguler 3 Foto'), 'nama paket tidak tampil')
+    assert.ok(text.includes('Rp 30.000'), 'harga paket tidak tampil')
+    assert.equal(text.includes('·  ·'), false, 'tidak boleh ada segmen kosong di sub-line')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
+})
+
 test('parseStatusQuery: "#001"/"001"/"1" → nomor peserta; WA → whatsappNumber', () => {
   assert.deepEqual(parseStatusQuery('#001'), { participantNumber: 1 })
   assert.deepEqual(parseStatusQuery('001'), { participantNumber: 1 })
@@ -3842,7 +3881,7 @@ test('Cek Status: query "#001" dikirim sebagai participantNumber, WA sebagai wha
   const reply = {
     ok: true,
     registrations: [
-      { id: 'reg-1', eventId: 1, participantNumber: 1, childFullName: 'Anak Uji', ageDisplay: '3 tahun', category: 'KIDS', status: 'REGISTERED', photos: [{ id: 'pho-1', photoIndex: 1 }] },
+      { id: 'reg-1', eventId: 1, participantNumber: 1, childFullName: 'Anak Uji', ageDisplay: '3 tahun', category: 'KIDS', status: 'REGISTERED', domicile: 'Temanggung', instagramHandle: 'yy', packageName: 'Anti Zonk 10 Foto + Piala 2 Kaki', amount: 185000, photos: [{ id: 'pho-1', photoIndex: 1 }] },
     ],
   }
   const { calls, restore } = withMockGasFetch(reply)
@@ -3856,6 +3895,10 @@ test('Cek Status: query "#001" dikirim sebagai participantNumber, WA sebagai wha
     assert.equal(body1.whatsappNumber, undefined)
     assert.equal(res1.length, 1, 'lookup #001 harus menemukan 1 pendaftaran')
     assert.equal(res1[0].registration.participantNumber, 1)
+    assert.equal(res1[0].registration.domicile, 'Temanggung', 'lookup harus membawa domisili')
+    assert.equal(res1[0].registration.instagramHandle, 'yy', 'lookup harus membawa IG')
+    assert.equal(res1[0].registration.packageName, 'Anti Zonk 10 Foto + Piala 2 Kaki', 'lookup harus membawa nama paket')
+    assert.equal(res1[0].registration.finalAmount, 185000, 'lookup harus membawa harga yang dibayar (amount)')
     const res2 = await store.lookupStatus('081234567890')
     const body2 = JSON.parse(calls[1].body) as Record<string, unknown>
     assert.equal(body2.whatsappNumber, '081234567890')

@@ -283,6 +283,8 @@ export interface Registration {
   instagramHandle: string
   whatsappNumber: string
   packageId: number
+  /** Nama tampil paket (diisi server lookup / lookupStatus lokal; kosong bila paket tidak ditemukan). */
+  packageName?: string
   couponId?: string
   originalAmount: number
   discountAmount: number
