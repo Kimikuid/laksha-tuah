@@ -20,7 +20,7 @@ import {
   SOP_STATUS_LABELS, OFFICIAL_WA, OFFICIAL_IG, eventCouponDiscount, findRegistrationByWa,
   isDuplicateRegistration, validateWaNumber, checkPhotoQuota, validateAgeAtEvent,
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto, participantWaLink,
-  totalPrizeCash, prizeCashBreakdown,
+  totalPrizeCash, prizeCashBreakdown, parseStatusQuery,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
@@ -1543,6 +1543,26 @@ test('halaman Status menampilkan kontak resmi dan 5 tahap SOP tersedia di data',
   assert.ok(html.includes('085113742889'))
   assert.ok(html.includes('@lakshaphotocontest'))
   assert.deepEqual(REGISTRATION_STAGES.map((s) => s.label), ['Menunggu Verifikasi', 'Terdaftar', 'Sudah Diposting', 'Dinilai', 'Selesai / Hadiah Terkirim'])
+})
+
+test('halaman Status menyebut pencarian nomor peserta (bukan hanya WA)', () => {
+  const html = renderToString(
+    <MemoryRouter initialEntries={['/public/status']}>
+      <StoreProvider><ToastProvider><Status /></ToastProvider></StoreProvider>
+    </MemoryRouter>,
+  )
+  assert.ok(html.includes('Contoh: 081234567890 atau #001'), 'placeholder harus menyebut WA dan nomor peserta')
+  assert.ok(html.includes('nomor peserta'), 'penjelasan pencarian harus menyebut nomor peserta')
+})
+
+test('parseStatusQuery: "#001"/"001"/"1" → nomor peserta; WA → whatsappNumber', () => {
+  assert.deepEqual(parseStatusQuery('#001'), { participantNumber: 1 })
+  assert.deepEqual(parseStatusQuery('001'), { participantNumber: 1 })
+  assert.deepEqual(parseStatusQuery('1'), { participantNumber: 1 })
+  assert.deepEqual(parseStatusQuery('  #12 '), { participantNumber: 12 })
+  assert.deepEqual(parseStatusQuery('081234567890'), { whatsappNumber: '081234567890' })
+  assert.deepEqual(parseStatusQuery('+6281234567890'), { whatsappNumber: '+6281234567890' })
+  assert.deepEqual(parseStatusQuery('0812 3456 7890'), { whatsappNumber: '0812 3456 7890' })
 })
 
 console.log('\n=== 8. FONDASI BARU (2026-12-03) ===')
@@ -3713,6 +3733,24 @@ test('gasMap: mapGasRegistrationToLocal memetakan pendaftaran + foto terurut', (
   assert.equal(reg.paymentMethodId, null, 'GAS tidak menyimpan paymentMethodId')
 })
 
+test('gasMap: mapGasRegistrationToLocal mempertahankan paymentProofPhotoId; photos = foto lomba saja', () => {
+  const pkgMap = new Map<string, number>([['pkg-reg_3', 301]])
+  const reg = mapGasRegistrationToLocal(
+    { id: 'reg-1', eventId: 1, participantNumber: 1, childFullName: 'Yaya', birthDate: '2023-06-01', ageDisplay: '3 tahun', category: 'BABY', domicile: 'Temanggung', instagramHandle: '@yy', whatsappNumber: '6281234567890', packageId: 'pkg-reg_3', couponId: '', originalAmount: 185000, discountAmount: 0, finalAmount: 185000, paymentMethod: 'QRIS', paymentMethodLabel: 'QRIS', paymentProofUrl: '', paymentProofPhotoId: 'pho-bukti', intakeSource: 'SELF_SERVICE', status: 'REGISTERED', rejectionReason: '', isPostedToIg: false, likes: 0, comments: 0, approvedBy: '', approvedAt: '', createdAt: '2026-12-04T00:00:00.000Z', isTwin: false, twinName: '' },
+    [
+      { id: 'pho-1', registrationId: 'reg-1', photoIndex: 1, telegramFileId: 'f1', telegramFileUrl: '', isShortlisted: false },
+      { id: 'pho-2', registrationId: 'reg-1', photoIndex: 2, telegramFileId: 'f2', telegramFileUrl: '', isShortlisted: false },
+    ],
+    pkgMap,
+  )
+  // Server (contestPhotos_) sudah mengeluarkan bukti dari photos — frontend
+  // tidak boleh menambahkannya kembali; bukti hanya lewat paymentProofPhotoId
+  // untuk tombol bukti terpisah di detail Verifikasi.
+  assert.equal(reg.photos.length, 2, 'hanya 2 foto lomba yang dipetakan')
+  assert.equal(reg.paymentProofPhotoId, 'pho-bukti', 'paymentProofPhotoId dipertahankan untuk tombol bukti terpisah')
+  assert.ok(!reg.photos.some((p) => p.id === 'pho-bukti'), 'bukti tidak ada di grid foto')
+})
+
 test('gas: store mengekspos mode GAS mati secara default (tanpa env)', () => {
   reset2()
   assert.equal(store.gasEnabled, false)
@@ -3795,6 +3833,38 @@ test('gas: gasSetStaffPassword mengirim aksi setStaffPassword dengan userId', as
     assert.equal(body.session, 'SES-UJI')
     assert.equal(body.userId, 'usr_dina')
     assert.equal(body.password, 'sandi-baru-123')
+  } finally {
+    restore()
+  }
+})
+
+test('Cek Status: query "#001" dikirim sebagai participantNumber, WA sebagai whatsappNumber', async () => {
+  const reply = {
+    ok: true,
+    registrations: [
+      { id: 'reg-1', eventId: 1, participantNumber: 1, childFullName: 'Anak Uji', ageDisplay: '3 tahun', category: 'KIDS', status: 'REGISTERED', photos: [{ id: 'pho-1', photoIndex: 1 }] },
+    ],
+  }
+  const { calls, restore } = withMockGasFetch(reply)
+  try {
+    resetLive()
+    const res1 = await store.lookupStatus('#001')
+    assert.equal(calls.length, 1)
+    const body1 = JSON.parse(calls[0].body) as Record<string, unknown>
+    assert.equal(body1.action, 'lookupRegistration')
+    assert.equal(body1.participantNumber, 1)
+    assert.equal(body1.whatsappNumber, undefined)
+    assert.equal(res1.length, 1, 'lookup #001 harus menemukan 1 pendaftaran')
+    assert.equal(res1[0].registration.participantNumber, 1)
+    const res2 = await store.lookupStatus('081234567890')
+    const body2 = JSON.parse(calls[1].body) as Record<string, unknown>
+    assert.equal(body2.whatsappNumber, '081234567890')
+    assert.equal(body2.participantNumber, undefined)
+    assert.equal(res2.length, 1)
+    const res3 = await store.lookupStatus('001')
+    const body3 = JSON.parse(calls[2].body) as Record<string, unknown>
+    assert.equal(body3.participantNumber, 1)
+    assert.equal(res3.length, 1)
   } finally {
     restore()
   }

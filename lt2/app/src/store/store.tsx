@@ -22,7 +22,7 @@ import { readAssetAuditLog } from '../lib/assetAudit'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
-  normalizeHandle, normalizeWa, resolveWinnerPhoto, staleLockedCouponIds, uid,
+  normalizeHandle, normalizeWa, parseStatusQuery, resolveWinnerPhoto, staleLockedCouponIds, uid,
   validateBirthDate, validateTestimonial, validateWaNumber, validateWinnerAddress, type WinnerAddressInput as UtilsWinnerAddressInput,
 } from '../lib/utils'
 
@@ -2242,9 +2242,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // yang bisa basi) — disimpan per pendaftaran di peta ini.
       let serverWinnerInfo = new Map<string, Record<string, unknown>>()
       if (isGasEnabled()) {
-        // Cabang GAS — gasLookupRegistration (cocok-persis WA di server);
-        // galat dilempar agar Status live bisa toast 'Pencarian gagal'.
-        const res = await gas<{ registrations: Record<string, unknown>[] }>('lookupRegistration', { whatsappNumber: q })
+        // Cabang GAS — lookupRegistration server; query nomor peserta
+        // ("#001") dikirim sebagai participantNumber, selain itu sebagai
+        // whatsappNumber (cocok-persis di server). Galat dilempar agar
+        // Status live bisa toast 'Pencarian gagal'.
+        const parsed = parseStatusQuery(q)
+        const res = await gas<{ registrations: Record<string, unknown>[] }>(
+          'lookupRegistration',
+          parsed.participantNumber !== undefined
+            ? { participantNumber: parsed.participantNumber }
+            : { whatsappNumber: parsed.whatsappNumber ?? q },
+        )
         const pkgIdMap = buildPackageIdMap(state.events, state.eventPackages ?? [])
         const rawRegs = res.registrations ?? []
         serverWinnerInfo = new Map(rawRegs
@@ -2254,10 +2262,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           mapGasRegistrationToLocal(r, (r.photos as Record<string, unknown>[] | undefined) ?? [], pkgIdMap),
         )
       } else {
-        // Cabang lokal — cocok-persis WA dari state (sama seperti
-        // Status.tsx lt2 sekarang). Beda dari live: tanpa IG/nomor peserta.
-        const norm = normalizeWa(q)
-        regs = state.registrations.filter((r) => normalizeWa(r.whatsappNumber) === norm)
+        // Cabang lokal — cocok-persis WA atau nomor peserta dari state
+        // (sama seperti Status.tsx lt2 sekarang).
+        const parsed = parseStatusQuery(q)
+        if (parsed.participantNumber !== undefined) {
+          regs = state.registrations.filter((r) => r.participantNumber === parsed.participantNumber)
+        } else {
+          const norm = normalizeWa(parsed.whatsappNumber ?? q)
+          regs = state.registrations.filter((r) => normalizeWa(r.whatsappNumber) === norm)
+        }
       }
       return regs.map((r) => {
         const event = state.events.find((e) => e.id === r.eventId)

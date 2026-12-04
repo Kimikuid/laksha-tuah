@@ -218,11 +218,10 @@ export function Status() {
     }
   }
 
-  // Pencarian berjalan di server dengan kecocokan PERSIS nomor WhatsApp —
-  // halaman ini tidak pernah menerima daftar peserta, jadi data peserta
-  // lain tidak pernah sampai ke perangkat tamu. M3: pencarian IG / nomor
-  // peserta TIDAK didukung server (validateWa_ menolak non-WA), jadi copy
-  // + placeholder di bawah hanya menyebut WhatsApp.
+  // Pencarian berjalan di server dengan kecocokan PERSIS nomor WhatsApp
+  // atau nomor peserta ("#001") — halaman ini tidak pernah menerima daftar
+  // peserta, jadi data peserta lain tidak pernah sampai ke perangkat tamu.
+  // Pencarian IG / nama TIDAK didukung (privasi).
   const onSearch = async () => {
     const q = query.trim()
     setSubmitted(q)
@@ -287,16 +286,16 @@ export function Status() {
         <Badge tone="amber"><Sparkles size={12} /> Lacak Pendaftaran</Badge>
         <h1 className="mt-1.5 font-display text-lg font-bold text-slate-900 sm:mt-2 sm:text-2xl">Cek Status Pendaftaran</h1>
         <p className="mt-0.5 max-w-xl text-[11px] leading-snug text-slate-500 sm:mt-1 sm:text-[13px] sm:leading-relaxed">
-          Cari berdasarkan nomor WhatsApp yang dipakai saat mendaftar — harus sama persis.
+          Cari berdasarkan nomor WhatsApp yang dipakai saat mendaftar, atau nomor peserta — harus sama persis.
         </p>
       </div>
 
       <Card className="p-3 sm:p-4">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Input className="flex-1" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void onSearch()} placeholder="Contoh: 081234567890" />
+          <Input className="flex-1" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void onSearch()} placeholder="Contoh: 081234567890 atau #001" />
           <div className="flex items-end"><Button onClick={() => void onSearch()} disabled={searching} className="w-full sm:w-auto"><Search size={16} /> {searching ? 'Mencari…' : 'Cari Status'}</Button></div>
         </div>
-        <p className="mt-2 text-[11px] leading-snug text-slate-400">Tekan Enter atau tombol Cari. Gunakan nomor WhatsApp persis seperti saat mendaftar — pencarian nama anak tidak tersedia demi privasi peserta.</p>
+        <p className="mt-2 text-[11px] leading-snug text-slate-400">Tekan Enter atau tombol Cari. Gunakan nomor WhatsApp persis seperti saat mendaftar, atau nomor peserta (contoh: #001) — pencarian nama anak tidak tersedia demi privasi peserta.</p>
       </Card>
 
       {submitted && results.length > 0 && (

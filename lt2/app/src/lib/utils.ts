@@ -282,6 +282,19 @@ export const validateWaNumber = (wa: string): WaValidation => {
   return { ok: true }
 }
 
+/**
+ * Klasifikasi query Cek Status: nomor peserta ("#001", "001", "1") atau
+ * nomor WhatsApp. Nomor peserta 1–4 digit; nomor WA Indonesia minimal
+ * 10 digit, jadi keduanya tidak bentrok. Server (Code.gs
+ * parseParticipantNumber_) memakai aturan yang sama.
+ */
+export const parseStatusQuery = (query: string): { participantNumber?: number; whatsappNumber?: string } => {
+  const q = query.trim()
+  const digits = q.replace(/^[#\s]+/, '').replace(/\s+/g, '')
+  if (/^\d{1,4}$/.test(digits)) return { participantNumber: Number(digits) }
+  return { whatsappNumber: q }
+}
+
 /** Validasi tanggal lahir (M14 — sama seperti server classifyAge_):
  *  tanggal harus valid dan tidak di masa depan. ageInMonths sendiri tetap
  *  meng-clamp ke 0 (dipakai test utilitas) — penolakan dilakukan di sini,
