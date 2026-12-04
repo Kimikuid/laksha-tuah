@@ -1,6 +1,7 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useEffect } from 'react'
+import { Camera } from 'lucide-react'
 import { StoreProvider, useStore } from './store/store'
 import { isGasSessionValid } from './lib/gas'
 import { ToastProvider } from './components/ui'
@@ -86,10 +87,16 @@ export function RequireStaff({ role, children }: { role: 'ADMIN' | 'OWNER'; chil
 export function GasHydrationGate({ children }: { children: ReactNode }) {
   const { gasEnabled, gasStatus } = useStore()
   if (gasEnabled && gasStatus === 'loading') {
-    // Splash logo saja (tanpa teks): logo Laksha di tengah layar krem.
+    // Layar loading PERSIS artefak webapp (client/src/App.tsx):
+    // ubin kamera marun + judul + "Memuat data dari server…".
+    // (w-13 artefak = 52px; Tailwind v3 di sini memakai w-[52px].)
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center bg-[#FAF6EF] px-6">
-        <img src="./icon-v2.svg" alt="Laksha Tuah Photo Contest" className="h-24 w-24 animate-pulse" />
+      <div className="animate-fade flex h-dvh flex-col items-center justify-center gap-3 bg-[var(--canvas)] p-6 text-center">
+        <span className="rounded-2xl flex h-16 w-[52px] items-center justify-center bg-brand-700 text-white shadow-[0_14px_28px_-10px_rgba(94,20,46,0.6)]">
+          <Camera size={26} />
+        </span>
+        <p className="font-display text-base font-bold text-slate-900">Laksha Tuah Photo Contest</p>
+        <p className="text-sm text-slate-500">Memuat data dari server…</p>
       </div>
     )
   }
