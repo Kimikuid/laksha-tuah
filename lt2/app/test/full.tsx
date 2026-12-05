@@ -24,7 +24,7 @@ import {
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
-import { applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
+import { applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasWinnerListItemToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
@@ -2500,6 +2500,13 @@ test('Pemenang: event ANNOUNCED berlabel TEST tetap menampilkan pemenang (uji li
     assert.equal(html.includes('Belum ada pemenang diumumkan'), false, 'halaman pemenang masih kosong untuk event TEST yang sudah ANNOUNCED')
     assert.ok(html.includes('Alya Putri'), 'nama pemenang event TEST tidak tampil')
     assert.ok(html.includes('Best of the Best'), 'predikat pemenang tidak tampil')
+    // Uji live 2026-12-05: kartu pemenang publik tidak menampilkan nomor
+    // peserta (nama pun kosong di mode GAS karena mapper membuangnya).
+    // renderToString menyisipkan <!-- --> di batas ekspresi JSX, jadi
+    // kupas dulu sebelum memeriksa teks '#007'.
+    const text = html.replace(/<!-- -->/g, '')
+    assert.ok(text.includes('#007'), 'nomor peserta pemenang #007 tidak tampil')
+    assert.ok(text.includes('#008'), 'nomor peserta pemenang #008 tidak tampil')
   } finally {
     resetDemo()
   }
@@ -3948,6 +3955,26 @@ test('gasMap: buildPackageIdMap + buildReversePackageIdMap memetakan id GAS ↔ 
   assert.equal(reverse.get(legacyReg3.id), 'cat-3-REG_3')
   assert.equal(catalogPackageCode('cat-3-REG_3'), 'REG_3')
   assert.equal(catalogPackageCode('pkg-reg_1'), 'REG_1')
+})
+
+test('gasMap: mapGasWinnerListItemToLocal membawa nama + nomor peserta dari listWinners (uji live 2026-12-05)', () => {
+  // Reproduksi: item listWinners server (actionListWinners) membawa
+  // childFullName / participantNumber / category, tapi mapper lama
+  // membuang ketiganya — kartu Pemenang publik tampil tanpa nama dan
+  // nomor, padahal server mengirimkannya.
+  const item = { id: 'win-1', awardTitle: 'Best of the Best', awardGroup: 'MAIN_CATEGORY', categoryScope: 'KIDS', cashPrize: 200000, trophyType: '4_LEGS', childFullName: 'Uji Foto 01', participantNumber: 8, category: 'KIDS', photoId: 'pho-1', selectedPhotoId: 'pho-1' }
+  const w = mapGasWinnerListItemToLocal(item, 2, [])
+  assert.equal(w.childFullName, 'Uji Foto 01', 'nama pemenang tidak dibawa dari listWinners')
+  assert.equal(w.participantNumber, 8, 'nomor peserta tidak dibawa dari listWinners')
+  assert.equal(w.category, 'KIDS', 'kategori pemenang tidak dibawa dari listWinners')
+  // Fallback: bila item tidak membawa nama/nomor, pakai pendaftaran
+  // Galeri yang cocok lewat nomor peserta.
+  const regs = demoState().registrations
+  const fallback = mapGasWinnerListItemToLocal({ id: 'win-2', awardTitle: 'Best of the Best', awardGroup: 'MAIN_CATEGORY', categoryScope: 'BABY', cashPrize: 200000, trophyType: '4_LEGS', childFullName: '', participantNumber: 7, category: '', photoId: '', selectedPhotoId: '' }, 2, regs)
+  assert.equal(fallback.childFullName, 'Alya Putri', 'nama fallback dari Galeri tidak dipakai')
+  assert.equal(fallback.participantNumber, 7, 'nomor fallback dari Galeri tidak dipakai')
+  assert.equal(fallback.category, 'BABY', 'kategori fallback dari Galeri tidak dipakai')
+  assert.equal(fallback.registrationId, regs.find((r) => r.participantNumber === 7)!.id, 'registrationId tetap dicocokkan via nomor peserta')
 })
 
 test('gasMap: mapGasRegistrationToLocal memetakan pendaftaran + foto terurut', () => {

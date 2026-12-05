@@ -639,6 +639,18 @@ export const mapGasWinnerListItemToLocal = (
     id: toStr(item.id),
     eventId,
     registrationId: reg?.id ?? '',
+    // Uji live 2026-12-05: server listWinners MENGIRIM childFullName /
+    // participantNumber / category (actionListWinners menggabung dari
+    // Registrations), tapi mapper ini dulu membuang ketiganya — halaman
+    // Pemenang publik merender baris nama kosong dan tidak pernah
+    // menampilkan nomor peserta, padahal datanya ada. Bawa ketiganya
+    // (fallback ke pendaftaran Galeri yang cocok bila item tidak
+    // membawanya — mis. pemenang tanpa baris Registrations).
+    childFullName: toStr(item.childFullName) || reg?.childFullName || '',
+    participantNumber: item.participantNumber === '' || item.participantNumber === null || item.participantNumber === undefined
+      ? reg?.participantNumber
+      : toNum(item.participantNumber),
+    category: castOr(item.category, ['BABY', 'KIDS'] as const, reg?.category ?? 'KIDS'),
     // C10: id foto pemenang (dipakai PhotoImg via getPhoto; fallback =
     // foto pertama pendaftaran bila selectedPhotoId kosong).
     selectedPhotoId: optStr(item.selectedPhotoId) ?? optStr(item.photoId) ?? null,
