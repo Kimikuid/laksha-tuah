@@ -4105,6 +4105,66 @@ test('gas: aksi deleteRegistration dikirim dengan sesi staf (hapus pendaftaran +
   }
 })
 
+test('gas: publishWinners melewati setWinner untuk pemenang yang sudah ditetapkan (Bug publish 2026-12-05)', async () => {
+  // Event 2 seed sudah punya 2 pemenang; publish ulang seleksi yang sama
+  // persis dengan baris Winner lokal TIDAK boleh memanggil setWinner lagi —
+  // pemanggilan ulang itu yang ditolak server (guard status JUDGED) dan
+  // menggagalkan seluruh publish di live.
+  const { calls, restore } = withMockGasFetch({ ok: true, winnerId: 'win-gas-1' })
+  try {
+    resetDemo()
+    await act(async () => { await store.setEventStatus(2, 'CLOSED_JUDGING') })
+    const existing = store.state.winners.filter((w) => w.eventId === 2)
+    assert.equal(existing.length, 2)
+    const selections = existing.map((w) => ({
+      registrationId: w.registrationId,
+      photoId: w.selectedPhotoId,
+      awardGroup: w.awardGroup,
+      awardTitle: w.awardTitle,
+      categoryScope: w.categoryScope,
+      cashPrize: w.cashPrize,
+      ...(w.trophyType ? { trophyType: w.trophyType } : {}),
+    }))
+    let res: { ok: boolean; message?: string } | undefined
+    await act(async () => { res = await store.publishWinners(2, selections as Parameters<typeof store.publishWinners>[1]) })
+    assert.equal(res!.ok, true)
+    const actions = calls.map((c) => (JSON.parse(c.body) as Record<string, unknown>).action)
+    assert.equal(actions.filter((a) => a === 'setWinner').length, 0, 'setWinner tidak boleh dipanggil ulang untuk pemenang yang sudah ada')
+    assert.equal(actions.filter((a) => a === 'publishWinners').length, 1)
+    assert.equal(store.state.events.find((e) => e.id === 2)?.status, 'ANNOUNCED')
+    assert.equal(store.state.winners.filter((w) => w.eventId === 2).length, 2, 'tidak ada baris Winner duplikat')
+  } finally {
+    restore()
+  }
+})
+
+test('gas: publishWinners tetap memanggil setWinner untuk seleksi pemenang baru', async () => {
+  const { calls, restore } = withMockGasFetch({ ok: true, winnerId: 'win-gas-baru' })
+  try {
+    resetDemo()
+    await act(async () => { await store.setEventStatus(3, 'CLOSED_JUDGING') })
+    const approved = store.state.registrations.filter((r) => r.eventId === 3 && isApprovedStatus(r.status))
+    let res: { ok: boolean; message?: string } | undefined
+    await act(async () => {
+      res = await store.publishWinners(3, [{
+        registrationId: approved[0].id, photoId: approved[0].photos[0].id,
+        awardGroup: 'MAIN_CATEGORY', awardTitle: 'Best of the Best', categoryScope: 'BABY', cashPrize: 200000,
+      }] as Parameters<typeof store.publishWinners>[1])
+    })
+    assert.equal(res!.ok, true)
+    const actions = calls.map((c) => (JSON.parse(c.body) as Record<string, unknown>).action)
+    assert.equal(actions.filter((a) => a === 'setWinner').length, 1, 'seleksi baru tetap dibuat lewat setWinner')
+    assert.equal(actions.filter((a) => a === 'publishWinners').length, 1)
+    const setWinnerBody = JSON.parse(calls.find((c) => (JSON.parse(c.body) as Record<string, unknown>).action === 'setWinner')!.body) as Record<string, unknown>
+    assert.equal(setWinnerBody.awardTitle, 'Best of the Best')
+    assert.equal(setWinnerBody.registrationId, approved[0].id)
+    assert.equal(store.state.events.find((e) => e.id === 3)?.status, 'ANNOUNCED')
+    assert.equal(store.state.winners.filter((w) => w.eventId === 3).length, 1)
+  } finally {
+    restore()
+  }
+})
+
 /** Balasan getEvent gaya GAS live: Event Ke-1 OPEN, 5 paket ber-id `pkg-*`. */
 const GAS_GET_EVENT_REPLY = {
   ok: true,

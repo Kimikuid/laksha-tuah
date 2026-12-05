@@ -1949,6 +1949,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           try {
             const winnerIds = new Map<string, string>()
             for (const sel of selections) {
+              // Publish 2026-12-05: jangan validasi ulang pemenang yang
+              // sudah ditetapkan — baris Winner-nya sudah ada di server
+              // (hasil hidrasi), jadi memanggil setWinner lagi hanya
+              // mengulang guard status dan bisa menolak publish bila judul
+              // tersimpan sedikit berbeda dari judul slot. Lewati bila
+              // (event, peserta, predikat, foto) sudah cocok dengan baris
+              // Winner lokal; setWinner tetap dipanggil untuk seleksi baru
+              // atau bila foto terpilih berubah.
+              const alreadySet = state.winners.some((w) =>
+                w.eventId === eventId &&
+                w.registrationId === sel.registrationId &&
+                w.awardTitle === sel.awardTitle &&
+                (!sel.photoId || w.selectedPhotoId === sel.photoId))
+              if (alreadySet) continue
               const res = await gas<{ winnerId: string; selectedPhotoId?: string }>('setWinner', {
                 registrationId: resolveGasRegistrationId(sel.registrationId),
                 awardTitle: sel.awardTitle,
