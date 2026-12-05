@@ -54,7 +54,7 @@ import { Pengiriman } from '../src/features/admin/Pengiriman'
 import { Dashboard as OwnerDashboard } from '../src/features/owner/Dashboard'
 import { Event } from '../src/features/owner/Event'
 import { Template, testOneBlocker } from '../src/features/owner/Template'
-import { Penjurian, readSavedSelections, restoreSelections, slimSelections, writeSavedSelections } from '../src/features/owner/Penjurian'
+import { Penjurian, buildPublishSelections, readSavedSelections, restoreSelections, slimSelections, writeSavedSelections } from '../src/features/owner/Penjurian'
 import { Histori } from '../src/features/owner/Histori'
 import { Keuangan } from '../src/features/owner/Keuangan'
 import { Akun } from '../src/features/owner/Akun'
@@ -4404,6 +4404,24 @@ test('testOneBlocker menyebut syarat yang kurang (BUG-6)', () => {
   assert.equal(testOneBlocker(true, 0, 0), 'Butuh 1 peserta approved di event ini.')
   assert.equal(testOneBlocker(true, 3, 0), 'Peserta approved di event ini belum ada yang punya foto — tambahkan foto peserta dulu.')
   assert.equal(testOneBlocker(true, 3, 1), null)
+})
+
+test('publish mengirim awardTitle polos tanpa " · KIDS" (BUG-7)', () => {
+  const slots = [
+    { id: 'main-1-KIDS', label: 'Best of the Best · KIDS', title: 'Best of the Best', group: 'MAIN_CATEGORY', scope: 'KIDS', cash: 200000 },
+    { id: 'main-1-BABY', label: 'Best of the Best · BABY', title: 'Best of the Best', group: 'MAIN_CATEGORY', scope: 'BABY', cash: 200000 },
+  ] as unknown as Parameters<typeof buildPublishSelections>[0]
+  const chosen = buildPublishSelections(slots, {
+    'main-1-KIDS': { registrationId: 'reg-8', photoId: 'ph-1', name: 'Uji Foto 01', photoUrl: 'foto-1' },
+  })
+  assert.equal(chosen.length, 1)
+  // awardTitle harus sama dengan baris Winner dari "Tambah Pemenang"
+  // ("Best of the Best") agar pengecualian CA-4 server mengenalinya.
+  assert.equal(chosen[0].awardTitle, 'Best of the Best')
+  assert.equal(chosen[0].categoryScope, 'KIDS')
+  assert.equal(chosen[0].registrationId, 'reg-8')
+  // Slot tanpa pilihan tidak menghasilkan baris.
+  assert.equal(buildPublishSelections(slots, {}).length, 0)
 })
 
 act(() => storeRenderer.unmount())

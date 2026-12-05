@@ -10,6 +10,12 @@ import type { Category, Prize, Registration, TrophyType, Winner } from '../../ty
 interface Slot {
   id: string
   label: string
+  /** Judul hadiah polos untuk awardTitle (tanpa " · BABY/KIDS"). BUG-7
+   *  (uji live 2026-12-05): publish mengirim slot.label ("Best of the
+   *  Best · KIDS") sebagai awardTitle, sementara baris Winner dari
+   *  "Tambah Pemenang" menyimpan "Best of the Best" — server lalu tidak
+   *  mengenali penetapan ulang (CA-4) dan menolak karena status JUDGED. */
+  title: string
   group: WinnerSelection['awardGroup']
   scope: Category | 'ALL'
   cash: number
@@ -18,6 +24,22 @@ interface Slot {
 }
 interface Picked { registrationId: string; photoId: string; name: string; photoUrl: string }
 type GroupTab = 'main' | 'lucky' | 'gt' | 'vo'
+
+/** Bentuk seleksi publish dari slot + pilihan (murni, untuk test). BUG-7:
+ *  awardTitle memakai slot.title (judul hadiah polos), BUKAN slot.label
+ *  ("Best of the Best · KIDS") — label hanya untuk tampilan. */
+export const buildPublishSelections = (
+  allSlots: Slot[],
+  selections: Record<string, Picked>,
+): WinnerSelection[] => allSlots.flatMap((slot) => {
+  const picked = selections[slot.id]
+  if (!picked) return []
+  return [{
+    registrationId: picked.registrationId, photoId: picked.photoId,
+    awardGroup: slot.group, awardTitle: slot.title, categoryScope: slot.scope,
+    cashPrize: slot.cash, trophyType: slot.trophy, prizeId: slot.prizeId,
+  }]
+})
 
 /** Pilihan slot yang belum diterbitkan (BUG-5, uji live 2026-12-05):
  *  sebelumnya hanya state komponen — hilang saat pindah halaman.
@@ -124,13 +146,13 @@ export function Penjurian() {
       setiap hadiah utama dibuka untuk Baby dan Kids. Bila daftar hadiah
       belum termuat, dipakai daftar baku SOP sebagai cadangan tampilan. */
   const mainSlots: Slot[] = mainPrizes(eventId, state.prizes).flatMap((p) => (['BABY', 'KIDS'] as Category[]).map((c) => ({
-    id: `main-${p.id > 0 ? p.id : p.title}-${c}`, label: `${p.title} · ${c}`, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
+    id: `main-${p.id > 0 ? p.id : p.title}-${c}`, label: `${p.title} · ${c}`, title: p.title, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
   })))
   const luckySlots: Slot[] = currentEvent?.isGiveawayActive === false ? [] : luckyLabels.map((label, i) => ({
-    id: `lucky-${i}`, label, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: 0, trophy: '1_LEG' as const,
+    id: `lucky-${i}`, label, title: label, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: 0, trophy: '1_LEG' as const,
   }))
-  const gtSlots: Slot[] = Array.from({ length: 20 }, (_, i) => ({ id: `gt-${i}`, label: `Golden Ticket #${i + 1}`, group: 'GOLDEN_TICKET' as const, scope: 'ALL' as const, cash: 0 }))
-  const voSlots: Slot[] = Array.from({ length: 20 }, (_, i) => ({ id: `vo-${i}`, label: `Voucher 10rb #${i + 1}`, group: 'VOUCHER_EXTRA' as const, scope: 'ALL' as const, cash: 0 }))
+  const gtSlots: Slot[] = Array.from({ length: 20 }, (_, i) => ({ id: `gt-${i}`, label: `Golden Ticket #${i + 1}`, title: `Golden Ticket #${i + 1}`, group: 'GOLDEN_TICKET' as const, scope: 'ALL' as const, cash: 0 }))
+  const voSlots: Slot[] = Array.from({ length: 20 }, (_, i) => ({ id: `vo-${i}`, label: `Voucher 10rb #${i + 1}`, title: `Voucher 10rb #${i + 1}`, group: 'VOUCHER_EXTRA' as const, scope: 'ALL' as const, cash: 0 }))
   const slots = tab === 'main' ? mainSlots : tab === 'lucky' ? luckySlots : tab === 'gt' ? gtSlots : voSlots
   const groupTabs = [
     { id: 'main', label: 'Utama' },
@@ -182,15 +204,7 @@ export function Penjurian() {
 
   const doPublish = async () => {
     const all: Slot[] = [...mainSlots, ...luckySlots, ...gtSlots, ...voSlots]
-    const chosen: WinnerSelection[] = all.flatMap((slot) => {
-      const picked = selections[slot.id]
-      if (!picked) return []
-      return [{
-        registrationId: picked.registrationId, photoId: picked.photoId,
-        awardGroup: slot.group, awardTitle: slot.label, categoryScope: slot.scope,
-        cashPrize: slot.cash, trophyType: slot.trophy, prizeId: slot.prizeId,
-      }]
-    })
+    const chosen: WinnerSelection[] = buildPublishSelections(all, selections)
     if (!chosen.length) { toast('Belum ada pemenang yang ditetapkan.', 'error'); return }
     // OM-22: publish async + gate CLOSED_JUDGING (dijaga store); sukses
     // hanya bila server menjawab ok. TIDAK ada kupon retensi yang dibuat
