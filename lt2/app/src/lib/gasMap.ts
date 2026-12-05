@@ -591,40 +591,59 @@ export const mapGasGalleryItemToLocal = (
   photos: ((item.photos as GasRow[] | undefined) ?? []).map(mapGasPhotoToLocal),
 })
 
-export const mapGasWinnerToLocal = (row: GasRow): Winner => ({
-  id: toStr(row.id),
-  eventId: toNum(row.eventId),
-  registrationId: toStr(row.registrationId),
-  selectedPhotoId: optStr(row.selectedPhotoId) ?? null,
-  prizeId: optStr(row.prizeId) ? gasIdToNumber(row.prizeId) : null,
-  awardGroup: castOr(
-    row.awardGroup,
-    ['MAIN_CATEGORY', 'GIVEAWAY_LUCKY', 'GOLDEN_TICKET', 'VOUCHER_EXTRA'] as const,
-    'MAIN_CATEGORY',
-  ),
-  categoryScope: castOr(row.categoryScope, ['BABY', 'KIDS', 'ALL'] as const, 'ALL'),
-  awardTitle: toStr(row.awardTitle),
-  cashPrize: toNum(row.cashPrize),
-  trophyType: row.trophyType ? (toStr(row.trophyType) as TrophyType) : undefined,
-  fulfillmentStatus: castOr(
-    row.fulfillmentStatus,
-    ['PENDING', 'TRANSFERRED', 'SHIPPED', 'COMPLETED'] as const,
-    'PENDING',
-  ),
-  trackingNumber: toStr(row.trackingNumber),
-  shippingAddress: toStr(row.shippingAddress),
-  recipientName: optStr(row.recipientName),
-  addressLine: optStr(row.addressLine),
-  districtCity: optStr(row.districtCity),
-  postalCode: optStr(row.postalCode),
-  recipientPhone: optStr(row.recipientPhone),
-  shippingSubmittedBy: row.shippingSubmittedBy === 'WINNER' || row.shippingSubmittedBy === 'ADMIN'
-    ? row.shippingSubmittedBy
-    : null,
-  shippingSubmittedAt: optStr(row.shippingSubmittedAt) ?? null,
-  paymentAccount: toStr(row.paymentAccount),
-  createdAt: toStr(row.createdAt),
-})
+/**
+ * Baris mentah tabel Winners → Winner. Baris Winners TIDAK membawa
+ * nama/nomor peserta (kolom itu hanya ada di Registrations — server hanya
+ * menggabungnya di `listWinners`); karena itu mapper ini menerima daftar
+ * pendaftaran untuk digabung via registrationId. Tanpa `regs`, nama/nomor
+ * kosong — persis itulah yang terjadi di live 2026-12-05: jalur staf
+ * (listTable) memetakan mentah-mentah dan menimpa baseline publik yang
+ * sudah benar, sehingga kartu Pemenang publik kosong namanya bila profil
+ * punya sesi staf.
+ */
+export const mapGasWinnerToLocal = (row: GasRow, regs: Registration[] = []): Winner => {
+  const reg = regs.find((r) => r.id === toStr(row.registrationId))
+  return {
+    id: toStr(row.id),
+    eventId: toNum(row.eventId),
+    registrationId: toStr(row.registrationId),
+    childFullName: reg?.childFullName ?? '',
+    participantNumber: reg?.participantNumber,
+    category: reg?.category,
+    instagramHandle: reg?.instagramHandle ?? '',
+    ageDisplay: reg?.ageDisplay ?? '',
+    domicile: reg?.domicile ?? '',
+    selectedPhotoId: optStr(row.selectedPhotoId) ?? null,
+    prizeId: optStr(row.prizeId) ? gasIdToNumber(row.prizeId) : null,
+    awardGroup: castOr(
+      row.awardGroup,
+      ['MAIN_CATEGORY', 'GIVEAWAY_LUCKY', 'GOLDEN_TICKET', 'VOUCHER_EXTRA'] as const,
+      'MAIN_CATEGORY',
+    ),
+    categoryScope: castOr(row.categoryScope, ['BABY', 'KIDS', 'ALL'] as const, 'ALL'),
+    awardTitle: toStr(row.awardTitle),
+    cashPrize: toNum(row.cashPrize),
+    trophyType: row.trophyType ? (toStr(row.trophyType) as TrophyType) : undefined,
+    fulfillmentStatus: castOr(
+      row.fulfillmentStatus,
+      ['PENDING', 'TRANSFERRED', 'SHIPPED', 'COMPLETED'] as const,
+      'PENDING',
+    ),
+    trackingNumber: toStr(row.trackingNumber),
+    shippingAddress: toStr(row.shippingAddress),
+    recipientName: optStr(row.recipientName),
+    addressLine: optStr(row.addressLine),
+    districtCity: optStr(row.districtCity),
+    postalCode: optStr(row.postalCode),
+    recipientPhone: optStr(row.recipientPhone),
+    shippingSubmittedBy: row.shippingSubmittedBy === 'WINNER' || row.shippingSubmittedBy === 'ADMIN'
+      ? row.shippingSubmittedBy
+      : null,
+    shippingSubmittedAt: optStr(row.shippingSubmittedAt) ?? null,
+    paymentAccount: toStr(row.paymentAccount),
+    createdAt: toStr(row.createdAt),
+  }
+}
 
 /** Item `listWinners` publik → Winner (registrationId dicocokkan via nomor peserta). */
 export const mapGasWinnerListItemToLocal = (
@@ -1037,6 +1056,33 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
   let winners: Winner[] = (winnersRes.winners ?? []).map((w) =>
     mapGasWinnerListItemToLocal(w, eventId, registrations),
   )
+  // Uji live 2026-12-05: hidrasi publik hanya memuat SATU event (OPEN)
+  // beserta pemenangnya — event ANNOUNCED yang bukan OPEN (mis. Event Ke-2
+  // saat Event Ke-1 OPEN) tidak pernah sampai ke state, jadi pengunjung
+  // tanpa sesi staf melihat halaman Pemenang kosong. Muat pemenang semua
+  // event yang sudah diumumkan lewat aksi publik dan gabung ke state
+  // (event + pemenang; dedupe terhadap baseline di atas).
+  if (!hasSession) {
+    try {
+      const ann = await gas<{ events: GasRow[]; winners: GasRow[] }>('listAnnouncedWinners', {})
+      for (const evRow of ann.events ?? []) {
+        if (!events.some((e) => e.id === toNum(evRow.id))) {
+          events.push({ ...mapGasEventToLocal(evRow), packages: [], templates: [] })
+        }
+      }
+      const knownWinnerIds = new Set(winners.map((w) => w.id))
+      for (const item of ann.winners ?? []) {
+        const mapped = mapGasWinnerListItemToLocal(item, toNum(item.eventId), registrations)
+        if (!knownWinnerIds.has(mapped.id)) {
+          winners.push(mapped)
+          knownWinnerIds.add(mapped.id)
+        }
+      }
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.warn('[gas] gagal memuat pemenang yang sudah diumumkan, memakai baseline publik:', e)
+    }
+  }
   let staffUsers: StaffUser[] = []
   let costItems: CostItem[] = []
   let eventCoupons: EventCoupon[] = []
@@ -1075,7 +1121,11 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
         gas<{ items: GasRow[] }>('listTable', { table: 'Templates' }, { withSession: true }),
       ])
       if (Array.isArray(winRows.items)) {
-        winners = (winRows.items ?? []).map(mapGasWinnerToLocal)
+        // Uji live 2026-12-05: baris Winners mentah tidak membawa nama/
+        // nomor — gabung dari pendaftaran lengkap staf (allRegs) supaya
+        // kartu Pemenang publik tetap menampilkan nama walau profil punya
+        // sesi staf (jalur ini menimpa baseline publik).
+        winners = (winRows.items ?? []).map((r) => mapGasWinnerToLocal(r, registrations))
         // OM-3: usageCount hadiah dihitung dari Winners (bukan kolom Sheet
         // yang selalu 0 setelah hydrate) — dipakai guard hapus hadiah.
         for (const p of prizes) {

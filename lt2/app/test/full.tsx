@@ -24,7 +24,7 @@ import {
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
-import { applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasWinnerListItemToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
+import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
@@ -2507,6 +2507,187 @@ test('Pemenang: event ANNOUNCED berlabel TEST tetap menampilkan pemenang (uji li
     const text = html.replace(/<!-- -->/g, '')
     assert.ok(text.includes('#007'), 'nomor peserta pemenang #007 tidak tampil')
     assert.ok(text.includes('#008'), 'nomor peserta pemenang #008 tidak tampil')
+  } finally {
+    resetDemo()
+  }
+})
+
+// --- Pemenang publik tanpa nama/nomor (uji live 2026-12-05; e5492a9 tidak sampai) ---
+// Dua cacat: (1) jalur staf (listTable Winners) memetakan baris mentah tanpa
+// nama/nomor dan MENIMPA baseline publik — profil dengan sesi staf (30 hari)
+// selalu kena; (2) hidrasi publik hanya memuat event OPEN + pemenangnya,
+// jadi event ANNOUNCED yang bukan OPEN tidak pernah sampai ke state.
+
+test('mapGasWinnerToLocal menggabung nama + nomor dari pendaftaran (jalur staf)', () => {
+  const regs = demoState().registrations
+  const alya = regs.find((r) => r.childFullName === 'Alya Putri')!
+  const row = {
+    id: 'win-staf-1', eventId: 2, registrationId: alya.id, selectedPhotoId: alya.photos[0].id,
+    prizeId: null, awardGroup: 'MAIN_CATEGORY', categoryScope: 'BABY', awardTitle: 'Best of the Best',
+    cashPrize: 200000, trophyType: '4_LEGS', fulfillmentStatus: 'PENDING',
+    trackingNumber: '', shippingAddress: '', paymentAccount: '', createdAt: '',
+  }
+  const w = mapGasWinnerToLocal(row, regs)
+  assert.equal(w.childFullName, 'Alya Putri', 'nama pemenang harus digabung dari pendaftaran')
+  assert.equal(w.participantNumber, 7, 'nomor pemenang harus digabung dari pendaftaran')
+  assert.equal(w.category, 'BABY', 'kategori pemenang harus digabung dari pendaftaran')
+  assert.equal(w.instagramHandle, '@alya.putri', 'IG pemenang harus digabung dari pendaftaran')
+  // Tanpa daftar pendaftaran nama kosong — tapi hidrasi staf SELALU membawa
+  // allRegs, jadi kasus ini tidak terjadi live; jangan isi data palsu.
+  assert.equal(mapGasWinnerToLocal(row).childFullName, '', 'tanpa pendaftaran, nama kosong (bukan data palsu)')
+})
+
+/** Mock fetch yang menjawab per aksi GAS (bukan satu balasan untuk semua). */
+type GasReplyFn = (body: Record<string, unknown>) => unknown
+const withMockGasFetchByAction = (
+  replies: Record<string, GasReplyFn>,
+  withSession: boolean,
+) => {
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+proc.env.VITE_GAS_API_TOKEN='TOKEN-UJI'
+  }
+  if (withSession) setGasSession('SES-UJI')
+  else clearGasSession()
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown, init: { body?: string }) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    const fn = replies[String(body.action)]
+    const reply = fn ? fn(body) : { ok: true, items: [] }
+    return { json: async () => reply }
+  }
+  const restore = () => {
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+else proc.env.VITE_GAS_API_TOKEN=prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+  }
+  return { restore }
+}
+
+test('loadGasState (staf): pemenang listTable membawa nama + nomor (uji live 2026-12-05)', async () => {
+  // Fixture bentuk baris Sheet asli (mentah, tanpa nama/nomor — persis yang
+  // dikembalikan listTable Winners + listRegistrations live).
+  const regRow = (id: string, name: string, num: number, ig: string) => ({
+    id, eventId: 2, participantNumber: num, childFullName: name, twinName: '', isTwin: false,
+    birthDate: '2020-06-01', ageDisplay: '5 tahun 6 bulan', category: 'KIDS', domicile: 'Temanggung',
+    instagramHandle: ig, whatsappNumber: '6281234567890', packageId: 'pkg-reg_1',
+    couponId: '', couponCode: '', originalAmount: 20000, discountAmount: 0, finalAmount: 20000,
+    paymentMethod: '', paymentMethodLabel: 'Lainnya', paymentProofFileId: '', paymentProofUrl: '',
+    intakeSource: 'ADMIN_MANUAL', status: 'JUDGED', rejectionReason: '', isPostedToIg: false,
+    likes: 0, comments: 0, approvedBy: '', approvedAt: '', createdAt: '2026-12-05T00:00:00.000Z',
+    telegramTopicId: '', photos: [],
+  })
+  const winRow = (id: string, regId: string, photoId: string) => ({
+    id, eventId: 2, registrationId: regId, selectedPhotoId: photoId, prizeId: 'prz-best',
+    awardGroup: 'MAIN_CATEGORY', categoryScope: 'KIDS', awardTitle: 'Best of the Best',
+    cashPrize: 200000, trophyType: '4_LEGS', fulfillmentStatus: 'PENDING', trackingNumber: '',
+    shippingAddress: '', recipientName: '', addressLine: '', districtCity: '', postalCode: '',
+    recipientPhone: '', shippingSubmittedBy: '', shippingSubmittedAt: '', paymentAccount: '',
+    paymentMethod: '', updatedBy: '', updatedAt: '', createdAt: '2026-12-05T00:00:00.000Z',
+  })
+  const ev2row = {
+    id: 2, eventNumber: 2, title: 'Event Ke-2 — TEST (Data Dummy)', theme: 'Bebas',
+    description: 'Lomba foto anak Laksha Tuah Photo Contest — tema bebas, usia 0–13 tahun.',
+    openDate: '2026-12-05T03:15:55.482Z', closeDate: '2027-01-01T17:00:00.000Z',
+    announcementDate: '2027-01-08T17:00:00.000Z', status: 'ANNOUNCED',
+    isAntiZonkActive: true, isGiveawayActive: true, giveawayTitle: 'Giveaway',
+    paymentInfo: '', createdAt: '2026-12-05T00:00:00.000Z',
+  }
+  const ev2detail = {
+    ...GAS_GET_EVENT_REPLY,
+    event: { ...GAS_GET_EVENT_REPLY.event, ...ev2row },
+    stats: { totalRegistrations: 11, approvedCount: 8, winnerCount: 2 },
+  }
+  const { restore } = withMockGasFetchByAction({
+    listTable: (b) => {
+      if (b.table === 'Events') return { ok: true, items: [GAS_GET_EVENT_REPLY.event, ev2row] }
+      if (b.table === 'Winners') return { ok: true, items: [winRow('win-7', 'reg-7', 'pho-7'), winRow('win-8', 'reg-8', 'pho-8')] }
+      return { ok: true, items: [] }
+    },
+    getEvent: (b) => (Number(b.eventId) === 2 ? ev2detail : GAS_GET_EVENT_REPLY),
+    listRegistrations: (b) => (Number(b.eventId) === 2
+      ? { ok: true, items: [regRow('reg-7', 'Uji Anak 02', 7, '@uji.anak02'), regRow('reg-8', 'Uji Foto 01', 8, '@uji.foto01')] }
+      : { ok: true, items: [] }),
+    listGallery: () => ({ ok: true, items: [] }),
+    listTestimonials: () => ({ ok: true, items: [] }),
+    listWinners: () => ({ ok: true, announced: false, winners: [] }),
+    listAnnouncements: () => ({ ok: true, items: [] }),
+  }, true)
+  let h: Awaited<ReturnType<typeof loadGasState>> | undefined
+  try {
+    h = await loadGasState('OWNER')
+    const wins = h.patch.winners ?? []
+    assert.equal(wins.length, 2, 'hidrasi staf harus membawa 2 pemenang event Ke-2')
+    assert.equal(wins.find((w) => w.participantNumber === 7)?.childFullName, 'Uji Anak 02', 'nama pemenang #007 harus digabung dari pendaftaran staf')
+    assert.equal(wins.find((w) => w.participantNumber === 8)?.childFullName, 'Uji Foto 01', 'nama pemenang #008 harus digabung dari pendaftaran staf')
+  } finally {
+    restore()
+  }
+  // Render SETELAH restore (env GAS sudah dikembalikan → tanpa refresh latar).
+  remountWith(applyGasHydration(demoState(), h!))
+  try {
+    const html = renderPublic('/public/pemenang', Pemenang)
+    const text = html.replace(/<!-- -->/g, '')
+    assert.ok(text.includes('Uji Anak 02'), 'kartu pemenang (jalur staf) harus menampilkan nama Uji Anak 02')
+    assert.ok(text.includes('Uji Foto 01'), 'kartu pemenang (jalur staf) harus menampilkan nama Uji Foto 01')
+    assert.ok(text.includes('#007'), 'kartu pemenang (jalur staf) harus menampilkan #007')
+    assert.ok(text.includes('#008'), 'kartu pemenang (jalur staf) harus menampilkan #008')
+  } finally {
+    resetDemo()
+  }
+})
+
+test('loadGasState (publik): pemenang event ANNOUNCED tampil tanpa sesi staf (uji live 2026-12-05)', async () => {
+  const ev2row = {
+    id: 2, eventNumber: 2, title: 'Event Ke-2 — TEST (Data Dummy)', theme: 'Bebas',
+    description: 'Lomba foto anak Laksha Tuah Photo Contest — tema bebas, usia 0–13 tahun.',
+    openDate: '2026-12-05T03:15:55.482Z', closeDate: '2027-01-01T17:00:00.000Z',
+    announcementDate: '2027-01-08T17:00:00.000Z', status: 'ANNOUNCED',
+    isAntiZonkActive: true, isGiveawayActive: true, giveawayTitle: 'Giveaway',
+    paymentInfo: '', createdAt: '2026-12-05T00:00:00.000Z',
+  }
+  // Payload persis bentuk live listWinners event 2 (13:54 WIB).
+  const liveWinners = [
+    { id: 'win_ef3023d41a56uxpy', eventId: 2, awardTitle: 'Best of the Best', awardGroup: 'MAIN_CATEGORY', categoryScope: 'KIDS', cashPrize: 200000, trophyType: '4_LEGS', childFullName: 'Uji Anak 02', participantNumber: 7, category: 'KIDS', photoId: '', selectedPhotoId: '' },
+    { id: 'win_eff5b88f997aizsh', eventId: 2, awardTitle: 'Best of the Best', awardGroup: 'MAIN_CATEGORY', categoryScope: 'KIDS', cashPrize: 200000, trophyType: '4_LEGS', childFullName: 'Uji Foto 01', participantNumber: 8, category: 'KIDS', photoId: 'pho_04799d082929te0v', selectedPhotoId: 'pho_04799d082929te0v' },
+  ]
+  const { restore } = withMockGasFetchByAction({
+    getEvent: () => GAS_GET_EVENT_REPLY,
+    listGallery: () => ({ ok: true, items: [] }),
+    listTestimonials: () => ({ ok: true, items: [] }),
+    listWinners: () => ({ ok: true, announced: false, winners: [] }),
+    listAnnouncements: () => ({ ok: true, items: [] }),
+    listAnnouncedWinners: () => ({ ok: true, events: [ev2row], winners: liveWinners }),
+  }, false)
+  let h: Awaited<ReturnType<typeof loadGasState>> | undefined
+  try {
+    h = await loadGasState(null)
+    assert.ok((h.patch.events ?? []).some((e) => e.id === 2 && e.status === 'ANNOUNCED'), 'hidrasi publik harus memuat event Ke-2 ANNOUNCED')
+    const wins = h.patch.winners ?? []
+    assert.equal(wins.length, 2, 'hidrasi publik harus membawa 2 pemenang event Ke-2')
+    assert.equal(wins.find((w) => w.participantNumber === 7)?.childFullName, 'Uji Anak 02', 'nama pemenang #007 harus tampil tanpa sesi staf')
+    assert.equal(wins.find((w) => w.participantNumber === 8)?.childFullName, 'Uji Foto 01', 'nama pemenang #008 harus tampil tanpa sesi staf')
+  } finally {
+    restore()
+  }
+  // Render SETELAH restore (env GAS sudah dikembalikan → tanpa refresh latar).
+  remountWith(applyGasHydration(demoState(), h!))
+  try {
+    const html = renderPublic('/public/pemenang', Pemenang)
+    const text = html.replace(/<!-- -->/g, '')
+    assert.equal(text.includes('Belum ada pemenang diumumkan'), false, 'halaman pemenang (tanpa sesi) tidak boleh kosong')
+    assert.ok(text.includes('Uji Anak 02'), 'kartu pemenang (tanpa sesi) harus menampilkan nama Uji Anak 02')
+    assert.ok(text.includes('Uji Foto 01'), 'kartu pemenang (tanpa sesi) harus menampilkan nama Uji Foto 01')
+    assert.ok(text.includes('#007'), 'kartu pemenang (tanpa sesi) harus menampilkan #007')
+    assert.ok(text.includes('#008'), 'kartu pemenang (tanpa sesi) harus menampilkan #008')
   } finally {
     resetDemo()
   }
