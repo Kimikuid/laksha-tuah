@@ -2,8 +2,18 @@ import type { AppState, EventTemplate, GeneratedDesign, Registration, TemplateTy
 import { resolveArtwork, saveArtwork, saveGeneratedDesignMeta } from './assetStore'
 import { recordAssetEvent } from './assetAudit'
 import { downloadZip, withDpi } from './canvasEngine'
-import { generatePsd, loadMasterPsd, renderPsdPngFromParsedDetailed } from './psdEngine'
+import { generatePsd, loadMasterPsd, readPsdLayers, renderPsdPngFromParsedDetailed } from './psdEngine'
+import { BUNDLED_MASTER_FILES, bundledAssetKey, defaultMappingForLayers, loadBundledMasterBytes } from '../assets/masterPsd'
 import { bytesToDataUrl, getEvent, isApprovedStatus, padNumber, uid } from './utils'
+
+/**
+ * true bila template bisa dipakai generate: punya master kustom yang
+ * di-upload, ATAU jenisnya punya master bawaan di situs (Route A).
+ * Dipakai gerbang UI (AsetSemua/AsetPemenang) supaya tombol Generate tidak
+ * terkunci hanya karena record template belum punya photopea.
+ */
+export const templateHasMaster = (template: EventTemplate | undefined): boolean =>
+  !!template && (!!template.photopea?.assetKey || !!BUNDLED_MASTER_FILES[template.templateType])
 
 export interface AssetRow {
   key: string
@@ -208,16 +218,27 @@ const photoSlots = (template: EventTemplate) => {
 }
 
 /** Muat byte master PSD (cache per kunci) — verbatim dari live.
- *  Dipakai generateType di bawah dan preview/uji Template Designer. */
+ *  Dipakai generateType di bawah dan preview/uji Template Designer.
+ *  Route A: bila kunci tidak ada di IndexedDB browser ini (mis. master
+ *  kustom milik Owner di perangkat lain, atau kunci bawaan `bundled:`) dan
+ *  `fallbackFileName` diisi, byte diambil dari berkas master di situs
+ *  (`public/templates/`), bukan gagal. */
 const masterBytesCache = new Map<string, ArrayBuffer>()
-export const loadMasterBytes = async (masterKey: string): Promise<ArrayBuffer> => {
+export const loadMasterBytes = async (masterKey: string, fallbackFileName?: string): Promise<ArrayBuffer> => {
   const cached = masterBytesCache.get(masterKey)
   if (cached) return cached
   const masterUrl = await resolveArtwork(masterKey)
-  if (!masterUrl) throw new Error('Master PSD tidak ditemukan.')
-  const bytes = await (await fetch(masterUrl)).arrayBuffer()
-  masterBytesCache.set(masterKey, bytes)
-  return bytes
+  if (masterUrl) {
+    const bytes = await (await fetch(masterUrl)).arrayBuffer()
+    masterBytesCache.set(masterKey, bytes)
+    return bytes
+  }
+  if (fallbackFileName) {
+    const bytes = await loadBundledMasterBytes(fallbackFileName)
+    masterBytesCache.set(masterKey, bytes)
+    return bytes
+  }
+  throw new Error('Master PSD tidak ditemukan.')
 }
 
 export interface GenerateTypeResult {
@@ -262,13 +283,24 @@ export const generateType = async (
   opts: GenerateTypeOptions = {},
 ): Promise<GenerateTypeResult> => {
   const actor = opts.actor ?? 'staf'
-  const masterKey = template.photopea?.assetKey
+  // Route A — master bawaan: template tanpa photopea (mis. record hasil
+  // hidrasi GAS, yang tidak menyimpan photopea) tetap bisa generate dari
+  // PSD bawaan situs; template dengan master kustom tetap memakainya dulu,
+  // dan bila byte kustom tidak ada di browser ini, jatuh ke berkas bawaan
+  // dengan nama file yang sama bila ada (loadMasterBytes di atas).
+  const bundledFile = BUNDLED_MASTER_FILES[template.templateType]
+  const masterKey = template.photopea?.assetKey ?? (bundledFile ? bundledAssetKey(template.templateType) : undefined)
   if (!masterKey) throw new Error('Master PSD belum tersedia.')
-  const masterBytes = await loadMasterBytes(masterKey)
+  const masterBytes = await loadMasterBytes(masterKey, template.photopea?.fileName ?? bundledFile)
   // Master di-parse SEKALI (composite + layer teks); semua baris memakai hasil parse ini.
   const master = loadMasterPsd(masterBytes)
-  const mapping = template.photopea?.layers ?? {}
-  const slots = photoSlots(template)
+  // Pemetaan: pakai yang tersimpan bila ada; bila tidak ada (template tanpa
+  // photopea), petakan default dari layer master yang terbaca.
+  let mapping = template.photopea?.layers ?? {}
+  if (!template.photopea?.assetKey) {
+    mapping = defaultMappingForLayers(readPsdLayers(masterBytes).layers.map((l) => l.name))
+  }
+  const slots = photoSlots({ ...template, photopea: { assetKey: masterKey, layers: mapping } })
   const files: { name: string; dataUrl: string }[] = []
   const failed: string[] = []
   const warnings: string[] = []

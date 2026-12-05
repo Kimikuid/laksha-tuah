@@ -7,7 +7,7 @@ import { PhotoImg } from '../../components/PhotoImg'
 import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../lib/utils'
 import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderGrid20Detailed, renderTemplateDetailed } from '../../lib/canvasEngine'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
-import { buildRowsDetailed, downloadTypeZip, generateType } from '../../lib/assetGenerator'
+import { buildRowsDetailed, downloadTypeZip, generateType, templateHasMaster } from '../../lib/assetGenerator'
 import type { Registration, Winner } from '../../types'
 
 export function AsetPemenang() {
@@ -61,7 +61,8 @@ export function AsetPemenang() {
   const batch = async (type: 'WINNER_SINGLE_FRAME' | 'E_CERTIFICATE') => {
     const template = tpl(type)
     if (!template) { toast('Template tidak tersedia.', 'error'); return }
-    if (!template.photopea?.assetKey) { toast('Master PSD belum terpasang — pasang master di halaman Template dulu.', 'error'); return }
+    // Route A: master bawaan di situs sudah cukup — tidak wajib upload dulu.
+    if (!templateHasMaster(template)) { toast('Master PSD belum terpasang — pasang master di halaman Template dulu.', 'error'); return }
     const resolvedRegs = await resolveRegistrationPhotos(state.registrations.filter((r) => r.eventId === eventId))
     const resolvedState = {
       ...state,
@@ -188,7 +189,7 @@ export function AsetPemenang() {
             </div>
             {/* A6: label jujur bila template poster/sertifikat memakai
                 fallback generik (master PSD tidak termuat). */}
-            {(tpl('WINNER_SINGLE_FRAME') && isGenericFallbackTemplate(tpl('WINNER_SINGLE_FRAME')!)) && (
+            {(tpl('WINNER_SINGLE_FRAME') && isGenericFallbackTemplate(tpl('WINNER_SINGLE_FRAME')!) && !templateHasMaster(tpl('WINNER_SINGLE_FRAME')!)) && (
               <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">{GENERIC_FALLBACK_LABEL} — poster memakai desain sederhana sampai master PSD dipasang di halaman Template.</p>
             )}
             {summary && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{summary}</p>}

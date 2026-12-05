@@ -230,7 +230,9 @@ export interface RenderDetail {
 
 /** A6 — template tanpa artwork/master PSD: render jatuh ke latar generik
  *  (bukan desain PSD resmi). Sertifikat punya desain kertas sendiri, jadi
- *  tidak dihitung fallback generik. */
+ *  tidak dihitung fallback generik. Ini soal jalur render canvas — jalur
+ *  generate PSD punya master bawaan sendiri (Route A, assetGenerator),
+ *  jadi label peringatan di halaman Aset juga memeriksa templateHasMaster. */
 export const isGenericFallbackTemplate = (template: EventTemplate): boolean =>
   template.templateType !== 'E_CERTIFICATE'
   && !template.customBackground

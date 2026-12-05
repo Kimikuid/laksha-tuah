@@ -5,7 +5,8 @@ import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select } from 
 import { useToast } from '../../components/ui'
 import { cleanupOrphanArtwork, resolveArtwork } from '../../lib/assetStore'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
-import { buildRows, buildRowsDetailed, downloadAllZip, downloadTypeZip, generateType, TEMPLATE_LABELS } from '../../lib/assetGenerator'
+import { buildRows, buildRowsDetailed, downloadAllZip, downloadTypeZip, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
+import { isBundledAssetKey } from '../../assets/masterPsd'
 import { getEvent } from '../../lib/utils'
 import type { GeneratedDesign, TemplateType } from '../../types'
 
@@ -52,7 +53,8 @@ export function AsetSemua() {
 
   const runType = async (type: TemplateType) => {
     const template = event?.templates.find((t) => t.templateType === type)
-    if (!template?.photopea?.assetKey) { toast(`${TEMPLATE_LABELS[type]}: master PSD belum di-upload.`, 'error'); return }
+    // Route A: master bawaan di situs sudah cukup — tidak wajib upload dulu.
+    if (!template || !templateHasMaster(template)) { toast(`${TEMPLATE_LABELS[type]}: template belum tersedia.`, 'error'); return }
     // A1: foto di-resolve dulu (mode GAS: rawPhotoUrl kosong).
     const resolvedRegs = await resolveRegistrationPhotos(state.registrations.filter((r) => r.eventId === eventId))
     const resolvedState = {
@@ -85,7 +87,7 @@ export function AsetSemua() {
 
   const runAll = async () => {
     setSummary('')
-    const configured = types.filter((t) => t.template?.photopea?.assetKey && t.rows > 0)
+    const configured = types.filter((t) => t.template && templateHasMaster(t.template) && t.rows > 0)
     if (!configured.length) { toast('Belum ada master PSD + data yang siap.', 'error'); return }
     const notes: string[] = []
     // A1: foto di-resolve sekali untuk semua jenis (mode GAS).
@@ -183,9 +185,9 @@ export function AsetSemua() {
             <div key={item.type} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-slate-800">{TEMPLATE_LABELS[item.type]}</p>
-                <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template?.photopea?.assetKey ? 'master siap' : 'master belum di-upload'}</p>
+                <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template ? (item.template.photopea?.assetKey ? (isBundledAssetKey(item.template.photopea.assetKey) ? 'master bawaan' : 'master siap') : 'master bawaan') : 'master belum di-upload'}</p>
               </div>
-              <Button size="sm" variant="ghost" onClick={() => runType(item.type)} disabled={!!busy || !item.template?.photopea?.assetKey || !item.rows}><Loader2 size={13} className={busy === item.type ? 'animate-spin' : 'hidden'} /> Generate</Button>
+              <Button size="sm" variant="ghost" onClick={() => runType(item.type)} disabled={!!busy || !item.template || !templateHasMaster(item.template) || !item.rows}><Loader2 size={13} className={busy === item.type ? 'animate-spin' : 'hidden'} /> Generate</Button>
               {zips[item.type]?.length ? <Button size="sm" onClick={async () => downloadTypeZip(item.type, await toZipFiles(zips[item.type]!))}><Package size={13} /> ZIP</Button> : null}
             </div>
           ))}

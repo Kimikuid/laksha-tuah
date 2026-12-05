@@ -31,10 +31,11 @@ import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesi
 import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
 import { buildFinance, costItemTotal } from '../src/lib/finance'
 import { buildSectionCsv } from '../src/lib/exportData'
-import { buildRows, buildRowsDetailed, generateType } from '../src/lib/assetGenerator'
-import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont } from '../src/lib/psdEngine'
+import { buildRows, buildRowsDetailed, generateType, templateHasMaster } from '../src/lib/assetGenerator'
+import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue } from '../src/lib/psdEngine'
+import { BUNDLED_MASTER_FILES, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey } from '../src/assets/masterPsd'
 import { downloadCertificate } from '../src/lib/certificate'
-import type { AppState, ContestEvent, Coupon, Registration, RegistrationPhoto, Winner } from '../src/types'
+import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, RegistrationPhoto, TemplateType, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
 import { Daftar, STEPS, PAYMENT_METHODS, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
@@ -3064,6 +3065,141 @@ test('psdFontStack memetakan font PSD ke stack web', () => {
   assert.match(psdFontStack('DejaVuSerif'), /Georgia/)
   assert.match(psdFontStack('Dancing Script'), /cursive/)
   assert.match(psdFontStack(undefined), /Inter/)
+  // v4: font master yang di-bundle dikembalikan family ASLI-nya (bukan substitusi).
+  assert.match(psdFontStack('Cinzel-Regular'), /Cinzel/)
+  assert.match(psdFontStack('EBGaramond-Regular'), /EB Garamond/)
+  assert.match(psdFontStack('PlayfairDisplay-Bold'), /Playfair Display/)
+  assert.match(psdFontStack('Montserrat-Bold'), /Montserrat/)
+})
+
+test('parseArcDef membaca JSON definisi busur + menolak yang rusak', () => {
+  const def = parseArcDef(JSON.stringify({ key: 'predikat_juara', center: [540, 920], radius: 790, span: 66, fontSize: 68, font: 'Playfair Display', psdFont: 'PlayfairDisplay-Bold', color: '#7c1d3e', metrics: { A: { ix0: 0, iy0: -50, w: 40, h: 50 } } }))
+  assert.ok(def)
+  assert.equal(def!.key, 'predikat_juara')
+  assert.deepEqual(def!.center, [540, 920])
+  assert.equal(def!.radius, 790)
+  assert.equal(def!.psdFont, 'PlayfairDisplay-Bold')
+  assert.equal(def!.metrics!.A.w, 40)
+  assert.equal(parseArcDef('bukan json'), null)
+  assert.equal(parseArcDef(JSON.stringify({ key: 'x' })), null)
+  assert.equal(parseArcDef(JSON.stringify({ key: 'x', center: [0, 0], radius: -1, span: 66, fontSize: 68, font: 'F' })), null)
+})
+
+test('computeArcLetters menempatkan huruf di busur yang sama untuk teks apa pun', () => {
+  const def = parseArcDef(JSON.stringify({ key: 'predikat_juara', center: [540, 920], radius: 790, span: 66, fontSize: 68, font: 'Playfair Display', color: '#7c1d3e' }))!
+  // Metrik tinta seragam 40x50 agar geometri bisa dicek eksak.
+  const measure = () => ({ ix0: 0, iy0: -50, w: 40, h: 50 })
+  const best = computeArcLetters(def, 'BEST OF THE BEST', measure)
+  assert.equal(best.length, 13)
+  assert.equal(best.map((l) => l.ch).join(''), 'BESTOFTHEBEST')
+  const juara = computeArcLetters(def, 'JUARA UMUM', measure)
+  assert.equal(juara.length, 9)
+  assert.equal(juara.map((l) => l.ch).join(''), 'JUARAUMUM')
+  // Semua pusat tinta harus di lingkaran yang sama (toleransi 1 px).
+  for (const letters of [best, juara]) {
+    for (const l of letters) {
+      const px = def.center[0] + def.radius * Math.sin(l.angle)
+      const py = def.center[1] - def.radius * Math.cos(l.angle)
+      const icx = l.ink.ix0 + l.ink.w / 2
+      const icy = l.ink.iy0 + l.ink.h / 2
+      const gx = l.tx + l.cos * icx - l.sin * icy
+      const gy = l.ty + l.sin * icx + l.cos * icy
+      assert.ok(Math.abs(gx - px) < 1 && Math.abs(gy - py) < 1, `huruf '${l.ch}' tidak di busur: (${gx},${gy}) vs (${px},${py})`)
+    }
+    // Sudut simetris di sekitar puncak busur (0°).
+    const angs = letters.map((l) => l.angle * 180 / Math.PI)
+    assert.ok(Math.abs(Math.min(...angs) + Math.max(...angs)) < 1, 'busur tidak simetris')
+  }
+  // Huruf yang metriknya tidak ada dilewati, bukan ditebak.
+  assert.equal(computeArcLetters(def, 'AB', (ch) => (ch === 'A' ? measure() : null)).length, 1)
+  assert.equal(computeArcLetters(def, '', measure).length, 0)
+})
+
+test('reflowTextValue membagi nilai baru mengikuti jumlah baris teks asli layer', () => {
+  // Kasus nyata v5: nama master 2 baris (pola 3/1 kata), nilai form 1 baris.
+  assert.equal(reflowTextValue('Kalandra M. Ryu\rShankara', 'Kalandra M. Ryu Shankara'), 'Kalandra M. Ryu\nShankara')
+  // Pemisah asli '\n' dan '\r\n' juga dikenali.
+  assert.equal(reflowTextValue('Kalandra M. Ryu\nShankara', 'Kalandra M. Ryu Shankara'), 'Kalandra M. Ryu\nShankara')
+  assert.equal(reflowTextValue('Kalandra M. Ryu\r\nShankara', 'Kalandra M. Ryu Shankara'), 'Kalandra M. Ryu\nShankara')
+  // Nama 2 kata → 1 kata per baris; nama 1 kata tidak dipaksa 2 baris.
+  assert.equal(reflowTextValue('Kalandra M. Ryu\rShankara', 'Budi Santoso'), 'Budi\nSantoso')
+  assert.equal(reflowTextValue('Kalandra M. Ryu\rShankara', 'Budi'), 'Budi')
+  // Nama panjang: semua kata dipertahankan, tetap 2 baris, tidak ada kata hilang.
+  const long = reflowTextValue('Kalandra M. Ryu\rShankara', 'Muhammad Al Fatih Rizky Ramadhan Putra')
+  assert.equal(long, 'Muhammad Al Fatih Rizky\nRamadhan Putra')
+  assert.equal(long.split('\n').join(' '), 'Muhammad Al Fatih Rizky Ramadhan Putra')
+  // Nilai yang sudah punya pemisah eksplisit (>= jumlah baris asli) dibiarkan.
+  assert.equal(reflowTextValue('Kalandra M. Ryu\rShankara', 'Budi Santoso\rSaputra'), 'Budi Santoso\rSaputra')
+  assert.equal(reflowTextValue('Kalandra M. Ryu\rShankara', 'Satu\nDua\nTiga'), 'Satu\nDua\nTiga')
+  // Teks asli 1 baris → nilai dibiarkan apa adanya.
+  assert.equal(reflowTextValue('Juara Umum', 'Best of the Best'), 'Best of the Best')
+  assert.equal(reflowTextValue('', 'Budi Santoso'), 'Budi Santoso')
+  // Idempotent: reflow hasil reflow = hasil yang sama.
+  const once = reflowTextValue('Kalandra M. Ryu\rShankara', 'Kalandra M. Ryu Shankara')
+  assert.equal(reflowTextValue(once, 'Kalandra M. Ryu Shankara'), once)
+  // Pola 3 baris: kata dibagi proporsional (2/2/1).
+  assert.equal(reflowTextValue('Satu Dua\nTiga Empat\nLima', 'A B C D E'), 'A B\nC D\nE')
+  // splitTextLines mengenali ketiga pemisah.
+  assert.deepEqual(splitTextLines('A\rB\nC\r\nD'), ['A', 'B', 'C', 'D'])
+})
+
+test('findClipLayer menemukan layer clip dari nama layer foto', () => {
+  const layers = [
+    { name: 'foto', canvas: null },
+    { name: 'foto_clip_arch', canvas: null },
+    { name: 'lain_clip', canvas: null },
+  ] as any
+  assert.equal(findClipLayer(layers, 'foto')?.name, 'foto_clip_arch')
+  assert.equal(findClipLayer(layers, 'lain')?.name, 'lain_clip')
+  assert.equal(findClipLayer(layers, 'tidak-ada'), undefined)
+})
+
+test('master bawaan: ke-15 jenis template punya berkas PSD bawaan + kunci stabil', () => {
+  const types: TemplateType[] = [
+    'PARTICIPANT_FRAME', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
+    'E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS',
+    'TEASER_OPENING', 'MAIN_BANNER', 'TERMS_SLIDE', 'CRITERIA_SLIDE',
+    'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER',
+  ]
+  assert.equal(Object.keys(BUNDLED_MASTER_FILES).length, 15)
+  for (const type of types) {
+    assert.ok(BUNDLED_MASTER_FILES[type]?.endsWith('.psd'), type)
+  }
+  assert.equal(BUNDLED_MASTER_FILES.PARTICIPANT_FRAME, 'master-sadar-kamera-v2.psd')
+  assert.equal(BUNDLED_MASTER_FILES.WINNER_SINGLE_FRAME, 'master-winner-single-frame.psd')
+  assert.equal(BUNDLED_MASTER_FILES.E_CERTIFICATE, 'master-e-certificate.psd')
+  // Kunci bawaan stabil lintas browser dan round-trip ke nama file.
+  const key = bundledAssetKey('WINNER_SINGLE_FRAME')
+  assert.equal(key, 'bundled:master-winner-single-frame.psd')
+  assert.equal(isBundledAssetKey(key), true)
+  assert.equal(bundledFileFromKey(key), 'master-winner-single-frame.psd')
+  assert.equal(isBundledAssetKey('art-123'), false)
+  assert.equal(isBundledAssetKey(undefined), false)
+  assert.equal(bundledFileFromKey('art-123'), undefined)
+})
+
+test('defaultMappingForLayers memetakan token yang ada + slot foto grid', () => {
+  assert.deepEqual(
+    defaultMappingForLayers(['Background', 'foto', 'nama_anak', 'nomor_peserta', 'kategori', 'predikat_juara', 'tema_event']),
+    { foto: 'foto', nama_anak: 'nama_anak', nomor_peserta: 'nomor_peserta', kategori: 'kategori', predikat_juara: 'predikat_juara', tema_event: 'tema_event' },
+  )
+  // Grid: tidak ada token nama/nomor — hanya tema + slot foto yang dipetakan.
+  assert.deepEqual(
+    defaultMappingForLayers(['Background', 'foto_1', 'foto_2', 'tema_event']),
+    { tema_event: 'tema_event', foto_1: 'foto_1', foto_2: 'foto_2' },
+  )
+  assert.deepEqual(defaultMappingForLayers([]), {})
+})
+
+test('templateHasMaster: master bawaan dihitung siap walau tanpa photopea', () => {
+  const base = {
+    id: 'tpl-1', eventId: 1, canvasWidth: 1080, canvasHeight: 1350,
+    layoutConfig: { photoBox: { x: 0, y: 0, width: 0, height: 0, shape: 'RECT' }, texts: [] },
+    updatedAt: '',
+  } as EventTemplate
+  assert.equal(templateHasMaster({ ...base, templateType: 'WINNER_SINGLE_FRAME' }), true)
+  assert.equal(templateHasMaster({ ...base, templateType: 'WINNER_SINGLE_FRAME', photopea: { assetKey: 'art-1', layers: {} } }), true)
+  assert.equal(templateHasMaster(undefined), false)
 })
 
 test('mostCommonColor memilih warna terbanyak (kuantisasi 3 bit)', () => {
@@ -3554,6 +3690,19 @@ test('A9: render PSD mengosongkan layer data pribadi yang tidak terpetakan (buka
   assert.equal(detail.blankedLayers.includes('judul'), false)
   assert.equal(isSubstitutedPsdFont('DejaVuSans'), true)
   assert.equal(isSubstitutedPsdFont('Inter'), false)
+  // v4: font master yang di-bundle TIDAK disubstitusi.
+  assert.equal(isBundledPsdFont('Cinzel-Regular'), true)
+  assert.equal(isBundledPsdFont('EBGaramond-Regular'), true)
+  assert.equal(isBundledPsdFont('PlayfairDisplay-Bold'), true)
+  assert.equal(isBundledPsdFont('DejaVuSans'), false)
+  assert.equal(isSubstitutedPsdFont('Cinzel-Regular'), false)
+  assert.equal(isSubstitutedPsdFont('PlayfairDisplay-Bold'), false)
+  assert.equal(isSubstitutedPsdFont('EBGaramond-Regular'), false)
+})
+
+test('v4: ensurePsdFonts resolve tanpa document/FontFace (Node/test)', async () => {
+  await ensurePsdFonts()
+  await ensurePsdFonts()
 })
 
 test('A11: jejak audit aset tercatat lokal dan bisa dibaca pekerja store', () => {

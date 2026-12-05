@@ -9,7 +9,7 @@ import { loadMasterBytes } from '../../lib/assetGenerator'
 import { bytesToDataUrl, downloadDataUrl, isApprovedStatus, readFileAsDataURL, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { generateDesign, readPsdLayers, renderPsdPng, type PsdLayer } from '../../lib/psdEngine'
-import { loadMasterPsdBytes, MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME } from '../../assets/masterPsd'
+import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKey, bundledMasterFile, isBundledAssetKey, loadBundledMasterBytes } from '../../assets/masterPsd'
 import type { EventTemplate, TextKey } from '../../types'
 
 const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
@@ -21,6 +21,13 @@ const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
   { id: 'TROPHY_STICKER_1_LEG', label: 'Stiker Piala 1 Kaki' },
   { id: 'TROPHY_STICKER_2_LEGS', label: 'Stiker Piala 2 Kaki' },
   { id: 'TROPHY_STICKER_4_LEGS', label: 'Stiker Piala 4 Kaki' },
+  { id: 'TEASER_OPENING', label: 'Teaser Opening' },
+  { id: 'MAIN_BANNER', label: 'Banner Utama' },
+  { id: 'TERMS_SLIDE', label: 'Slide Syarat' },
+  { id: 'CRITERIA_SLIDE', label: 'Slide Kriteria' },
+  { id: 'ANTI_ZONK_POSTER', label: 'Poster Anti Zonk' },
+  { id: 'GIVEAWAY_POSTER', label: 'Poster Giveaway' },
+  { id: 'CLOSE_BANNER', label: 'Banner Penutup' },
 ]
 
 const TOKENS: { key: TextKey | 'foto'; label: string }[] = [
@@ -36,6 +43,7 @@ const SAMPLE_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="
 
 const dims: Partial<Record<EventTemplate['templateType'], [number, number]>> = {
   // Frame Peserta mengikuti master PSD v2 "Sadar Kamera": kanvas persegi 1254×1254.
+  // Tujuh jenis SOP (teaser/banner/slide/poster) memakai ukuran baku 1080×1350.
   PARTICIPANT_FRAME: [1254, 1254], WINNER_SINGLE_FRAME: [1080, 1350],
   GRID_20_GOLDEN_TICKET: [1080, 1350], GRID_20_VOUCHER: [1080, 1350],
   E_CERTIFICATE: [2480, 3508], TROPHY_STICKER_1_LEG: [1200, 1600],
@@ -44,9 +52,9 @@ const dims: Partial<Record<EventTemplate['templateType'], [number, number]>> = {
 
 const newDraft = (eventId: number, type: EventTemplate['templateType']): EventTemplate => ({
   id: uid('tpl'), eventId, templateType: type,
-  // ADAPTASI: TemplateType lt2 punya 7 varian tambahan yang tidak ada di
-  // live (TEASER_OPENING dkk.); dims hanya memuat 8 tipe live — tipe lain
-  // memakai ukuran baku 1080×1350. Layar ini hanya menawarkan 8 tipe live.
+  // Semua 15 jenis punya master bawaan (Route A); dims memuat 8 tipe utama
+  // — 7 tipe SOP memakai ukuran baku 1080×1350. Kanvas disesuaikan lagi
+  // dari PSD saat master bawaan dipasang.
   canvasWidth: (dims[type] ?? [1080, 1350])[0], canvasHeight: (dims[type] ?? [1080, 1350])[1],
   layoutConfig: {
     photoBox: { x: 14, y: 12, width: 72, height: 66, shape: 'RECT' },
@@ -141,12 +149,13 @@ export function Template() {
           // dan tetap jalan tanpa internet, tidak lagi menunggu Photopea.
           // Byte master diambil dari cache bersama loadMasterBytes, jadi
           // perubahan mapping tidak mengunduh ulang 3,5 MB setiap kali.
+          // Route A: kunci bawaan `bundled:` jatuh ke berkas master di situs.
           // ADAPTASI KONFLIK renderPsdPng: live mengembalikan
           // Promise<ArrayBuffer> lalu dibungkus bytesToDataUrl; lt2
           // mengembalikan Promise<string> (data URL) — dipakai langsung.
           // (Jangan ubah signature renderPsdPng lt2; untuk PSD+PNG
           // sekaligus, testOne di bawah sudah memakai generateDesign.)
-          url = await renderPsdPng(await loadMasterBytes(masterKey), values, photoList)
+          url = await renderPsdPng(await loadMasterBytes(masterKey, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)), values, photoList)
         } else {
           url = draft.templateType.startsWith('GRID_20')
             ? await renderGrid20(draft, samplePhotos.length ? samplePhotos : Array(20).fill(SAMPLE_PHOTO), '20 GOLDEN TICKET', data.tema_event ?? '', 0.22)
@@ -182,25 +191,27 @@ export function Template() {
     catch { toast('Gagal memuat PSD.', 'error') }
   }
 
-  // Pasang master PSD v2 "Sadar Kamera" (desain ulang dari nol; berkasnya
-  // aset biner terpisah yang diunduh on-demand lewat loadMasterPsdBytes,
-  // bukan lagi base64 di dalam bundle JS) sebagai PARTICIPANT_FRAME: simpan
-  // PSD sebagai blob, baca layer-nya, petakan 6 token dinamis, lalu simpan
-  // template ke server supaya langsung bisa dipakai generate aset peserta.
-  const installV2 = async (auto: boolean) => {
+  // Pasang master PSD bawaan (Route A) untuk jenis template yang sedang
+  // dipilih: berkas diambil dari situs itu sendiri (public/templates/),
+  // layer dibaca, 6 token dinamis dipetakan otomatis, lalu template
+  // disimpan ke server supaya langsung bisa dipakai generate di perangkat
+  // mana pun — tanpa upload manual dan tanpa menyimpan blob PSD ke
+  // IndexedDB browser ini (kunci aset `bundled:<namaFile>` stabil lintas
+  // browser; byte-nya selalu diambil dari situs saat generate).
+  const installBundled = async (auto: boolean) => {
     setBusy(true)
-    let step = 'mengunduh file PSD'
+    const fileName = bundledMasterFile(type)
+    const label = TYPES.find((t) => t.id === type)?.label ?? type
+    let step = 'mengunduh file master bawaan'
     try {
-      const buffer = await loadMasterPsdBytes()
-      const bytes = new Uint8Array(buffer)
-      const blob = new Blob([bytes], { type: 'image/vnd.adobe.photoshop' })
+      const buffer = await loadBundledMasterBytes(fileName)
       step = 'membaca file PSD'
-      const dataUrl = await readFileAsDataURL(blob as File)
-      step = 'mengunggah PSD ke server'
-      const key = await saveArtwork(blob, dataUrl)
-      step = 'membaca layer PSD'
       const result = readPsdLayers(buffer)
-      const mapped = { ...MASTER_PSD_DEFAULT_LAYERS, ...autoMap(result.layers) }
+      const layerNames = new Set(result.layers.map((l) => l.name))
+      const mapped = Object.fromEntries(
+        Object.entries({ ...MASTER_PSD_DEFAULT_LAYERS, ...autoMap(result.layers) })
+          .filter(([, layer]) => layerNames.has(layer)),
+      )
       const fotoLayer = result.layers.find((l) => l.name === (mapped.foto ?? 'foto'))
       const box = fotoLayer
         ? {
@@ -208,18 +219,18 @@ export function Template() {
           width: Math.round(fotoLayer.bounds.width), height: Math.round(fotoLayer.bounds.height),
           shape: 'RECT' as const,
         }
-        : { ...draft.layoutConfig.photoBox, x: 48, y: 196, width: 554, height: 620, shape: 'RECT' as const }
+        : { ...draft.layoutConfig.photoBox, shape: 'RECT' as const }
       const next: EventTemplate = {
         ...draft,
         canvasWidth: result.width,
         canvasHeight: result.height,
-        artworkKey: key,
+        artworkKey: bundledAssetKey(type),
         customBackground: true,
         photopea: {
-          assetKey: key,
+          assetKey: bundledAssetKey(type),
           layers: mapped,
           photoBounds: { x: box.x, y: box.y, width: box.width, height: box.height },
-          fileName: MASTER_PSD_FILE_NAME,
+          fileName,
         },
         layoutConfig: { ...draft.layoutConfig, photoBox: box },
         updatedAt: new Date().toISOString(),
@@ -229,37 +240,37 @@ export function Template() {
       setDraft(next)
       const saveRes = await saveTemplate(next)
       if (!saveRes.ok) {
-        setStatus(`Master PSD v2 terpasang di browser, tetapi gagal tersimpan ke server: ${saveRes.message}`)
+        setStatus(`Master bawaan ${label} terpasang di browser, tetapi gagal tersimpan ke server: ${saveRes.message}`)
         toast(saveRes.message, 'error')
         return
       }
-      setStatus(`Master PSD v2 "Sadar Kamera" terpasang sebagai Frame Peserta — ${result.width}×${result.height}px, ${result.layers.length} layer terbaca, ${Object.keys(mapped).length} token terpetakan & template tersimpan. Layer usia, domisili, biaya daftar & baris hadiah adalah teks statis di PSD (edit manual di Photoshop/Photopea bila perlu diganti).`)
-      toast(auto ? 'Master PSD v2 Sadar Kamera terpasang otomatis.' : 'Master PSD v2 Sadar Kamera terpasang & tersimpan.')
+      setStatus(`Master bawaan ${label} terpasang — ${result.width}×${result.height}px, ${result.layers.length} layer terbaca, ${Object.keys(mapped).length} token terpetakan & template tersimpan. Master tersimpan di situs, jadi Admin di perangkat lain bisa langsung generate tanpa upload.`)
+      toast(auto ? `Master bawaan ${label} terpasang otomatis.` : `Master bawaan ${label} terpasang & tersimpan.`)
     } catch (error) {
       const detail = (error as { detail?: string } | null)?.detail
-      setStatus(`Gagal memasang master PSD v2 pada tahap ${step}: ${error instanceof Error ? error.message : 'kesalahan tidak dikenal'}${detail ? ` (${detail})` : ''}`)
-      toast('Gagal memasang master PSD v2.', 'error')
+      setStatus(`Gagal memasang master bawaan ${label} pada tahap ${step}: ${error instanceof Error ? error.message : 'kesalahan tidak dikenal'}${detail ? ` (${detail})` : ''}`)
+      toast(`Gagal memasang master bawaan ${label}.`, 'error')
     } finally { setBusy(false) }
   }
 
-  const useSample = () => { void installV2(false) }
+  const useSample = () => { void installBundled(false) }
 
-  // Pemasangan otomatis sekali per event: Frame Peserta yang belum memakai
+  // Pemasangan otomatis sekali per event: jenis template yang belum memakai
   // master kustom lain (atau masih master contoh lama) langsung dipasangi
-  // PSD v2 agar bisa dicoba tanpa upload manual. Master kustom milik Owner
-  // (nama file lain) tidak pernah ditimpa.
-  const v2TriedRef = useRef<Set<string>>(new Set())
+  // master bawaannya agar bisa dicoba tanpa upload manual. Master kustom
+  // milik Owner (nama file lain) tidak pernah ditimpa.
+  const bundledTriedRef = useRef<Set<string>>(new Set())
   useEffect(() => {
-    if (type !== 'PARTICIPANT_FRAME' || !eventId || busy) return
+    if (!eventId || busy) return
     if (draft !== loadedDraftRef.current) return
     if (draft.eventId !== eventId || draft.templateType !== type) return
     const key = `${eventId}:${type}`
-    if (v2TriedRef.current.has(key)) return
+    if (bundledTriedRef.current.has(key)) return
     const fileName = draft.photopea?.fileName
-    if (fileName === MASTER_PSD_FILE_NAME) return
-    if (draft.photopea?.assetKey && fileName !== 'master-peserta.psd') return
-    v2TriedRef.current.add(key)
-    void installV2(true)
+    if (fileName === bundledMasterFile(type)) return
+    if (draft.photopea?.assetKey && !isBundledAssetKey(draft.photopea.assetKey) && fileName !== 'master-peserta.psd') return
+    bundledTriedRef.current.add(key)
+    void installBundled(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventId, type, draft])
 
@@ -268,7 +279,7 @@ export function Template() {
     if (!key) { toast('Upload master PSD dulu.', 'error'); return }
     setBusy(true)
     try {
-      const result = readPsdLayers(await loadMasterBytes(key))
+      const result = readPsdLayers(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)))
       const mapped = autoMap(result.layers)
       setLayers(result.layers)
       setMapping((prev) => ({ ...mapped, ...prev }))
@@ -346,7 +357,7 @@ export function Template() {
           : []
       // Satu parse master menghasilkan PNG (dirender lokal) + PSD editable;
       // keduanya langsung diunduh sebagai bukti uji berhasil sampai download.
-      const { psdBytes, pngBytes } = await generateDesign(await loadMasterBytes(key), values, photoList)
+      const { psdBytes, pngBytes } = await generateDesign(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)), values, photoList)
       const safeName = registration.childFullName.replace(/[^a-z0-9]+/gi, '-')
       setPreview(bytesToDataUrl(pngBytes, 'image/png'))
       downloadDataUrl(bytesToDataUrl(pngBytes, 'image/png'), `uji-${safeName}.png`)
@@ -389,19 +400,24 @@ export function Template() {
             <p className="text-sm font-semibold text-slate-700">Master Desain</p>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()}><FileUp size={14} /> Upload PSD</Button>
-              <Button size="sm" variant="ghost" onClick={useSample} disabled={busy}><FileUp size={14} /> Master v2 Sadar Kamera</Button>
+              <Button size="sm" variant="ghost" onClick={useSample} disabled={busy}><FileUp size={14} /> Master Bawaan</Button>
               <Button size="sm" onClick={readLayers} disabled={busy || !draft.photopea?.assetKey}>{busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpFromLine size={14} />} Baca Layer</Button>
             </div>
           </div>
           <input ref={masterRef} type="file" accept=".psd" hidden onChange={onMaster} />
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-            {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang master v2 "Sadar Kamera".'}
+            {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang Master Bawaan.'}
             <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
-            {/* A2: label jujur — file master PSD (blob) hanya ada di
-                browser ini; yang tersimpan ke server hanya pemetaan layer
-                + layout template. Admin di perangkat lain tetap butuh
-                file PSD yang sama untuk generate. */}
-            <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">File master PSD hanya tersimpan di browser ini — pemetaan layer &amp; layout tersimpan ke server, tetapi file PSD-nya belum tersimpan bersama.</p>
+            {/* A2: label jujur — master bawaan tersimpan di situs dan bisa
+                dipakai generate di perangkat mana pun; master kustom yang
+                di-upload hanya ada di browser ini (file PSD-nya belum
+                tersimpan bersama; yang tersimpan ke server hanya pemetaan
+                layer + layout template). */}
+            {draft.photopea?.assetKey && isBundledAssetKey(draft.photopea.assetKey) ? (
+              <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">Master bawaan tersimpan di situs — Admin di perangkat lain bisa langsung generate tanpa upload.</p>
+            ) : (
+              <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">File master PSD hanya tersimpan di browser ini — pemetaan layer &amp; layout tersimpan ke server, tetapi file PSD-nya belum tersimpan bersama.</p>
+            )}
             {draft.photopea?.fileName === MASTER_PSD_FILE_NAME && (
               <p className="mt-2 rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-800">
                 Master PSD v2 terpasang: desain ulang dari nol di grid presisi 1254×1254 (50 layer, 30 teks editable, tanpa latar poster lama, tidak ada teks bertabrakan). Token foto, nama, nomor, kategori, predikat & tema terpetakan otomatis; layer usia, domisili, biaya daftar & baris hadiah adalah teks statis di dalam PSD.

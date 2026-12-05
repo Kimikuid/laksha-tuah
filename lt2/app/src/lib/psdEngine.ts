@@ -16,6 +16,300 @@ export interface PsdPhoto {
   dataUrl: string
 }
 
+/* ============================================================================
+ * CLIP BENTUK & TEKS MELENGKUNG — master benaran (2026-12-04)
+ *
+ * Dua fitur yang dulu diklaim mustahil di engine lt2 — DIBUKTIKAN BISA lewat
+ * probe Node (ag-psd 34.2.3 + @napi-rs/canvas), BUKAN dari klaim laporan v2:
+ *
+ * 1. CLIP FOTO MENGIKUTI BENTUK (mis. arch): TIGA mekanisme yang saling
+ *    menguatkan, semuanya teruji round-trip writePsd → readPsd:
+ *    a. PIKSEL PRE-CLIP — foto di-cover-fit lalu di-mask dengan bentuk
+ *       (destination-in) SEBELUM disisipkan, jadi piksel layer-nya sendiri
+ *       sudah berbentuk arch; tampil benar di viewer mana pun, tanpa
+ *       bergantung pada mask/clipping PSD.
+ *    b. LAYER MASK (`layer.mask`) — siluet bentuk disimpan sebagai mask
+ *       user (channel -2). Probe 1a: mask bertahan di writePsd (nilainya
+ *       di kanal RGB saat dibaca ulang: 255 di dalam, 0 di luar).
+ *       Klaim v2 bahwa "mask ag-psd tidak bertahan" SALAH — probe lama
+ *       memakai `additionalInfo.mask`, bukan `layer.mask`.
+ *    c. CLIPPING GROUP (`layer.clipping = true`) — flag ini dibaca/ditulis
+ *       ag-psd sebagai 1 byte dan round-trip (probe 1b); Photoshop
+ *       memotong layer ke layer dasar di bawahnya sesuai spesifikasi PSD.
+ *    Bentuk clip DIDEFINISIKAN DI MASTER, bukan hardcode di engine: layer
+ *    raster (biasanya hidden) bernama `<nama_foto>_clip_arch` (atau
+ *    `<nama_foto>_clip`) — kanvas alpha-nya = bentuk clip, bounds-nya =
+ *    kotak foto. Template lain tinggal menambah layer seperti itu.
+ *
+ * 2. TEKS MELENGKUNG DINAMIS: warp ag-psd TIDAK dipakai — ag-psd tidak
+ *    me-raster teks sama sekali (tidak ada fillText di bundle-nya) dan
+ *    writePsd({invalidateTextLayers:true}) membuang blok Txt2 tempat warp
+ *    tinggal. Yang dipakai: huruf per huruf sebagai layer teks berotasi
+ *    (pola v2 yang terbukti), TAPI kini diregenerasi dari nilai baru:
+ *    - Geometri + metrik tinta disimpan di master sebagai layer teks
+ *      hidden bernama `arcdef_<key>` berisi JSON (pusat, radius, span,
+ *      font, warna, + tabel metrik tinta per huruf yang diukur saat build
+ *      dengan font ASLI — jadi posisi huruf di runtime sama persis dengan
+ *      di Photoshop, tanpa perlu mengukur font di browser).
+ *    - `computeArcLetters()` (murni, tanpa canvas) menghitung posisi/
+ *      rotasi tiap huruf dari nilai baru — "JUARA UMUM" melengkung dengan
+ *      busur yang sama seperti "BEST OF THE BEST" (probe 2: 9/9 huruf
+ *      punya tinta marun di komposit, transform round-trip).
+ *    - Bila master lama tanpa arcdef (mis. v2): geometri dipulihkan dari
+ *      layer `arc_01..` yang ada (pusat/radius dihitung dari transform +
+ *      pusat tinta — akurat ±1%), lalu diregenerasi dengan pengukuran
+ *      huruf di runtime (font pengganti — posisi mendekati, bukan persis).
+ * ========================================================================== */
+
+/** Metrik tinta satu huruf: kotak tinta relatif terhadap origin teks
+ *  (x = kiri, y = 0 di baseline, negatif ke atas). */
+export interface ArcInkMetrics { ix0: number; iy0: number; w: number; h: number }
+
+/** Definisi satu teks melengkung, disimpan sebagai JSON di layer teks
+ *  hidden `arcdef_<key>` di master. */
+export interface ArcDef {
+  key: string
+  center: [number, number]
+  radius: number
+  /** Rentang TOTAL busur dalam derajat (ujung-ke-ujung, termasuk setengah
+   *  langkah di kedua ujung — sama seperti ARC_SPAN di build script). */
+  span: number
+  fontSize: number
+  font: string
+  /** Nama font seperti tersimpan di PSD (mis. 'PlayfairDisplay-Bold'). */
+  psdFont?: string
+  weight?: number
+  color?: string
+  /** Lebar relatif spasi dalam satuan "lebar huruf" (v2: 0.55). */
+  spaceWidth?: number
+  /** Metrik tinta per huruf, diukur saat build dengan font asli. */
+  metrics?: Record<string, ArcInkMetrics>
+}
+
+export interface ArcLetter {
+  ch: string
+  /** Sudut huruf dalam radian; 0 = tegak di puncak busur. */
+  angle: number
+  cos: number
+  sin: number
+  /** Translasi transform layer (lihat computeArcLetters). */
+  tx: number
+  ty: number
+  ink: ArcInkMetrics
+  bounds: { x: number; y: number; width: number; height: number }
+}
+
+export const ARCDEF_PREFIX = 'arcdef_'
+export const ARC_LETTER_PREFIX = 'arc_'
+
+export const parseArcDef = (text: string): ArcDef | null => {
+  try {
+    const raw = JSON.parse(text) as Partial<ArcDef>
+    if (typeof raw.key !== 'string' || !raw.key) return null
+    if (!Array.isArray(raw.center) || raw.center.length !== 2) return null
+    if (typeof raw.radius !== 'number' || raw.radius <= 0) return null
+    if (typeof raw.span !== 'number' || raw.span <= 0) return null
+    if (typeof raw.fontSize !== 'number' || raw.fontSize <= 0) return null
+    if (typeof raw.font !== 'string' || !raw.font) return null
+    return {
+      key: raw.key,
+      center: [Number(raw.center[0]), Number(raw.center[1])],
+      radius: raw.radius,
+      span: raw.span,
+      fontSize: raw.fontSize,
+      font: raw.font,
+      psdFont: typeof raw.psdFont === 'string' ? raw.psdFont : undefined,
+      weight: typeof raw.weight === 'number' ? raw.weight : 700,
+      color: typeof raw.color === 'string' ? raw.color : '#7c1d3e',
+      spaceWidth: typeof raw.spaceWidth === 'number' ? raw.spaceWidth : 0.55,
+      metrics: raw.metrics && typeof raw.metrics === 'object' ? raw.metrics : undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Geometri busur MURNI (tanpa canvas): dari definisi + teks baru, hitung
+ * posisi/rotasi tiap huruf. Algoritma = build script v2: tiap huruf bobot
+ * 1 (spasi = spaceWidth), langkah sudut = span / totalBobot, huruf ke-i
+ * berpusat di sudut -span/2 + (akumulasi + bobot/2) * langkah; jangkar =
+ * pusat tinta huruf tepat di titik busur (pusat + radius * (sin, -cos)).
+ * Huruf yang metriknya tidak terukur dilewati (bukan ditebak).
+ */
+export const computeArcLetters = (
+  def: ArcDef,
+  text: string,
+  measure: (ch: string) => ArcInkMetrics | null,
+): ArcLetter[] => {
+  const clean = text.toUpperCase()
+  const spaceW = def.spaceWidth ?? 0.55
+  let totalW = 0
+  for (const ch of clean) totalW += ch === ' ' ? spaceW : 1
+  if (totalW <= 0) return []
+  const stepDeg = def.span / totalW
+  const [cx, cy] = def.center
+  const out: ArcLetter[] = []
+  let acc = 0
+  for (const ch of clean) {
+    const w = ch === ' ' ? spaceW : 1
+    const angleDeg = -def.span / 2 + (acc + w / 2) * stepDeg
+    const angle = angleDeg * Math.PI / 180
+    acc += w
+    if (ch === ' ') continue
+    const ink = measure(ch)
+    if (!ink) continue
+    const cos = Math.cos(angle)
+    const sin = Math.sin(angle)
+    const px = cx + def.radius * Math.sin(angle)
+    const py = cy - def.radius * Math.cos(angle)
+    const icx = ink.ix0 + ink.w / 2
+    const icy = ink.iy0 + ink.h / 2
+    // M = [cos, sin, -sin, cos]; T = P - M * pusatTinta.
+    const tx = px - (cos * icx - sin * icy)
+    const ty = py - (sin * icx + cos * icy)
+    const corners = [
+      [ink.ix0, ink.iy0], [ink.ix0 + ink.w, ink.iy0],
+      [ink.ix0, ink.iy0 + ink.h], [ink.ix0 + ink.w, ink.iy0 + ink.h],
+    ].map(([x, y]) => [tx + cos * x - sin * y, ty + sin * x + cos * y])
+    const x0 = Math.floor(Math.min(...corners.map((p) => p[0])) - 2)
+    const y0 = Math.floor(Math.min(...corners.map((p) => p[1])) - 2)
+    const x1 = Math.ceil(Math.max(...corners.map((p) => p[0])) + 2)
+    const y1 = Math.ceil(Math.max(...corners.map((p) => p[1])) + 2)
+    out.push({ ch, angle, cos, sin, tx, ty, ink, bounds: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } })
+  }
+  return out
+}
+
+/** Layer bentuk clip untuk sebuah layer foto: `<nama>_clip_arch` / `<nama>_clip`. */
+export const findClipLayer = (layers: Layer[] | undefined, photoLayerName: string): Layer | undefined => {
+  for (const name of [`${photoLayerName}_clip_arch`, `${photoLayerName}_clip`]) {
+    const found = findLayer(layers, name)
+    if (found) return found
+  }
+  return undefined
+}
+
+/** Semua layer teks di pohon (rekursif, urutan dokumen). */
+const collectLayers = (layers: Layer[] | undefined, out: Layer[]): void => {
+  for (const layer of layers ?? []) {
+    out.push(layer)
+    if (layer.children) collectLayers(layer.children, out)
+  }
+}
+
+const isArcLetterLayer = (name: string): boolean => /^arc_\d+$/.test(name) || /^arc_[a-z0-9_]+_\d+$/.test(name)
+const isArcDefLayer = (name: string): boolean => name.startsWith(ARCDEF_PREFIX)
+
+/** Ukur metrik tinta satu huruf di runtime (fallback bila arcdef tidak
+ *  membawa tabel metrik): gambar huruf dengan font pengganti lalu scan
+ *  alpha — sama seperti measureInk di build script. */
+const measureCharInkRuntime = (ch: string, fontSize: number, family: string, weight: number): ArcInkMetrics | null => {
+  const cv = document.createElement('canvas')
+  cv.width = 4200
+  cv.height = 800
+  const c = cv.getContext('2d')
+  if (!c) return null
+  c.font = `${weight} ${fontSize}px ${psdFontStack(family)}`
+  c.fillStyle = '#000'
+  c.textAlign = 'left'
+  c.textBaseline = 'alphabetic'
+  c.fillText(ch, 10, 400)
+  const d = c.getImageData(0, 0, 4200, 800).data
+  let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1
+  for (let y = 0; y < 800; y++) for (let x = 0; x < 4200; x++) {
+    if (d[(y * 4200 + x) * 4 + 3] > 10) {
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+    }
+  }
+  if (x1 < 0) return null
+  return { ix0: x0 - 10, iy0: y0 - 400, w: x1 - x0 + 1, h: y1 - y0 + 1 }
+}
+
+/**
+ * Fallback master lama (tanpa arcdef): pulihkan geometri busur dari layer
+ * `arc_01..` yang ada. Pusat tinta tiap huruf dihitung dari bbox alpha
+ * kanvasnya + transform-nya; pusat & radius lingkaran diselesaikan dari
+ * dua huruf (P = C + R*(sin θ, -cos θ)). Akurat ±1% (probe 2) — cukup
+ * untuk regenerasi, tapi kalah persis dari arcdef.
+ */
+export const recoverArcDef = (layers: Layer[] | undefined, key: string): ArcDef | null => {
+  const flat: Layer[] = []
+  collectLayers(layers, flat)
+  const arc = flat.filter((l) => isArcLetterLayer(l.name ?? '') && l.text && l.canvas)
+  if (arc.length < 2) return null
+  const pts: Array<{ ang: number; px: number; py: number; size: number; font: string; color: { r: number; g: number; b: number } }> = []
+  for (const l of arc) {
+    const t = l.text?.transform
+    if (!t || t.length < 6) continue
+    const ang = Math.atan2(t[1], t[0])
+    const cv = l.canvas as HTMLCanvasElement
+    const ctx = cv.getContext('2d')
+    if (!ctx) continue
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data
+    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1
+    for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
+      if (d[(y * cv.width + x) * 4 + 3] > 10) {
+        if (x < x0) x0 = x
+        if (x > x1) x1 = x
+        if (y < y0) y0 = y
+        if (y > y1) y1 = y
+      }
+    }
+    if (x1 < 0) continue
+    const style = l.text?.style
+    const fc = style?.fillColor as { r?: number; g?: number; b?: number; fr?: number; fg?: number; fb?: number } | undefined
+    const col = fc && typeof fc.r === 'number'
+      ? { r: Math.round(fc.r), g: Math.round(fc.g ?? 0), b: Math.round(fc.b ?? 0) }
+      : fc && typeof fc.fr === 'number'
+        ? { r: Math.round(fc.fr * 255), g: Math.round((fc.fg ?? 0) * 255), b: Math.round((fc.fb ?? 0) * 255) }
+        : { r: 124, g: 29, b: 62 }
+    pts.push({
+      ang,
+      px: (l.left ?? 0) + x0 + (x1 - x0 + 1) / 2,
+      py: (l.top ?? 0) + y0 + (y1 - y0 + 1) / 2,
+      size: style?.fontSize ?? 68,
+      font: style?.font?.name ?? 'Playfair Display',
+      color: col,
+    })
+  }
+  if (pts.length < 2) return null
+  const a = pts[0]
+  const b = pts[pts.length - 1]
+  const dx = a.px - b.px
+  const dy = a.py - b.py
+  const ux = Math.sin(a.ang) - Math.sin(b.ang)
+  const uy = -(Math.cos(a.ang) - Math.cos(b.ang))
+  const denom = Math.hypot(ux, uy)
+  if (denom < 1e-6) return null
+  const radius = Math.hypot(dx, dy) / denom
+  const cx = a.px - radius * Math.sin(a.ang)
+  const cy = a.py + radius * Math.cos(a.ang)
+  const angs = pts.map((p) => p.ang * 180 / Math.PI)
+  const spanCenters = Math.max(...angs) - Math.min(...angs)
+  // span total = rentang pusat + satu langkah (langkah = span / totalBobot,
+  // totalBobot tidak diketahui dari huruf lama — pakai rentang pusat +
+  // selisih sudut rata-rata sebagai perkiraan satu langkah).
+  const stepAvg = pts.length > 1 ? spanCenters / (pts.length - 1) : 5
+  const first = a.color
+  const toHex = (n: number): string => n.toString(16).padStart(2, '0')
+  return {
+    key,
+    center: [cx, cy],
+    radius,
+    span: spanCenters + stepAvg,
+    fontSize: a.size,
+    font: a.font,
+    weight: 700,
+    color: `#${toHex(first.r)}${toHex(first.g)}${toHex(first.b)}`,
+    spaceWidth: 0.55,
+  }
+}
+
+
 const boundsOf = (layer: Layer) => ({
   x: layer.left ?? 0,
   y: layer.top ?? 0,
@@ -89,6 +383,36 @@ const photoCanvas = async (dataUrl: string, box: PsdLayer['bounds']) => {
   return canvas
 }
 
+/**
+ * Foto cover-fit ke kotak clip, lalu di-mask dengan bentuk clip
+ * (destination-in memakai kanvas alpha layer `<foto>_clip_arch`).
+ * Tanpa clipCanvas → cover-fit persegi biasa (perilaku lama).
+ * Foto contoh di master dibuat dengan fungsi yang sama — preview master =
+ * hasil generate yang sebenarnya.
+ */
+const photoCanvasClipped = async (
+  dataUrl: string,
+  box: PsdLayer['bounds'],
+  clipCanvas?: HTMLCanvasElement | null,
+): Promise<HTMLCanvasElement> => {
+  const img = await loadImage(dataUrl)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(box.width))
+  canvas.height = Math.max(1, Math.round(box.height))
+  const ctx = canvas.getContext('2d')!
+  const scale = Math.max(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight)
+  const w = img.naturalWidth * scale
+  const h = img.naturalHeight * scale
+  ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h)
+  if (clipCanvas) {
+    ctx.save()
+    ctx.globalCompositeOperation = 'destination-in'
+    ctx.drawImage(clipCanvas, 0, 0, canvas.width, canvas.height)
+    ctx.restore()
+  }
+  return canvas
+}
+
 const findLayer = (layers: Layer[] | undefined, name: string): Layer | undefined => {
   for (const layer of layers ?? []) {
     if (layer.children) {
@@ -99,11 +423,148 @@ const findLayer = (layers: Layer[] | undefined, name: string): Layer | undefined
   return undefined
 }
 
+/** Seperti findLayer, tapi mengembalikan juga array induk + indeks — perlu
+ *  untuk menyisipkan layer pengganti di posisi yang sama (menjaga urutan
+ *  tumpukan & grup clip), bukan di-append di ujung. */
+const findLayerWithParent = (
+  layers: Layer[] | undefined,
+  name: string,
+): { layer: Layer; parent: Layer[]; index: number } | undefined => {
+  const list = layers ?? []
+  for (let i = 0; i < list.length; i++) {
+    const layer = list[i]
+    if (layer.children) {
+      const found = findLayerWithParent(layer.children, name)
+      if (found) return found
+    } else if (layer.name === name) return { layer, parent: list, index: i }
+  }
+  return undefined
+}
+
+/** Gambar satu huruf lengkung ke kanvas seukuran bounds-nya (piksel layer
+ *  untuk PSD hasil generate; Photoshop me-render ulang dari properti teks
+ *  saat dibuka karena invalidateTextLayers). */
+const arcLetterCanvas = (letter: ArcLetter, def: ArcDef): HTMLCanvasElement => {
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(letter.bounds.width))
+  canvas.height = Math.max(1, Math.round(letter.bounds.height))
+  const ctx = canvas.getContext('2d')!
+  ctx.font = `${def.weight ?? 700} ${def.fontSize}px ${psdFontStack(def.font)}`
+  ctx.fillStyle = def.color ?? '#7c1d3e'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  ctx.save()
+  ctx.translate(letter.tx - letter.bounds.x, letter.ty - letter.bounds.y)
+  ctx.transform(letter.cos, letter.sin, -letter.sin, letter.cos, 0, 0)
+  ctx.fillText(letter.ch, 0, 0)
+  ctx.restore()
+  return canvas
+}
+
+/** Salin objek teks ag-psd (template dari huruf lama) lalu isi huruf baru. */
+const cloneArcText = (template: NonNullable<Layer['text']>, def: ArcDef, letter: ArcLetter) => {
+  const t = JSON.parse(JSON.stringify(template)) as NonNullable<Layer['text']>
+  delete (t as unknown as Record<string, unknown>).engineData
+  t.text = letter.ch
+  t.transform = [letter.cos, letter.sin, -letter.sin, letter.cos, letter.tx, letter.ty]
+  const style = t.style ?? ({} as NonNullable<typeof t.style>)
+  t.style = style
+  style.font = { name: def.psdFont ?? def.font, script: 0, type: 1, synthetic: 0 }
+  style.fontSize = def.fontSize
+  style.fauxBold = false
+  style.fauxItalic = false
+  style.fillColor = hexToRgb(def.color ?? '#7c1d3e')
+  style.strokeColor = { r: 0, g: 0, b: 0 }
+  const para = t.paragraphStyle ?? ({} as NonNullable<typeof t.paragraphStyle>)
+  t.paragraphStyle = para
+  para.justification = 'left'
+  t.bounds = {
+    top: { value: letter.ink.iy0, units: 'Points' },
+    left: { value: letter.ink.ix0, units: 'Points' },
+    right: { value: letter.ink.ix0 + letter.ink.w, units: 'Points' },
+    bottom: { value: letter.ink.iy0 + letter.ink.h, units: 'Points' },
+  }
+  return t
+}
+
+const hexToRgb = (hex: string): { r: number; g: number; b: number } => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return { r: 124, g: 29, b: 62 }
+  return {
+    r: parseInt(m[1].slice(0, 2), 16),
+    g: parseInt(m[1].slice(2, 4), 16),
+    b: parseInt(m[1].slice(4, 6), 16),
+  }
+}
+
+/**
+ * Regenerasi huruf lengkung di pohon layer: ganti layer `arc_*` lama
+ * dengan huruf-huruf dari nilai baru (posisi/rotasi dari arcdef).
+ * Mengembalikan key yang diregenerasi. Tidak mengubah apa pun bila nilai
+ * sama dengan huruf lama atau tidak ada definisi busur.
+ */
+const regenerateArcLayersInTree = (psd: Psd, values: PsdValues): string[] => {
+  const regenerated: string[] = []
+  const flat: Layer[] = []
+  collectLayers(psd.children, flat)
+  const defs: ArcDef[] = []
+  for (const l of flat) {
+    if (l.text && isArcDefLayer(l.name ?? '')) {
+      const def = parseArcDef(l.text.text ?? '')
+      if (def) defs.push(def)
+    }
+  }
+  // Master lama tanpa arcdef: pulihkan satu definisi dari huruf arc_* lama.
+  if (!defs.length) {
+    const legacy = recoverArcDef(psd.children, 'predikat_juara')
+    if (legacy) defs.push(legacy)
+  }
+  for (const def of defs) {
+    const raw = values[def.key]
+    if (raw == null || String(raw).trim() === '') continue
+    const value = String(raw).toUpperCase()
+    const keyed = flat.filter((l) => new RegExp(`^arc_${def.key}_\\d+$`).test(l.name ?? ''))
+    const legacy = flat.filter((l) => /^arc_\d+$/.test(l.name ?? ''))
+    const old = keyed.length ? keyed : legacy
+    if (!old.length) continue
+    const oldText = old.map((l) => l.text?.text ?? '').join('')
+    if (oldText === value.replace(/ /g, '')) continue
+    const template = old[0].text
+    if (!template) continue
+    const measure = (ch: string): ArcInkMetrics | null =>
+      def.metrics?.[ch] ?? measureCharInkRuntime(ch, def.fontSize, def.font, def.weight ?? 700)
+    const letters = computeArcLetters(def, value, measure)
+    const first = findLayerWithParent(psd.children, old[0].name ?? '')
+    for (const l of old) {
+      const f = findLayerWithParent(psd.children, l.name ?? '')
+      if (f) f.parent.splice(f.index, 1)
+    }
+    const made: Layer[] = letters.map((letter, i) => ({
+      name: `arc_${def.key}_${String(i + 1).padStart(2, '0')}`,
+      text: cloneArcText(template, def, letter),
+      canvas: arcLetterCanvas(letter, def),
+      left: letter.bounds.x,
+      top: letter.bounds.y,
+      right: letter.bounds.x + letter.bounds.width,
+      bottom: letter.bounds.y + letter.bounds.height,
+      opacity: 1,
+      blendMode: 'normal',
+    } as Layer))
+    if (first) first.parent.splice(first.index, 0, ...made)
+    else (psd.children ?? []).push(...made)
+    regenerated.push(def.key)
+  }
+  return regenerated
+}
+
 export const generatePsd = async (
   bytes: ArrayBuffer,
   values: PsdValues,
   photos: PsdPhoto[] = [],
 ): Promise<ArrayBuffer> => {
+  // v4: font master harus terdaftar SEBELUM huruf arc digambar ke kanvas
+  // (arcLetterCanvas) — kalau tidak, huruf render dengan font pengganti.
+  await ensurePsdFonts()
   const psd: Psd = readPsd(bytes, { skipThumbnail: true })
   const changed: string[] = []
 
@@ -111,31 +572,93 @@ export const generatePsd = async (
     for (const layer of layers ?? []) {
       if (layer.children) { apply(layer.children); continue }
       if (layer.text && Object.prototype.hasOwnProperty.call(values, layer.name ?? '')) {
-        layer.text.text = String(values[layer.name ?? ''])
+        // v6: reflow nilai mengikuti jumlah baris teks asli layer (bila
+        // teks asli 2 baris tapi nilai baru 1 baris, bagi ke 2 baris).
+        layer.text.text = reflowTextValue(layer.text.text ?? '', String(values[layer.name ?? '']))
         changed.push(layer.name ?? '')
       }
     }
   }
   apply(psd.children)
 
-  const replacements: Layer[] = []
+  // Composite hasil generate DIBANGUN ULANG dari desain (bukan composite
+  // lama yang sudah basi): gambar composite lama, lalu terapkan nilai +
+  // foto yang sama seperti render PNG. Dilakukan SEBELUM mutasi pohon —
+  // paintDesign butuh huruf arc lama untuk menghapusnya dari composite.
+  // Bila master tanpa composite, lewati (Photoshop mengkomposit dari layer).
+  if (psd.canvas) {
+    const canvas = document.createElement('canvas')
+    canvas.width = psd.width
+    canvas.height = psd.height
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      ctx.drawImage(psd.canvas, 0, 0)
+      await paintDesign(ctx, psd, values, photos)
+      psd.canvas = canvas
+    }
+  }
+
+  // Teks melengkung: huruf lama diganti huruf dari nilai baru.
+  regenerateArcLayersInTree(psd, values)
+
   for (const photo of photos) {
     if (!photo?.dataUrl) continue
-    const target = findLayer(psd.children, photo.layerName)
-    if (!target) continue
-    const box = boundsOf(target)
+    const found = findLayerWithParent(psd.children, photo.layerName)
+    if (!found) continue
+    const { layer: target, parent, index } = found
     target.hidden = true
-    const canvas = await photoCanvas(photo.dataUrl, box)
-    replacements.push({
+    // Bentuk clip dari master (layer `<foto>_clip_arch`); tanpa itu,
+    // foto tetap persegi seperti dulu (fallback — template lama jalan).
+    const clip = findClipLayer(psd.children, photo.layerName)
+    const clipBox = clip ? boundsOf(clip) : boundsOf(target)
+    const clipCanvas = clip?.canvas as HTMLCanvasElement | undefined
+    const canvas = clip && clipCanvas
+      ? await photoCanvasClipped(photo.dataUrl, clipBox, clipCanvas)
+      : await photoCanvas(photo.dataUrl, boundsOf(target))
+    // Mask PSD memakai kanal RED sebagai nilai mask (getMaskChannels):
+    // kanvas clip (matte blush, R≈246) tidak boleh dipakai langsung —
+    // ubah dulu jadi siluet PUTIH (R=255 di dalam bentuk, 0 di luar).
+    let maskCanvas: HTMLCanvasElement | undefined
+    if (clip && clipCanvas) {
+      maskCanvas = document.createElement('canvas')
+      maskCanvas.width = clipCanvas.width
+      maskCanvas.height = clipCanvas.height
+      const mctx = maskCanvas.getContext('2d')!
+      mctx.fillStyle = '#ffffff'
+      mctx.fillRect(0, 0, maskCanvas.width, maskCanvas.height)
+      mctx.save()
+      mctx.globalCompositeOperation = 'destination-in'
+      mctx.drawImage(clipCanvas, 0, 0)
+      mctx.restore()
+    }
+    const replacement = {
       name: `${photo.layerName}-generate`,
       canvas,
-      left: box.x,
-      top: box.y,
-      right: box.x + box.width,
-      bottom: box.y + box.height,
-    } as Layer)
+      left: clipBox.x,
+      top: clipBox.y,
+      right: clipBox.x + clipBox.width,
+      bottom: clipBox.y + clipBox.height,
+      // Mask siluet bentuk (probe 1a: bertahan di writePsd) + flag
+      // clipping (probe 1b) — foto terpotong bentuk di Photoshop meski
+      // layer dipindah dari grupnya.
+      ...(clip && maskCanvas
+        ? {
+          mask: {
+            canvas: maskCanvas,
+            top: clipBox.y,
+            left: clipBox.x,
+            bottom: clipBox.y + clipBox.height,
+            right: clipBox.x + clipBox.width,
+            defaultColor: 0,
+          },
+          clipping: true,
+        }
+        : {}),
+    } as Layer
+    // Sisip tepat setelah layer target (bukan append di ujung) — urutan
+    // tumpukan & grup clip tetap seperti di master.
+    parent.splice(index + 1, 0, replacement)
   }
-  if (replacements.length) psd.children = [...(psd.children ?? []), ...replacements]
 
   return writePsd(psd, { invalidateTextLayers: true })
 }
@@ -150,10 +673,17 @@ export const generatePsd = async (
  *      diambil dari cincin piksel di sekitar kotak itu (sampling mode warna),
  *      lalu teks baru digambar dengan gaya asli layer (font, ukuran, warna,
  *      perataan) dari `layer.text.style` / `paragraphStyle`;
- *   2. foto peserta digambar cover-fit ke bounds layer `foto` / `foto_N`,
- *      di-clip rounded-rectangle dan diberi bingkai resmi Laksha (rim marun
- *      + pita emas).
- * Editable PSD tetap dihasilkan `generatePsd()` (ag-psd writePsd, lokal).
+ *   2. foto peserta digambar cover-fit ke bounds layer `foto` / `foto_N`
+ *      — bila master punya layer `<foto>_clip_arch`, foto dipotong
+ *      mengikuti bentuk itu (mis. arch) dan TANPA rim (bingkai sudah ada
+ *      di composite); tanpa layer clip, foto di-clip rounded-rectangle
+ *      dan diberi bingkai resmi Laksha (rim marun + pita emas);
+ *   3. teks melengkung (layer `arc_*` + definisi `arcdef_<key>`) dihapus
+ *      lalu digambar ulang dari nilai baru mengikuti busur yang sama.
+ * Editable PSD tetap dihasilkan `generatePsd()` (ag-psd writePsd, lokal)
+ * — composite PSD hasil generate DIBANGUN ULANG lewat jalur paint yang
+ * sama, jadi composite di file PSD = PNG hasil render (dulu composite
+ * lama yang basi ikut tersimpan).
  *
  * BATASAN (jujur, bukan placeholder):
  * - Layer non-teks master ini tidak membawa data piksel sendiri (hanya bounds);
@@ -163,10 +693,11 @@ export const generatePsd = async (
  *   (kartu/pita) — benar untuk master v2; pada latar gradien/tekstur bisa
  *   tersisa bayangan kotak tipis. Sejak perbaikan A10, render melaporkan
  *   layer yang latarnya tidak solid lewat `unsolidLayers` (bukan diam-diam).
- * - Font PSD (DejaVu/Liberation) tidak selalu tersedia di browser; dipetakan
- *   ke stack web (Inter/Georgia/cursive) — tampilan huruf mendekati, bukan
- *   identik piksel-per-piksel. Sejak perbaikan A10, substitusi dilaporkan
- *   lewat `fontWarnings` (`isSubstitutedPsdFont`).
+ * - Font PSD kini di-bundle (`public/fonts/`, lihat `ensurePsdFonts`) dan
+ *   `psdFontStack` mengembalikan family ASLI untuk font-font itu — render
+ *   memakai huruf yang sama dengan PSD (v4). Hanya DejaVu/Liberation
+ *   (layer hidden/arcdef, bukan teks tampil) yang masih disubstitusi, dan
+ *   substitusi dilaporkan lewat `fontWarnings` (`isSubstitutedPsdFont`).
  * - A9: layer teks data pribadi (nama/usia/domisili/...) yang tidak
  *   terpetakan ke nilai TIDAK dibiarkan menampilkan data contoh master —
  *   dikosongkan dan dicatat di `blankedLayers`.
@@ -175,6 +706,80 @@ export const generatePsd = async (
 /** Parse master PSD lengkap (termasuk composite) — di-cache per ArrayBuffer. */
 let cachedMasterBytes: ArrayBuffer | null = null
 let cachedMasterPsd: Psd | null = null
+
+/* ============================================================================
+ * FONT ASLI UNTUK RENDER (2026-12-04, master v4) — akar masalah substitusi
+ * Georgia di v3: font PSD (Playfair, Cinzel, EB Garamond, ...) tidak tersedia
+ * sebagai font web di aplikasi ini, jadi `psdFontStack` memetakan semuanya ke
+ * Georgia/Inter dan `isSubstitutedPsdFont` hanya melaporkannya. Perbaikan:
+ * file .ttf font-font itu di-bundle ke webapp (`public/fonts/`, self-hosted,
+ * BUKAN Google Fonts CDN — sejalan dengan aturan self-hosted di AGENTS.md)
+ * dan dimuat lewat FontFace SEBELUM render apa pun. `psdFontStack` kini
+ * mengembalikan family ASLI untuk font-font itu, sehingga PNG hasil render
+ * memakai huruf yang sama dengan PSD (dibuktikan verify-engine v4: piksel
+ * huruf render ≈ piksel komposit PSD, bukan Georgia).
+ *
+ * CATATAN: ini font untuk MESIN template PSD (render master), bukan tipografi
+ * UI aplikasi — UI tetap Inter seperti AGENTS.md.
+ * ========================================================================== */
+
+/** Font master PSD yang di-bundle di `public/fonts/` (family, weight, file). */
+export interface PsdFontFile { family: string; weight: string; file: string }
+export const PSD_FONT_FILES: PsdFontFile[] = [
+  { family: 'Cinzel', weight: '400', file: 'Cinzel-Regular.ttf' },
+  { family: 'EB Garamond', weight: '400', file: 'EBGaramond-Regular.ttf' },
+  { family: 'EB Garamond', weight: '500', file: 'EBGaramond-Medium.ttf' },
+  { family: 'Playfair Display', weight: '400', file: 'PlayfairDisplay-Regular.ttf' },
+  { family: 'Playfair Display', weight: '700', file: 'PlayfairDisplay-Bold.ttf' },
+  { family: 'Dancing Script', weight: '700', file: 'DancingScript-Bold.ttf' },
+  { family: 'Montserrat', weight: '400', file: 'Montserrat-Regular.ttf' },
+  { family: 'Montserrat', weight: '600', file: 'Montserrat-SemiBold.ttf' },
+  { family: 'Montserrat', weight: '700', file: 'Montserrat-Bold.ttf' },
+  { family: 'Poppins', weight: '700', file: 'Poppins-Bold.ttf' },
+]
+
+let psdFontsPromise: Promise<void> | null = null
+
+/**
+ * Muat semua font master PSD lewat FontFace (sekali per sesi, cache promise).
+ * Di Node/test (tanpa document/FontFace) langsung resolve — harness Node
+ * mendaftarkan font lewat GlobalFonts @napi-rs/canvas.
+ */
+export const ensurePsdFonts = (): Promise<void> => {
+  if (typeof document === 'undefined' || !('FontFace' in globalThis)) return Promise.resolve()
+  if (!psdFontsPromise) {
+    psdFontsPromise = (async () => {
+      const doc = document as unknown as {
+        fonts: { add: (face: FontFace) => void }
+        baseURI: string
+      }
+      const loads = PSD_FONT_FILES.map(async ({ family, weight, file }) => {
+        try {
+          const url = new URL(`fonts/${file}`, doc.baseURI).href
+          const face = new FontFace(family, `url(${url})`, { weight })
+          const loaded = await face.load()
+          doc.fonts.add(loaded)
+        } catch {
+          // Satu font gagal dimuat tidak boleh menggagalkan render —
+          // psdFontStack tetap punya fallback; kegagalan dilaporkan lewat
+          // fontWarnings bila font itu dipakai (isSubstitutedPsdFont).
+        }
+      })
+      await Promise.allSettled(loads)
+    })()
+  }
+  return psdFontsPromise
+}
+
+/** true bila nama font PSD termasuk font yang di-bundle (tidak disubstitusi). */
+export const isBundledPsdFont = (fontName?: string): boolean => {
+  const name = (fontName ?? '').toLowerCase().replace(/[^a-z]/g, '')
+  if (!name) return false
+  return PSD_FONT_FILES.some(({ family }) => {
+    const fam = family.toLowerCase().replace(/[^a-z]/g, '')
+    return name === fam || name.startsWith(fam)
+  })
+}
 
 export const loadMasterPsd = (bytes: ArrayBuffer): Psd => {
   if (cachedMasterPsd && cachedMasterBytes === bytes) return cachedMasterPsd
@@ -186,7 +791,15 @@ export const loadMasterPsd = (bytes: ArrayBuffer): Psd => {
 
 export const psdFontStack = (fontName?: string): string => {
   const name = (fontName ?? '').toLowerCase()
+  // Font master yang di-bundle (public/fonts, dimuat ensurePsdFonts) —
+  // kembalikan family ASLI, bukan substitusi (v4: render = PSD).
+  if (/cinzel/.test(name)) return `'Cinzel', Georgia, 'Liberation Serif', serif`
+  if (/ebgaramond|eb garamond/.test(name)) return `'EB Garamond', Georgia, 'Liberation Serif', serif`
+  if (/cormorant/.test(name)) return `'Cormorant Garamond', Georgia, 'Liberation Serif', serif`
+  if (/playfair/.test(name)) return `'Playfair Display', Georgia, 'Liberation Serif', serif`
   if (/script|allura|dancing|cursive|handwriting/.test(name)) return `'Dancing Script', 'Segoe Script', cursive`
+  if (/montserrat/.test(name)) return `'Montserrat', 'DejaVu Sans', Arial, sans-serif`
+  if (/poppins/.test(name)) return `'Poppins', 'DejaVu Sans', Arial, sans-serif`
   if (/serif|georgia|times/.test(name)) return `Georgia, 'Liberation Serif', 'DejaVu Serif', serif`
   return `Inter, 'DejaVu Sans', Arial, sans-serif`
 }
@@ -283,50 +896,250 @@ const roundedRectPath = (ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.closePath()
 }
 
+/* Mengukur kotak tinta (ink) sebuah baris teks dengan meraster ke kanvas
+ * sementara — sama seperti measureInk() di build script master.
+ * measureText() hanya memberi advance (lebih lebar dari tinta karena
+ * sidebearing kiri/kanan), jadi tidak bisa dipakai untuk memutuskan
+ * shrink maupun memosisikan teks setepat build (yang memosisikan per
+ * tinta, bukan per em-box). Kanvas sementara dibuat lewat document agar
+ * jalan di browser maupun di harness Node (stub createElement). */
+const measureLineInk = (
+  ctx: CanvasRenderingContext2D,
+  line: string,
+  font: string,
+): { ix0: number; iy0: number; w: number; h: number } | null => {
+  const sizeMatch = /(\d+(?:\.\d+)?)px/.exec(font)
+  const size = sizeMatch ? parseFloat(sizeMatch[1]) : 16
+  ctx.font = font
+  const adv = ctx.measureText(line).width
+  const tmp = document.createElement('canvas')
+  tmp.width = Math.max(4, Math.ceil(adv) + 8)
+  tmp.height = Math.max(4, Math.ceil(size * 2.5) + 8)
+  const t = tmp.getContext('2d')
+  if (!t) return null
+  t.font = font
+  t.fillStyle = '#000'
+  t.textAlign = 'left'
+  t.textBaseline = 'alphabetic'
+  const baseY = Math.ceil(size * 1.25)
+  t.fillText(line, 4, baseY)
+  const d = t.getImageData(0, 0, tmp.width, tmp.height).data
+  let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1
+  for (let y = 0; y < tmp.height; y++) {
+    for (let x = 0; x < tmp.width; x++) {
+      if (d[(y * tmp.width + x) * 4 + 3] > 10) {
+        if (x < x0) x0 = x
+        if (x > x1) x1 = x
+        if (y < y0) y0 = y
+        if (y > y1) y1 = y
+      }
+    }
+  }
+  if (x1 < 0) return null
+  return { ix0: x0 - 4, iy0: y0 - baseY, w: x1 - x0 + 1, h: y1 - y0 + 1 }
+}
+
+/* Pemisah baris teks PSD: ag-psd memakai '\r', teks dari form/API memakai '\n'. */
+export const splitTextLines = (text: string): string[] => text.split(/\r\n|\r|\n/)
+
+/**
+ * v6 — REFLOW nilai pengganti mengikuti jumlah baris teks ASLI layer.
+ *
+ * Akar masalah (bukan split '\r'): `paintDesign` dan `generatePsd` mengganti
+ * teks layer SEPENUHNYA dengan nilai dari form (mis. nama peserta
+ * "Kalandra M. Ryu Shankara" — satu baris, tanpa pemisah). Teks asli master
+ * ("Kalandra M. Ryu\rShankara", 2 baris) dibuang, jadi `drawPsdText` hanya
+ * menerima 1 baris dan mengecilkan font agar muat — padahal split '\r'
+ * sudah diperbaiki di v4, tapi nilai penggantinya memang tidak pernah
+ * mengandung pemisah baris. Tes engine v5 menutupi ini karena nilai ujinya
+ * ditulis manual dengan '\r' eksplisit ('Budi Santoso\rSaputra').
+ *
+ * Bila teks asli punya N baris dan nilai baru lebih sedikit barisnya,
+ * kata-kata nilai baru dibagi ke N baris mengikuti POLA baris asli
+ * (jumlah kata tiap baris asli sebagai bobot, alokasi largest-remainder
+ * dengan minimal 1 kata per baris): "Kalandra M. Ryu Shankara" + pola
+ * 3/1 kata → "Kalandra M. Ryu" / "Shankara" (bukan "Kalandra M." /
+ * "Ryu Shankara"). Bila nilai sudah punya >= N baris (pemisah eksplisit),
+ * atau teks asli 1 baris, atau kata tidak cukup untuk N baris — nilai
+ * dikembalikan apa adanya. Murni (tanpa kanvas), generik untuk semua
+ * template/teks, dan idempotent (reflow hasil reflow = hasil yang sama).
+ */
+export const reflowTextValue = (originalText: string, value: string): string => {
+  const origLines = splitTextLines(originalText).map((l) => l.trim()).filter(Boolean)
+  if (origLines.length <= 1) return value
+  const valueLines = splitTextLines(value).map((l) => l.trim()).filter(Boolean)
+  if (valueLines.length >= origLines.length) return value
+  const words = value.trim().split(/\s+/).filter(Boolean)
+  const n = origLines.length
+  if (words.length < n) return value
+  const weights = origLines.map((l) => l.split(/\s+/).filter(Boolean).length)
+  const totalWeight = weights.reduce((s, w) => s + w, 0) || n
+  const counts = new Array<number>(n).fill(1)
+  const remaining = words.length - n
+  const raws = weights.map((w) => (remaining * w) / totalWeight)
+  const floors = raws.map((r) => Math.floor(r))
+  let leftover = remaining - floors.reduce((s, f) => s + f, 0)
+  const order = raws
+    .map((_, i) => i)
+    .sort((a, b) => {
+      const fa = raws[a] - Math.floor(raws[a])
+      const fb = raws[b] - Math.floor(raws[b])
+      if (fb !== fa) return fb - fa
+      return weights[b] - weights[a] || a - b
+    })
+  for (const i of order) {
+    if (leftover <= 0) break
+    floors[i]++
+    leftover--
+  }
+  for (let i = 0; i < n; i++) counts[i] += floors[i]
+  const lines: string[] = []
+  let idx = 0
+  for (const c of counts) {
+    lines.push(words.slice(idx, idx + c).join(' '))
+    idx += c
+  }
+  return lines.join('\n')
+}
+
 const drawPsdText = (ctx: CanvasRenderingContext2D, layer: Layer, value: string) => {
   const style = layer.text?.style
   const box = boundsOf(layer)
   if (!style || box.width <= 0 || box.height <= 0) return
-  const lines = value.split('\n')
+  // v4: nama 2 baris master memakai '\r' sebagai pemisah — dulu hanya '\n'
+  // yang dipisah sehingga nama tampil 1 baris di PNG (tapi 2 baris di PSD).
+  const lines = value.split(/\r\n|\r|\n/)
   const family = psdFontStack(style.font?.name)
   const weight = style.fauxBold ? 'bold ' : ''
+  // v4: hormati scaleX transform layer (master men-stretch teks agar
+  // selebar kotak tinta contoh, mis. nama EB Garamond sx~1.22) — dulu
+  // diabaikan sehingga PNG lebih sempit dari PSD. Hanya untuk teks
+  // horizontal (transform [sx,0,0,1,tx,ty]); huruf arc berotasi tidak
+  // lewat sini. Build master memakai SATU sx untuk semua baris satu layer
+  // (transform PSD hanya menyimpan satu sx), jadi engine memakai sx yang
+  // sama untuk semua baris.
+  const tr = layer.text?.transform
+  const sx = tr && tr.length >= 6 && tr[1] === 0 && tr[3] === 1 && tr[0] > 0 ? tr[0] : 1
   let fontSize = style.fontSize ?? Math.max(12, box.height / Math.max(1, lines.length) / 1.2)
-  const measure = (size: number) => {
-    ctx.font = `${weight}${size}px ${family}`
-    return Math.max(0, ...lines.map((line) => ctx.measureText(line).width))
+  const fontStr = (size: number) => `${weight}${size}px ${family}`
+  // v4: shrink diputuskan dari LEBAR TINTA (× sx) vs lebar kotak, persis
+  // seperti fitLine di build script. Ambang berdasar advance menyusutkan
+  // nama master sia-sia (advance 565 × 1.22 = 689 > kotak 674, padahal
+  // tinta 667 ≤ 674).
+  let inks = lines.map((line) => measureLineInk(ctx, line, fontStr(fontSize)))
+  let guard = 0
+  while (fontSize > 8 && guard++ < 12) {
+    const widest = Math.max(0, ...inks.map((ink) => (ink ? ink.w : 0))) * sx
+    if (widest <= box.width) break
+    fontSize = Math.max(8, fontSize * 0.92)
+    inks = lines.map((line) => measureLineInk(ctx, line, fontStr(fontSize)))
   }
-  while (fontSize > 8 && measure(fontSize) > box.width * 0.98) fontSize = Math.max(8, fontSize * 0.92)
-  ctx.font = `${weight}${fontSize}px ${family}`
-  const justification = layer.text?.paragraphStyle?.justification
-  ctx.textAlign = justification === 'center' ? 'center' : justification === 'right' ? 'right' : 'left'
-  ctx.textBaseline = 'middle'
+  ctx.font = fontStr(fontSize)
   ctx.fillStyle = style.fillColor ? psdColorCss(style.fillColor) : '#2b2b2b'
-  const x = ctx.textAlign === 'center' ? box.x + box.width / 2 : ctx.textAlign === 'right' ? box.x + box.width : box.x
-  const leading = style.autoLeading || !style.leading ? fontSize * 1.25 : style.leading
-  const startY = box.y + box.height / 2 - (leading * lines.length) / 2 + leading / 2
-  lines.forEach((line, i) => ctx.fillText(line, x, startY + i * leading))
+  const justification = layer.text?.paragraphStyle?.justification
+  const align = justification === 'center' ? 'center' : justification === 'right' ? 'right' : 'left'
+  // --- posisi per tinta (v4) ---
+  // Transform + bounds tersimpan memberi posisi baris 1 secara eksak
+  // (baseline = ty; jangkar horizontal dari bounds yang sudah × sx) —
+  // build script memosisikan per tinta, bukan per em-box. Cara lama
+  // (tengah kotak + textBaseline middle + leading 1.25×) menggeser nama
+  // master ~9px ke atas dan baris 2 ~11px ke bawah, sehingga render ≠
+  // komposit PSD. Baris berikut mengikuti dengan celah tinta yang dihitung
+  // dari tinggi kotak (kotak = tinta ±2px), dibatasi ≤12px agar nama baru
+  // yang tintanya lebih pendek tidak tersebar selebar kotak.
+  const tb = layer.text?.bounds
+  const anchored = !!tr && tr.length >= 6 && tr[1] === 0 && tr[3] === 1 && !!tb
+  if (!anchored) {
+    // Fallback (layer tanpa transform/bounds): cara lama — pusatkan em-box.
+    const leading = style.autoLeading || !style.leading ? fontSize * 1.25 : style.leading
+    const startY = box.y + box.height / 2 - (leading * lines.length) / 2 + leading / 2
+    ctx.textAlign = align
+    ctx.textBaseline = 'middle'
+    const x = align === 'center' ? box.x + box.width / 2 : align === 'right' ? box.x + box.width : box.x
+    lines.forEach((line, i) => {
+      ctx.save()
+      ctx.translate(x, startY + i * leading)
+      ctx.scale(sx, 1)
+      ctx.fillText(line, 0, 0)
+      ctx.restore()
+    })
+    return
+  }
+  const totalH = inks.reduce((s, ink) => s + (ink ? ink.h : 0), 0)
+  const gap = lines.length > 1
+    ? Math.min(12, Math.max(0, (box.height - 4 - totalH) / (lines.length - 1)))
+    : 0
+  // Jangkar horizontal dari bounds tersimpan (nilainya sudah × sx).
+  const anchorCenterX = tr[4] + (tb.left.value + tb.right.value) / 2
+  const anchorLeftX = tr[4] + tb.left.value
+  const anchorRightX = tr[4] + tb.right.value
+  // Baris 1: baseline = ty tersimpan; tinta atas = ty + iy0 baris 1.
+  let inkTop = tr[5] + (inks[0]?.iy0 ?? 0)
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  lines.forEach((line, i) => {
+    const ink = inks[i]
+    if (!ink) return
+    const top = inkTop + inks.slice(0, i).reduce((s, k) => s + (k ? k.h : 0) + gap, 0)
+    const baseline = top - ink.iy0
+    let tx: number
+    if (align === 'center') tx = anchorCenterX - (ink.ix0 + ink.w / 2) * sx
+    else if (align === 'right') tx = anchorRightX - (ink.ix0 + ink.w) * sx
+    else tx = anchorLeftX - ink.ix0 * sx
+    ctx.save()
+    ctx.translate(tx, baseline)
+    ctx.scale(sx, 1)
+    ctx.fillText(line, 0, 0)
+    ctx.restore()
+  })
 }
 
 /* A8 — foto yang gagal dimuat TIDAK boleh dibakar ke hasil (dulu: kotak
  * merah "Foto gagal dimuat" ikut tercetak/ter-ZIP). Fungsi ini melempar;
  * pemanggil (generateType) menggagalkan baris itu dengan alasan, dan
- * baris gagal dikeluarkan dari ZIP. */
-const drawPsdPhoto = async (ctx: CanvasRenderingContext2D, box: PsdLayer['bounds'], dataUrl: string) => {
+ * baris gagal dikeluarkan dari ZIP.
+ *
+ * Bila clipCanvas diberikan (kanvas alpha layer `<foto>_clip_arch` dari
+ * master): foto di-cover-fit ke box lalu di-mask bentuk itu di kanvas
+ * sementara — destination-in di kanvas UTAMA dilarang (akan menghapus
+ * seluruh desain di luar bentuk). Tanpa clip: perilaku lama (clip
+ * rounded-rect + rim marun + pita emas). */
+const drawPsdPhoto = async (
+  ctx: CanvasRenderingContext2D,
+  box: PsdLayer['bounds'],
+  dataUrl: string,
+  clipCanvas?: HTMLCanvasElement | null,
+) => {
   const w = Math.max(1, Math.round(box.width))
   const h = Math.max(1, Math.round(box.height))
-  const radius = Math.min(w, h) * 0.04
   const img = await loadImage(dataUrl)
   const iw0 = img.naturalWidth || img.width
   const ih0 = img.naturalHeight || img.height
   const scale = Math.max(w / iw0, h / ih0)
   const iw = iw0 * scale
   const ih = ih0 * scale
+  if (clipCanvas) {
+    // Bentuk clip dari master (mis. arch): foto terpotong bentuk itu,
+    // tanpa rim — bingkai sudah ada di composite master.
+    const tmp = document.createElement('canvas')
+    tmp.width = w
+    tmp.height = h
+    const tctx = tmp.getContext('2d')!
+    tctx.drawImage(img, (w - iw) / 2, (h - ih) / 2, iw, ih)
+    tctx.save()
+    tctx.globalCompositeOperation = 'destination-in'
+    tctx.drawImage(clipCanvas, 0, 0, w, h)
+    tctx.restore()
+    ctx.drawImage(tmp, box.x, box.y)
+    return
+  }
   ctx.save()
-  roundedRectPath(ctx, box.x, box.y, w, h, radius)
+  roundedRectPath(ctx, box.x, box.y, w, h, Math.min(w, h) * 0.04)
   ctx.clip()
   ctx.drawImage(img, box.x + (w - iw) / 2, box.y + (h - ih) / 2, iw, ih)
   ctx.restore()
   // Bingkai resmi Laksha: rim marun + pita emas.
+  const radius = Math.min(w, h) * 0.04
   const rim = Math.max(3, w * 0.008)
   ctx.save()
   roundedRectPath(ctx, box.x, box.y, w, h, radius)
@@ -368,10 +1181,16 @@ export const isPersonalDataLayer = (layerName: string): boolean => {
  * aplikasi ini (hanya Inter self-hosted) → selalu disubstitusi via
  * `psdFontStack`. Kembalikan true bila font itu akan disubstitusi, agar
  * pemanggil bisa menampilkan peringatan, bukan diam-diam mengubah huruf.
+ *
+ * Sejak v4: font master di-bundle di `public/fonts/` (lihat ensurePsdFonts)
+ * sehingga TIDAK disubstitusi — `isBundledPsdFont` mengembalikan false
+ * untuk font-font itu. DejaVu/Liberation (dipakai layer hidden/arcdef,
+ * bukan teks tampil) tetap disubstitusi seperti dulu.
  */
 export const isSubstitutedPsdFont = (fontName?: string): boolean => {
   const name = (fontName ?? '').toLowerCase()
   if (!name) return false
+  if (isBundledPsdFont(fontName)) return false
   if (/^(inter|georgia|dancing script|arial)$/.test(name)) return false
   try {
     const fonts = (globalThis as { document?: { fonts?: { check: (font: string, text?: string) => boolean } } }).document?.fonts
@@ -390,35 +1209,32 @@ export interface PsdRenderDetail {
   unsolidLayers: string[]
   /** Font PSD yang disubstitusi saat render (A10). */
   fontWarnings: string[]
+  /** Key teks melengkung yang diregenerasi dari nilai baru (mis. 'predikat_juara'). */
+  arcRegenerated: string[]
+  /** Layer foto yang dipotong mengikuti bentuk clip master (mis. 'foto'). */
+  photoClipped: string[]
 }
 
-export const renderPsdPngFromParsedDetailed = async (
+/**
+ * Inti render: terapkan nilai teks + foto ke kanvas yang SUDAH berisi
+ * composite master. Dipakai renderPsdPngFromParsedDetailed DAN generatePsd
+ * (untuk membangun ulang composite PSD hasil generate) — satu sumber
+ * kebenaran, jadi PNG dan composite PSD tidak pernah berbeda.
+ */
+const paintDesign = async (
+  ctx: CanvasRenderingContext2D,
   psd: Psd,
   values: PsdValues,
   photos: PsdPhoto[] = [],
-): Promise<PsdRenderDetail> => {
-  const composite = psd.canvas
-  if (!composite) {
-    throw new Error('Master PSD tidak memiliki gambar gabungan (composite). Render lokal butuh PSD dengan composite utuh.')
-  }
-  const canvas = document.createElement('canvas')
-  canvas.width = psd.width
-  canvas.height = psd.height
-  const ctx = canvas.getContext('2d')!
-  ctx.drawImage(composite, 0, 0)
-
+): Promise<Omit<PsdRenderDetail, 'dataUrl'>> => {
   const flat: Layer[] = []
-  const collect = (layers: Layer[] | undefined) => {
-    for (const layer of layers ?? []) {
-      flat.push(layer)
-      if (layer.children) collect(layer.children)
-    }
-  }
-  collect(psd.children)
+  collectLayers(psd.children, flat)
 
   const blankedLayers: string[] = []
   const unsolidLayers: string[] = []
   const fontWarnings: string[] = []
+  const arcRegenerated: string[] = []
+  const photoClipped: string[] = []
   const eraseBox = (layer: Layer) => {
     const box = boundsOf(layer)
     const ring = sampleRingColor(ctx, box, psd.width, psd.height)
@@ -433,6 +1249,9 @@ export const renderPsdPngFromParsedDetailed = async (
   for (const layer of flat) {
     if (!layer.text || layer.hidden) continue
     const name = layer.name ?? ''
+    // Huruf lengkung + definisinya ditangani langkah arc di bawah — bukan
+    // sebagai teks biasa (nama layer-nya bukan key values).
+    if (isArcLetterLayer(name) || isArcDefLayer(name)) continue
     if (Object.prototype.hasOwnProperty.call(values, name)) {
       // A9/A10: hapus teks lama lalu gambar teks baru; catat bila latar
       // tidak solid atau font disubstitusi — JANGAN diam-diam.
@@ -440,7 +1259,8 @@ export const renderPsdPngFromParsedDetailed = async (
       if (isSubstitutedPsdFont(layer.text.style?.font?.name)) {
         fontWarnings.push(`Font PSD '${layer.text.style?.font?.name}' (layer '${name}') disubstitusi — tampilan huruf mendekati, bukan identik.`)
       }
-      drawPsdText(ctx, layer, String(values[name]))
+      // v6: reflow nilai mengikuti jumlah baris teks asli layer.
+      drawPsdText(ctx, layer, reflowTextValue(layer.text?.text ?? '', String(values[name])))
     } else if (isPersonalDataLayer(name)) {
       // A9: layer data pribadi tanpa nilai → kosongkan, jangan tampilkan
       // data contoh master (nama/usia/domisili anak contoh).
@@ -449,13 +1269,117 @@ export const renderPsdPngFromParsedDetailed = async (
     }
   }
 
+  // Teks melengkung dinamis: hapus huruf lama dari composite, gambar
+  // huruf dari nilai baru mengikuti busur yang sama.
+  const defs: ArcDef[] = []
+  for (const layer of flat) {
+    if (layer.text && isArcDefLayer(layer.name ?? '')) {
+      const def = parseArcDef(layer.text.text ?? '')
+      if (def) defs.push(def)
+    }
+  }
+  if (!defs.length) {
+    const legacy = recoverArcDef(psd.children, 'predikat_juara')
+    if (legacy) defs.push(legacy)
+  }
+  for (const def of defs) {
+    const raw = values[def.key]
+    if (raw == null || String(raw).trim() === '') continue
+    const value = String(raw).toUpperCase()
+    const keyed = flat.filter((l) => new RegExp(`^arc_${def.key}_\\d+$`).test(l.name ?? ''))
+    const legacy = flat.filter((l) => /^arc_\d+$/.test(l.name ?? ''))
+    const old = keyed.length ? keyed : legacy
+    if (!old.length) continue
+    const oldText = old.map((l) => l.text?.text ?? '').join('')
+    if (oldText === value.replace(/ /g, '')) continue
+    for (const l of old) eraseBox(l)
+    const measure = (ch: string): ArcInkMetrics | null =>
+      def.metrics?.[ch] ?? measureCharInkRuntime(ch, def.fontSize, def.font, def.weight ?? 700)
+    const letters = computeArcLetters(def, value, measure)
+    if (isSubstitutedPsdFont(def.psdFont ?? def.font)) {
+      fontWarnings.push(`Font lengkung '${def.psdFont ?? def.font}' disubstitusi — tampilan huruf mendekati, bukan identik.`)
+    }
+    for (const letter of letters) {
+      ctx.save()
+      ctx.translate(letter.tx, letter.ty)
+      ctx.transform(letter.cos, letter.sin, -letter.sin, letter.cos, 0, 0)
+      ctx.font = `${def.weight ?? 700} ${def.fontSize}px ${psdFontStack(def.font)}`
+      ctx.fillStyle = def.color ?? '#7c1d3e'
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'alphabetic'
+      ctx.fillText(letter.ch, 0, 0)
+      ctx.restore()
+    }
+    arcRegenerated.push(def.key)
+  }
+
   for (const photo of photos) {
     if (!photo?.dataUrl) continue
     const target = findLayer(psd.children, photo.layerName)
     if (!target || target.hidden) continue
-    await drawPsdPhoto(ctx, boundsOf(target), photo.dataUrl)
+    // Bentuk clip dari master; tanpa itu, foto tetap persegi (fallback).
+    const clip = findClipLayer(psd.children, photo.layerName)
+    const box = clip ? boundsOf(clip) : boundsOf(target)
+    const clipCanvas = clip?.canvas as HTMLCanvasElement | undefined
+    await drawPsdPhoto(ctx, box, photo.dataUrl, clipCanvas ?? null)
+    if (clip) photoClipped.push(photo.layerName)
+    // v4: foto harus berada di posisi tumpukannya, bukan di atas segalanya.
+    // Layer raster DI ATAS foto (mis. frame_arch: pita marun + garis emas
+    // yang menimpa tepi foto) harus digambar ulang setelah foto — kalau
+    // tidak, foto menutupi garis emas (r 385..389) dan render ≠ komposit
+    // master. Gambar ulang DICLIP ke BENTUK clip (arch), bukan ke kotak
+    // foto: foto hanya menutupi bentuk itu, jadi hanya itu yang perlu
+    // dipulihkan. Bila diclip ke kotak, tepi AA bingkai (di luar arch)
+    // tergambar dua kali dan menggelap (blend ganda) — terukur: tepi
+    // dalam bingkai r=394 lebih gelap di render. Layer teks dilewati:
+    // sudah digambar dengan nilai baru di atas (menggambar ulang kanvasnya
+    // akan menimpa teks baru dengan teks lama).
+    const idx = flat.indexOf(target)
+    if (idx >= 0 && clipCanvas) {
+      const aboveLayers = flat.slice(idx + 1).filter((l) => !l.text && !l.hidden && l.canvas)
+      if (aboveLayers.length) {
+        const tmp = document.createElement('canvas')
+        tmp.width = Math.max(1, Math.round(box.width))
+        tmp.height = Math.max(1, Math.round(box.height))
+        const tctx = tmp.getContext('2d')
+        if (tctx) {
+          for (const above of aboveLayers) {
+            if (!above.canvas || above.left === undefined || above.top === undefined) continue
+            tctx.drawImage(above.canvas, above.left - box.x, above.top - box.y)
+          }
+          if (clipCanvas) {
+            tctx.save()
+            tctx.globalCompositeOperation = 'destination-in'
+            tctx.drawImage(clipCanvas, 0, 0, tmp.width, tmp.height)
+            tctx.restore()
+          }
+          ctx.drawImage(tmp, box.x, box.y)
+        }
+      }
+    }
   }
-  return { dataUrl: canvas.toDataURL('image/png'), blankedLayers, unsolidLayers, fontWarnings }
+  return { blankedLayers, unsolidLayers, fontWarnings, arcRegenerated, photoClipped }
+}
+
+export const renderPsdPngFromParsedDetailed = async (
+  psd: Psd,
+  values: PsdValues,
+  photos: PsdPhoto[] = [],
+): Promise<PsdRenderDetail> => {
+  const composite = psd.canvas
+  if (!composite) {
+    throw new Error('Master PSD tidak memiliki gambar gabungan (composite). Render lokal butuh PSD dengan composite utuh.')
+  }
+  // v4: font master harus terdaftar SEBELUM paintDesign menggambar teks —
+  // kalau tidak, teks render dengan font pengganti (dulu: Georgia).
+  await ensurePsdFonts()
+  const canvas = document.createElement('canvas')
+  canvas.width = psd.width
+  canvas.height = psd.height
+  const ctx = canvas.getContext('2d')!
+  ctx.drawImage(composite, 0, 0)
+  const detail = await paintDesign(ctx, psd, values, photos)
+  return { dataUrl: canvas.toDataURL('image/png'), ...detail }
 }
 
 export const renderPsdPngFromParsed = async (

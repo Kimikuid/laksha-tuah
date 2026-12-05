@@ -9,7 +9,7 @@ import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderT
 import { resolveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { PhotoImg } from '../../components/PhotoImg'
-import { buildRowsDetailed, downloadTypeZip, generateType } from '../../lib/assetGenerator'
+import { buildRowsDetailed, downloadTypeZip, generateType, templateHasMaster } from '../../lib/assetGenerator'
 import type { GeneratedDesign, Registration } from '../../types'
 
 export function AsetPeserta() {
@@ -85,7 +85,8 @@ export function AsetPeserta() {
   }
 
   const generateAll = async () => {
-    if (!template.photopea?.assetKey) { toast('Template ini belum memakai master PSD.', 'error'); return }
+    // Route A: master bawaan di situs sudah cukup — tidak wajib upload dulu.
+    if (!templateHasMaster(template)) { toast('Template ini belum memakai master PSD.', 'error'); return }
     if (!approved.length) { toast('Belum ada peserta terdaftar.', 'error'); return }
     setGenerating(true)
     setSummary('')
@@ -148,7 +149,7 @@ export function AsetPeserta() {
             <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48">
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
             </Select>
-            <Button size="sm" onClick={generateAll} disabled={generating || !template.photopea || !approved.length}>
+            <Button size="sm" onClick={generateAll} disabled={generating || !templateHasMaster(template) || !approved.length}>
               {generating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} {generating ? 'Menggenerate...' : 'Generate Semua'}
             </Button>
           </div>
@@ -161,7 +162,7 @@ export function AsetPeserta() {
         )}
         {/* A6: label jujur bila template memakai fallback generik (master
             PSD tidak termuat) — hasil unduhan bukan desain master. */}
-        {isGenericFallbackTemplate(template) && (
+        {isGenericFallbackTemplate(template) && !templateHasMaster(template) && (
           <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">{GENERIC_FALLBACK_LABEL} — unduh frame memakai desain sederhana sampai master PSD dipasang di halaman Template.</p>
         )}
         {approved.length === 0 ? (
