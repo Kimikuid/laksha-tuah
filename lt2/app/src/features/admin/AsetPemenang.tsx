@@ -47,10 +47,16 @@ export function AsetPemenang() {
     }
   }
 
-  const run = async (key: string, label: string, fn: () => Promise<void>) => {
+  /** BUG-3 (uji live 2026-12-05): toast sukses hanya bila fn benar-benar
+   *  menghasilkan aset — fn mengembalikan false bila tidak ada yang dibuat
+   *  (bukan throw), supaya "berhasil dibuat" tidak muncul berdampingan
+   *  dengan "Tidak ada yang bisa dibuat." */
+  const run = async (key: string, label: string, fn: () => Promise<boolean>) => {
     setBusy(key)
-    try { await fn(); toast(`${label} berhasil dibuat.`) }
-    catch { toast(`Gagal membuat ${label.toLowerCase()}.`, 'error') }
+    try {
+      const made = await fn()
+      if (made) toast(`${label} berhasil dibuat.`)
+    } catch { toast(`Gagal membuat ${label.toLowerCase()}.`, 'error') }
     setBusy('')
   }
 
@@ -58,11 +64,11 @@ export function AsetPemenang() {
   // gagal (foto hilang, render gagal) TIDAK masuk ZIP; ringkasan per
   // baris ditampilkan di bawah tombol. A1: foto di-resolve dulu lewat
   // getPhoto (mode GAS: rawPhotoUrl kosong).
-  const batch = async (type: 'WINNER_SINGLE_FRAME' | 'E_CERTIFICATE') => {
+  const batch = async (type: 'WINNER_SINGLE_FRAME' | 'E_CERTIFICATE'): Promise<boolean> => {
     const template = tpl(type)
-    if (!template) { toast('Template tidak tersedia.', 'error'); return }
+    if (!template) { toast('Template tidak tersedia.', 'error'); return false }
     // Route A: master bawaan di situs sudah cukup — tidak wajib upload dulu.
-    if (!templateHasMaster(template)) { toast('Master PSD belum terpasang — pasang master di halaman Template dulu.', 'error'); return }
+    if (!templateHasMaster(template)) { toast('Master PSD belum terpasang — pasang master di halaman Template dulu.', 'error'); return false }
     const resolvedRegs = await resolveRegistrationPhotos(state.registrations.filter((r) => r.eventId === eventId))
     const resolvedState = {
       ...state,
@@ -72,7 +78,7 @@ export function AsetPemenang() {
     if (!rows.length) {
       setSummary(skipped.length ? `Tidak ada yang bisa dibuat — dilewati: ${skipped.map((s) => `${s.title} (${s.reason})`).join('; ')}` : 'Belum ada pemenang.')
       toast('Tidak ada yang bisa dibuat.', 'info')
-      return
+      return false
     }
     const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, () => {}, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf' })
     if (files.length) await downloadTypeZip(type, files)
@@ -84,6 +90,7 @@ export function AsetPemenang() {
     ].filter(Boolean)
     setSummary(parts.join(' · '))
     if (!files.length) throw new Error(parts.join(' · ') || 'Gagal generate.')
+    return true
   }
 
   const registrationData = (reg: Registration) => ({
@@ -121,7 +128,7 @@ export function AsetPemenang() {
     }
   }
 
-  const downloadStickers = async () => {
+  const downloadStickers = async (): Promise<boolean> => {
     const files: { name: string; dataUrl: string }[] = []
     const failed: string[] = []
     for (const w of winners.filter((x) => x.trophyType)) {
@@ -134,15 +141,16 @@ export function AsetPemenang() {
     if (!files.length) {
       setSummary(failed.length ? `Stiker gagal: ${failed.join('; ')}` : 'Template stiker belum tersedia.')
       toast('Template stiker belum tersedia atau semua stiker gagal.', 'info')
-      return
+      return false
     }
     await downloadZip(files, `stiker-piala-event-${event?.eventNumber}.zip`)
     setSummary(`${files.length} stiker berhasil${failed.length ? ` · gagal: ${failed.join('; ')}` : ''}`)
+    return true
   }
 
-  const downloadGrid = async (group: 'GOLDEN_TICKET' | 'VOUCHER_EXTRA') => {
+  const downloadGrid = async (group: 'GOLDEN_TICKET' | 'VOUCHER_EXTRA'): Promise<boolean> => {
     const template = tpl(group === 'GOLDEN_TICKET' ? 'GRID_20_GOLDEN_TICKET' : 'GRID_20_VOUCHER')
-    if (!template) { toast('Template grid tidak tersedia.', 'error'); return }
+    if (!template) { toast('Template grid tidak tersedia.', 'error'); return false }
     // A8: foto yang tidak bisa di-resolve dikeluarkan dari grid sebelum
     // render; indeks yang gagal dilaporkan eksplisit.
     const candidates = winners.filter((w) => w.awardGroup === group).slice(0, 20)
@@ -153,13 +161,14 @@ export function AsetPemenang() {
       if (url) urls.push(url)
       else failedNames.push(regOf(w)?.childFullName ?? w.awardTitle)
     }
-    if (!urls.length) { toast('Belum ada pemenang pada kategori ini atau semua fotonya gagal dimuat.', 'info'); return }
+    if (!urls.length) { toast('Belum ada pemenang pada kategori ini atau semua fotonya gagal dimuat.', 'info'); return false }
     const { dataUrl, failedIndexes } = await renderGrid20Detailed(template, urls, group === 'GOLDEN_TICKET' ? '20 GOLDEN TICKET' : '20 JUARA TAMBAHAN', event?.theme ?? '')
     if (failedIndexes.length) {
       setSummary(`Grid ${group === 'GOLDEN_TICKET' ? 'Golden Ticket' : 'Voucher'}: ${failedIndexes.length} foto gagal dimuat (posisi ${failedIndexes.map((i) => i + 1).join(', ')}) — selnya kosong di gambar.${failedNames.length ? ` Foto tidak ditemukan: ${failedNames.join(', ')}.` : ''}`)
       toast(`${failedIndexes.length} foto gagal dimuat di grid.`, 'error')
     }
     downloadDataUrl(dataUrl, `grid-20-${group.toLowerCase()}-event-${event?.eventNumber}.png`)
+    return true
   }
 
   return (

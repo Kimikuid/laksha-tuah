@@ -7,7 +7,7 @@ import type { ReactElement } from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
 import { StoreProvider, useStore } from '../src/store/store'
 import { GasHydrationGate, RequireStaff } from '../src/App'
-import { Accordion, AnimatedNumber, Modal, Select, ToastProvider } from '../src/components/ui'
+import { Accordion, AnimatedNumber, Button, Modal, Select, ToastProvider } from '../src/components/ui'
 import { RoleSwitcher } from '../src/components/RoleSwitcher'
 import { Login } from '../src/features/Login'
 import { Layout, RoleSwitch } from '../src/components/Layout'
@@ -24,7 +24,7 @@ import {
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
-import { buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
+import { applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
@@ -38,7 +38,7 @@ import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, RegistrationPhoto, TemplateType, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
-import { Daftar, STEPS, PAYMENT_METHODS, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
+import { Daftar, STEPS, PAYMENT_METHODS, wizardEventFor, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
 import { Status } from '../src/features/public/Status'
 import { Galeri } from '../src/features/public/Galeri'
 import { Pemenang } from '../src/features/public/Pemenang'
@@ -53,8 +53,8 @@ import { Publikasi } from '../src/features/admin/Publikasi'
 import { Pengiriman } from '../src/features/admin/Pengiriman'
 import { Dashboard as OwnerDashboard } from '../src/features/owner/Dashboard'
 import { Event } from '../src/features/owner/Event'
-import { Template } from '../src/features/owner/Template'
-import { Penjurian } from '../src/features/owner/Penjurian'
+import { Template, testOneBlocker } from '../src/features/owner/Template'
+import { Penjurian, readSavedSelections, restoreSelections, slimSelections, writeSavedSelections } from '../src/features/owner/Penjurian'
 import { Histori } from '../src/features/owner/Histori'
 import { Keuangan } from '../src/features/owner/Keuangan'
 import { Akun } from '../src/features/owner/Akun'
@@ -947,6 +947,7 @@ test('REGRESI Beranda blank: cache lama tanpa kunci faqs + hidrasi GAS tetap mer
     else memory.set('laksha-tuah-studio-v1', prevStored)
   }
 })
+
 
 
 act(() => storeRenderer.unmount())
@@ -4272,6 +4273,138 @@ test('Daftar (mode GAS): bila hidrasi gagal tampil layar error dengan tombol cob
   }
 })
 
+
+console.log('\n=== 18. PERBAIKAN 6 BUG UJI LIVE 2026-12-05 ===')
+
+test('wizardEventFor memakai event aktif bila OPEN (BUG-2)', () => {
+  const events = demoState().events // 1 ARCHIVED, 2 ANNOUNCED, 3 OPEN, 4 DRAFT
+  assert.equal(wizardEventFor(events, 3)?.id, 3)
+  // Event aktif bukan OPEN (ANNOUNCED) → fallback event OPEN pertama.
+  assert.equal(wizardEventFor(events, 2)?.id, 3)
+  assert.equal(wizardEventFor(events, undefined)?.id, 3)
+  assert.equal(wizardEventFor(events, 999)?.id, 3)
+  // Dua event OPEN: event aktif menang atas OPEN pertama.
+  const two = [demoEvent(1, 1, 'OPEN', 'A'), demoEvent(2, 2, 'OPEN', 'B')]
+  assert.equal(wizardEventFor(two, 2)?.id, 2)
+  assert.equal(wizardEventFor(two, undefined)?.id, 1)
+})
+
+test('Manual: paket direset saat event aktif berganti (BUG-1)', () => {
+  const s = demoState()
+  s.activeEventId = 3
+  remountWith(s)
+  let localStore: ReturnType<typeof useStore>
+  const CaptureLocal = () => { localStore = useStore(); return null }
+  let r: any
+  try {
+    act(() => {
+      r = TR.create(
+        <StoreProvider><CaptureLocal /><ToastProvider><Manual /></ToastProvider></StoreProvider>,
+        { createNodeMock: testNodeMock },
+      )
+    })
+    const pkgSelect = () => r.root.findAllByType(Select).find((n: any) => n.props.label === 'Paket')
+    // Event 3 (base 30): paket ke-2 = Reguler 3 Foto id 32.
+    assert.equal(pkgSelect().props.value, 32)
+    act(() => { localStore.setActiveEvent(2) })
+    // Event 2 (base 20): paket ke-2 = Reguler 3 Foto id 22 — bukan 32 yang stale.
+    assert.equal(pkgSelect().props.value, 22)
+  } finally {
+    if (r) act(() => { r.unmount() })
+  }
+})
+
+test('AsetPemenang: tidak ada toast sukses bila tidak ada poster yang dibuat (BUG-3)', async () => {
+  const s = demoState()
+  s.activeEventId = 2
+  // Semua pendaftar event 2 (2 pemenang) dibuat tanpa foto → tidak ada
+  // poster yang bisa dibuat, tapi pemenang tetap ada sehingga tombol jalan.
+  for (const reg of s.registrations) if (reg.eventId === 2) reg.photos = []
+  remountWith(s)
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let r: any
+  try {
+    act(() => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/admin/pemenang']}>
+          <StoreProvider><ToastProvider><AsetPemenang /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+        { createNodeMock: testNodeMock },
+      )
+    })
+    const posterBtn = r.root.findAllByType(Button).find((b: any) => textOf(b.props.children).includes('Poster Pemenang (ZIP)'))
+    assert.ok(posterBtn, 'tombol Poster Pemenang (ZIP) tidak ada')
+    await act(async () => { await posterBtn.props.onClick() })
+    const text = textOf(r.toJSON())
+    assert.ok(text.includes('Tidak ada yang bisa dibuat.'), 'pesan "tidak ada yang bisa dibuat" harus tampil')
+    assert.equal(text.includes('Poster Pemenang (ZIP) berhasil dibuat.'), false, 'toast sukses tidak boleh muncul bila tidak ada poster yang dibuat')
+  } finally {
+    if (r) act(() => { r.unmount() })
+  }
+})
+
+test('applyServerPhotoIds menyamakan id foto lokal dengan id server (BUG-4/5)', () => {
+  const reg = demoState().registrations[0]
+  const mapped = applyServerPhotoIds(reg, ['ph-server-1', 'ph-server-2', 'ph-server-3'])
+  assert.equal(mapped.photos[0].id, 'ph-server-1')
+  assert.equal(mapped.photos[1].id, 'ph-server-2')
+  assert.equal(mapped.photos[2].id, 'ph-server-3')
+  // Field lain tidak berubah.
+  assert.equal(mapped.id, reg.id)
+  assert.equal(mapped.childFullName, reg.childFullName)
+  // Tanpa mapping → identitas dipertahankan (bukan salinan baru).
+  assert.equal(applyServerPhotoIds(reg, undefined), reg)
+  // Entri kosong dibiarkan apa adanya.
+  assert.equal(applyServerPhotoIds(reg, ['ph-server-1', undefined]).photos[1].id, reg.photos[1].id)
+})
+
+test('Penjurian: pilihan slot dipersist per event dan dipulihkan (BUG-5)', () => {
+  const key = 'laksha-penjurian-selections-v1'
+  try {
+    writeSavedSelections({ '2': { 'main-1-KIDS': { registrationId: 'reg-1', photoId: 'ph-1', name: 'Uji Foto 01' } } })
+    assert.deepEqual(readSavedSelections(), { '2': { 'main-1-KIDS': { registrationId: 'reg-1', photoId: 'ph-1', name: 'Uji Foto 01' } } })
+    // slimSelections membuang photoUrl (data URL) agar localStorage tidak membengkak.
+    assert.deepEqual(
+      slimSelections({ 'main-1-KIDS': { registrationId: 'r', photoId: 'p', name: 'N', photoUrl: 'data:image/png;base64,AAAA' } }),
+      { 'main-1-KIDS': { registrationId: 'r', photoId: 'p', name: 'N' } },
+    )
+    const regs = [
+      { id: 'reg-1', photos: [{ id: 'ph-1', photoIndex: 1, rawPhotoUrl: 'foto-1', isShortlisted: false }] },
+      { id: 'reg-2', photos: [] },
+    ] as unknown as Registration[]
+    const restored = restoreSelections(2, regs)
+    assert.equal(restored['main-1-KIDS'].name, 'Uji Foto 01')
+    assert.equal(restored['main-1-KIDS'].photoUrl, 'foto-1')
+    // Event lain tidak ikut terbawa.
+    assert.deepEqual(restoreSelections(3, regs), {})
+    // Pick yang registrasinya tidak ada / fotonya sudah tidak ada dilewati.
+    writeSavedSelections({
+      '2': {
+        'main-1-KIDS': { registrationId: 'reg-hilang', photoId: 'ph-1', name: 'Hilang' },
+        'main-1-BABY': { registrationId: 'reg-1', photoId: 'ph-hilang', name: 'Foto hilang' },
+      },
+    })
+    assert.deepEqual(restoreSelections(2, regs), {})
+    // Menyimpan objek kosong menghapus kuncinya (bukan menyimpan `{}`).
+    writeSavedSelections({})
+    assert.equal(memory.get(key), undefined)
+  } finally {
+    memory.delete(key)
+  }
+})
+
+test('testOneBlocker menyebut syarat yang kurang (BUG-6)', () => {
+  assert.equal(testOneBlocker(false, 0, 0), 'Master PSD belum terpasang — pasang master di halaman ini dulu.')
+  assert.equal(testOneBlocker(true, 0, 0), 'Butuh 1 peserta approved di event ini.')
+  assert.equal(testOneBlocker(true, 3, 0), 'Peserta approved di event ini belum ada yang punya foto — tambahkan foto peserta dulu.')
+  assert.equal(testOneBlocker(true, 3, 1), null)
+})
 
 act(() => storeRenderer.unmount())
 

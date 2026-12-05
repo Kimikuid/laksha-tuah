@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Award, Camera, Check, Gavel, Heart, Images, MessageCircle, Pencil, Plus, Search, Star, Trash2, Trophy, Users, X } from 'lucide-react'
 import { useStore, type WinnerSelection } from '../../store/store'
 import { Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs, Toggle } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { certificateLabel, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
-import type { Category, Prize, TrophyType, Winner } from '../../types'
+import type { Category, Prize, Registration, TrophyType, Winner } from '../../types'
 
 interface Slot {
   id: string
@@ -19,6 +19,50 @@ interface Slot {
 interface Picked { registrationId: string; photoId: string; name: string; photoUrl: string }
 type GroupTab = 'main' | 'lucky' | 'gt' | 'vo'
 
+/** Pilihan slot yang belum diterbitkan (BUG-5, uji live 2026-12-05):
+ *  sebelumnya hanya state komponen — hilang saat pindah halaman.
+ *  Disimpan ke localStorage per event (hanya id peserta + id foto + nama;
+ *  URL foto di-resolve ulang dari state agar tidak menyimpan data URL). */
+const SELECTIONS_KEY = 'laksha-penjurian-selections-v1'
+export interface SavedPick { registrationId: string; photoId: string; name: string }
+export type SavedSelections = Record<string, Record<string, SavedPick>>
+export const readSavedSelections = (): SavedSelections => {
+  try {
+    const raw = localStorage.getItem(SELECTIONS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as SavedSelections
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch { return {} }
+}
+export const writeSavedSelections = (all: SavedSelections): void => {
+  try {
+    // Bila tidak ada pilihan tersisa di event mana pun, hapus kuncinya
+    // sekalian — jangan simpan objek kosong.
+    if (Object.keys(all).length === 0) localStorage.removeItem(SELECTIONS_KEY)
+    else localStorage.setItem(SELECTIONS_KEY, JSON.stringify(all))
+  } catch { /* kuota penuh — pilihan tetap di memori sesi ini */ }
+}
+export const slimSelections = (sels: Record<string, Picked>): Record<string, SavedPick> => {
+  const slim: Record<string, SavedPick> = {}
+  for (const [slotId, p] of Object.entries(sels)) slim[slotId] = { registrationId: p.registrationId, photoId: p.photoId, name: p.name }
+  return slim
+}
+/** Pulihkan pilihan tersimpan satu event (foto yang sudah tidak ada dilewati). */
+export const restoreSelections = (forEventId: number, registrations: Registration[]): Record<string, Picked> => {
+  const saved = readSavedSelections()[String(forEventId)] ?? {}
+  const out: Record<string, Picked> = {}
+  for (const [slotId, p] of Object.entries(saved)) {
+    const reg = registrations.find((r) => r.id === p.registrationId)
+    if (!reg) continue
+    // Foto yang sudah tidak ada dilewati — jangan diam-diam menggantinya
+    // dengan foto pertama peserta (slot akan terisi foto yang salah).
+    const photo = reg.photos.find((ph) => ph.id === p.photoId)
+    if (!photo) continue
+    out[slotId] = { registrationId: p.registrationId, photoId: photo.id, name: p.name, photoUrl: photo.rawPhotoUrl ?? '' }
+  }
+  return out
+}
+
 export function Penjurian() {
   const { state, toggleShortlist, publishWinners, addCustomWinner, updateWinnerAward, deleteWinner } = useStore()
   const toast = useToast()
@@ -30,7 +74,10 @@ export function Penjurian() {
   const [shortlistOnly, setShortlistOnly] = useState(false)
   const [sort, setSort] = useState<'popular' | 'number' | 'name'>('popular')
   const [activeSlot, setActiveSlot] = useState<string | null>(null)
-  const [selections, setSelections] = useState<Record<string, Picked>>({})
+  const [selections, setSelections] = useState<Record<string, Picked>>(() => restoreSelections(eventId, state.registrations))
+  // BUG-5: kegagalan publish / tambah pemenang juga ditampilkan menetap di
+  // halaman (bukan hanya toast sesaat) supaya tidak terlewat diam-diam.
+  const [actionError, setActionError] = useState('')
   const [luckyLabels, setLuckyLabels] = useState(['Lucky Winners Kids', 'Lucky Winners Baby', 'Lucky Winners Special'])
   const [publishOpen, setPublishOpen] = useState(false)
   // Tambah pemenang predikat baru (bebas).
@@ -106,6 +153,16 @@ export function Penjurian() {
     })
   }
 
+  // BUG-5: simpan pilihan slot per event setiap kali berubah — pindah
+  // halaman / ganti tab tidak lagi menghapus pilihan yang belum diterbitkan.
+  useEffect(() => {
+    const all = readSavedSelections()
+    const slim = slimSelections(selections)
+    if (Object.keys(slim).length) all[String(eventId)] = slim
+    else delete all[String(eventId)]
+    writeSavedSelections(all)
+  }, [selections, eventId])
+
   /** Foto yang sudah dipilih untuk slot mana pun (photoId → label slot):
       galeri menandainya dengan bingkai emas agar juri tidak memilih foto
       yang sama dua kali tanpa sadar. */
@@ -139,7 +196,8 @@ export function Penjurian() {
     // hanya bila server menjawab ok. TIDAK ada kupon retensi yang dibuat
     // — server tidak punya aksi itu, jadi klaimnya dihapus dari UI.
     const res = await publishWinners(eventId, chosen)
-    if (!res.ok) { toast(res.message, 'error'); return }
+    if (!res.ok) { setActionError(res.message); toast(res.message, 'error'); return }
+    setActionError('')
     setSelections({}); setActiveSlot(null)
     toast(`${chosen.length} pemenang diterbitkan.`)
   }
@@ -162,7 +220,8 @@ export function Penjurian() {
     })
     setCustomSaving(false)
     toast(res.message, res.ok ? 'success' : 'error')
-    if (!res.ok) return
+    if (!res.ok) { setActionError(res.message); return }
+    setActionError('')
     setCustomRegId(''); setCustomTitle(''); setCustomPrizeId(''); setCustomNotes(''); setCustomPhotoId('')
   }
 
@@ -202,12 +261,17 @@ export function Penjurian() {
       <Card dense>
         <SectionTitle dense title="Panel Penjurian" subtitle="Tandai favorit, tetapkan pemenang, lalu terbitkan hasil" action={
           <div className="flex flex-wrap gap-2">
-            <Select value={eventId} onChange={(e) => { setEventId(Number(e.target.value)); setSelections({}); setActiveSlot(null) }} className="w-44">
+            <Select value={eventId} onChange={(e) => { const id = Number(e.target.value); setEventId(id); setSelections(restoreSelections(id, state.registrations)); setActiveSlot(null); setActionError('') }} className="w-44">
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
             </Select>
             <Button onClick={() => setPublishOpen(true)} disabled={pickedCount === 0}><Gavel size={16} /> Publish Winners{pickedCount > 0 ? ` (${pickedCount})` : ''}</Button>
           </div>
         } />
+        {actionError && (
+          <p role="alert" className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium leading-relaxed text-rose-800">
+            {actionError}
+          </p>
+        )}
         {/* Ringkasan panel: sekilas kemajuan penjurian event ini. */}
         <div className="mb-3 grid grid-cols-2 gap-1.5 lg:grid-cols-4">
           {[

@@ -88,6 +88,20 @@ const autoMap = (layers: PsdLayer[]): Record<string, string> => {
   return result
 }
 
+/** Pesan penahan "Uji & Unduh 1 Peserta" — null bila uji boleh jalan.
+ *  BUG-6 (uji live 2026-12-05): pesan lama tidak menyebut syarat yang
+ *  sebenarnya kurang (master ada, peserta approved ada, tapi tidak ada
+ *  yang berfoto). */
+export const testOneBlocker = (hasMaster: boolean, approvedCount: number, withPhotoCount: number): string | null => {
+  if (!hasMaster) return 'Master PSD belum terpasang — pasang master di halaman ini dulu.'
+  if (!withPhotoCount) {
+    return approvedCount
+      ? 'Peserta approved di event ini belum ada yang punya foto — tambahkan foto peserta dulu.'
+      : 'Butuh 1 peserta approved di event ini.'
+  }
+  return null
+}
+
 export function Template() {
   const { state, saveTemplate } = useStore()
   const toast = useToast()
@@ -330,9 +344,20 @@ export function Template() {
   }
 
   const testOne = async () => {
-    const registration = state.registrations.find((r) => r.eventId === eventId && isApprovedStatus(r.status) && r.photos.length)
+    // BUG-6 (uji live 2026-12-05): guard lama menggabungkan dua syarat
+    // dalam satu pesan ("Butuh master + 1 peserta approved.") — padahal
+    // master sudah ada dan peserta approved pun ada, hanya saja tidak ada
+    // yang berfoto (data uji tanpa foto). Pesan kini menyebut syarat yang
+    // sebenarnya kurang (lihat testOneBlocker).
     const key = draft.photopea?.assetKey ?? draft.artworkKey
-    if (!key || !registration) { toast('Butuh master + 1 peserta approved.', 'error'); return }
+    const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
+    const withPhoto = approved.filter((r) => r.photos.length).length
+    const blocker = testOneBlocker(!!key, approved.length, withPhoto)
+    if (blocker) { toast(blocker, 'error'); return }
+    // Tidak terjangkau: testOneBlocker sudah menolak master kosong — baris
+    // ini hanya penyempitan tipe agar `key` terbaca `string` di bawah.
+    if (!key) return
+    const registration = approved.find((r) => r.photos.length)!
     await save()
     setBusy(true); setStatus('Menguji generate 1 peserta (render lokal, tanpa Photopea)...')
     try {

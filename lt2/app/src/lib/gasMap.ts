@@ -1229,6 +1229,28 @@ export interface MirrorRegistrationResult {
   ok: boolean
   registrationId?: string
   message?: string
+  /** Id foto server sejajar urut foto pendaftaran (undefined bila foto itu
+   *  tidak diunggah) — dipakai pemanggil untuk menyamakan id foto lokal
+   *  dengan id server (BUG-4/5). */
+  serverPhotoIds?: (string | undefined)[]
+}
+
+/** Samakan id foto pendaftaran lokal dengan id foto server (sejajar urut
+ *  foto; entri tanpa id server dibiarkan). BUG-4/5 (uji live 2026-12-05):
+ *  setWinner server memvalidasi selectedPhotoId terhadap tabel
+ *  RegistrationPhotos, jadi id lokal (`photo-…`) selalu ditolak
+ *  "Foto kemenangan harus milik peserta ini" — pemenang berfoto tidak
+ *  pernah bisa ditetapkan di mode GAS sebelum hidrasi ulang (yang memakai
+ *  id server lewat mapGasPhotoToLocal). */
+export const applyServerPhotoIds = (
+  reg: Registration,
+  serverPhotoIds?: (string | undefined)[],
+): Registration => {
+  if (!serverPhotoIds?.length) return reg
+  return {
+    ...reg,
+    photos: reg.photos.map((p, i) => (serverPhotoIds[i] ? { ...p, id: serverPhotoIds[i] as string } : p)),
+  }
 }
 
 /**
@@ -1248,6 +1270,9 @@ export const mirrorRegistrationToGas = async (
   if (!isGasEnabled()) return { ok: true }
   try {
     const photoIds: string[] = []
+    // BUG-4/5: id foto server sejajar urut foto (undefined bila tidak
+    // diunggah) — pemanggil memakainya untuk menyamakan id foto lokal.
+    const serverPhotoIds: (string | undefined)[] = []
     for (const photo of reg.photos) {
       if (typeof photo.rawPhotoUrl === 'string' && photo.rawPhotoUrl.indexOf('data:') === 0) {
         const resized = await resizeImageToJpeg(photo.rawPhotoUrl)
@@ -1260,6 +1285,9 @@ export const mirrorRegistrationToGas = async (
           childName: reg.childFullName,
         })
         photoIds.push(uploaded.photoId)
+        serverPhotoIds.push(uploaded.photoId)
+      } else {
+        serverPhotoIds.push(undefined)
       }
     }
     let paymentProofPhotoId: string | undefined
@@ -1294,7 +1322,7 @@ export const mirrorRegistrationToGas = async (
     // berikutnya menargetkan baris Sheet yang benar (tanpa menunggu
     // hidrasi ulang).
     if (submitted?.registrationId) registerGasRegistrationId(reg.id, submitted.registrationId)
-    return { ok: true, registrationId: submitted?.registrationId }
+    return { ok: true, registrationId: submitted?.registrationId, serverPhotoIds }
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Gagal menyinkronkan pendaftaran ke Google Sheets.'
     // C8: submit gagal → bersihkan foto yatim (best-effort, staf-only).
@@ -1320,6 +1348,8 @@ export const mirrorManualRegistrationToGas = async (
   if (!isGasEnabled()) return { ok: true }
   try {
     const photoIds: string[] = []
+    // BUG-4/5: id foto server sejajar urut foto (lihat mirrorRegistrationToGas).
+    const serverPhotoIds: (string | undefined)[] = []
     for (const photo of reg.photos) {
       if (typeof photo.rawPhotoUrl === 'string' && photo.rawPhotoUrl.indexOf('data:') === 0) {
         const resized = await resizeImageToJpeg(photo.rawPhotoUrl)
@@ -1330,6 +1360,9 @@ export const mirrorManualRegistrationToGas = async (
           childName: reg.childFullName,
         })
         photoIds.push(uploaded.photoId)
+        serverPhotoIds.push(uploaded.photoId)
+      } else {
+        serverPhotoIds.push(undefined)
       }
     }
     let paymentProofPhotoId: string | undefined
@@ -1359,7 +1392,7 @@ export const mirrorManualRegistrationToGas = async (
       draftId: reg.id,
     }, { withSession: true })
     if (submitted?.registrationId) registerGasRegistrationId(reg.id, submitted.registrationId)
-    return { ok: true, registrationId: submitted?.registrationId }
+    return { ok: true, registrationId: submitted?.registrationId, serverPhotoIds }
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Gagal menyimpan pendaftaran manual ke Google Sheets.'
     try {

@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { ImagePlus, UserPlus, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Button, Card, Input, SectionTitle, Select } from '../../components/ui'
@@ -29,6 +29,19 @@ export function Manual() {
   const [photos, setPhotos] = useState<string[]>([])
   const [proof, setProof] = useState('')
   const proofRef = useRef<HTMLInputElement>(null)
+
+  // BUG-1 (uji live 2026-12-05): packageId hanya diinisialisasi sekali saat
+  // mount — saat event aktif berganti, packageId tetap paket event lama
+  // sehingga submit ditolak ("Paket tidak ditemukan atau tidak aktif").
+  // Reset paket + foto + bukti setiap kali event yang dikelola berganti.
+  const eventId = event?.id
+  useEffect(() => {
+    if (!event) return
+    setPackageId(event.packages[1]?.id ?? event.packages[0]?.id ?? 0)
+    setPhotos([])
+    setProof('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventId])
 
   if (!event) return <Card><p className="text-sm text-slate-500">Belum ada event aktif.</p></Card>
   const activePackages = event.packages.filter((p) => p.isActive)
@@ -77,7 +90,9 @@ export function Manual() {
       id: uid('reg'), eventId: event.id, childFullName: displayName, birthDate: birth,
       ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
       domicile: domicile.trim(), instagramHandle: `@${normalizeHandle(handle)}`, whatsappNumber: whatsapp.trim(),
-      packageId, originalAmount: pkg.price, discountAmount: 0, finalAmount: pkg.price, paymentMethod,
+      // BUG-1: kirim paket yang DITAMPILKAN (pkg), bukan state packageId —
+      // packageId bisa basi bila event berganti sebelum Select disentuh.
+      packageId: pkg.id, originalAmount: pkg.price, discountAmount: 0, finalAmount: pkg.price, paymentMethod,
       paymentProofUrl: proof || undefined, intakeSource: 'ADMIN_MANUAL', status: 'PENDING_VERIFY', isPostedToIg: false,
       createdAt: new Date().toISOString(), photos: regPhotos,
     }, paymentMethodKind)

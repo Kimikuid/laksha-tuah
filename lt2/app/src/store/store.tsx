@@ -10,7 +10,7 @@ import { buildBackupJson, buildSectionCsv, type ExportSection } from '../lib/exp
 import { hashPassword, hashRecoveryCode, randomPassword, randomRecoveryCode, randomSalt, verifyPassword } from '../lib/hash'
 import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, getGasSession, isGasEnabled, setGasSession } from '../lib/gas'
 import {
-  announcementToGasRow, applyGasHydration, buildPackageIdMap, buildReversePackageIdMap,
+  announcementToGasRow, applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap,
   catalogPackageCode, catalogPackageToGasRow, costItemToGasRow, createGasRow, eventCouponToGasRow, eventToGasRow,
   faqItemToGasRow, homeSlideToGasRow, loadGasState, mapGasRegistrationToLocal,
   mirrorManualRegistrationToGas, mirrorRegistrationToGas, paymentMethodToGasRow, prizeToGasRow,
@@ -1739,7 +1739,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       setState((s) => ({
         ...s,
-        registrations: [...s.registrations, registration],
+        // BUG-4/5: samakan id foto dengan id server supaya setWinner
+        // berikutnya tidak ditolak server ("Foto kemenangan harus milik
+        // peserta ini").
+        registrations: [...s.registrations, applyServerPhotoIds(registration, mirror.serverPhotoIds)],
       }))
       return { ok: true, message: 'Pendaftaran berhasil.' }
     },
@@ -1765,7 +1768,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       setState((s) => ({
         ...s,
-        registrations: [...s.registrations, { ...registration, intakeSource: 'ADMIN_MANUAL' }],
+        // BUG-4/5: samakan id foto dengan id server (lihat submitRegistrationAsync).
+        registrations: [...s.registrations, { ...applyServerPhotoIds(registration, mirror.serverPhotoIds), intakeSource: 'ADMIN_MANUAL' }],
       }))
       return { ok: true, message: 'Pendaftaran manual disimpan.' }
     },

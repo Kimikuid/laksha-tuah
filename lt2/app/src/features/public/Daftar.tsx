@@ -61,6 +61,20 @@ export const hasValidPackageSelection = (
   wizardPackages: ContestEvent['packages'],
 ): boolean => packageId !== 0 && wizardPackages.some((p) => p.id === packageId)
 
+/** Event yang dipakai wizard: event aktif staf bila OPEN, jika tidak event
+ *  OPEN pertama. BUG-2 (uji live 2026-12-05): wizard memakai event OPEN
+ *  pertama sehingga pendaftaran masuk Event Ke-1 padahal Event Ke-2 yang
+ *  aktif — Beranda/Status sudah mengikuti activeEventId, wizard adalah
+ *  satu-satunya halaman publik yang tidak. Bila tidak ada event aktif
+ *  (pengunjung biasa), perilaku sama seperti sebelumnya: event OPEN
+ *  pertama. */
+export const wizardEventFor = (
+  events: ContestEvent[],
+  activeEventId?: number,
+): ContestEvent | undefined =>
+  events.find((e) => e.id === activeEventId && e.status === 'OPEN')
+  ?? events.find((e) => e.status === 'OPEN')
+
 /* ===== Draft wizard (M18) =====
    Isian form tersimpan ke localStorage (tanpa foto mentah; foto hanya
    dicatat namanya) dan dipulihkan saat pendaftar kembali — refresh atau
@@ -122,7 +136,7 @@ export function Daftar() {
   // guard hidrasi GAS mencegah seed lokal tampil saat memuat.
   const { state, gasEnabled, gasStatus, gasError, gasRefresh, submitRegistrationAsync, gasValidateCoupon, claimCoupon, claimEventCoupon } = useStore()
   const toast = useToast()
-  const event = state.events.find((e) => e.status === 'OPEN')
+  const event = wizardEventFor(state.events, state.activeEventId)
   const photoInput = useRef<HTMLInputElement>(null)
   const proofInput = useRef<HTMLInputElement>(null)
 
