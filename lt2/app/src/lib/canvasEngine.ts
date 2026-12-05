@@ -2,7 +2,7 @@ import JSZip from 'jszip'
 import type { BoxConfig, EventTemplate, TextConfig, TextKey } from '../types'
 import { resolveArtwork } from './assetStore'
 import { downloadDataUrl } from './utils'
-import { BUNDLED_MASTER_FILES, defaultMappingForLayers, loadBundledMasterBytes } from '../assets/masterPsd'
+import { BUNDLED_MASTER_FILES, defaultMappingForLayers, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { readPsdLayers, renderPsdPng } from './psdEngine'
 
 /* Route A di jalur canvas — template tanpa master kustom memakai master
@@ -26,8 +26,10 @@ const loadBundledMasterBytesCached = (fileName: string): Promise<ArrayBuffer> =>
 
 /** Render PNG dari master PSD bawaan untuk satu template (Route A).
  *  Pemetaan token→layer mengikuti generateType: pemetaan default dari
- *  layer master yang terbaca (template tanpa photopea tidak punya pemetaan
- *  tersimpan). Token tanpa nilai diisi string kosong supaya layer-nya
+ *  layer master yang terbaca, ditimpa pemetaan tersimpan template bila
+ *  ada (template.photopea.layers) — supaya edit mapping Owner di
+ *  Template Designer juga berlaku di jalur canvas, bukan hanya di
+ *  generateType. Token tanpa nilai diisi string kosong supaya layer-nya
  *  DIHAPUS, bukan dibiarkan menampilkan teks contoh master (A9).
  *  Melempar bila master gagal dimuat/di-parse atau foto gagal dimuat —
  *  pemanggil jatuh ke latar generik (bukan gagal diam-diam). */
@@ -39,7 +41,7 @@ const renderBundledMasterPng = async (
   const file = BUNDLED_MASTER_FILES[template.templateType]
   const bytes = await loadBundledMasterBytesCached(file)
   const layerNames = readPsdLayers(bytes).layers.map((l) => l.name)
-  const mapping = defaultMappingForLayers(layerNames)
+  const mapping = { ...defaultMappingForLayers(layerNames), ...(template.photopea?.layers ?? {}) }
   const values: Record<string, string> = {}
   const dataByToken = data as Record<string, string | undefined>
   for (const [token, layer] of Object.entries(mapping)) {
@@ -302,13 +304,46 @@ export const isGenericFallbackTemplate = (template: EventTemplate): boolean =>
 /** Label jujur yang dicetak di hasil fallback generik (A6). */
 export const GENERIC_FALLBACK_LABEL = 'Desain sederhana (master PSD tidak termuat)'
 
+/* Kapan jalur canvas boleh memakai master PSD bawaan (Route A)?
+ * Dulu hanya bila template tanpa master kustom (isGenericFallbackTemplate).
+ * Setelah Template Designer auto-install, template punya photopea dengan
+ * assetKey 'bundled:...' — master bawaan yang sama, hanya sudah terpasang.
+ * Melewati Route A untuk kasus itu membuat jalur generik merender latar
+ * putih polos (photoBox piksel dibaca sebagai persen) sehingga ZIP
+ * per-peserta berisi PNG putih kosong (uji live 2026-12-05). E_CERTIFICATE
+ * dikecualikan seperti sebelumnya: sertifikat tetap memakai desain kertas. */
+const canUseBundledMasterPng = (template: EventTemplate): boolean =>
+  template.templateType !== 'E_CERTIFICATE'
+  && !!BUNDLED_MASTER_FILES[template.templateType]
+  && (isGenericFallbackTemplate(template) || isBundledAssetKey(template.photopea?.assetKey))
+
+/* Normalisasi kotak layoutConfig ke piksel kanvas saat ini.
+ * layoutConfig didokumentasikan sebagai PERSEN (seed/default, AGENTS.md
+ * "koordinat normalized %"), tetapi installBundled/Template.save menulis
+ * PIKSEL dari bounds layer PSD (mis. {x:48,y:196,width:554,height:620}
+ * untuk kanvas 1254). Pembaca lama membagi semua nilai dengan 100,
+ * sehingga kotak foto terpasang mendarat di luar kanvas
+ * (x=602,y=2458,w=6947,h=7775) dan hasil generik jadi putih polos.
+ * Nilai >100 pasti piksel — bukan persen. */
+export const boxToPx = (box: BoxConfig, w: number, h: number, canvasW: number, canvasH: number) => {
+  const isPx = box.x > 100 || box.y > 100 || box.width > 100 || box.height > 100
+  if (isPx) {
+    const sx = w / canvasW
+    const sy = h / canvasH
+    return { x: box.x * sx, y: box.y * sy, width: box.width * sx, height: box.height * sy, shape: box.shape }
+  }
+  return { x: (box.x / 100) * w, y: (box.y / 100) * h, width: (box.width / 100) * w, height: (box.height / 100) * h, shape: box.shape }
+}
+
 export const renderTemplateDetailed = async (opts: RenderOptions): Promise<RenderDetail> => {
   const { template, photoUrl, data, previewScale = 1 } = opts
   // Route A di jalur canvas: template tanpa master kustom memakai master
-  // PSD bawaan situs (seperti generateType) — bukan latar generik. Hanya
-  // bila master bawaan gagal dimuat/di-parse (atau foto gagal dimuat)
-  // render jatuh ke latar generik + label jujur di bawah.
-  if (isGenericFallbackTemplate(template) && BUNDLED_MASTER_FILES[template.templateType]) {
+  // PSD bawaan situs (seperti generateType) — bukan latar generik. Sama
+  // untuk template yang master bawaannya sudah terpasang
+  // (photopea.assetKey 'bundled:...', lihat canUseBundledMasterPng).
+  // Hanya bila master bawaan gagal dimuat/di-parse (atau foto gagal
+  // dimuat) render jatuh ke latar generik + label jujur di bawah.
+  if (canUseBundledMasterPng(template)) {
     try {
       const dataUrl = await renderBundledMasterPng(template, data, photoUrl ? [photoUrl] : [])
       return { dataUrl: opts.dpi ? withDpi(dataUrl, opts.dpi) : dataUrl, usedGenericFallback: false, photoFailed: false }
@@ -330,7 +365,10 @@ export const renderTemplateDetailed = async (opts: RenderOptions): Promise<Rende
   const box = template.layoutConfig.photoBox
   let photoFailed = false
   if (photoUrl && box.width > 0 && box.height > 0) {
-    const px = { x: (box.x / 100) * w, y: (box.y / 100) * h, width: (box.width / 100) * w, height: (box.height / 100) * h, shape: box.shape }
+    // boxToPx: photoBox bisa berisi piksel (ditulis installBundled) atau
+    // persen (seed) — jangan bagi piksel dengan 100 (dulu: foto mendarat
+    // di luar kanvas dan hasil jadi putih polos).
+    const px = boxToPx(box, w, h, template.canvasWidth, template.canvasHeight)
     try {
       const img = await loadImage(photoUrl)
       ctx.save()
@@ -397,9 +435,10 @@ export const renderGrid20Detailed = async (
   previewScale = 1,
 ): Promise<GridRenderDetail> => {
   // Route A di jalur canvas (seperti renderTemplateDetailed di atas):
-  // grid tanpa master kustom memakai master PSD bawaan situs; bila gagal,
-  // jatuh ke grid generik di bawah dengan pelaporan sel gagal per indeks.
-  if (isGenericFallbackTemplate(template) && BUNDLED_MASTER_FILES[template.templateType]) {
+  // grid tanpa master kustom — atau dengan master bawaan terpasang —
+  // memakai master PSD bawaan situs; bila gagal, jatuh ke grid generik
+  // di bawah dengan pelaporan sel gagal per indeks.
+  if (canUseBundledMasterPng(template)) {
     try {
       const dataUrl = await renderBundledMasterPng(template, { predikat_juara: title, tema_event: theme }, photoUrls)
       return { dataUrl, failedIndexes: [] }
@@ -422,10 +461,7 @@ export const renderGrid20Detailed = async (
   })
 
   const area = template.layoutConfig.gridArea ?? template.layoutConfig.photoBox
-  const ax = (area.x / 100) * w
-  const ay = (area.y / 100) * h
-  const aw = (area.width / 100) * w
-  const ah = (area.height / 100) * h
+  const { x: ax, y: ay, width: aw, height: ah } = boxToPx(area, w, h, template.canvasWidth, template.canvasHeight)
   const gap = aw * 0.008
   const cellW = (aw - gap * 3) / 4
   const cellH = (ah - gap * 4) / 5
@@ -495,18 +531,12 @@ export const generateTemplateGuide = (template: EventTemplate): string => {
   ctx.textBaseline = 'middle'
   ctx.font = `bold ${Math.max(12, w * 0.016)}px Arial`
 
-  const boxToPx = (box: BoxConfig) => ({
-    x: (box.x / 100) * w,
-    y: (box.y / 100) * h,
-    width: (box.width / 100) * w,
-    height: (box.height / 100) * h,
-  })
   const label = (text: string, x: number, y: number) => ctx.fillText(text, x, y)
-  const box = boxToPx(template.layoutConfig.photoBox)
+  const box = boxToPx(template.layoutConfig.photoBox, w, h, w, h)
   const grid = template.templateType.startsWith('GRID_20')
 
   if (grid) {
-    const area = boxToPx(template.layoutConfig.gridArea ?? template.layoutConfig.photoBox)
+    const area = boxToPx(template.layoutConfig.gridArea ?? template.layoutConfig.photoBox, w, h, w, h)
     const gap = area.width * 0.008
     const cellW = (area.width - gap * 3) / 4
     const cellH = (area.height - gap * 4) / 5

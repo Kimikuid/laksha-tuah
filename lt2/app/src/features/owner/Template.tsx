@@ -299,10 +299,18 @@ export function Template() {
           .filter(([, layer]) => layerNames.has(layer)),
       )
       const fotoLayer = result.layers.find((l) => l.name === (mapped.foto ?? 'foto'))
+      // layoutConfig menyimpan PERSEN (AGENTS.md "koordinat normalized %"):
+      // bounds layer PSD (piksel) dikonversi ke persen kanvas. Dulu piksel
+      // disimpan mentah sehingga pembaca kanvas membaginya lagi dengan 100
+      // dan kotak foto mendarat di luar kanvas (ZIP putih, 2026-12-05).
+      // Pembaca (boxToPx di canvasEngine) tetap mentolerir kotak piksel
+      // lama yang sudah tersimpan di server.
       const box = fotoLayer
         ? {
-          x: Math.round(fotoLayer.bounds.x), y: Math.round(fotoLayer.bounds.y),
-          width: Math.round(fotoLayer.bounds.width), height: Math.round(fotoLayer.bounds.height),
+          x: Math.round((fotoLayer.bounds.x / draft.canvasWidth) * 10000) / 100,
+          y: Math.round((fotoLayer.bounds.y / draft.canvasHeight) * 10000) / 100,
+          width: Math.round((fotoLayer.bounds.width / draft.canvasWidth) * 10000) / 100,
+          height: Math.round((fotoLayer.bounds.height / draft.canvasHeight) * 10000) / 100,
           shape: 'RECT' as const,
         }
         : { ...draft.layoutConfig.photoBox, shape: 'RECT' as const }
@@ -395,10 +403,13 @@ export function Template() {
   const save = async () => {
     const photoLayer = mapping.foto
     const photoBox = layers.find((l) => l.name === photoLayer)?.bounds
+    // Persen, bukan piksel mentah (lihat installBundled di atas).
     const box = photoBox
       ? {
-        x: Math.round(photoBox.x), y: Math.round(photoBox.y),
-        width: Math.round(photoBox.width), height: Math.round(photoBox.height),
+        x: Math.round((photoBox.x / draft.canvasWidth) * 10000) / 100,
+        y: Math.round((photoBox.y / draft.canvasHeight) * 10000) / 100,
+        width: Math.round((photoBox.width / draft.canvasWidth) * 10000) / 100,
+        height: Math.round((photoBox.height / draft.canvasHeight) * 10000) / 100,
         shape: draft.layoutConfig.photoBox.shape,
       }
       : draft.layoutConfig.photoBox

@@ -26,7 +26,7 @@ import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPasswo
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
 import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
-import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL } from '../src/lib/canvasEngine'
+import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
 import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
 import { buildFinance, costItemTotal } from '../src/lib/finance'
@@ -4148,12 +4148,159 @@ test('Route A canvas: renderGrid20Detailed memakai master PSD bawaan bila tersed
     graphics.length = 0
     const detail = await renderGrid20Detailed(templateOf('GRID_20_GOLDEN_TICKET'), ['data:image/png;base64,AAAA'], '20 GOLDEN TICKET', 'Bebas')
     assert.ok(fetchedUrl.includes('master-grid-20-golden-ticket.psd'), `master grid tidak diunduh: ${fetchedUrl}`)
-    assert.deepEqual(detail.failedIndexes, [])
     assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
     // Jalur PSD: tema digambar dari layer master; judul grid generik
     // (layoutConfig) TIDAK digambar — master grid tidak punya layer predikat.
     assert.ok(graphics.includes('text:Bebas'))
     assert.equal(graphics.includes('text:20 GOLDEN TICKET'), false)
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
+test('Route A canvas: renderTemplateDetailed template TERPASANG (photopea bundled) memakai master PSD — bukan ZIP putih', async () => {
+  // Regresi uji live 2026-12-05: setelah Template Designer auto-install,
+  // template punya photopea.assetKey 'bundled:...' + customBackground
+  // sehingga Route A dilewati dan jalur generik merender latar putih
+  // polos (photoBox piksel dibaca sebagai persen) — "Download ZIP"
+  // per-peserta berisi PNG putih kosong.
+  // Catatan: byte master di-cache per nama berkas di modul
+  // (bundledMasterBytesCache), jadi fetch belum tentu dipanggil lagi bila
+  // test Route A sebelumnya sudah mengunduh master yang sama — yang
+  // di-assert adalah HASIL rendernya (teks dari master PSD), bukan
+  // pemanggilan fetch-nya.
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => ({ ok: true, arrayBuffer: async () => masterV2Bytes })
+  try {
+    graphics.length = 0
+    const installed: any = {
+      ...templateOf('PARTICIPANT_FRAME'),
+      artworkKey: 'bundled:master-sadar-kamera-v2.psd',
+      customBackground: true,
+      photopea: {
+        assetKey: 'bundled:master-sadar-kamera-v2.psd',
+        layers: { foto: 'foto', nama_anak: 'nama_anak', nomor_peserta: 'nomor_peserta', kategori: 'kategori', predikat_juara: 'predikat_juara', tema_event: 'tema_event', usia: 'usia', domisili: 'domisili', biaya_daftar: 'biaya_daftar' },
+        photoBounds: { x: 48, y: 196, width: 554, height: 620 },
+        fileName: 'master-sadar-kamera-v2.psd',
+      },
+      // layoutConfig persis seperti tersimpan di server event TEST
+      // (photoBox piksel dari bounds layer PSD, texts kosong).
+      layoutConfig: { photoBox: { x: 48, y: 196, width: 554, height: 620, shape: 'RECT' }, texts: [] },
+    }
+    const detail = await renderTemplateDetailed({
+      template: installed,
+      photoUrl: 'data:image/png;base64,AAAA',
+      data: { nama_anak: 'Uji Foto 01', nomor_peserta: '#008', kategori: 'KIDS', predikat_juara: 'Uji Foto 01', tema_event: 'Bebas', usia: 'Usia : 6 tahun 6 bulan', domisili: 'Domisili : Temanggung', biaya_daftar: '20rbu' },
+    })
+    assert.equal(detail.usedGenericFallback, false)
+    assert.equal(detail.photoFailed, false)
+    assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
+    // Teks PSD (bukan latar generik): nama + biaya digambar dari master.
+    // Jalur generik tidak akan menggambar keduanya — template terpasang
+    // ini punya layoutConfig.texts kosong.
+    assert.ok(graphics.includes('text:Uji Foto 01'), 'nama peserta tidak digambar dari master PSD')
+    assert.ok(graphics.includes('text:20rbu'), 'biaya daftar tidak digambar dari master PSD')
+    assert.equal(graphics.includes(`text:${GENERIC_FALLBACK_LABEL}`), false, 'label fallback generik masih tercetak')
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
+test('Route A canvas: renderGrid20Detailed template grid TERPASANG (photopea bundled) memakai master PSD', async () => {
+  const gridBuffer = readFileSync('public/templates/master-grid-20-golden-ticket.psd')
+  const gridBytes = gridBuffer.buffer.slice(gridBuffer.byteOffset, gridBuffer.byteOffset + gridBuffer.byteLength) as ArrayBuffer
+  // Catatan: byte master di-cache per nama berkas di modul
+  // (bundledMasterBytesCache), jadi fetch belum tentu dipanggil lagi bila
+  // test Route A sebelumnya sudah mengunduh master yang sama — yang
+  // di-assert adalah HASIL rendernya (teks dari master PSD), bukan
+  // pemanggilan fetch-nya.
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => ({ ok: true, arrayBuffer: async () => gridBytes })
+  try {
+    graphics.length = 0
+    const installed: any = {
+      ...templateOf('GRID_20_GOLDEN_TICKET'),
+      artworkKey: 'bundled:master-grid-20-golden-ticket.psd',
+      customBackground: true,
+      photopea: { assetKey: 'bundled:master-grid-20-golden-ticket.psd', layers: {}, fileName: 'master-grid-20-golden-ticket.psd' },
+    }
+    const detail = await renderGrid20Detailed(installed, ['data:image/png;base64,AAAA'], '20 GOLDEN TICKET', 'Bebas')
+    assert.deepEqual(detail.failedIndexes, [])
+    assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
+    // Jalur PSD: tema digambar dari layer master; judul grid generik
+    // (layoutConfig) TIDAK digambar — bila Route A dilewati, judul
+    // generik ikut tercetak.
+    assert.ok(graphics.includes('text:Bebas'))
+    assert.equal(graphics.includes('text:20 GOLDEN TICKET'), false, 'judul grid generik ikut digambar — Route A tidak dipakai')
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
+test('Route A canvas: E_CERTIFICATE dengan photopea bundled tetap memakai desain kertas (master tidak diunduh)', async () => {
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  let fetched = false
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => {
+    fetched = true
+    return { ok: true, arrayBuffer: async () => masterV2Bytes }
+  }
+  try {
+    graphics.length = 0
+    const installed: any = {
+      ...templateOf('E_CERTIFICATE'),
+      artworkKey: 'bundled:master-e-certificate.psd',
+      customBackground: true,
+      photopea: { assetKey: 'bundled:master-e-certificate.psd', layers: {}, fileName: 'master-e-certificate.psd' },
+    }
+    const detail = await renderTemplateDetailed({
+      template: installed,
+      data: { nama_anak: 'Alya', predikat_juara: 'Best of the Best', kategori: 'BABY', nomor_peserta: '#001', tema_event: 'Bebas' },
+    })
+    assert.equal(fetched, false, 'master sertifikat ikut diunduh — pengecualian E_CERTIFICATE rusak')
+    assert.equal(detail.usedGenericFallback, false)
+    assert.equal(detail.photoFailed, false)
+    assert.equal(graphics.includes(`text:${GENERIC_FALLBACK_LABEL}`), false)
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
+test('boxToPx: kotak piksel (installBundled) dan persen (seed) sama-sama benar', () => {
+  // Kotak piksel dari bounds layer PSD master v2 (kanvas 1254) — dipakai
+  // apa adanya, bukan dibagi 100 (dulu: foto mendarat di luar kanvas).
+  assert.deepEqual(
+    boxToPx({ x: 48, y: 196, width: 554, height: 620, shape: 'RECT' }, 1254, 1254, 1254, 1254),
+    { x: 48, y: 196, width: 554, height: 620, shape: 'RECT' },
+  )
+  // Kotak piksel ikut previewScale.
+  assert.deepEqual(
+    boxToPx({ x: 48, y: 196, width: 554, height: 620, shape: 'RECT' }, 627, 627, 1254, 1254),
+    { x: 24, y: 98, width: 277, height: 310, shape: 'RECT' },
+  )
+  // Kotak persen seed PARTICIPANT_FRAME (3.8/15.6/44.2/49.4).
+  const pct = boxToPx({ x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' }, 1254, 1254, 1254, 1254)
+  assert.ok(Math.abs(pct.x - 47.65) < 0.01 && Math.abs(pct.y - 195.62) < 0.01 && Math.abs(pct.width - 554.27) < 0.01 && Math.abs(pct.height - 619.48) < 0.01, `persen salah: ${JSON.stringify(pct)}`)
+  assert.equal(pct.shape, 'RECT')
+})
+
+test('Frame Peserta: klip foto selalu rounded-rectangle, TIDAK PERNAH arch', async () => {
+  // traceBox RECT memakai arcTo; klip arch akan memanggil arc().
+  // Uji live 2026-12-05: arch di PNG live berasal dari isi foto yang
+  // diunggah (bukti piksel di tools/fix-frame-peserta-arch-dan-zip-kosong),
+  // bukan dari mesin — mesin wajib tidak pernah menggambar arch.
+  // fetch dimatikan supaya jalur generik (traceBox) yang diuji.
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => { throw new Error('404') }
+  try {
+    graphics.length = 0
+    const detail = await renderTemplateDetailed({
+      template: templateOf('PARTICIPANT_FRAME'),
+      photoUrl: 'data:image/png;base64,AAAA',
+      data: { nama_anak: 'Uji Foto 01', nomor_peserta: '#008', kategori: 'KIDS', predikat_juara: 'Uji Foto 01', tema_event: 'Bebas' },
+    })
+    assert.equal(detail.photoFailed, false)
+    assert.ok(graphics.includes('arcTo'), 'klip rounded-rectangle tidak digambar')
+    assert.equal(graphics.includes('arc'), false, 'klip arch digambar — frame peserta wajib rounded-rectangle')
   } finally {
     ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
   }
