@@ -55,7 +55,9 @@ const renderBundledMasterPng = async (
   const photos = fotoKeys
     .map((key, i) => ({ layerName: mapping[key]!, dataUrl: photoUrls[i] ?? '' }))
     .filter((p) => p.dataUrl && p.layerName)
-  return renderPsdPng(bytes, values, photos)
+  // Font override per layer (layoutConfig.layerFonts) — sama seperti
+  // generateType; teks melengkung (arc) tidak di-override oleh mesin.
+  return renderPsdPng(bytes, values, photos, { fontOverrides: template.layoutConfig?.layerFonts })
 }
 
 const loadImage = (url: string): Promise<HTMLImageElement> =>

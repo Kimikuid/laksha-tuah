@@ -1,4 +1,4 @@
-import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Award, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical } from 'lucide-react'
+import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Award, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical, Type } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
@@ -34,6 +34,7 @@ export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]>
     { to: '/owner/pengumuman', label: 'Pengumuman', icon: <Megaphone size={18} /> },
     { to: '/owner/konten', label: 'Konten Beranda', icon: <Images size={18} /> },
     { to: '/owner/template', label: 'Template Designer', icon: <Palette size={18} /> },
+    { to: '/owner/font', label: 'Kelola Font', icon: <Type size={18} /> },
     { to: '/owner/penjurian', label: 'Panel Penjurian', icon: <Gavel size={18} /> },
     { to: '/owner/histori', label: 'Histori Event', icon: <ChartNoAxesCombined size={18} /> },
     { to: '/owner/keuangan', label: 'Keuangan', icon: <Wallet size={18} /> },

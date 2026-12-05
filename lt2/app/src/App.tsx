@@ -30,6 +30,7 @@ import { Kupon } from './features/owner/Kupon'
 import { Pengumuman } from './features/owner/Pengumuman'
 import { Konten } from './features/owner/Konten'
 import { Template } from './features/owner/Template'
+import { Font } from './features/owner/Font'
 import { Penjurian } from './features/owner/Penjurian'
 import { Histori } from './features/owner/Histori'
 import { Keuangan } from './features/owner/Keuangan'
@@ -140,6 +141,7 @@ function RoleRoutes() {
         <Route path="pengumuman" element={<Pengumuman />} />
         <Route path="konten" element={<Konten />} />
         <Route path="template" element={<Template />} />
+        <Route path="font" element={<Font />} />
         <Route path="penjurian" element={<Penjurian />} />
         <Route path="histori" element={<Histori />} />
         <Route path="keuangan" element={<Keuangan />} />

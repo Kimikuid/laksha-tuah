@@ -12,6 +12,8 @@
  * kata sandi — aksi sensitif tetap butuh sesi staf (`staffLogin`, 24 jam).
  */
 
+import type { FontEntry } from './fonts'
+
 export interface GasConfig {
   url: string
   token: string
@@ -281,5 +283,35 @@ export const gasSetStaffPassword = async (
   gas<{ message: string }>(
     'setStaffPassword',
     { userId, password },
+    { withSession: true },
+  )
+
+// --- Font (penyimpanan font Owner) ---
+
+/** Daftar font (listFonts — publik; hanya nama/file, tanpa token). */
+export const gasListFonts = async (): Promise<{ fonts: FontEntry[] }> =>
+  gas<{ fonts: FontEntry[] }>('listFonts')
+
+/**
+ * Unggah font (uploadFont — Owner saja, butuh sesi). `base64` = isi file
+ * font (tanpa prefix data URL). Mengembalikan entri font + URL Pages-nya.
+ */
+export const gasUploadFont = async (
+  fileName: string,
+  family: string,
+  weight: string,
+  base64: string,
+): Promise<{ font: FontEntry; pagesUrl: string; status: string }> =>
+  gas<{ font: FontEntry; pagesUrl: string; status: string }>(
+    'uploadFont',
+    { fileName, family, weight, base64 },
+    { withSession: true },
+  )
+
+/** Hapus font (deleteFont — Owner saja, butuh sesi). */
+export const gasDeleteFont = async (family: string): Promise<{ message: string }> =>
+  gas<{ message: string }>(
+    'deleteFont',
+    { family },
     { withSession: true },
   )

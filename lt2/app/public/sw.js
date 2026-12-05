@@ -1,4 +1,4 @@
-const CACHE = 'laksha-tuah-v27'
+const CACHE = 'laksha-tuah-v28'
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-v2.svg']
 
 self.addEventListener('install', (event) => {
@@ -43,6 +43,26 @@ self.addEventListener('fetch', (event) => {
   // ambil dari server saat online (dan simpan salinan segarnya), cache
   // hanya sebagai fallback saat offline.
   if (url.pathname.includes('/templates/') && url.pathname.endsWith('.psd')) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          const copy = response.clone()
+          caches.open(CACHE).then((cache) => cache.put(event.request, copy))
+          return response
+        })
+        .catch(() => caches.match(event.request)),
+    )
+    return
+  }
+
+  // Font upload-an (public/fonts/*) juga TIDAK ber-hash di nama berkas:
+  // font baru diunggah Owner bisa memakai nama file yang sama dengan font
+  // lama, dan font yang baru di-deploy harus langsung terambil — pakai
+  // network-first seperti master PSD (cache hanya fallback offline).
+  // CATATAN: pemeriksaan status "Menunggu deploy" memakai HEAD (bukan GET)
+  // sehingga tidak pernah melewati service worker ini (hanya GET yang
+  // dicegat di atas).
+  if (url.pathname.includes('/fonts/')) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {

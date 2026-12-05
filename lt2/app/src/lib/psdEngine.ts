@@ -1044,6 +1044,9 @@ export const reflowTextValue = (originalText: string, value: string): string => 
 export const findFullCanvasBackgroundLayer = (layers: Layer[], width: number, height: number): Layer | undefined =>
   layers.find((l) => !l.text && !l.hidden && (l as unknown as { canvas?: unknown }).canvas
     && (l.left ?? 1) <= 0 && (l.top ?? 1) <= 0 && (l.right ?? 0) >= width && (l.bottom ?? 0) >= height)
+
+/** Pita tinta (ink) satu baris teks asli di dalam sebuah layer PSD,
+ *  dalam koordinat dokumen (bukan koordinat kanvas layer). */
 export interface TextInkBand {
   top: number
   bottom: number
