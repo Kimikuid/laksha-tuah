@@ -3976,6 +3976,88 @@ test('A9: render PSD mengosongkan layer data pribadi yang tidak terpetakan (buka
   assert.equal(isSubstitutedPsdFont('EBGaramond-Regular'), false)
 })
 
+test('Route A canvas: renderTemplateDetailed PARTICIPANT_FRAME tanpa photopea memakai master PSD bawaan', async () => {
+  // Master bawaan diunduh lewat fetch situs — di test, fetch di-stub
+  // supaya menjawab byte master v2 dari disk (uji live 2026-12-05:
+  // tanpa ini unduhan per-peserta jatuh ke latar generik navy).
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  let fetchedUrl = ''
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown) => {
+    fetchedUrl = String(url)
+    return { ok: true, arrayBuffer: async () => masterV2Bytes }
+  }
+  try {
+    graphics.length = 0
+    const detail = await renderTemplateDetailed({
+      template: templateOf('PARTICIPANT_FRAME'),
+      photoUrl: 'data:image/png;base64,AAAA',
+      data: { nama_anak: 'Uji Foto 01', nomor_peserta: '#008', kategori: 'KIDS', predikat_juara: 'Uji Foto 01', tema_event: 'Bebas' },
+    })
+    assert.ok(fetchedUrl.includes('master-sadar-kamera-v2.psd'), `master bawaan tidak diunduh: ${fetchedUrl}`)
+    assert.equal(detail.usedGenericFallback, false)
+    assert.equal(detail.photoFailed, false)
+    assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
+    // Teks PSD (bukan latar generik): nama digambar dari master.
+    assert.ok(graphics.includes('text:Uji Foto 01'), 'nama peserta tidak digambar dari master PSD')
+    assert.equal(graphics.includes(`text:${GENERIC_FALLBACK_LABEL}`), false, 'label fallback generik masih tercetak')
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
+test('Route A canvas: bila master bawaan gagal dimuat, render jatuh ke fallback generik + label jujur', async () => {
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => { throw new Error('404') }
+  try {
+    graphics.length = 0
+    const detail = await renderTemplateDetailed({
+      template: templateOf('TROPHY_STICKER_1_LEG'),
+      photoUrl: 'data:image/png;base64,AAAA',
+      data: { nama_anak: 'Uji', nomor_peserta: '#001', kategori: 'BABY', predikat_juara: 'Best of the Best', tema_event: 'Bebas' },
+    })
+    assert.equal(detail.usedGenericFallback, true)
+    assert.equal(detail.photoFailed, false)
+    assert.ok(graphics.includes(`text:${GENERIC_FALLBACK_LABEL}`))
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
+test('Route A canvas: E_CERTIFICATE tetap memakai desain kertas (bukan fallback generik)', async () => {
+  graphics.length = 0
+  const detail = await renderTemplateDetailed({
+    template: templateOf('E_CERTIFICATE'),
+    data: { nama_anak: 'Alya', predikat_juara: 'Best of the Best', kategori: 'BABY', nomor_peserta: '#001', tema_event: 'Bebas' },
+  })
+  assert.equal(detail.usedGenericFallback, false)
+  assert.equal(detail.photoFailed, false)
+  assert.equal(graphics.includes(`text:${GENERIC_FALLBACK_LABEL}`), false)
+})
+
+test('Route A canvas: renderGrid20Detailed memakai master PSD bawaan bila tersedia', async () => {
+  const gridBuffer = readFileSync('public/templates/master-grid-20-golden-ticket.psd')
+  const gridBytes = gridBuffer.buffer.slice(gridBuffer.byteOffset, gridBuffer.byteOffset + gridBuffer.byteLength) as ArrayBuffer
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  let fetchedUrl = ''
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown) => {
+    fetchedUrl = String(url)
+    return { ok: true, arrayBuffer: async () => gridBytes }
+  }
+  try {
+    graphics.length = 0
+    const detail = await renderGrid20Detailed(templateOf('GRID_20_GOLDEN_TICKET'), ['data:image/png;base64,AAAA'], '20 GOLDEN TICKET', 'Bebas')
+    assert.ok(fetchedUrl.includes('master-grid-20-golden-ticket.psd'), `master grid tidak diunduh: ${fetchedUrl}`)
+    assert.deepEqual(detail.failedIndexes, [])
+    assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
+    // Jalur PSD: tema digambar dari layer master; judul grid generik
+    // (layoutConfig) TIDAK digambar — master grid tidak punya layer predikat.
+    assert.ok(graphics.includes('text:Bebas'))
+    assert.equal(graphics.includes('text:20 GOLDEN TICKET'), false)
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
 test('v4: ensurePsdFonts resolve tanpa document/FontFace (Node/test)', async () => {
   await ensurePsdFonts()
   await ensurePsdFonts()

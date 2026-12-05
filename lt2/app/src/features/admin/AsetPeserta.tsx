@@ -41,6 +41,10 @@ export function AsetPeserta() {
       nama_anak: reg.childFullName,
       nomor_peserta: `#${padNumber(reg.participantNumber ?? 0)}`,
       kategori: reg.category,
+      // Paritas dengan generateType (buildRows PARTICIPANT_FRAME memakai
+      // judul = nama anak): layer predikat master diisi nama anak, bukan
+      // dibiarkan menampilkan teks contoh master.
+      predikat_juara: reg.childFullName,
       tema_event: event?.theme ?? '',
     },
   })

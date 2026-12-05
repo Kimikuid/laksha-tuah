@@ -2,6 +2,59 @@ import JSZip from 'jszip'
 import type { BoxConfig, EventTemplate, TextConfig, TextKey } from '../types'
 import { resolveArtwork } from './assetStore'
 import { downloadDataUrl } from './utils'
+import { BUNDLED_MASTER_FILES, defaultMappingForLayers, loadBundledMasterBytes } from '../assets/masterPsd'
+import { readPsdLayers, renderPsdPng } from './psdEngine'
+
+/* Route A di jalur canvas — template tanpa master kustom memakai master
+ * PSD bawaan situs (sama seperti generateType), bukan latar generik.
+ * Dulu jalur ini tidak mengenal master bawaan sama sekali: template hasil
+ * hidrasi GAS tidak pernah punya photopea, jadi isGenericFallbackTemplate
+ * selalu true dan unduhan per-peserta selalu latar generik (uji live
+ * 2026-12-05: "Download frame ini" menghasilkan PNG navy + label).
+ * Cache byte per nama berkas supaya unduh per foto tidak mengunduh ulang
+ * master 3,5 MB setiap kali; gagal unduh tidak di-cache (percobaan
+ * berikutnya boleh mengulang). */
+const bundledMasterBytesCache = new Map<string, Promise<ArrayBuffer>>()
+const loadBundledMasterBytesCached = (fileName: string): Promise<ArrayBuffer> => {
+  const cached = bundledMasterBytesCache.get(fileName)
+  if (cached) return cached
+  const pending = loadBundledMasterBytes(fileName)
+  pending.catch(() => { bundledMasterBytesCache.delete(fileName) })
+  bundledMasterBytesCache.set(fileName, pending)
+  return pending
+}
+
+/** Render PNG dari master PSD bawaan untuk satu template (Route A).
+ *  Pemetaan token→layer mengikuti generateType: pemetaan default dari
+ *  layer master yang terbaca (template tanpa photopea tidak punya pemetaan
+ *  tersimpan). Token tanpa nilai diisi string kosong supaya layer-nya
+ *  DIHAPUS, bukan dibiarkan menampilkan teks contoh master (A9).
+ *  Melempar bila master gagal dimuat/di-parse atau foto gagal dimuat —
+ *  pemanggil jatuh ke latar generik (bukan gagal diam-diam). */
+const renderBundledMasterPng = async (
+  template: EventTemplate,
+  data: RenderOptions['data'],
+  photoUrls: string[],
+): Promise<string> => {
+  const file = BUNDLED_MASTER_FILES[template.templateType]
+  const bytes = await loadBundledMasterBytesCached(file)
+  const layerNames = readPsdLayers(bytes).layers.map((l) => l.name)
+  const mapping = defaultMappingForLayers(layerNames)
+  const values: Record<string, string> = {}
+  const dataByToken = data as Record<string, string | undefined>
+  for (const [token, layer] of Object.entries(mapping)) {
+    if (/^foto(_\d+)?$/i.test(token) || !layer) continue
+    values[layer] = dataByToken[token] ?? ''
+  }
+  // Slot foto diurutkan seperti generateType (foto, foto_2..foto_N).
+  const fotoKeys = Object.keys(mapping)
+    .filter((k) => /^foto(_\d+)?$/i.test(k))
+    .sort((a, b) => (a === 'foto' ? 0 : Number(a.split('_')[1]) || 0) - (b === 'foto' ? 0 : Number(b.split('_')[1]) || 0))
+  const photos = fotoKeys
+    .map((key, i) => ({ layerName: mapping[key]!, dataUrl: photoUrls[i] ?? '' }))
+    .filter((p) => p.dataUrl && p.layerName)
+  return renderPsdPng(bytes, values, photos)
+}
 
 const loadImage = (url: string): Promise<HTMLImageElement> =>
   new Promise((resolve, reject) => {
@@ -232,7 +285,13 @@ export interface RenderDetail {
  *  (bukan desain PSD resmi). Sertifikat punya desain kertas sendiri, jadi
  *  tidak dihitung fallback generik. Ini soal jalur render canvas — jalur
  *  generate PSD punya master bawaan sendiri (Route A, assetGenerator),
- *  jadi label peringatan di halaman Aset juga memeriksa templateHasMaster. */
+ *  jadi label peringatan di halaman Aset juga memeriksa templateHasMaster.
+ *  CATATAN (2026-12-05): predikat ini statis — "tidak ada master
+ *  terpasang". renderTemplateDetailed/renderGrid20Detailed di bawah
+ *  mencoba master bawaan situs DULU bila predikat ini true; latar generik
+ *  + label jujur hanya dipakai bila master bawaan juga gagal dimuat.
+ *  Jadi nilai `usedGenericFallback` hasil render-lah yang menentukan
+ *  apakah hasil benar-benar memakai latar generik, bukan predikat ini. */
 export const isGenericFallbackTemplate = (template: EventTemplate): boolean =>
   template.templateType !== 'E_CERTIFICATE'
   && !template.customBackground
@@ -245,6 +304,19 @@ export const GENERIC_FALLBACK_LABEL = 'Desain sederhana (master PSD tidak termua
 
 export const renderTemplateDetailed = async (opts: RenderOptions): Promise<RenderDetail> => {
   const { template, photoUrl, data, previewScale = 1 } = opts
+  // Route A di jalur canvas: template tanpa master kustom memakai master
+  // PSD bawaan situs (seperti generateType) — bukan latar generik. Hanya
+  // bila master bawaan gagal dimuat/di-parse (atau foto gagal dimuat)
+  // render jatuh ke latar generik + label jujur di bawah.
+  if (isGenericFallbackTemplate(template) && BUNDLED_MASTER_FILES[template.templateType]) {
+    try {
+      const dataUrl = await renderBundledMasterPng(template, data, photoUrl ? [photoUrl] : [])
+      return { dataUrl: opts.dpi ? withDpi(dataUrl, opts.dpi) : dataUrl, usedGenericFallback: false, photoFailed: false }
+    } catch {
+      // Lanjut ke latar generik di bawah (bukan gagal diam-diam — label
+      // dicetak di gambar dan usedGenericFallback dilaporkan ke pemanggil).
+    }
+  }
   const w = Math.round(template.canvasWidth * previewScale)
   const h = Math.round(template.canvasHeight * previewScale)
   const canvas = document.createElement('canvas')
@@ -324,6 +396,17 @@ export const renderGrid20Detailed = async (
   theme: string,
   previewScale = 1,
 ): Promise<GridRenderDetail> => {
+  // Route A di jalur canvas (seperti renderTemplateDetailed di atas):
+  // grid tanpa master kustom memakai master PSD bawaan situs; bila gagal,
+  // jatuh ke grid generik di bawah dengan pelaporan sel gagal per indeks.
+  if (isGenericFallbackTemplate(template) && BUNDLED_MASTER_FILES[template.templateType]) {
+    try {
+      const dataUrl = await renderBundledMasterPng(template, { predikat_juara: title, tema_event: theme }, photoUrls)
+      return { dataUrl, failedIndexes: [] }
+    } catch {
+      // Lanjut ke grid generik di bawah.
+    }
+  }
   const w = Math.round(template.canvasWidth * previewScale)
   const h = Math.round(template.canvasHeight * previewScale)
   const canvas = document.createElement('canvas')
