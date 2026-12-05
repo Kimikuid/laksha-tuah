@@ -1002,6 +1002,147 @@ export const reflowTextValue = (originalText: string, value: string): string => 
   return lines.join('\n')
 }
 
+/** Pita tinta (ink) satu baris teks asli di dalam sebuah layer PSD,
+ *  dalam koordinat dokumen (bukan koordinat kanvas layer). */
+export interface TextInkBand {
+  top: number
+  bottom: number
+  left: number
+  right: number
+}
+
+/**
+ * Ukur pita tinta teks ASLI sebuah layer PSD dari kanvas layer itu sendiri.
+ * Dipakai drawPsdText sebagai jangkar posisi (lihat anchorsFromInkBands).
+ *
+ * Mengembalikan null bila tinta tidak bisa diukur (layer tanpa kanvas,
+ * kanvas kosong, atau getImageData gagal) — pemanggil jatuh ke jalur
+ * transform/bounds lama. Juga null bila tinta menutupi hampir seluruh
+ * kanvas (>95%): itu ciri kanvas stub/palsu di harness test (getImageData
+ * mengembalikan alpha 255 di semua piksel), bukan tinta teks sungguhan —
+ * teks asli selalu menyisakan piksel transparan di sekitar huruf.
+ */
+export const measureLayerTextInkBands = (layer: Layer): TextInkBand[] | null => {
+  try {
+    const cv = layer.canvas as unknown as {
+      width?: number; height?: number
+      getContext?: (kind: string) => { getImageData?: (x: number, y: number, w: number, h: number) => { data: Uint8ClampedArray | number[] } } | null
+    } | null
+    if (!cv || typeof cv.getContext !== 'function') return null
+    const ctx = cv.getContext('2d')
+    if (!ctx || typeof ctx.getImageData !== 'function') return null
+    const w = cv.width ?? 0
+    const h = cv.height ?? 0
+    if (!w || !h) return null
+    const d = ctx.getImageData(0, 0, w, h).data
+    if (!d || d.length < w * h * 4) return null
+    const rows: number[] = []
+    let inkPixels = 0
+    for (let y = 0; y < h; y++) {
+      let hasInk = false
+      for (let x = 0; x < w; x++) {
+        if (d[(y * w + x) * 4 + 3] >= 40) { hasInk = true; inkPixels++ }
+      }
+      if (hasInk) rows.push(y)
+    }
+    if (!rows.length) return []
+    if (inkPixels / (w * h) > 0.95) return null
+    const left0 = layer.left ?? 0
+    const top0 = layer.top ?? 0
+    const bands: TextInkBand[] = []
+    let start = rows[0]!
+    let prev = rows[0]!
+    const flush = (end: number) => {
+      let left = w
+      let right = -1
+      for (let y = start; y <= end; y++) {
+        for (let x = 0; x < w; x++) {
+          if (d[(y * w + x) * 4 + 3] >= 40) { if (x < left) left = x; if (x > right) right = x }
+        }
+      }
+      if (right >= left) bands.push({ top: start + top0, bottom: end + top0, left: left + left0, right: right + left0 })
+    }
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i]! - prev > 4) { flush(prev); start = rows[i]! }
+      prev = rows[i]!
+    }
+    flush(prev)
+    return bands.length ? bands : null
+  } catch {
+    return null
+  }
+}
+
+/** Jangkar gambar per baris teks baru: { baseline, tx } (tx = posisi x
+ *  translate sebelum fillText, dengan textAlign left + textBaseline
+ *  alphabetic, seperti drawPsdText). */
+export interface TextLineAnchor { baseline: number; tx: number }
+
+/**
+ * Posisikan baris-baris teks baru mengikuti pita tinta teks ASLI layer
+ * (diukur measureLayerTextInkBands) — bukan mengikuti transform/bounds
+ * tersimpan.
+ *
+ * Latar: jalur v4 mengasumsikan transform PSD menyimpan baseline baris 1
+ * (ty) dan bounds menyimpan kotak layer. Itu benar untuk master pemenang
+ * (build script v5), TAPI SALAH untuk master peserta (build script v4 +
+ * redesign): di sana ty = ATAS kotak layer dan bounds = batas teks asli
+ * sendiri. Akibatnya teks pengganti tergambar ~ascent font terlalu ke atas
+ * (tema +44px, nomor +30px, nama +21px) dan ~(lebar kotak − lebar teks)/2
+ * terlalu ke kiri (nama −213px, nomor −110px) — menimpa bar marun di atas
+ * kotaknya (cacat render live 2026-12-05). Pita tinta asli tidak bergantung
+ * pada konvensi itu: tinta asli memang berada di posisi yang benar, jadi
+ * teks baru yang tintanya disejajarkan ke pita itu selalu mendarat tepat —
+ * untuk kedua konvensi master.
+ *
+ * Bila jumlah baris baru sama dengan teks asli, tiap baris memakai pita
+ * aslinya (posisi vertikal + rentang horizontal persis). Bila berbeda
+ * (reflow mengubah jumlah baris), blok tinta baru dipusatkan di dalam
+ * kotak tinta asli.
+ */
+export const anchorsFromInkBands = (
+  align: 'left' | 'center' | 'right',
+  sx: number,
+  lines: string[],
+  inks: ({ ix0: number; iy0: number; w: number; h: number } | null)[],
+  bands: TextInkBand[],
+): (TextLineAnchor | null)[] => {
+  if (!bands.length || !lines.length) return lines.map(() => null)
+  const union = {
+    top: bands[0]!.top,
+    bottom: bands[bands.length - 1]!.bottom,
+    left: Math.min(...bands.map((b) => b.left)),
+    right: Math.max(...bands.map((b) => b.right)),
+  }
+  let targets: { top: number; left: number; right: number }[]
+  if (lines.length === bands.length) {
+    targets = bands.map((b) => ({ top: b.top, left: b.left, right: b.right }))
+  } else {
+    const totalH = inks.reduce((s, ink) => s + (ink ? ink.h : 0), 0)
+    const gap = lines.length > 1
+      ? Math.min(12, Math.max(0, (union.bottom - union.top - totalH) / (lines.length - 1)))
+      : 0
+    const blockH = totalH + gap * (lines.length - 1)
+    let top = union.top + Math.max(0, (union.bottom - union.top - blockH) / 2)
+    targets = lines.map((_, i) => {
+      const t = { top, left: union.left, right: union.right }
+      top += (inks[i]?.h ?? 0) + gap
+      return t
+    })
+  }
+  return lines.map((_, i) => {
+    const ink = inks[i]
+    if (!ink) return null
+    const target = targets[i]!
+    const baseline = target.top - ink.iy0
+    let tx: number
+    if (align === 'center') tx = (target.left + target.right) / 2 - (ink.ix0 + ink.w / 2) * sx
+    else if (align === 'right') tx = target.right - (ink.ix0 + ink.w) * sx
+    else tx = target.left - ink.ix0 * sx
+    return { baseline, tx }
+  })
+}
+
 const drawPsdText = (ctx: CanvasRenderingContext2D, layer: Layer, value: string) => {
   const style = layer.text?.style
   const box = boundsOf(layer)
@@ -1038,6 +1179,27 @@ const drawPsdText = (ctx: CanvasRenderingContext2D, layer: Layer, value: string)
   ctx.fillStyle = style.fillColor ? psdColorCss(style.fillColor) : '#2b2b2b'
   const justification = layer.text?.paragraphStyle?.justification
   const align = justification === 'center' ? 'center' : justification === 'right' ? 'right' : 'left'
+  // --- posisi per tinta: jangkar pita tinta asli (v7) ---
+  // Bila tinta teks asli layer bisa diukur dari kanvasnya, pakai itu
+  // (lihat anchorsFromInkBands) — benar untuk kedua konvensi master
+  // (ty = baseline maupun ty = atas kotak). Bila tidak bisa diukur
+  // (kanvas stub di test, layer tanpa kanvas), jatuh ke jalur v4 di bawah.
+  const origBands = measureLayerTextInkBands(layer)
+  if (origBands && origBands.length) {
+    const anchors = anchorsFromInkBands(align, sx, lines, inks, origBands)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'alphabetic'
+    lines.forEach((line, i) => {
+      const anchor = anchors[i]
+      if (!anchor) return
+      ctx.save()
+      ctx.translate(anchor.tx, anchor.baseline)
+      ctx.scale(sx, 1)
+      ctx.fillText(line, 0, 0)
+      ctx.restore()
+    })
+    return
+  }
   // --- posisi per tinta (v4) ---
   // Transform + bounds tersimpan memberi posisi baris 1 secara eksak
   // (baseline = ty; jangkar horizontal dari bounds yang sudah × sx) —

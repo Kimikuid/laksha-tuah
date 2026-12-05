@@ -6,11 +6,11 @@ import { useToast } from '../../components/ui'
 import { saveArtwork } from '../../lib/assetStore'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { loadMasterBytes } from '../../lib/assetGenerator'
-import { bytesToDataUrl, downloadDataUrl, isApprovedStatus, padNumber, readFileAsDataURL, uid } from '../../lib/utils'
+import { bytesToDataUrl, downloadDataUrl, formatBiayaRibu, isApprovedStatus, padNumber, readFileAsDataURL, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { generateDesign, readPsdLayers, renderPsdPng, type PsdLayer } from '../../lib/psdEngine'
 import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKey, bundledMasterFile, isBundledAssetKey, loadBundledMasterBytes } from '../../assets/masterPsd'
-import type { EventTemplate, Registration, TextKey } from '../../types'
+import type { EventPackage, EventTemplate, Registration, TextKey } from '../../types'
 
 const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
   { id: 'PARTICIPANT_FRAME', label: 'Frame Peserta' },
@@ -37,6 +37,9 @@ const TOKENS: { key: TextKey | 'foto'; label: string }[] = [
   { key: 'kategori', label: 'Kategori' },
   { key: 'predikat_juara', label: 'Predikat Juara' },
   { key: 'tema_event', label: 'Tema Event' },
+  { key: 'usia', label: 'Usia' },
+  { key: 'domisili', label: 'Domisili' },
+  { key: 'biaya_daftar', label: 'Biaya Daftar' },
 ]
 
 const SAMPLE_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><rect width="400" height="500" fill="#652d3f"/><circle cx="200" cy="200" r="80" fill="#ddb45f"/><text x="200" y="400" font-family="Arial" font-size="28" fill="white" text-anchor="middle">SAMPLE</text></svg>')}`
@@ -77,6 +80,9 @@ const autoMap = (layers: PsdLayer[]): Record<string, string> => {
     ['kategori', ['kategori', 'category']],
     ['predikat_juara', ['predikat_juara', 'predikat', 'juara', 'award']],
     ['tema_event', ['tema_event', 'tema', 'theme']],
+    ['usia', ['usia', 'age', 'umur']],
+    ['domisili', ['domisili', 'domisile', 'kota', 'alamat']],
+    ['biaya_daftar', ['biaya_daftar', 'biaya', 'fee', 'harga']],
   ]
   for (const [token, aliases] of pairs) {
     const layer = find(...aliases)
@@ -110,6 +116,9 @@ export const PREVIEW_LABELS: Record<string, string> = {
   nomor_peserta: 'Nomor Peserta',
   kategori: 'Kategori',
   predikat_juara: 'Predikat Juara',
+  usia: 'Usia',
+  domisili: 'Domisili',
+  biaya_daftar: 'Biaya Daftar',
 }
 
 /** Data teks + urutan pendaftar untuk Live Preview Template Designer.
@@ -124,18 +133,28 @@ export const buildPreviewData = (
   eventId: number,
   theme: string,
   selectedRegistrationId: string,
+  packages: EventPackage[] = [],
 ): { data: Record<string, string>; orderedRegistrations: Registration[] } => {
   const approved = registrations
     .filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
     .sort((a, b) => (a.participantNumber ?? 0) - (b.participantNumber ?? 0))
   const selected = selectedRegistrationId ? approved.find((r) => r.id === selectedRegistrationId) : undefined
   const ordered = selected ? [selected, ...approved.filter((r) => r.id !== selected.id)] : approved
+  // Biaya daftar peserta terpilih = harga paketnya (format master: "20rbu").
+  const selectedFee = selected
+    ? (packages.find((p) => p.id === selected.packageId)?.price ?? selected.finalAmount ?? selected.originalAmount ?? 0)
+    : 0
   const data: Record<string, string> = {
     nama_anak: selected?.childFullName ?? PREVIEW_LABELS.nama_anak,
     nomor_peserta: selected ? `#${padNumber(selected.participantNumber ?? 0)}` : PREVIEW_LABELS.nomor_peserta,
     kategori: selected?.category ?? PREVIEW_LABELS.kategori,
     predikat_juara: PREVIEW_LABELS.predikat_juara,
     tema_event: theme,
+    // Format mengikuti teks contoh master ("Usia : 5,5 th",
+    // "Domisili : Jember, Jawa Timur", "20rbu").
+    usia: selected?.ageDisplay ? `Usia : ${selected.ageDisplay}` : PREVIEW_LABELS.usia,
+    domisili: selected?.domicile ? `Domisili : ${selected.domicile}` : PREVIEW_LABELS.domisili,
+    biaya_daftar: selected ? formatBiayaRibu(selectedFee) : PREVIEW_LABELS.biaya_daftar,
   }
   return { data, orderedRegistrations: ordered }
 }
@@ -196,6 +215,7 @@ export function Template() {
         eventId,
         state.events.find((e) => e.id === eventId)?.theme ?? 'Bebas',
         previewRegId,
+        state.events.find((e) => e.id === eventId)?.packages ?? [],
       )
       const resolvedRegs = await resolveRegistrationPhotos(orderedRegistrations)
       const samplePhotos = resolvedRegs.flatMap((r) => r.photos.map((p) => p.rawPhotoUrl))
@@ -421,6 +441,12 @@ export function Template() {
         else if (token === 'kategori') values[layer] = registration.category
         else if (token === 'predikat_juara') values[layer] = 'Peserta'
         else if (token === 'tema_event') values[layer] = state.events.find((e) => e.id === eventId)?.theme ?? ''
+        else if (token === 'usia') values[layer] = registration.ageDisplay ? `Usia : ${registration.ageDisplay}` : ''
+        else if (token === 'domisili') values[layer] = registration.domicile ? `Domisili : ${registration.domicile}` : ''
+        else if (token === 'biaya_daftar') values[layer] = formatBiayaRibu(
+          state.events.find((e) => e.id === eventId)?.packages.find((p) => p.id === registration.packageId)?.price
+            ?? registration.finalAmount ?? registration.originalAmount ?? 0,
+        )
       }
       // C3: foto di-resolve dulu lewat proksi getPhoto (mode GAS:
       // rawPhotoUrl kosong) sebelum dipakai generate uji.
@@ -497,7 +523,7 @@ export function Template() {
             )}
             {draft.photopea?.fileName === MASTER_PSD_FILE_NAME && (
               <p className="mt-2 rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-800">
-                Master PSD v2 terpasang: desain ulang dari nol di grid presisi 1254×1254 (50 layer, 30 teks editable, tanpa latar poster lama, tidak ada teks bertabrakan). Token foto, nama, nomor, kategori, predikat & tema terpetakan otomatis; layer usia, domisili, biaya daftar & baris hadiah adalah teks statis di dalam PSD.
+                Master PSD v2 terpasang: desain ulang dari nol di grid presisi 1254×1254 (50 layer, 30 teks editable, tanpa latar poster lama, tidak ada teks bertabrakan). Token foto, nama, nomor, kategori, predikat, tema, usia, domisili &amp; biaya daftar terpetakan otomatis dan diisi data asli pendaftar; baris hadiah adalah teks statis di dalam PSD.
               </p>
             )}
           </div>

@@ -4,7 +4,7 @@ import { recordAssetEvent } from './assetAudit'
 import { downloadZip, withDpi } from './canvasEngine'
 import { generatePsd, loadMasterPsd, readPsdLayers, renderPsdPngFromParsedDetailed } from './psdEngine'
 import { BUNDLED_MASTER_FILES, bundledAssetKey, defaultMappingForLayers, loadBundledMasterBytes } from '../assets/masterPsd'
-import { bytesToDataUrl, getEvent, isApprovedStatus, padNumber, uid } from './utils'
+import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
 
 /**
  * true bila template bisa dipakai generate: punya master kustom yang
@@ -54,17 +54,26 @@ export const TEMPLATE_LABELS: Record<TemplateType, string> = {
   CLOSE_BANNER: 'Banner Penutup',
 }
 
-const valuesOf = (reg: Registration, state: AppState, title: string): Record<string, string> => ({
-  nama_anak: reg.childFullName,
-  nomor_peserta: `#${padNumber(reg.participantNumber ?? 0)}`,
-  kategori: reg.category,
-  predikat_juara: title,
-  tema_event: getEvent(state.events, reg.eventId)?.theme ?? '',
-  // A9: layer PSD 'usia'/'domisili' membawa data contoh anak asli bila
-  // tidak terpetakan — isi dari data pendaftar agar tidak bocor.
-  usia: reg.ageDisplay,
-  domisili: reg.domicile,
-})
+const valuesOf = (reg: Registration, state: AppState, title: string): Record<string, string> => {
+  // Biaya daftar = harga paket yang dibeli (format master: "20rbu");
+  // bila paket tidak ditemukan, pakai jumlah yang dibayar peserta.
+  const pkg = getEvent(state.events, reg.eventId)?.packages.find((p) => p.id === reg.packageId)
+  const fee = pkg?.price ?? reg.finalAmount ?? reg.originalAmount ?? 0
+  return {
+    nama_anak: reg.childFullName,
+    nomor_peserta: `#${padNumber(reg.participantNumber ?? 0)}`,
+    kategori: reg.category,
+    predikat_juara: title,
+    tema_event: getEvent(state.events, reg.eventId)?.theme ?? '',
+    // A9: layer PSD 'usia'/'domisili' membawa data contoh anak asli bila
+    // tidak terpetakan — isi dari data pendaftar agar tidak bocor.
+    // Format mengikuti teks contoh master ("Usia : 5,5 th",
+    // "Domisili : Jember, Jawa Timur", "20rbu").
+    usia: reg.ageDisplay ? `Usia : ${reg.ageDisplay}` : '',
+    domisili: reg.domicile ? `Domisili : ${reg.domicile}` : '',
+    biaya_daftar: formatBiayaRibu(fee),
+  }
+}
 
 const perPhoto = (reg: Registration, state: AppState, title: string, prefix: string): AssetRow[] =>
   reg.photos.map((photo, index) => ({
@@ -164,7 +173,7 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
           nama_anak: '', nomor_peserta: '', kategori: 'ALL',
           predikat_juara: type === 'GRID_20_GOLDEN_TICKET' ? '20 GOLDEN TICKET' : '20 JUARA TAMBAHAN',
           tema_event: getEvent(state.events, eventId)?.theme ?? '',
-          usia: '', domisili: '',
+          usia: '', domisili: '', biaya_daftar: '',
         },
         photos,
       }],
@@ -295,11 +304,13 @@ export const generateType = async (
   // Master di-parse SEKALI (composite + layer teks); semua baris memakai hasil parse ini.
   const master = loadMasterPsd(masterBytes)
   // Pemetaan: pakai yang tersimpan bila ada; bila tidak ada (template tanpa
-  // photopea), petakan default dari layer master yang terbaca.
-  let mapping = template.photopea?.layers ?? {}
-  if (!template.photopea?.assetKey) {
-    mapping = defaultMappingForLayers(readPsdLayers(masterBytes).layers.map((l) => l.name))
-  }
+  // photopea), petakan default dari layer master yang terbaca. Pemetaan
+  // default selalu digabung di bawah yang tersimpan, supaya pemetaan lama
+  // (dibuat sebelum token usia/domisili/biaya_daftar ada) tidak membuat
+  // layer data pribadi itu dikosongkan — yang tersimpan tetap menang bila
+  // memetakan token yang sama ke layer lain (master kustom).
+  const defaultMapping = defaultMappingForLayers(readPsdLayers(masterBytes).layers.map((l) => l.name))
+  const mapping = { ...defaultMapping, ...(template.photopea?.layers ?? {}) }
   const slots = photoSlots({ ...template, photopea: { assetKey: masterKey, layers: mapping } })
   const files: { name: string; dataUrl: string }[] = []
   const failed: string[] = []

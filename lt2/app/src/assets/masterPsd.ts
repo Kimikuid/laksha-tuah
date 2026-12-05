@@ -25,8 +25,11 @@ export const MASTER_PSD_LAYER_COUNT = 50;
 // Kotak layer `foto` di dalam PSD v2 (x, y, lebar, tinggi dalam piksel).
 export const MASTER_PSD_PHOTO_BOUNDS = { x: 48, y: 196, width: 554, height: 620 };
 // Pemetaan token dinamis -> nama layer PSD v2 (nama layer memang dibuat sama
-// dengan token lt2). Layer lain (usia, domisili, biaya_daftar, baris hadiah)
-// adalah teks statis di dalam PSD dan diedit manual di Photoshop/Photopea.
+// dengan token lt2). Sejak perbaikan render 2026-12-05, usia/domisi/biaya
+// daftar JUGA token dinamis (diisi data asli pendaftar, bukan teks contoh):
+// layer-layer itu masuk PERSONAL_PSD_LAYER_TOKENS dan dulu dikosongkan
+// (A9) karena tidak terpetakan — kotak BIAYA DAFTAR tampil kosong di hasil.
+// Baris hadiah & tombol/info statis lain tetap teks desain, bukan token.
 export const MASTER_PSD_DEFAULT_LAYERS: Record<string, string> = {
   foto: "foto",
   nama_anak: "nama_anak",
@@ -34,6 +37,9 @@ export const MASTER_PSD_DEFAULT_LAYERS: Record<string, string> = {
   kategori: "kategori",
   predikat_juara: "predikat_juara",
   tema_event: "tema_event",
+  usia: "usia",
+  domisili: "domisili",
+  biaya_daftar: "biaya_daftar",
 };
 
 // Base URL Vite dibaca LAZILY di dalam fungsi (bukan scope modul): di bundle
@@ -126,7 +132,7 @@ export function loadBundledMasterBytes(fileName: string): Promise<ArrayBuffer> {
 }
 
 /**
- * Pemetaan token default dari nama-nama layer master yang terbaca: 6 token
+ * Pemetaan token default dari nama-nama layer master yang terbaca: 9 token
  * dinamis bila layer-nya ada, plus slot foto grid (foto_1..foto_N) apa adanya.
  * Dipakai saat template tidak punya pemetaan tersimpan (mis. setelah hidrasi
  * GAS) — hanya layer yang benar-benar ada di master yang dipetakan, supaya

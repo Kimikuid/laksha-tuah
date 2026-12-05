@@ -5,6 +5,16 @@ export const uid = (prefix = 'id') => `${prefix}_${Math.random().toString(36).sl
 export const rupiah = (value: number) =>
   'Rp ' + Math.round(value).toLocaleString('id-ID')
 
+/** Biaya pendaftaran seperti tertulis di master PSD ("20rbu", "185rbu"):
+ *  harga paket dibulatkan ke ribuan ditulis singkat; bila bukan kelipatan
+ *  seribu, pakai format rupiah penuh. Kosong bila tidak ada harga. */
+export const formatBiayaRibu = (value: number): string => {
+  const amount = Math.round(value)
+  if (!amount || amount <= 0) return ''
+  if (amount % 1000 === 0) return `${amount / 1000}rbu`
+  return rupiah(amount)
+}
+
 export const formatDate = (value: string, withTime = false) => {
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return value

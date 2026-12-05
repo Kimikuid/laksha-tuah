@@ -1,4 +1,4 @@
-const CACHE = 'laksha-tuah-v26'
+const CACHE = 'laksha-tuah-v27'
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-v2.svg']
 
 self.addEventListener('install', (event) => {
@@ -31,6 +31,26 @@ self.addEventListener('fetch', (event) => {
           return response
         })
         .catch(() => caches.match('./index.html').then((cached) => cached || caches.match('./'))),
+    )
+    return
+  }
+
+  // Master PSD (public/templates/*.psd) TIDAK ber-hash di nama berkas:
+  // cache-first membuat master lama terus disajikan walau berkas di situs
+  // sudah diganti (redesign 2026-12-05: browser live merender master lama
+  // padahal berkas baru sudah live, terbukti dari piksel statis yang
+  // identik dengan komposit master lama). Untuk PSD, pakai network-first —
+  // ambil dari server saat online (dan simpan salinan segarnya), cache
+  // hanya sebagai fallback saat offline.
+  if (url.pathname.includes('/templates/') && url.pathname.endsWith('.psd')) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          const copy = response.clone()
+          caches.open(CACHE).then((cache) => cache.put(event.request, copy))
+          return response
+        })
+        .catch(() => caches.match(event.request)),
     )
     return
   }

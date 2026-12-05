@@ -13,7 +13,7 @@ import { Login } from '../src/features/Login'
 import { Layout, RoleSwitch } from '../src/components/Layout'
 import { createSeedState, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
 import {
-  MAIN_AWARDS, REQUIREMENTS, CRITERIA, uid, rupiah, formatDate, ageInMonths, defaultHomeConfig,
+  MAIN_AWARDS, REQUIREMENTS, CRITERIA, uid, rupiah, formatBiayaRibu, formatDate, ageInMonths, defaultHomeConfig,
   classifyAge, normalizeHandle, getEvent, getTemplate, nextParticipantNumber,
   checkCooldown, padNumber, downloadDataUrl, bytesToDataUrl, couponDiscount, isApprovedStatus,
   migrateRegistrationStatus, sortByPopularity, totalEngagement, REGISTRATION_STAGES,
@@ -32,7 +32,7 @@ import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/
 import { buildFinance, costItemTotal } from '../src/lib/finance'
 import { buildSectionCsv } from '../src/lib/exportData'
 import { buildRows, buildRowsDetailed, generateType, templateHasMaster } from '../src/lib/assetGenerator'
-import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue } from '../src/lib/psdEngine'
+import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUNDLED_MASTER_FILES, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey } from '../src/assets/masterPsd'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, RegistrationPhoto, TemplateType, Winner } from '../src/types'
@@ -3427,6 +3427,107 @@ test('defaultMappingForLayers memetakan token yang ada + slot foto grid', () => 
     { tema_event: 'tema_event', foto_1: 'foto_1', foto_2: 'foto_2' },
   )
   assert.deepEqual(defaultMappingForLayers([]), {})
+})
+
+test('formatBiayaRibu menulis harga paket seperti contoh master ("20rbu")', () => {
+  assert.equal(formatBiayaRibu(20000), '20rbu')
+  assert.equal(formatBiayaRibu(30000), '30rbu')
+  assert.equal(formatBiayaRibu(50000), '50rbu')
+  assert.equal(formatBiayaRibu(100000), '100rbu')
+  assert.equal(formatBiayaRibu(185000), '185rbu')
+  assert.equal(formatBiayaRibu(0), '')
+  assert.equal(formatBiayaRibu(15500), 'Rp 15.500')
+})
+
+test('defaultMappingForLayers memetakan usia/domisili/biaya_daftar bila layer-nya ada', () => {
+  const mapping = defaultMappingForLayers(['foto', 'nama_anak', 'nomor_peserta', 'kategori', 'predikat_juara', 'tema_event', 'usia', 'domisili', 'biaya_daftar'])
+  assert.equal(mapping.usia, 'usia')
+  assert.equal(mapping.domisili, 'domisili')
+  assert.equal(mapping.biaya_daftar, 'biaya_daftar')
+  // Layer tidak ada → token tidak dipetakan (master pemenang tidak punya ketiganya).
+  const winner = defaultMappingForLayers(['foto', 'nama_anak', 'predikat_juara'])
+  assert.equal(winner.usia, undefined)
+  assert.equal(winner.biaya_daftar, undefined)
+})
+
+test('buildRows PARTICIPANT_FRAME mengisi usia/domisili/biaya_daftar dari data pendaftar', () => {
+  const state = demoState()
+  const rows = buildRows(state, 3, 'PARTICIPANT_FRAME')
+  assert.ok(rows.length > 0)
+  const row = rows.find((r) => r.title.includes('Cinta Aulia')) ?? rows[0]
+  const reg = state.registrations.find((r) => r.id === row.registrationId)!
+  // Cinta Aulia: paket REG_3 (Rp 30.000) → "30rbu".
+  assert.equal(row.values.usia, `Usia : ${reg.ageDisplay}`)
+  assert.equal(row.values.domisili, 'Domisili : Surabaya')
+  assert.equal(row.values.biaya_daftar, '30rbu')
+  const daffaRow = rows.find((r) => r.title.includes('Daffa Rizky'))!
+  assert.equal(daffaRow.values.biaya_daftar, '50rbu')
+})
+
+test('preview Template mengisi usia/domisili/biaya_daftar (label generik / data asli)', () => {
+  const state = demoState()
+  const event3 = state.events.find((e) => e.id === 3)!
+  const generic = buildPreviewData(state.registrations, 3, 'Bebas', '')
+  assert.equal(generic.data.usia, 'Usia')
+  assert.equal(generic.data.domisili, 'Domisili')
+  assert.equal(generic.data.biaya_daftar, 'Biaya Daftar')
+  const daffa = state.registrations.find((r) => r.childFullName === 'Daffa Rizky')!
+  const picked = buildPreviewData(state.registrations, 3, 'Bebas', daffa.id, event3.packages)
+  assert.equal(picked.data.usia, `Usia : ${daffa.ageDisplay}`)
+  assert.equal(picked.data.domisili, 'Domisili : Yogyakarta')
+  assert.equal(picked.data.biaya_daftar, '50rbu')
+})
+
+test('anchorsFromInkBands menempatkan tinta teks baru tepat di pita tinta asli master peserta', () => {
+  // Pita tinta ASLI master peserta v2 (diukur dari kanvas layer PSD —
+  // lihat tools/fix-render-frame-peserta-cacat): tema 2 baris, nomor/
+  // kategori/nama 1 baris, semua center.
+  const temaBands = [
+    { top: 248, bottom: 291, left: 854, right: 980 },
+    { top: 312, bottom: 355, left: 840, right: 995 },
+  ]
+  // "Bebas" 1 baris menggantikan "Sadar\nKamera" 2 baris → blok tinta baru
+  // dipusatkan di dalam kotak tinta asli (248..355): tinta atas 281,5.
+  const bebas = anchorsFromInkBands('center', 1, ['Bebas'], [{ ix0: 2, iy0: -40, w: 130, h: 40 }], temaBands)
+  assert.ok(bebas[0])
+  assert.ok(Math.abs((bebas[0]!.baseline + -40) - 281.5) < 1, `tinta atas Bebas: ${bebas[0]!.baseline - 40}`)
+  assert.ok(Math.abs((bebas[0]!.tx + (2 + 130 / 2)) - 917) < 1, `tengah Bebas: ${bebas[0]!.tx + 67}`)
+  // "#008" 1 baris → pita aslinya (tinta atas 950, tengah 770,5).
+  const nomor = anchorsFromInkBands('center', 1, ['#008'], [{ ix0: 0, iy0: -28, w: 70, h: 30 }], [{ top: 950, bottom: 980, left: 739, right: 802 }])
+  assert.ok(nomor[0])
+  assert.equal(nomor[0]!.baseline + -28, 950)
+  assert.equal(nomor[0]!.tx + 35, 770.5)
+  // "Uji Foto 01" → pita nama asli (tinta atas 1080, tengah 915,5).
+  const nama = anchorsFromInkBands('center', 1, ['Uji Foto 01'], [{ ix0: 1, iy0: -17, w: 100, h: 24 }], [{ top: 1080, bottom: 1096, left: 860, right: 971 }])
+  assert.ok(nama[0])
+  assert.equal(nama[0]!.baseline + -17, 1080)
+  assert.equal(nama[0]!.tx + 51, 915.5)
+  // Kontrol negatif — rumus lama v4 (baseline = ty, tengah = tx + tengah
+  // bounds) pada layer yang sama MENYIMPANG: tema 44px terlalu ke atas,
+  // nama 213,5px terlalu ke kiri. Itulah cacat render live 2026-12-05.
+  const legacyTemaTop = 244 + -40
+  assert.ok(Math.abs(legacyTemaTop - 248) >= 30, `rumus lama tema hanya selisih ${Math.abs(legacyTemaTop - 248)}px`)
+  const legacyNamaCenter = 646 + (0 + 112) / 2
+  assert.ok(Math.abs(legacyNamaCenter - 915.5) >= 100, `rumus lama nama hanya selisih ${Math.abs(legacyNamaCenter - 915.5)}px`)
+})
+
+test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalur lama)', () => {
+  const master = loadMasterPsd(masterV2Bytes)
+  const flat: any[] = []
+  const walk = (ls: any[]) => { for (const l of ls ?? []) { flat.push(l); walk(l.children) } }
+  walk(master.children as any)
+  const tema = flat.find((l) => l.name === 'tema_event')
+  assert.ok(tema, 'layer tema_event tidak ditemukan')
+  // Kanvas stub test mengembalikan alpha 255 di semua piksel (bukan tinta
+  // teks sungguhan) → helper menolak dan drawPsdText memakai jalur lama.
+  assert.equal(measureLayerTextInkBands(tema), null)
+})
+
+test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
+  const sw = readSrc('public/sw.js')
+  assert.ok(sw.includes('laksha-tuah-v27'), 'CACHE sw.js belum naik ke v27')
+  assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
+  assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
 })
 
 test('templateHasMaster: master bawaan dihitung siap walau tanpa photopea', () => {

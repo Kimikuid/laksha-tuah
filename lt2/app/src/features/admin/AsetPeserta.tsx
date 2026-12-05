@@ -3,7 +3,7 @@ import { Check, ClipboardCopy, Download, Heart, Image as ImageIcon, Loader2, Mes
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { downloadDataUrl, getEvent, isApprovedStatus, padNumber, totalEngagement } from '../../lib/utils'
+import { downloadDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, totalEngagement } from '../../lib/utils'
 import { buildParticipantCaption } from '../../lib/publication'
 import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderTemplateDetailed } from '../../lib/canvasEngine'
 import { resolveArtwork } from '../../lib/assetStore'
@@ -46,6 +46,11 @@ export function AsetPeserta() {
       // dibiarkan menampilkan teks contoh master.
       predikat_juara: reg.childFullName,
       tema_event: event?.theme ?? '',
+      // Paritas dengan generateType (valuesOf): usia/domisi/biaya diisi
+      // data asli pendaftar, supaya layer-nya tidak dikosongkan (A9).
+      usia: reg.ageDisplay ? `Usia : ${reg.ageDisplay}` : '',
+      domisili: reg.domicile ? `Domisili : ${reg.domicile}` : '',
+      biaya_daftar: formatBiayaRibu(event?.packages.find((p) => p.id === reg.packageId)?.price ?? reg.finalAmount ?? reg.originalAmount ?? 0),
     },
   })
 

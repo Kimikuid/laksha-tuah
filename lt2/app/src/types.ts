@@ -81,7 +81,7 @@ export type TemplateType =
   | 'GIVEAWAY_POSTER'
   | 'CLOSE_BANNER'
 
-export type TextKey = 'nama_anak' | 'nomor_peserta' | 'kategori' | 'predikat_juara' | 'tema_event'
+export type TextKey = 'nama_anak' | 'nomor_peserta' | 'kategori' | 'predikat_juara' | 'tema_event' | 'usia' | 'domisili' | 'biaya_daftar'
 
 export interface BoxConfig {
   x: number
