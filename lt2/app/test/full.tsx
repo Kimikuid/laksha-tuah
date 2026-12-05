@@ -53,7 +53,7 @@ import { Publikasi } from '../src/features/admin/Publikasi'
 import { Pengiriman } from '../src/features/admin/Pengiriman'
 import { Dashboard as OwnerDashboard, dashboardTotals } from '../src/features/owner/Dashboard'
 import { Event } from '../src/features/owner/Event'
-import { Template, testOneBlocker } from '../src/features/owner/Template'
+import { Template, testOneBlocker, buildPreviewData } from '../src/features/owner/Template'
 import { Penjurian, buildPublishSelections, readSavedSelections, restoreSelections, slimSelections, writeSavedSelections } from '../src/features/owner/Penjurian'
 import { Histori } from '../src/features/owner/Histori'
 import { Keuangan } from '../src/features/owner/Keuangan'
@@ -3803,6 +3803,44 @@ test('Template merender tanpa Photopea + tombol uji baru', () => {
   assert.ok(masterSrc.includes('master-sadar-kamera-v2.psd'), 'master contoh bukan v2')
   assert.equal(masterSrc.includes('master-fresh-v5.6'), false, 'master v5.6 tidak boleh dipakai')
   assert.equal(src.includes('master-fresh-v5.6'), false, 'master v5.6 tidak boleh dipakai')
+})
+
+test('preview Template default memakai label generik, bukan nama contoh', () => {
+  const state = demoState()
+  const { data, orderedRegistrations } = buildPreviewData(state.registrations, 3, 'Bebas', '')
+  assert.equal(data.nama_anak, 'Nama Anak')
+  assert.equal(data.nomor_peserta, 'Nomor Peserta')
+  assert.equal(data.kategori, 'Kategori')
+  assert.equal(data.predikat_juara, 'Predikat Juara')
+  assert.equal(data.tema_event, 'Bebas')
+  assert.equal(JSON.stringify(data).includes('Cinta Aulia'), false, 'preview masih memakai nama contoh orang')
+  // Hanya peserta approved event 3 (Cinta, Daffa, Gita) — PENDING_VERIFY tidak ikut.
+  assert.deepEqual(orderedRegistrations.map((r) => r.childFullName), ['Cinta Aulia', 'Daffa Rizky', 'Gita Salsabila'])
+})
+
+test('preview Template dengan peserta dipilih memakai data asli peserta itu', () => {
+  const state = demoState()
+  const daffa = state.registrations.find((r) => r.childFullName === 'Daffa Rizky')!
+  const { data, orderedRegistrations } = buildPreviewData(state.registrations, 3, 'Bebas', daffa.id)
+  assert.equal(data.nama_anak, 'Daffa Rizky')
+  assert.equal(data.nomor_peserta, '#002')
+  assert.equal(data.kategori, 'KIDS')
+  assert.equal(data.predikat_juara, 'Predikat Juara')
+  assert.equal(orderedRegistrations[0].id, daffa.id, 'foto peserta terpilih harus didahulukan')
+  assert.equal(orderedRegistrations.length, 3)
+  // Id peserta yang tidak ada / bukan approved → kembali ke label generik.
+  const fallback = buildPreviewData(state.registrations, 3, 'Bebas', 'reg_tidak_ada')
+  assert.equal(fallback.data.nama_anak, 'Nama Anak')
+  assert.equal(fallback.data.nomor_peserta, 'Nomor Peserta')
+})
+
+test('Template Designer menyediakan pilihan data preview peserta terdaftar', () => {
+  const src = readSrc('src/features/owner/Template.tsx')
+  assert.equal(src.includes("nama_anak: 'Cinta Aulia'"), false, 'masih ada nama contoh hardcoded di preview')
+  assert.ok(src.includes('Data preview'), 'kontrol "Data preview" tidak ada')
+  assert.ok(src.includes('Label contoh'), 'opsi "Label contoh" tidak ada')
+  assert.ok(src.includes('buildPreviewData'), 'preview tidak memakai buildPreviewData')
+  assert.ok(src.includes('previewRegId'), 'efek preview tidak bergantung pada pilihan peserta')
 })
 
 test('Dashboard Admin menautkan halaman kerja admin', () => {

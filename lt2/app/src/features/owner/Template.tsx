@@ -6,11 +6,11 @@ import { useToast } from '../../components/ui'
 import { saveArtwork } from '../../lib/assetStore'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { loadMasterBytes } from '../../lib/assetGenerator'
-import { bytesToDataUrl, downloadDataUrl, isApprovedStatus, readFileAsDataURL, uid } from '../../lib/utils'
+import { bytesToDataUrl, downloadDataUrl, isApprovedStatus, padNumber, readFileAsDataURL, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { generateDesign, readPsdLayers, renderPsdPng, type PsdLayer } from '../../lib/psdEngine'
 import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKey, bundledMasterFile, isBundledAssetKey, loadBundledMasterBytes } from '../../assets/masterPsd'
-import type { EventTemplate, TextKey } from '../../types'
+import type { EventTemplate, Registration, TextKey } from '../../types'
 
 const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
   { id: 'PARTICIPANT_FRAME', label: 'Frame Peserta' },
@@ -102,6 +102,44 @@ export const testOneBlocker = (hasMaster: boolean, approvedCount: number, withPh
   return null
 }
 
+/** Label generik untuk Live Preview — jelas-jelas bukan nama orang, supaya
+ *  preview template tidak disangka menampilkan data peserta sungguhan
+ *  (sebelumnya memakai nama contoh "Cinta Aulia"). */
+export const PREVIEW_LABELS: Record<string, string> = {
+  nama_anak: 'Nama Anak',
+  nomor_peserta: 'Nomor Peserta',
+  kategori: 'Kategori',
+  predikat_juara: 'Predikat Juara',
+}
+
+/** Data teks + urutan pendaftar untuk Live Preview Template Designer.
+ *  Mode default (selectedRegistrationId kosong): teks generik dari
+ *  PREVIEW_LABELS. Bila peserta dipilih: nama, nomor (format #NNN), dan
+ *  kategori memakai data asli peserta itu; foto-fotonya didahulukan.
+ *  Predikat sengaja selalu label generik — peserta terdaftar belum tentu
+ *  pemenang, jadi tidak ada predikat asli yang bisa dipakai di preview;
+ *  predikat asli baru muncul saat generate pemenang (testOne / Aset). */
+export const buildPreviewData = (
+  registrations: Registration[],
+  eventId: number,
+  theme: string,
+  selectedRegistrationId: string,
+): { data: Record<string, string>; orderedRegistrations: Registration[] } => {
+  const approved = registrations
+    .filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
+    .sort((a, b) => (a.participantNumber ?? 0) - (b.participantNumber ?? 0))
+  const selected = selectedRegistrationId ? approved.find((r) => r.id === selectedRegistrationId) : undefined
+  const ordered = selected ? [selected, ...approved.filter((r) => r.id !== selected.id)] : approved
+  const data: Record<string, string> = {
+    nama_anak: selected?.childFullName ?? PREVIEW_LABELS.nama_anak,
+    nomor_peserta: selected ? `#${padNumber(selected.participantNumber ?? 0)}` : PREVIEW_LABELS.nomor_peserta,
+    kategori: selected?.category ?? PREVIEW_LABELS.kategori,
+    predikat_juara: PREVIEW_LABELS.predikat_juara,
+    tema_event: theme,
+  }
+  return { data, orderedRegistrations: ordered }
+}
+
 export function Template() {
   const { state, saveTemplate } = useStore()
   const toast = useToast()
@@ -114,6 +152,15 @@ export function Template() {
   const [previewError, setPreviewError] = useState('')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
+  // Pilihan data Live Preview: '' = label generik, atau id peserta approved
+  // di event aktif (lihat buildPreviewData). Reset saat event/jenis berubah.
+  const [previewRegId, setPreviewRegId] = useState('')
+  const approvedRegs = useMemo(
+    () => state.registrations
+      .filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
+      .sort((a, b) => (a.participantNumber ?? 0) - (b.participantNumber ?? 0)),
+    [state.registrations, eventId],
+  )
   const masterRef = useRef<HTMLInputElement>(null)
   const previewSeq = useRef(0)
   // Objek draft persis seperti yang terakhir dimuat dari template tersimpan;
@@ -132,6 +179,7 @@ export function Template() {
     setDraft(next)
     setMapping(next.photopea?.layers ?? {})
     setLayers([])
+    setPreviewRegId('')
   }, [eventId, type, state.events])
 
   useEffect(() => {
@@ -140,14 +188,18 @@ export function Template() {
     const timer = setTimeout(async () => {
       // C3: foto contoh di-resolve lewat proksi getPhoto — di mode GAS
       // rawPhotoUrl kosong, jadi preview tanpa resolve akan kosong.
-      const sampleRegs = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
-      const resolvedRegs = await resolveRegistrationPhotos(sampleRegs)
+      // Data teks dari buildPreviewData: label generik secara default, atau
+      // data asli peserta yang dipilih di "Data preview" (fotonya
+      // didahulukan, lalu foto peserta approved lain seperti sebelumnya).
+      const { data, orderedRegistrations } = buildPreviewData(
+        state.registrations,
+        eventId,
+        state.events.find((e) => e.id === eventId)?.theme ?? 'Bebas',
+        previewRegId,
+      )
+      const resolvedRegs = await resolveRegistrationPhotos(orderedRegistrations)
       const samplePhotos = resolvedRegs.flatMap((r) => r.photos.map((p) => p.rawPhotoUrl))
       const photoUrl = samplePhotos[0] ?? SAMPLE_PHOTO
-      const data: Record<string, string> = {
-        nama_anak: 'Cinta Aulia', nomor_peserta: '#001', kategori: 'BABY',
-        predikat_juara: 'Best of the Best', tema_event: state.events.find((e) => e.id === eventId)?.theme ?? 'Bebas',
-      }
       try {
         let url: string
         const masterKey = draft.photopea?.assetKey
@@ -186,7 +238,7 @@ export function Template() {
       }
     }, 400)
     return () => { alive = false; clearTimeout(timer) }
-  }, [draft, mapping, photoSlots, state.registrations, state.events, eventId])
+  }, [draft, mapping, photoSlots, state.registrations, state.events, eventId, previewRegId])
 
   const setMaster = async (file: Blob, name: string) => {
     const dataUrl = await readFileAsDataURL(file as File)
@@ -482,6 +534,16 @@ export function Template() {
           <Card className="p-4">
             <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Live Preview</p>
             <p className="mb-2 text-[10px] text-slate-400">{draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
+            <label className="mb-2 block">
+              <span className="text-[11px] font-semibold text-slate-600">Data preview</span>
+              <Select className="mt-1 w-full" value={previewRegId} onChange={(e) => setPreviewRegId(e.target.value)}>
+                <option value="">Label contoh</option>
+                {approvedRegs.map((r) => (
+                  <option key={r.id} value={r.id}>{r.childFullName} — #{padNumber(r.participantNumber ?? 0)} ({r.category})</option>
+                ))}
+              </Select>
+            </label>
+            <p className="mb-2 text-[10px] leading-relaxed text-slate-400">Label contoh memakai teks generik (Nama Anak, Nomor Peserta, …). Pilih peserta terdaftar untuk melihat data aslinya di preview.</p>
             {preview
               ? <img src={preview} alt="Preview template" className="mx-auto max-h-56 rounded-lg border border-slate-200" />
               : <div className="flex h-32 items-center justify-center text-xs text-slate-400">Menyiapkan preview...</div>}
