@@ -978,6 +978,7 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
     const stats = (detail.stats ?? {}) as Record<string, unknown>
     if (stats.totalRegistrations !== undefined) mappedEvent.totalRegistrations = toNum(stats.totalRegistrations)
     if (stats.approvedCount !== undefined) mappedEvent.approvedCount = toNum(stats.approvedCount)
+    if (stats.winnerCount !== undefined) mappedEvent.winnerCount = toNum(stats.winnerCount)
     if (detail.totalCashPrizes !== undefined) mappedEvent.totalCashPrizes = toNum(detail.totalCashPrizes)
     if (Array.isArray(detail.prizeCashBreakdown)) {
       mappedEvent.prizeCashBreakdown = (detail.prizeCashBreakdown as GasRow[]).map((b) => ({

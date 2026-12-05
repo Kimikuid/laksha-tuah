@@ -3,7 +3,7 @@ import { Award, Download, Trophy } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select, useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
-import { certificateLabel, getEvent, isTestEventTitle, rupiah, winnerTrophyLabel } from '../../lib/utils'
+import { certificateLabel, getEvent, rupiah, winnerTrophyLabel } from '../../lib/utils'
 import { downloadCertificate } from '../../lib/certificate'
 import { fetchPhotoDataUrl } from '../../lib/gasPhoto'
 import { OfflineBanner } from './OfflineBanner'
@@ -12,8 +12,17 @@ import type { Registration, Winner } from '../../types'
 export function Pemenang() {
   const { state } = useStore()
   const toast = useToast()
-  // OM-34: event TEST (dummy) tidak pernah tampil sebagai pemenang publik.
-  const announced = state.events.filter((e) => (e.status === 'ANNOUNCED' || e.status === 'ARCHIVED') && !isTestEventTitle(e.title))
+  // Uji live 2026-12-05 (temuan A): SEMUA event ANNOUNCED/ARCHIVED tampil,
+  // termasuk yang berlabel TEST. Filter OM-34 dulu membuang event TEST dari
+  // halaman ini, sehingga setelah publish di event TEST halaman tetap
+  // kosong ("Belum ada pemenang diumumkan") padahal server mengembalikan
+  // announced:true + 2 pemenang — dan Beranda sendiri menampilkan badge
+  // "Pemenang Diumumkan" yang menaut ke halaman kosong ini. Menerbitkan
+  // pemenang adalah tindakan eksplisit Owner; Mode Uji memang dibuat untuk
+  // memverifikasi alur penuh termasuk halaman publik, dan event TEST dihapus
+  // setelah pengujian selesai. Penyembunyian TEST tetap berlaku di daftar
+  // event Beranda, Galeri, dan pengumuman.
+  const announced = state.events.filter((e) => e.status === 'ANNOUNCED' || e.status === 'ARCHIVED')
   const [eventId, setEventId] = useState<number>(announced[0]?.id ?? 0)
   const event = getEvent(state.events, eventId)
   const winners = state.winners.filter((w) => w.eventId === eventId)

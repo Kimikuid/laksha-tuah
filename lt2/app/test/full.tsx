@@ -51,7 +51,7 @@ import { AsetPemenang } from '../src/features/admin/AsetPemenang'
 import { AsetSemua } from '../src/features/admin/AsetSemua'
 import { Publikasi } from '../src/features/admin/Publikasi'
 import { Pengiriman } from '../src/features/admin/Pengiriman'
-import { Dashboard as OwnerDashboard } from '../src/features/owner/Dashboard'
+import { Dashboard as OwnerDashboard, dashboardTotals } from '../src/features/owner/Dashboard'
 import { Event } from '../src/features/owner/Event'
 import { Template, testOneBlocker } from '../src/features/owner/Template'
 import { Penjurian, buildPublishSelections, readSavedSelections, restoreSelections, slimSelections, writeSavedSelections } from '../src/features/owner/Penjurian'
@@ -2485,6 +2485,26 @@ test('Pemenang: kartu pemenang dengan foto berbingkai, nama dan IG terpisah', ()
   }
 })
 
+test('Pemenang: event ANNOUNCED berlabel TEST tetap menampilkan pemenang (uji live 2026-12-05)', () => {
+  // Reproduksi temuan A: event TEST Ke-2 ANNOUNCED dengan 2 pemenang, tapi
+  // halaman publik menampilkan "Belum ada pemenang diumumkan" karena
+  // filter OM-34 membuang event berlabel TEST dari daftar announced.
+  // Skenario live: Event Ke-1 CLOSED_JUDGING (bukan announced), Event Ke-2
+  // ANNOUNCED berlabel TEST — satu-satunya event announced adalah TEST.
+  const demo = demoState()
+  demo.events.find((e) => e.eventNumber === 1)!.status = 'CLOSED_JUDGING'
+  demo.events.find((e) => e.eventNumber === 2)!.title = 'Event Ke-2 — TEST (Data Dummy)'
+  remountWith(demo)
+  try {
+    const html = renderPublic('/public/pemenang', Pemenang)
+    assert.equal(html.includes('Belum ada pemenang diumumkan'), false, 'halaman pemenang masih kosong untuk event TEST yang sudah ANNOUNCED')
+    assert.ok(html.includes('Alya Putri'), 'nama pemenang event TEST tidak tampil')
+    assert.ok(html.includes('Best of the Best'), 'predikat pemenang tidak tampil')
+  } finally {
+    resetDemo()
+  }
+})
+
 test('Testimoni: empty state jujur + form kirim (tanpa testimoni palsu)', () => {
   const html = renderPublic('/public/testimoni', Testimoni)
   assert.ok(html.includes('Belum ada testimoni'), 'empty state jujur tidak ada')
@@ -2982,6 +3002,35 @@ test('dashboard: checklist pra-peluncuran menandai metode bayar kosong dan info 
   assert.ok(html.includes('Belum ada metode pembayaran untuk event berjalan'))
   assert.ok(html.includes('Instruksi pembayaran event masih terlihat seperti contoh/placeholder'))
   assert.ok(html.includes('Akun staf belum punya password'))
+})
+
+test('Dashboard Owner: Total Pendaftar dan Pemenang memakai ringkasan server (uji live 2026-12-05)', () => {
+  // Reproduksi temuan B: state lokal mode GAS hanya memuat potongan
+  // (galeri/baseline event 1: 3 pendaftar, 0 pemenang) sementara ringkasan
+  // server (stats per event) = 3 + 11 + 5 + 0 pendaftar dan 0 + 2 pemenang.
+  // Dashboard harus memakai ringkasan, bukan panjang state lokal.
+  const demo = demoState()
+  demo.events.find((e) => e.eventNumber === 1)!.totalRegistrations = 3
+  demo.events.find((e) => e.eventNumber === 1)!.winnerCount = 0
+  demo.events.find((e) => e.eventNumber === 2)!.totalRegistrations = 11
+  demo.events.find((e) => e.eventNumber === 2)!.winnerCount = 2
+  demo.events.find((e) => e.eventNumber === 3)!.totalRegistrations = 5
+  demo.events.find((e) => e.eventNumber === 3)!.winnerCount = 0
+  demo.events.find((e) => e.eventNumber === 4)!.totalRegistrations = 0
+  demo.events.find((e) => e.eventNumber === 4)!.winnerCount = 0
+  // Potongan state lokal (seperti hidrasi baseline GAS): 7 pendaftar, 2 pemenang.
+  assert.equal(demo.registrations.length, 7, 'fixture: 7 pendaftar di state lokal')
+  assert.equal(demo.winners.length, 2, 'fixture: 2 pemenang di state lokal')
+  const totals = dashboardTotals(demo)
+  assert.equal(totals.totalRegistrations, 19, 'Total Pendaftar harus 3+11+5+0 dari ringkasan server')
+  assert.equal(totals.winnerCount, 2, 'Pemenang harus 0+2 dari ringkasan server')
+})
+
+test('Dashboard Owner: tanpa ringkasan server, hitungan memakai state lokal', () => {
+  // Mode lokal/seed: event tidak membawa stats — fallback ke panjang state.
+  const totals = dashboardTotals(demoState())
+  assert.equal(totals.totalRegistrations, 7, 'fallback: panjang registrations')
+  assert.equal(totals.winnerCount, 2, 'fallback: panjang winners')
 })
 
 test('keuangan: panel P&L dan buku biaya modal tampil', () => {

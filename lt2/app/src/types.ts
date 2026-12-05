@@ -244,6 +244,9 @@ export interface ContestEvent {
   totalRegistrations?: number
   pendingCount?: number
   approvedCount?: number
+  /** Jumlah baris Winner event ini (dari getEvent: stats.winnerCount) —
+   *  dipakai Dashboard agar hitungan Pemenang konsisten dengan server. */
+  winnerCount?: number
   /** OC-5 — total tunai yang diumumkan per slot pemenang (dari getEvent:
    *  tiap hadiah × jumlah slot kategori; ALL = 2 slot, Baby/Kids = 1). */
   totalCashPrizes?: number

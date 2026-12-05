@@ -3,10 +3,31 @@ import { ArrowRight, CalendarCog, Award, Ticket, ChartNoAxesCombined, Users, Gav
 import { useStore } from '../../store/store'
 import { Badge, Card, SectionTitle, StatCard } from '../../components/ui'
 import { formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
+import type { AppState } from '../../types'
+
+/** Hitungan Dashboard (temuan B, uji live 2026-12-05): Total Pendaftar dan
+ *  Pemenang dihitung dari ringkasan server per event (totalRegistrations /
+ *  winnerCount dari getEvent, ditempel ke event saat hidrasi) — BUKAN dari
+ *  panjang state lokal, yang di mode GAS hanya berisi potongan yang
+ *  terakhir dimuat (galeri baseline satu event / tabel staf bila sesi ada),
+ *  sehingga Dashboard menampilkan 3 pendaftar + 0 pemenang sementara
+ *  Manajemen Event menampilkan 11 pendaftar dan Penjurian 2 pemenang.
+ *  Bila tidak ada event yang membawa ringkasan (mode lokal/seed), fallback
+ *  ke panjang state lokal seperti sebelumnya. */
+export const dashboardTotals = (state: AppState): { totalRegistrations: number; winnerCount: number } => {
+  const hasStats = state.events.some((e) => e.totalRegistrations !== undefined || e.winnerCount !== undefined)
+  if (!hasStats) return { totalRegistrations: state.registrations.length, winnerCount: state.winners.length }
+  return {
+    totalRegistrations: state.events.reduce((s, e) => s + (e.totalRegistrations ?? 0), 0),
+    winnerCount: state.events.reduce((s, e) => s + (e.winnerCount ?? 0), 0),
+  }
+}
 
 export function Dashboard() {
   const { state } = useStore()
-  const totalRegs = state.registrations.length
+  const totals = dashboardTotals(state)
+  const totalRegs = totals.totalRegistrations
+  const winnerTotal = totals.winnerCount
   const omzet = state.registrations.filter((r) => isApprovedStatus(r.status)).reduce((s, r) => s + r.finalAmount, 0)
   const activeCoupons = state.coupons.filter((c) => c.status === 'ACTIVE').length
   const openEvent = state.events.find((e) => e.status === 'OPEN')
@@ -31,7 +52,7 @@ export function Dashboard() {
           <StatCard animate label="Total Pendaftar" value={totalRegs} sub="Semua event" icon={<Users size={20} />} />
           <StatCard label="Omzet Disetujui" value={rupiah(omzet)} sub="Kumulatif" icon={<ChartNoAxesCombined size={20} />} />
           <StatCard animate label="Kupon Aktif" value={activeCoupons} sub="Siap dipakai" icon={<Ticket size={20} />} />
-          <StatCard animate label="Pemenang" value={state.winners.length} sub="Dimuat dari histori" icon={<Award size={20} />} />
+          <StatCard animate label="Pemenang" value={winnerTotal} sub="Semua event" icon={<Award size={20} />} />
         </div>
       </Card>
 
