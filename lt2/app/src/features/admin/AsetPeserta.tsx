@@ -9,7 +9,7 @@ import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderT
 import { resolveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { PhotoImg } from '../../components/PhotoImg'
-import { buildRowsDetailed, downloadTypeZip, generateType, templateHasMaster } from '../../lib/assetGenerator'
+import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster } from '../../lib/assetGenerator'
 import type { EventTemplate, GeneratedDesign, Registration } from '../../types'
 
 export function AsetPeserta() {
@@ -23,11 +23,11 @@ export function AsetPeserta() {
   const [engagement, setEngagement] = useState<Record<string, { likes: number; comments: number }>>({})
   const event = getEvent(state.events, eventId)
   const template = event?.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')
-  // Varian pink (master-frame-peserta-pink.psd) — hanya ada di event yang
-  // dibuat setelah template ke-16 didaftarkan, atau setelah Owner memasang
-  // master pink di halaman Template; tombol Frame Pink disembunyikan bila
-  // record-nya belum ada (Route A tetap butuh record template).
-  const pinkTemplate = event?.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME_PINK')
+  // Varian pink (master-frame-peserta-pink.psd) — baris efektif: baris
+  // tersimpan bila ada, bila belum ada dipakai baris sintetis Route A
+  // (effectiveTemplate) supaya tombol Frame Pink tetap muncul di event
+  // lama yang dibuat sebelum template pink didaftarkan.
+  const pinkTemplate = effectiveTemplate(event, 'PARTICIPANT_FRAME_PINK')
   const approved = useMemo(() => state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status)), [state.registrations, eventId])
   const generated = (state.generatedDesigns ?? []).filter((d) => d.eventId === eventId && d.templateType === 'PARTICIPANT_FRAME')
 

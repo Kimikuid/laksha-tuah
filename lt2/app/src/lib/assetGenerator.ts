@@ -1,9 +1,10 @@
-import type { AppState, EventTemplate, GeneratedDesign, Registration, TemplateType, TextKey, Winner } from '../types'
+import type { AppState, ContestEvent, EventTemplate, GeneratedDesign, Registration, TemplateType, TextKey, Winner } from '../types'
 import { resolveArtwork, saveArtwork, saveGeneratedDesignMeta } from './assetStore'
 import { recordAssetEvent } from './assetAudit'
 import { downloadZip, withDpi } from './canvasEngine'
 import { generatePsd, loadMasterPsd, readPsdLayers, renderPsdPngFromParsedDetailed } from './psdEngine'
 import { BUNDLED_MASTER_FILES, bundledAssetKey, defaultMappingForLayers, loadBundledMasterBytes } from '../assets/masterPsd'
+import { defaultLayout, dims } from '../data/seed'
 import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
 
 /**
@@ -14,6 +15,36 @@ import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber,
  */
 export const templateHasMaster = (template: EventTemplate | undefined): boolean =>
   !!template && (!!template.photopea?.assetKey || !!BUNDLED_MASTER_FILES[template.templateType])
+
+/**
+ * Template efektif untuk satu jenis: baris tersimpan bila ada; bila event
+ * belum punya baris untuk jenis itu TAPI jenisnya punya master bawaan di
+ * situs (Route A), kembalikan baris sintetis dari master bawaan — supaya
+ * event lama (dibuat sebelum jenis itu didaftarkan, mis. pink di Event
+ * Ke-3) tetap bisa generate/download tanpa Owner harus memasang +
+ * menyimpan dulu di Template Designer.
+ *
+ * Baris sintetis hanya di memori (tidak ditulis ke server): generateType
+ * dan renderTemplateDetailed hanya butuh templateType + ukuran kanvas +
+ * layoutConfig-nya, dan pemetaan token diambil dari layer master yang
+ * terbaca (defaultMappingForLayers). Baris tersimpan tetap menang bila ada
+ * (mapping/edit Owner di Designer berlaku).
+ */
+export const effectiveTemplate = (event: ContestEvent | undefined, type: TemplateType): EventTemplate | undefined => {
+  const stored = event?.templates.find((t) => t.templateType === type)
+  if (stored) return stored
+  if (!event || !BUNDLED_MASTER_FILES[type]) return undefined
+  const [canvasWidth, canvasHeight] = dims[type]
+  return {
+    id: `bundled-${type}`,
+    eventId: event.id,
+    templateType: type,
+    canvasWidth,
+    canvasHeight,
+    layoutConfig: defaultLayout(type),
+    updatedAt: new Date().toISOString(),
+  }
+}
 
 export interface AssetRow {
   key: string

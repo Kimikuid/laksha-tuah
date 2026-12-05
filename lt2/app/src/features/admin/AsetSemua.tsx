@@ -5,7 +5,7 @@ import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select } from 
 import { useToast } from '../../components/ui'
 import { cleanupOrphanArtwork, resolveArtwork } from '../../lib/assetStore'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
-import { buildRows, buildRowsDetailed, downloadAllZip, downloadTypeZip, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
+import { buildRows, buildRowsDetailed, downloadAllZip, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
 import { isBundledAssetKey } from '../../assets/masterPsd'
 import { getEvent } from '../../lib/utils'
 import type { GeneratedDesign, TemplateType } from '../../types'
@@ -46,13 +46,17 @@ export function AsetSemua() {
     && (!filterQuery || d.title.toLowerCase().includes(filterQuery.toLowerCase())),
   )
 
+  // Baris template efektif: baris tersimpan bila ada, bila belum ada tapi
+  // jenisnya punya master bawaan (Route A) dipakai baris sintetis — event
+  // lama yang dibuat sebelum jenis itu didaftarkan tetap bisa generate
+  // tanpa Owner memasang dulu di Template Designer.
   const types = useMemo(() => TYPES.map((type) => {
-    const template = event?.templates.find((t) => t.templateType === type)
+    const template = effectiveTemplate(event, type)
     return { type, template, rows: template ? buildRows(state, eventId, type).length : 0 }
   }), [event, state, eventId])
 
   const runType = async (type: TemplateType) => {
-    const template = event?.templates.find((t) => t.templateType === type)
+    const template = effectiveTemplate(event, type)
     // Route A: master bawaan di situs sudah cukup — tidak wajib upload dulu.
     if (!template || !templateHasMaster(template)) { toast(`${TEMPLATE_LABELS[type]}: template belum tersedia.`, 'error'); return }
     // A1: foto di-resolve dulu (mode GAS: rawPhotoUrl kosong).

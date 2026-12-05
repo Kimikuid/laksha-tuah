@@ -17,8 +17,12 @@ const text = (
  * artifact laksha-tuah-photo-contest-studio, 2026-12-03). Semua photoBox
  * berbentuk RECT (sudut membulat); arch DITOLAK Owner dan sudah
  * dinormalisasi ke RECT di live.
+ *
+ * Diekspor supaya effectiveTemplate (lib/assetGenerator) bisa membangun
+ * baris sintetis Route A untuk event lama yang belum punya baris jenis
+ * itu — satu sumber kebenaran, jangan duplikasi di tempat lain.
  */
-const defaultLayout = (type: TemplateType): LayoutConfig => {
+export const defaultLayout = (type: TemplateType): LayoutConfig => {
   if (type.startsWith('GRID_20')) {
     return {
       photoBox: { x: 5, y: 12, width: 90, height: 80, shape: 'RECT' },
@@ -168,7 +172,8 @@ const TEMPLATE_TYPES: TemplateType[] = [
   'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER',
 ]
 
-const dims: Record<TemplateType, [number, number]> = {
+/** Ukuran kanvas per jenis template — dipakai makeTemplates + effectiveTemplate. */
+export const dims: Record<TemplateType, [number, number]> = {
   PARTICIPANT_FRAME: [1254, 1254],
   PARTICIPANT_FRAME_PINK: [1254, 1254],
   WINNER_SINGLE_FRAME: [1080, 1350],
