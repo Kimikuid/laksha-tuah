@@ -9,13 +9,12 @@ import { loadMasterBytes } from '../../lib/assetGenerator'
 import { bytesToDataUrl, downloadDataUrl, formatBiayaRibu, isApprovedStatus, padNumber, readFileAsDataURL, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { generateDesign, readPsdLayers, renderPsdPng, type PsdLayer } from '../../lib/psdEngine'
-import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKey, bundledMasterFile, isBundledAssetKey, loadBundledMasterBytes } from '../../assets/masterPsd'
+import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKeyForFile, bundledMasterFile, bundledMasterFileForTemplate, defaultDesignForType, designById, designForTemplate, designLabelFor, designsForType, isBundledAssetKey, loadBundledMasterBytes, visibleDesignsForType } from '../../assets/masterPsd'
 import { loadFontRegistry } from '../../lib/fonts'
 import type { EventPackage, EventTemplate, Registration, TextKey } from '../../types'
 
 const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
   { id: 'PARTICIPANT_FRAME', label: 'Frame Peserta' },
-  { id: 'PARTICIPANT_FRAME_PINK', label: 'Frame Peserta — Pink' },
   { id: 'WINNER_SINGLE_FRAME', label: 'Frame Pemenang' },
   { id: 'GRID_20_GOLDEN_TICKET', label: 'Grid 20 Golden Ticket' },
   { id: 'GRID_20_VOUCHER', label: 'Grid 20 Voucher' },
@@ -47,10 +46,10 @@ const TOKENS: { key: TextKey | 'foto'; label: string }[] = [
 const SAMPLE_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><rect width="400" height="500" fill="#652d3f"/><circle cx="200" cy="200" r="80" fill="#ddb45f"/><text x="200" y="400" font-family="Arial" font-size="28" fill="white" text-anchor="middle">SAMPLE</text></svg>')}`
 
 const dims: Partial<Record<EventTemplate['templateType'], [number, number]>> = {
-  // Frame Peserta (maroon + pink) mengikuti master PSD v2 "Sadar Kamera"
-  // / frame pink: kanvas persegi 1254×1254.
-  // Tujuh jenis SOP (teaser/banner/slide/poster) memakai ukuran baku 1080×1350.
-  PARTICIPANT_FRAME: [1254, 1254], PARTICIPANT_FRAME_PINK: [1254, 1254], WINNER_SINGLE_FRAME: [1080, 1350],
+  // Frame Peserta (varian Maroon + Pink) mengikuti master PSD: kanvas
+  // persegi 1254×1254. Tujuh jenis SOP (teaser/banner/slide/poster)
+  // memakai ukuran baku 1080×1350.
+  PARTICIPANT_FRAME: [1254, 1254], WINNER_SINGLE_FRAME: [1080, 1350],
   GRID_20_GOLDEN_TICKET: [1080, 1350], GRID_20_VOUCHER: [1080, 1350],
   E_CERTIFICATE: [2480, 3508], TROPHY_STICKER_1_LEG: [1200, 1600],
   TROPHY_STICKER_2_LEGS: [2400, 1200], TROPHY_STICKER_4_LEGS: [3600, 1200],
@@ -58,9 +57,9 @@ const dims: Partial<Record<EventTemplate['templateType'], [number, number]>> = {
 
 const newDraft = (eventId: number, type: EventTemplate['templateType']): EventTemplate => ({
   id: uid('tpl'), eventId, templateType: type,
-  // Semua 16 jenis punya master bawaan (Route A); dims memuat 8 tipe utama
-  // — 7 tipe SOP memakai ukuran baku 1080×1350. Kanvas disesuaikan lagi
-  // dari PSD saat master bawaan dipasang.
+  // Semua 15 kategori punya master bawaan (Route A); dims memuat 8 tipe
+  // utama — 7 tipe SOP memakai ukuran baku 1080×1350. Kanvas disesuaikan
+  // lagi dari PSD saat master bawaan dipasang.
   canvasWidth: (dims[type] ?? [1080, 1350])[0], canvasHeight: (dims[type] ?? [1080, 1350])[1],
   layoutConfig: {
     photoBox: { x: 14, y: 12, width: 72, height: 66, shape: 'RECT' },
@@ -219,6 +218,13 @@ export function Template() {
       return { ...d, layoutConfig: { ...d.layoutConfig, layerFonts } }
     })
   }
+  // Varian desain kategori yang dipilih (lihat TEMPLATE_DESIGNS): desain
+  // aktif = designForTemplate(draft) — sudah memperhitungkan hiddenDesigns
+  // (fallback ke default) dan override nama (designLabels).
+  const allDesigns = designsForType(type)
+  const visibleDesigns = visibleDesignsForType(type, draft.layoutConfig)
+  const activeDesign = designForTemplate(draft)
+  const activeDesignLabel = activeDesign ? designLabelFor(activeDesign, draft.layoutConfig) : ''
 
   useEffect(() => {
     const existing = state.events.find((e) => e.id === eventId)?.templates.find((t) => t.templateType === type)
@@ -270,7 +276,7 @@ export function Template() {
           // mengembalikan Promise<string> (data URL) — dipakai langsung.
           // (Jangan ubah signature renderPsdPng lt2; untuk PSD+PNG
           // sekaligus, testOne di bawah sudah memakai generateDesign.)
-          url = await renderPsdPng(await loadMasterBytes(masterKey, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)), values, photoList, { fontOverrides: draft.layoutConfig?.layerFonts })
+          url = await renderPsdPng(await loadMasterBytes(masterKey, draft.photopea?.fileName ?? bundledMasterFileForTemplate(draft)), values, photoList, { fontOverrides: draft.layoutConfig?.layerFonts })
         } else {
           url = draft.templateType.startsWith('GRID_20')
             ? await renderGrid20(draft, samplePhotos.length ? samplePhotos : Array(20).fill(SAMPLE_PHOTO), '20 GOLDEN TICKET', data.tema_event ?? '', 0.22)
@@ -306,17 +312,20 @@ export function Template() {
     catch { toast('Gagal memuat PSD.', 'error') }
   }
 
-  // Pasang master PSD bawaan (Route A) untuk jenis template yang sedang
-  // dipilih: berkas diambil dari situs itu sendiri (public/templates/),
-  // layer dibaca, 6 token dinamis dipetakan otomatis, lalu template
-  // disimpan ke server supaya langsung bisa dipakai generate di perangkat
-  // mana pun — tanpa upload manual dan tanpa menyimpan blob PSD ke
-  // IndexedDB browser ini (kunci aset `bundled:<namaFile>` stabil lintas
-  // browser; byte-nya selalu diambil dari situs saat generate).
-  const installBundled = async (auto: boolean) => {
+  // Pasang master PSD bawaan (Route A) untuk satu VARIAN DESAIN dari jenis
+  // template yang sedang dipilih: berkas diambil dari situs itu sendiri
+  // (public/templates/), layer dibaca, 6 token dinamis dipetakan otomatis,
+  // lalu template disimpan ke server supaya langsung bisa dipakai generate
+  // di perangkat mana pun — tanpa upload manual dan tanpa menyimpan blob
+  // PSD ke IndexedDB browser ini (kunci aset `bundled:<namaFile>` stabil
+  // lintas browser; byte-nya selalu diambil dari situs saat generate).
+  // Desain yang dipasang dicatat di layoutConfig.designId — itulah desain
+  // aktif kategori ini untuk event tersebut.
+  const installDesign = async (design: { id: string; name: string; file: string }, base: EventTemplate, auto: boolean) => {
     setBusy(true)
-    const fileName = bundledMasterFile(type)
+    const fileName = design.file
     const label = TYPES.find((t) => t.id === type)?.label ?? type
+    const designName = designLabelFor(design, base.layoutConfig)
     let step = 'mengunduh file master bawaan'
     try {
       const buffer = await loadBundledMasterBytes(fileName)
@@ -336,26 +345,26 @@ export function Template() {
       // lama yang sudah tersimpan di server.
       const box = fotoLayer
         ? {
-          x: Math.round((fotoLayer.bounds.x / draft.canvasWidth) * 10000) / 100,
-          y: Math.round((fotoLayer.bounds.y / draft.canvasHeight) * 10000) / 100,
-          width: Math.round((fotoLayer.bounds.width / draft.canvasWidth) * 10000) / 100,
-          height: Math.round((fotoLayer.bounds.height / draft.canvasHeight) * 10000) / 100,
+          x: Math.round((fotoLayer.bounds.x / base.canvasWidth) * 10000) / 100,
+          y: Math.round((fotoLayer.bounds.y / base.canvasHeight) * 10000) / 100,
+          width: Math.round((fotoLayer.bounds.width / base.canvasWidth) * 10000) / 100,
+          height: Math.round((fotoLayer.bounds.height / base.canvasHeight) * 10000) / 100,
           shape: 'RECT' as const,
         }
-        : { ...draft.layoutConfig.photoBox, shape: 'RECT' as const }
+        : { ...base.layoutConfig.photoBox, shape: 'RECT' as const }
       const next: EventTemplate = {
-        ...draft,
+        ...base,
         canvasWidth: result.width,
         canvasHeight: result.height,
-        artworkKey: bundledAssetKey(type),
+        artworkKey: bundledAssetKeyForFile(fileName),
         customBackground: true,
         photopea: {
-          assetKey: bundledAssetKey(type),
+          assetKey: bundledAssetKeyForFile(fileName),
           layers: mapped,
           photoBounds: { x: box.x, y: box.y, width: box.width, height: box.height },
           fileName,
         },
-        layoutConfig: { ...draft.layoutConfig, photoBox: box },
+        layoutConfig: { ...base.layoutConfig, photoBox: box, designId: design.id },
         updatedAt: new Date().toISOString(),
       }
       setLayers(result.layers)
@@ -363,17 +372,98 @@ export function Template() {
       setDraft(next)
       const saveRes = await saveTemplate(next)
       if (!saveRes.ok) {
-        setStatus(`Master bawaan ${label} terpasang di browser, tetapi gagal tersimpan ke server: ${saveRes.message}`)
+        setStatus(`Desain ${designName} (${label}) terpasang di browser, tetapi gagal tersimpan ke server: ${saveRes.message}`)
         toast(saveRes.message, 'error')
         return
       }
-      setStatus(`Master bawaan ${label} terpasang — ${result.width}×${result.height}px, ${result.layers.length} layer terbaca, ${Object.keys(mapped).length} token terpetakan & template tersimpan. Master tersimpan di situs, jadi Admin di perangkat lain bisa langsung generate tanpa upload.`)
-      toast(auto ? `Master bawaan ${label} terpasang otomatis.` : `Master bawaan ${label} terpasang & tersimpan.`)
+      setStatus(`Desain ${designName} (${label}) terpasang — ${result.width}×${result.height}px, ${result.layers.length} layer terbaca, ${Object.keys(mapped).length} token terpetakan & template tersimpan. Master tersimpan di situs, jadi Admin di perangkat lain bisa langsung generate tanpa upload.`)
+      toast(auto ? `Desain ${designName} terpasang otomatis.` : `Desain ${designName} terpasang & tersimpan.`)
     } catch (error) {
       const detail = (error as { detail?: string } | null)?.detail
-      setStatus(`Gagal memasang master bawaan ${label} pada tahap ${step}: ${error instanceof Error ? error.message : 'kesalahan tidak dikenal'}${detail ? ` (${detail})` : ''}`)
-      toast(`Gagal memasang master bawaan ${label}.`, 'error')
+      setStatus(`Gagal memasang desain ${designName} (${label}) pada tahap ${step}: ${error instanceof Error ? error.message : 'kesalahan tidak dikenal'}${detail ? ` (${detail})` : ''}`)
+      toast(`Gagal memasang desain ${designName}.`, 'error')
     } finally { setBusy(false) }
+  }
+
+  // Pasang master bawaan untuk desain AKTIF jenis ini (atau desain yang
+  // dipilih lewat pemilih desain). Tanpa designId → desain aktif draft.
+  const installBundled = async (auto: boolean, designId?: string) => {
+    const design = designById(type, designId) ?? designForTemplate(draft) ?? defaultDesignForType(type)
+    if (!design) { toast('Tidak ada desain untuk jenis ini.', 'error'); return }
+    await installDesign(design, draft, auto)
+  }
+
+  // Pilih desain (pemilih "Pilih desain"): pasang master varian itu dan
+  // SIMPAN sebagai desain aktif kategori ini untuk event ini.
+  const selectDesign = async (designId: string) => {
+    const design = designById(type, designId)
+    if (!design) return
+    if (draft.layoutConfig?.hiddenDesigns?.includes(designId)) { toast('Desain ini sedang disembunyikan — pulihkan dulu di Kelola Desain.', 'error'); return }
+    await installDesign(design, draft, false)
+  }
+
+  // --- Kelola Desain (rename / sembunyikan / pulihkan varian) ---
+  // Semua perubahan disimpan langsung ke server (layoutConfig baris
+  // template event ini) — tidak menunggu tombol Simpan Template.
+  const [renameTarget, setRenameTarget] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+
+  const persistDesignSettings = async (next: EventTemplate, okMessage: string) => {
+    setDraft(next)
+    const res = await saveTemplate(next)
+    if (res.ok) { setStatus(okMessage); toast(okMessage) }
+    else { setStatus(`Gagal menyimpan pengaturan desain: ${res.message}`); toast(res.message, 'error') }
+  }
+
+  const renameDesign = async (designId: string) => {
+    const design = designById(type, designId)
+    if (!design) return
+    const name = renameValue.trim()
+    const labels = { ...(draft.layoutConfig?.designLabels ?? {}) }
+    // Nama kosong / sama dengan nama bawaan = hapus override (pakai bawaan).
+    if (!name || name === design.name) delete labels[designId]
+    else labels[designId] = name
+    const next: EventTemplate = {
+      ...draft,
+      layoutConfig: { ...draft.layoutConfig, designLabels: labels },
+      updatedAt: new Date().toISOString(),
+    }
+    setRenameTarget(null)
+    await persistDesignSettings(next, name && name !== design.name ? `Desain "${design.name}" diganti nama menjadi "${name}".` : `Nama desain "${design.name}" dikembalikan ke nama bawaan.`)
+  }
+
+  const hideDesign = async (designId: string) => {
+    const visible = visibleDesignsForType(type, draft.layoutConfig)
+    if (visible.length <= 1) { toast('Minimal satu desain harus tetap terlihat.', 'error'); return }
+    if (!visible.some((d) => d.id === designId)) return
+    const hidden = [...(draft.layoutConfig?.hiddenDesigns ?? []), designId]
+    const remaining = visible.filter((d) => d.id !== designId)
+    const fallback = remaining[0]!
+    const wasActive = designForTemplate(draft)?.id === designId
+    const base: EventTemplate = {
+      ...draft,
+      layoutConfig: { ...draft.layoutConfig, hiddenDesigns: hidden, designId: wasActive ? fallback.id : draft.layoutConfig?.designId },
+      updatedAt: new Date().toISOString(),
+    }
+    // Bila desain yang disembunyikan sedang aktif → pasang master desain
+    // fallback (default) supaya generate tetap jalan dengan desain itu.
+    if (wasActive) {
+      await installDesign(fallback, base, false)
+      setStatus(`Desain "${designLabelFor(designById(type, designId)!, draft.layoutConfig)}" disembunyikan — desain aktif beralih ke "${designLabelFor(fallback, base.layoutConfig)}".`)
+    } else {
+      await persistDesignSettings(base, `Desain "${designLabelFor(designById(type, designId)!, draft.layoutConfig)}" disembunyikan dari pemilih desain.`)
+    }
+  }
+
+  const restoreDesign = async (designId: string) => {
+    const design = designById(type, designId)
+    if (!design) return
+    const next: EventTemplate = {
+      ...draft,
+      layoutConfig: { ...draft.layoutConfig, hiddenDesigns: (draft.layoutConfig?.hiddenDesigns ?? []).filter((id) => id !== designId) },
+      updatedAt: new Date().toISOString(),
+    }
+    await persistDesignSettings(next, `Desain "${designLabelFor(design, draft.layoutConfig)}" dipulihkan ke pemilih desain.`)
   }
 
   const useSample = () => { void installBundled(false) }
@@ -389,8 +479,11 @@ export function Template() {
     if (draft.eventId !== eventId || draft.templateType !== type) return
     const key = `${eventId}:${type}`
     if (bundledTriedRef.current.has(key)) return
+    // Master yang dipasang = DESAIN AKTIF jenis ini (bukan selalu default):
+    // bila draft sudah memakai master desain aktif, jangan pasang ulang.
+    const activeFile = designForTemplate(draft)?.file ?? bundledMasterFile(type)
     const fileName = draft.photopea?.fileName
-    if (fileName === bundledMasterFile(type)) return
+    if (fileName === activeFile) return
     if (draft.photopea?.assetKey && !isBundledAssetKey(draft.photopea.assetKey) && fileName !== 'master-peserta.psd') return
     bundledTriedRef.current.add(key)
     void installBundled(true)
@@ -402,7 +495,7 @@ export function Template() {
     if (!key) { toast('Upload master PSD dulu.', 'error'); return }
     setBusy(true)
     try {
-      const result = readPsdLayers(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)))
+      const result = readPsdLayers(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFileForTemplate(draft)))
       const mapped = autoMap(result.layers)
       setLayers(result.layers)
       setMapping((prev) => ({ ...mapped, ...prev }))
@@ -500,7 +593,7 @@ export function Template() {
           : []
       // Satu parse master menghasilkan PNG (dirender lokal) + PSD editable;
       // keduanya langsung diunduh sebagai bukti uji berhasil sampai download.
-      const { psdBytes, pngBytes } = await generateDesign(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)), values, photoList, { fontOverrides: draft.layoutConfig?.layerFonts })
+      const { psdBytes, pngBytes } = await generateDesign(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFileForTemplate(draft)), values, photoList, { fontOverrides: draft.layoutConfig?.layerFonts })
       const safeName = registration.childFullName.replace(/[^a-z0-9]+/gi, '-')
       setPreview(bytesToDataUrl(pngBytes, 'image/png'))
       downloadDataUrl(bytesToDataUrl(pngBytes, 'image/png'), `uji-${safeName}.png`)
@@ -548,6 +641,17 @@ export function Template() {
             </div>
           </div>
           <input ref={masterRef} type="file" accept=".psd" hidden onChange={onMaster} />
+          {allDesigns.length > 1 && (
+            <label className="mb-3 block">
+              <span className="text-[11px] font-semibold text-slate-600">Pilih desain</span>
+              <Select className="mt-1 w-full" value={activeDesign?.id ?? ''} onChange={(e) => void selectDesign(e.target.value)} disabled={busy}>
+                {visibleDesigns.map((d) => (
+                  <option key={d.id} value={d.id}>{designLabelFor(d, draft.layoutConfig)}</option>
+                ))}
+              </Select>
+              <span className="mt-1 block text-[10px] leading-relaxed text-slate-400">Desain dipilih sekali per event — preview, uji, dan generate memakai desain ini. Desain baru nantinya muncul sebagai pilihan di sini.</span>
+            </label>
+          )}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
             {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang Master Bawaan.'}
             <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
@@ -618,6 +722,42 @@ export function Template() {
           </Card>
 
           <Card className="p-4">
+            <p className="label">Kelola Desain</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-slate-400">Ganti nama tampilan atau sembunyikan varian desain kategori ini. Desain yang disembunyikan tidak muncul di pemilih desain, tapi file master-nya tetap tersimpan di situs dan bisa dipulihkan. Bila desain yang sedang aktif disembunyikan, desain aktif beralih otomatis ke desain default.</p>
+            <div className="mt-3 space-y-2">
+              {allDesigns.map((d) => {
+                const hidden = draft.layoutConfig?.hiddenDesigns?.includes(d.id)
+                const label = designLabelFor(d, draft.layoutConfig)
+                const isActive = activeDesign?.id === d.id
+                return (
+                  <div key={d.id} className="rounded-xl border border-slate-100 p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-700">{label}</p>
+                      {isActive && <Badge tone="green">Aktif</Badge>}
+                      {hidden && <Badge tone="slate">Tersembunyi</Badge>}
+                    </div>
+                    {renameTarget === d.id ? (
+                      <div className="mt-2 flex gap-2">
+                        <Input className="min-w-0 flex-1" value={renameValue} onChange={(e) => setRenameValue(e.target.value)} placeholder={d.name} />
+                        <Button size="sm" onClick={() => void renameDesign(d.id)} disabled={busy}>Simpan</Button>
+                        <Button size="sm" variant="ghost" onClick={() => setRenameTarget(null)}>Batal</Button>
+                      </div>
+                    ) : (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button size="sm" variant="ghost" onClick={() => { setRenameTarget(d.id); setRenameValue(label) }} disabled={busy}>Ganti nama</Button>
+                        {hidden
+                          ? <Button size="sm" variant="ghost" onClick={() => void restoreDesign(d.id)} disabled={busy}>Pulihkan</Button>
+                          : <Button size="sm" variant="ghost" onClick={() => void hideDesign(d.id)} disabled={busy || visibleDesigns.length <= 1}>Sembunyikan</Button>}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            {allDesigns.length <= 1 && <p className="mt-2 text-[11px] text-slate-400">Kategori ini baru punya satu desain — varian baru nantinya muncul di sini.</p>}
+          </Card>
+
+          <Card className="p-4">
             <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Live Preview</p>
             <p className="mb-2 text-[10px] text-slate-400">{draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
             <label className="mb-2 block">
@@ -633,6 +773,9 @@ export function Template() {
             {preview
               ? <img src={preview} alt="Preview template" className="mx-auto max-h-56 rounded-lg border border-slate-200" />
               : <div className="flex h-32 items-center justify-center text-xs text-slate-400">Menyiapkan preview...</div>}
+            {allDesigns.length > 1 && activeDesign && (
+              <p className="mt-2 text-[11px] font-semibold text-slate-600">Desain: {activeDesignLabel}</p>
+            )}
             {previewError && <p className="mt-2 rounded-lg bg-rose-50 px-2 py-1.5 text-[11px] text-rose-700">{previewError}</p>}
             <div className="mt-2"><Badge tone="slate">{draft.canvasWidth} × {draft.canvasHeight}</Badge></div>
           </Card>

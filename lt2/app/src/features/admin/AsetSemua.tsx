@@ -6,7 +6,7 @@ import { useToast } from '../../components/ui'
 import { cleanupOrphanArtwork, resolveArtwork } from '../../lib/assetStore'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { buildRows, buildRowsDetailed, downloadAllZip, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
-import { isBundledAssetKey } from '../../assets/masterPsd'
+import { designBadgeLabel, designLabelForTemplate, designsForType, isBundledAssetKey } from '../../assets/masterPsd'
 import { getEvent } from '../../lib/utils'
 import type { GeneratedDesign, TemplateType } from '../../types'
 
@@ -189,7 +189,7 @@ export function AsetSemua() {
             <div key={item.type} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-slate-800">{TEMPLATE_LABELS[item.type]}</p>
-                <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template ? (item.template.photopea?.assetKey ? (isBundledAssetKey(item.template.photopea.assetKey) ? 'master bawaan' : 'master siap') : 'master bawaan') : 'master belum di-upload'}</p>
+                <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template ? (item.template.photopea?.assetKey ? (isBundledAssetKey(item.template.photopea.assetKey) ? 'master bawaan' : 'master siap') : 'master bawaan') : 'master belum di-upload'}{designsForType(item.type).length > 1 && item.template ? ` · Desain: ${designLabelForTemplate(item.template)}` : ''}</p>
               </div>
               <Button size="sm" variant="ghost" onClick={() => runType(item.type)} disabled={!!busy || !item.template || !templateHasMaster(item.template) || !item.rows}><Loader2 size={13} className={busy === item.type ? 'animate-spin' : 'hidden'} /> Generate</Button>
               {zips[item.type]?.length ? <Button size="sm" onClick={async () => downloadTypeZip(item.type, await toZipFiles(zips[item.type]!))}><Package size={13} /> ZIP</Button> : null}
@@ -211,9 +211,11 @@ export function AsetSemua() {
           <p className="text-sm text-slate-500">Belum ada aset. Upload master PSD di menu Template lalu klik Generate Semua.</p>
         ) : (
           <div className="space-y-2">
-            {designs.map((design) => (
+            {designs.map((design) => {
+              const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
+              return (
               <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{TEMPLATE_LABELS[design.templateType]}</Badge></span>
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{TEMPLATE_LABELS[design.templateType]}{designSuffix ? ` — ${designSuffix}` : ''}</Badge></span>
                 {/* A11: status PSD + pelaku per desain. */}
                 <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
                   PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
@@ -223,7 +225,8 @@ export function AsetSemua() {
                 {design.psdKey && <Button size="sm" variant="ghost" onClick={() => download(design, 'psdKey')}><Download size={13} /> PSD</Button>}
                 <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={13} /></Button>
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </Card>

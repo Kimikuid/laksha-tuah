@@ -882,12 +882,20 @@ export const mapGasTemplateToLocal = (row: GasRow): EventTemplate | null => {
     layoutConfig = null
   }
   if (!layoutConfig) return null
+  // Kompatibilitas mundur (restruktur varian 2026-12-06): baris lama
+  // PARTICIPANT_FRAME_PINK (tipe ke-16, dihapus) dipetakan menjadi
+  // PARTICIPANT_FRAME dengan desain aktif 'pink' — event lama yang sudah
+  // punya baris pink tersimpan tetap generate pink tanpa perubahan data.
+  const rawType = toStr(row.templateType)
+  if (rawType === 'PARTICIPANT_FRAME_PINK') {
+    layoutConfig = { ...layoutConfig, designId: layoutConfig.designId ?? 'pink' }
+  }
   return {
     id: toStr(row.id),
     eventId: toNum(row.eventId),
     templateType: castOr(
-      row.templateType,
-      ['PARTICIPANT_FRAME', 'PARTICIPANT_FRAME_PINK', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER', 'E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS', 'TEASER_OPENING', 'MAIN_BANNER', 'TERMS_SLIDE', 'CRITERIA_SLIDE', 'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER'] as const,
+      rawType === 'PARTICIPANT_FRAME_PINK' ? 'PARTICIPANT_FRAME' : rawType,
+      ['PARTICIPANT_FRAME', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER', 'E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS', 'TEASER_OPENING', 'MAIN_BANNER', 'TERMS_SLIDE', 'CRITERIA_SLIDE', 'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER'] as const,
       'PARTICIPANT_FRAME',
     ),
     canvasWidth: toNum(row.canvasWidth, 1254) || 1254,

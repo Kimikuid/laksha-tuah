@@ -3,7 +3,7 @@ import { resolveArtwork, saveArtwork, saveGeneratedDesignMeta } from './assetSto
 import { recordAssetEvent } from './assetAudit'
 import { downloadZip, withDpi } from './canvasEngine'
 import { generatePsd, loadMasterPsd, readPsdLayers, renderPsdPngFromParsedDetailed } from './psdEngine'
-import { BUNDLED_MASTER_FILES, bundledAssetKey, defaultMappingForLayers, loadBundledMasterBytes } from '../assets/masterPsd'
+import { BUNDLED_MASTER_FILES, bundledAssetKeyForFile, defaultMappingForLayers, designForTemplate, designLabelFor, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { defaultLayout, dims } from '../data/seed'
 import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
 
@@ -20,9 +20,11 @@ export const templateHasMaster = (template: EventTemplate | undefined): boolean 
  * Template efektif untuk satu jenis: baris tersimpan bila ada; bila event
  * belum punya baris untuk jenis itu TAPI jenisnya punya master bawaan di
  * situs (Route A), kembalikan baris sintetis dari master bawaan — supaya
- * event lama (dibuat sebelum jenis itu didaftarkan, mis. pink di Event
- * Ke-3) tetap bisa generate/download tanpa Owner harus memasang +
- * menyimpan dulu di Template Designer.
+ * event lama (dibuat sebelum jenis itu didaftarkan) tetap bisa
+ * generate/download tanpa Owner harus memasang + menyimpan dulu di
+ * Template Designer. Baris sintetis memakai DESAIN DEFAULT kategorinya
+ * (mis. Maroon untuk Frame Peserta) — desain aktif hanya ada di baris
+ * tersimpan yang dipilih Owner di Designer.
  *
  * Baris sintetis hanya di memori (tidak ditulis ke server): generateType
  * dan renderTemplateDetailed hanya butuh templateType + ukuran kanvas +
@@ -69,7 +71,6 @@ export interface BuildRowsResult {
 
 export const TEMPLATE_LABELS: Record<TemplateType, string> = {
   PARTICIPANT_FRAME: 'Frame Peserta',
-  PARTICIPANT_FRAME_PINK: 'Frame Peserta — Pink',
   WINNER_SINGLE_FRAME: 'Poster Pemenang',
   GRID_20_GOLDEN_TICKET: 'Grid 20 Golden Ticket',
   GRID_20_VOUCHER: 'Grid 20 Voucher',
@@ -161,11 +162,6 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
   }
 
   if (type === 'PARTICIPANT_FRAME') {
-    return { rows: approved.flatMap((reg) => perPhoto(reg, state, reg.childFullName, reg.id)), skipped }
-  }
-  if (type === 'PARTICIPANT_FRAME_PINK') {
-    // Varian pink = baris yang sama persis dengan frame maroon (satu aset
-    // per foto peserta approved); bedanya hanya master PSD yang dipakai.
     return { rows: approved.flatMap((reg) => perPhoto(reg, state, reg.childFullName, reg.id)), skipped }
   }
   if (type === 'E_CERTIFICATE') {
@@ -334,8 +330,19 @@ export const generateType = async (
   // PSD bawaan situs; template dengan master kustom tetap memakainya dulu,
   // dan bila byte kustom tidak ada di browser ini, jatuh ke berkas bawaan
   // dengan nama file yang sama bila ada (loadMasterBytes di atas).
-  const bundledFile = BUNDLED_MASTER_FILES[template.templateType]
-  const masterKey = template.photopea?.assetKey ?? (bundledFile ? bundledAssetKey(template.templateType) : undefined)
+  // Master yang dipakai = VARIAN AKTIF baris template (layoutConfig.designId,
+  // mis. 'pink' → master-frame-peserta-pink.psd), bukan selalu default.
+  // Master kustom (assetKey bukan 'bundled:') tetap menang atas varian.
+  const design = designForTemplate(template)
+  const bundledFile = design?.file ?? BUNDLED_MASTER_FILES[template.templateType]
+  const customKey = template.photopea?.assetKey && !isBundledAssetKey(template.photopea.assetKey)
+    ? template.photopea.assetKey
+    : undefined
+  const masterKey = customKey ?? (bundledFile ? bundledAssetKeyForFile(bundledFile) : undefined)
+  // Nama tampilan varian aktif (dengan override rename) — dicatat di tiap
+  // GeneratedDesign supaya hasil generate menampilkan desainnya.
+  const activeDesignId = design?.id
+  const activeDesignLabel = design ? designLabelFor(design, template.layoutConfig) : undefined
   if (!masterKey) throw new Error('Master PSD belum tersedia.')
   const masterBytes = await loadMasterBytes(masterKey, template.photopea?.fileName ?? bundledFile)
   // Master di-parse SEKALI (composite + layer teks); semua baris memakai hasil parse ini.
@@ -390,6 +397,7 @@ export const generateType = async (
       const design: GeneratedDesign = {
         id: uid('gen'), eventId: template.eventId, registrationId: row.registrationId,
         templateType: template.templateType, variant: row.variant, title: row.title,
+        designId: activeDesignId, designLabel: activeDesignLabel,
         pngKey,
         // A11: pelaku + status PSD (menyusul) tercatat di desain.
         generatedBy: actor,
@@ -401,6 +409,7 @@ export const generateType = async (
       saveGeneratedDesignMeta({
         key: pngKey, kind: 'png', eventId: template.eventId, registrationId: row.registrationId,
         templateType: template.templateType, variant: row.variant, title: row.title, createdAt: design.createdAt,
+        designId: activeDesignId, designLabel: activeDesignLabel,
       })
       onSave(design)
       recordAssetEvent({
@@ -439,6 +448,7 @@ export const generateType = async (
           saveGeneratedDesignMeta({
             key: psdKey, kind: 'psd', eventId: template.eventId, registrationId: row.registrationId,
             templateType: template.templateType, variant: row.variant, title: row.title, createdAt: design.createdAt,
+            designId: activeDesignId, designLabel: activeDesignLabel,
           })
           onSave({ ...design, psdKey, psdStatus: 'ready' })
           recordAssetEvent({

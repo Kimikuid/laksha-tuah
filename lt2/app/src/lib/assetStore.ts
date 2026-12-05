@@ -107,6 +107,11 @@ export interface GeneratedDesignMeta {
   registrationId?: string
   templateType: string
   variant?: string
+  /** Varian desain yang dipakai saat generate (id + nama tampilan,
+   *  sudah termasuk override rename) — supaya badge hasil generate
+   *  tetap menampilkan desainnya setelah hidrasi ulang. */
+  designId?: string
+  designLabel?: string
   title: string
   createdAt: string
 }

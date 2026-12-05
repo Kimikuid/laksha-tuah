@@ -63,7 +63,6 @@ export type Category = 'BABY' | 'KIDS'
 
 export type TemplateType =
   | 'PARTICIPANT_FRAME'
-  | 'PARTICIPANT_FRAME_PINK'
   | 'WINNER_SINGLE_FRAME'
   | 'GRID_20_GOLDEN_TICKET'
   | 'GRID_20_VOUCHER'
@@ -118,6 +117,22 @@ export interface LayoutConfig {
    *  (psdEngine/canvasEngine/assetGenerator) menggantikan font PSD layer.
    *  '' / tidak ada = font PSD bawaan layer. */
   layerFonts?: Record<string, string>
+  /** Varian desain AKTIF kategori ini untuk event ini (id desain di
+   *  TEMPLATE_DESIGNS, mis. 'maroon' / 'pink' untuk Frame Peserta).
+   *  Dipilih sekali per event di Template Designer; generate/preview
+   *  memakai desain ini. Kosong / id tidak dikenal = desain default
+   *  (desain pertama di registry). Disimpan di baris template event
+   *  (layoutConfig JSON) — tidak ada kolom Sheet baru. */
+  designId?: string
+  /** Override nama tampilan varian (designId → nama baru), dari fitur
+   *  Kelola Desain di Template Designer (mis. 'pink' → 'Pink Ceria').
+   *  Tanpa override, nama bawaan dari registry yang dipakai. */
+  designLabels?: Record<string, string>
+  /** Varian yang DISEMBUNYIKAN dari pemilih desain (fitur Kelola Desain).
+   *  Desain bawaan yang "dihapus" hanya disembunyikan — file master
+   *  tetap di bundle. Desain aktif yang disembunyikan otomatis fallback
+   *  ke desain default; minimal satu desain harus tetap terlihat. */
+  hiddenDesigns?: string[]
 }
 
 export interface PhotopeaTemplate {
@@ -148,6 +163,12 @@ export interface GeneratedDesign {
   registrationId?: string
   templateType: TemplateType
   variant?: string
+  /** Varian desain yang dipakai saat generate (id desain, mis. 'pink')
+   *  + nama tampilannya (sudah termasuk override rename Kelola Desain).
+   *  Dipakai hasil generate menampilkan desainnya (badge "Frame Peserta
+   *  — Pink Ceria") dan bertahan lewat meta (assetStore). */
+  designId?: string
+  designLabel?: string
   title: string
   pngKey: string
   psdKey?: string

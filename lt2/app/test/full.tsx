@@ -11,7 +11,7 @@ import { Accordion, AnimatedNumber, Button, Modal, Select, ToastProvider } from 
 import { RoleSwitcher } from '../src/components/RoleSwitcher'
 import { Login } from '../src/features/Login'
 import { Layout, RoleSwitch } from '../src/components/Layout'
-import { createSeedState, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
+import { createSeedState, defaultLayout, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
 import {
   MAIN_AWARDS, REQUIREMENTS, CRITERIA, uid, rupiah, formatBiayaRibu, formatDate, ageInMonths, defaultHomeConfig,
   classifyAge, normalizeHandle, getEvent, getTemplate, nextParticipantNumber,
@@ -34,7 +34,7 @@ import { buildSectionCsv } from '../src/lib/exportData'
 import { buildRows, buildRowsDetailed, effectiveTemplate, generateType, templateHasMaster } from '../src/lib/assetGenerator'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
-import { BUNDLED_MASTER_FILES, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey } from '../src/assets/masterPsd'
+import { BUNDLED_MASTER_FILES, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, RegistrationPhoto, TemplateType, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
@@ -353,7 +353,7 @@ test('konstanta MAIN_AWARDS, REQUIREMENTS, dan CRITERIA lengkap', () => {
 
 console.log('\n=== 2. INTEGRITAS DATA SEED ===')
 
-test('seed live: 1 event Ke-1 OPEN dengan 16 template dan 5 paket', () => {
+test('seed live: 1 event Ke-1 OPEN dengan 15 template dan 5 paket', () => {
   const s = createSeedState()
   assert.equal(s.events.length, 1)
   assert.deepEqual(s.events.map((e) => e.status), ['OPEN'])
@@ -362,7 +362,7 @@ test('seed live: 1 event Ke-1 OPEN dengan 16 template dan 5 paket', () => {
   assert.equal(s.events[0].openDate, '2026-12-03T00:00:00.000Z')
   assert.equal(s.events[0].closeDate, '2027-01-02T00:00:00.000Z')
   assert.equal(s.events[0].announcementDate, '2027-01-09T00:00:00.000Z')
-  assert.equal(s.events[0].templates.length, 16)
+  assert.equal(s.events[0].templates.length, 15)
   assert.equal(s.events[0].packages.length, 5)
   assert.deepEqual(s.registrations, [])
   assert.deepEqual(s.winners, [])
@@ -385,7 +385,7 @@ test('dimensi template live (PARTICIPANT_FRAME 1254x1254, sertifikat, stiker, po
   assert.equal(dim('TEASER_OPENING').canvasWidth, 1080)
   assert.equal(dim('TEASER_OPENING').canvasHeight, 1350)
   assert.equal(dim('CLOSE_BANNER').canvasWidth, 1080)
-  assert.equal(templates.length, 16)
+  assert.equal(templates.length, 15)
 })
 
 test('seed live tanpa kupon demo; fixture demo berisi kupon aktif dan harga paket sesuai live', () => {
@@ -633,7 +633,7 @@ test('createEvent membuat event DRAFT dengan paket dan template default', () => 
   assert.equal(created.eventNumber, 5)
   assert.equal(created.status, 'DRAFT')
   assert.equal(created.packages.length, 5)
-  assert.equal(created.templates.length, 16)
+  assert.equal(created.templates.length, 15)
 })
 
 test('createEvent dengan duplicateFrom menyalin paket dan template dengan id unik', () => {
@@ -665,7 +665,7 @@ test('saveTemplate menambah dan memperbarui template berdasarkan templateType', 
   const updatedText = template.layoutConfig.texts[0]
   updatedText.x = 42
   act(() => store.saveTemplate(template))
-  assert.equal(store.state.events.find((e) => e.id === 4)!.templates.length, 16)
+  assert.equal(store.state.events.find((e) => e.id === 4)!.templates.length, 15)
   assert.equal(store.state.events.find((e) => e.id === 4)!.templates[0].layoutConfig.texts[0].x, 42)
 })
 
@@ -1220,7 +1220,7 @@ const pages: [string, () => ReactElement, string[]][] = [
   ['/admin/dashboard', AdminDashboard, ['Dashboard Operasional']],
   ['/admin/verifikasi', Verifikasi, ['Antrean Verifikasi', 'Approve']],
   ['/admin/manual', Manual, ['Input Manual']],
-  ['/admin/aset', AsetPeserta, ['Aset Peserta', 'Download ZIP', 'Frame Pink']],
+  ['/admin/aset', AsetPeserta, ['Aset Peserta', 'Download ZIP', 'Generate Semua']],
   ['/admin/pemenang', AsetPemenang, ['Aset Pemenang', 'Grid 20 Golden Ticket']],
   ['/admin/publikasi', Publikasi, ['Publikasi SOP', 'Katalog Caption']],
   ['/admin/pengiriman', Pengiriman, ['Pengiriman Hadiah']],
@@ -1350,7 +1350,7 @@ test('Layout menyediakan navigasi bawah bergaya aplikasi untuk mobile', () => {
   resetDemo()
 })
 
-test('halaman Template menampilkan 16 jenis slot dan token teks dinamis', () => {
+test('halaman Template menampilkan 15 jenis slot dan token teks dinamis', () => {
   const html = renderToString(
     <MemoryRouter initialEntries={['/owner/template']}>
       <StoreProvider><ToastProvider><Template /></ToastProvider></StoreProvider>
@@ -3396,19 +3396,18 @@ test('findClipLayer menemukan layer clip dari nama layer foto', () => {
   assert.equal(findClipLayer(layers, 'tidak-ada'), undefined)
 })
 
-test('master bawaan: ke-16 jenis template punya berkas PSD bawaan + kunci stabil', () => {
+test('master bawaan: ke-15 kategori template punya berkas PSD bawaan + kunci stabil', () => {
   const types: TemplateType[] = [
-    'PARTICIPANT_FRAME', 'PARTICIPANT_FRAME_PINK', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
+    'PARTICIPANT_FRAME', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
     'E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS',
     'TEASER_OPENING', 'MAIN_BANNER', 'TERMS_SLIDE', 'CRITERIA_SLIDE',
     'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER',
   ]
-  assert.equal(Object.keys(BUNDLED_MASTER_FILES).length, 16)
+  assert.equal(Object.keys(BUNDLED_MASTER_FILES).length, 15)
   for (const type of types) {
     assert.ok(BUNDLED_MASTER_FILES[type]?.endsWith('.psd'), type)
   }
   assert.equal(BUNDLED_MASTER_FILES.PARTICIPANT_FRAME, 'master-sadar-kamera-v2.psd')
-  assert.equal(BUNDLED_MASTER_FILES.PARTICIPANT_FRAME_PINK, 'master-frame-peserta-pink.psd')
   assert.equal(BUNDLED_MASTER_FILES.WINNER_SINGLE_FRAME, 'master-winner-single-frame.psd')
   assert.equal(BUNDLED_MASTER_FILES.E_CERTIFICATE, 'master-e-certificate.psd')
   // Kunci bawaan stabil lintas browser dan round-trip ke nama file.
@@ -3434,7 +3433,7 @@ test('defaultMappingForLayers memetakan token yang ada + slot foto grid', () => 
   assert.deepEqual(defaultMappingForLayers([]), {})
 })
 
-test('Frame Peserta — Pink: master PSD punya 15 layer, slot foto + layer teks sesuai TextKey', () => {
+test('varian Pink Frame Peserta: master PSD punya 15 layer, slot foto + layer teks sesuai TextKey', () => {
   const psd = readPsd(pinkBuffer, { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
   assert.equal(psd.width, 1254)
   assert.equal(psd.height, 1254)
@@ -3456,7 +3455,7 @@ test('Frame Peserta — Pink: master PSD punya 15 layer, slot foto + layer teks 
   assert.ok(fonts.has('Baloo2-ExtraBold'), 'font Baloo 2 tidak ada di PSD pink')
 })
 
-test('Frame Peserta — Pink: defaultMappingForLayers memetakan 7 token + foto, tanpa predikat_juara', () => {
+test('varian Pink Frame Peserta: defaultMappingForLayers memetakan 7 token + foto, tanpa predikat_juara', () => {
   const pinkLayers = ['Background', 'foto', 'tema_event', 'biaya_daftar', 'nomor_peserta', 'kategori', 'nama_anak', 'usia', 'domisili', 'LAKSHA', 'TUAH', 'PHOTO CONTEST']
   assert.deepEqual(
     defaultMappingForLayers(pinkLayers),
@@ -3464,7 +3463,7 @@ test('Frame Peserta — Pink: defaultMappingForLayers memetakan 7 token + foto, 
   )
 })
 
-test('Frame Peserta — Pink: mapGasTemplateToLocal mempertahankan tipe (bukan cast ke PARTICIPANT_FRAME)', () => {
+test('varian Pink: mapGasTemplateToLocal memetakan baris pink lama ke PARTICIPANT_FRAME + desain pink', () => {
   const row = {
     id: 'tpl-pink-1', eventId: 3, templateType: 'PARTICIPANT_FRAME_PINK',
     canvasWidth: 1254, canvasHeight: 1254,
@@ -3472,11 +3471,30 @@ test('Frame Peserta — Pink: mapGasTemplateToLocal mempertahankan tipe (bukan c
   }
   const tpl = mapGasTemplateToLocal(row)
   assert.ok(tpl, 'baris template pink harus terpetakan')
-  assert.equal(tpl!.templateType, 'PARTICIPANT_FRAME_PINK')
+  // Bukan lagi tipe sendiri — pink adalah varian di dalam Frame Peserta.
+  assert.equal(tpl!.templateType, 'PARTICIPANT_FRAME')
+  assert.equal(tpl!.layoutConfig.designId, 'pink')
   assert.equal(tpl!.canvasWidth, 1254)
 })
 
-test('Frame Peserta — Pink: font Great Vibes + Baloo 2 terdaftar di bundle + psdFontStack', () => {
+test('mapGasTemplateToLocal mempertahankan designLabels + hiddenDesigns dari layoutConfig', () => {
+  const row = {
+    id: 'tpl-frame-1', eventId: 3, templateType: 'PARTICIPANT_FRAME',
+    canvasWidth: 1254, canvasHeight: 1254,
+    layoutConfig: JSON.stringify({
+      photoBox: { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' }, texts: [],
+      designId: 'pink', designLabels: { pink: 'Pink Ceria' }, hiddenDesigns: ['maroon'],
+    }),
+  }
+  const tpl = mapGasTemplateToLocal(row)
+  assert.ok(tpl, 'baris template harus terpetakan')
+  assert.equal(tpl!.templateType, 'PARTICIPANT_FRAME')
+  assert.equal(tpl!.layoutConfig.designId, 'pink')
+  assert.deepEqual(tpl!.layoutConfig.designLabels, { pink: 'Pink Ceria' })
+  assert.deepEqual(tpl!.layoutConfig.hiddenDesigns, ['maroon'])
+})
+
+test('varian Pink: font Great Vibes + Baloo 2 terdaftar di bundle + psdFontStack', () => {
   const families = PSD_FONT_FILES.map((f) => f.family)
   assert.ok(families.includes('Great Vibes'), 'Great Vibes tidak ada di PSD_FONT_FILES')
   assert.ok(families.includes('Baloo 2'), 'Baloo 2 tidak ada di PSD_FONT_FILES')
@@ -3489,32 +3507,89 @@ test('Frame Peserta — Pink: font Great Vibes + Baloo 2 terdaftar di bundle + p
   assert.equal(isSubstitutedPsdFont('Baloo2-ExtraBold'), false)
 })
 
-test('buildRows PARTICIPANT_FRAME_PINK sama dengan PARTICIPANT_FRAME (satu aset per foto)', () => {
+test('buildRows PARTICIPANT_FRAME: satu aset per foto peserta approved (19 baris event 3)', () => {
   const s = demoState()
-  const maroon = buildRows(s, 3, 'PARTICIPANT_FRAME')
-  const pink = buildRows(s, 3, 'PARTICIPANT_FRAME_PINK')
-  assert.equal(pink.length, maroon.length)
-  assert.equal(pink.length, 19)
-  assert.deepEqual(pink.map((r) => r.key), maroon.map((r) => r.key))
-  assert.deepEqual(pink.map((r) => r.title), maroon.map((r) => r.title))
-  assert.deepEqual(pink.map((r) => r.values), maroon.map((r) => r.values))
+  const rows = buildRows(s, 3, 'PARTICIPANT_FRAME')
+  assert.equal(rows.length, 19)
 })
 
-// --- effectiveTemplate: event lama tanpa baris pink (Route A) ---
-// Regresi uji live 2026-12-05: Event Ke-3 dibuat sebelum template pink
-// didaftarkan → tidak ada baris PARTICIPANT_FRAME_PINK → tombol Frame
-// Pink tidak muncul di AsetPeserta dan AsetSemua menampilkan "master
-// belum di-upload" + Generate nonaktif, padahal master bawaan pink ada
-// di situs. effectiveTemplate mengembalikan baris sintetis dari master
-// bawaan bila baris tersimpan belum ada (tanpa Simpan di Designer).
+// --- Desain varian: registry + resolusi desain aktif + Kelola Desain ---
+// Restruktur 2026-12-06: kategori template TETAP 15; Pink adalah varian
+// desain di dalam Frame Peserta (bukan tipe sendiri).
 
-/** State demo dengan event 3 (OPEN) TANPA baris template pink — replika event lama. */
-const stateTanpaBarisPink = (): AppState => {
+test('TEMPLATE_DESIGNS: Frame Peserta punya varian Maroon (default) + Pink; kategori lain satu desain', () => {
+  assert.equal(Object.keys(TEMPLATE_DESIGNS).length, 15, 'kategori harus tetap 15')
+  assert.deepEqual(designsForType('PARTICIPANT_FRAME').map((d) => d.id), ['maroon', 'pink'])
+  assert.equal(designsForType('PARTICIPANT_FRAME')[0].file, 'master-sadar-kamera-v2.psd')
+  assert.equal(designsForType('PARTICIPANT_FRAME')[1].file, 'master-frame-peserta-pink.psd')
+  assert.equal(defaultDesignForType('PARTICIPANT_FRAME')?.id, 'maroon')
+  assert.equal(designsForType('WINNER_SINGLE_FRAME').length, 1)
+  assert.equal(designById('PARTICIPANT_FRAME', 'pink')?.name, 'Pink')
+  assert.equal(designById('PARTICIPANT_FRAME', 'tidak-ada'), undefined)
+})
+
+test('designForTemplate: default Maroon bila belum dipilih / id tidak dikenal; Pink bila dipilih', () => {
+  const base = { templateType: 'PARTICIPANT_FRAME' as const, layoutConfig: { photoBox: { x: 0, y: 0, width: 1, height: 1, shape: 'RECT' as const }, texts: [] } }
+  assert.equal(designForTemplate(base)?.id, 'maroon')
+  assert.equal(designForTemplate({ ...base, layoutConfig: { ...base.layoutConfig, designId: 'pink' } })?.id, 'pink')
+  assert.equal(designForTemplate({ ...base, layoutConfig: { ...base.layoutConfig, designId: 'tidak-ada' } })?.id, 'maroon')
+})
+
+test('designForTemplate: desain aktif yang disembunyikan fallback ke default (generate tidak gagal)', () => {
+  const base = { templateType: 'PARTICIPANT_FRAME' as const, layoutConfig: { photoBox: { x: 0, y: 0, width: 1, height: 1, shape: 'RECT' as const }, texts: [], designId: 'pink', hiddenDesigns: ['pink'] } }
+  assert.equal(designForTemplate(base)?.id, 'maroon')
+  // Maroon disembunyikan + Pink aktif → Pink tetap dipakai (desain terlihat pertama).
+  const swapped = { ...base, layoutConfig: { ...base.layoutConfig, designId: 'pink', hiddenDesigns: ['maroon'] } }
+  assert.equal(designForTemplate(swapped)?.id, 'pink')
+})
+
+test('visibleDesignsForType: varian yang disembunyikan tidak bisa dipilih sebagai aktif', () => {
+  const layoutConfig = { photoBox: { x: 0, y: 0, width: 1, height: 1, shape: 'RECT' as const }, texts: [], hiddenDesigns: ['pink'] }
+  assert.deepEqual(visibleDesignsForType('PARTICIPANT_FRAME', layoutConfig).map((d) => d.id), ['maroon'])
+  assert.deepEqual(visibleDesignsForType('PARTICIPANT_FRAME', undefined).map((d) => d.id), ['maroon', 'pink'])
+})
+
+test('designLabelFor: override rename Kelola Desain menang atas nama bawaan', () => {
+  const pink = designById('PARTICIPANT_FRAME', 'pink')!
+  assert.equal(designLabelFor(pink, undefined), 'Pink')
+  assert.equal(designLabelFor(pink, { designLabels: { pink: 'Pink Ceria' } }), 'Pink Ceria')
+  // Override kosong / spasi saja = pakai nama bawaan.
+  assert.equal(designLabelFor(pink, { designLabels: { pink: '   ' } }), 'Pink')
+  assert.equal(designLabelFor(pink, { designLabels: { maroon: 'Maroon Klasik' } }), 'Pink')
+})
+
+test('designBadgeLabel: Maroon biasa tidak tampil; Pink / rename tampil di hasil generate', () => {
+  assert.equal(designBadgeLabel('PARTICIPANT_FRAME', 'maroon', 'Maroon'), undefined)
+  assert.equal(designBadgeLabel('PARTICIPANT_FRAME', 'pink', 'Pink'), 'Pink')
+  assert.equal(designBadgeLabel('PARTICIPANT_FRAME', 'pink', 'Pink Ceria'), 'Pink Ceria')
+  assert.equal(designBadgeLabel('PARTICIPANT_FRAME', 'maroon', 'Maroon Klasik'), 'Maroon Klasik')
+  assert.equal(designBadgeLabel('PARTICIPANT_FRAME', undefined, undefined), undefined)
+})
+
+test('defaultLayout: Frame Peserta varian Pink memakai slot foto pink; default Maroon', () => {
+  assert.deepEqual(defaultLayout('PARTICIPANT_FRAME', 'pink').photoBox, { x: 10.45, y: 22.41, width: 41.95, height: 52.39, shape: 'RECT' })
+  assert.deepEqual(defaultLayout('PARTICIPANT_FRAME').photoBox, { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' })
+  assert.deepEqual(defaultLayout('PARTICIPANT_FRAME', 'maroon').photoBox, { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' })
+})
+
+// --- effectiveTemplate: event lama tanpa baris frame (Route A) ---
+// Regresi uji live 2026-12-05: Event Ke-3 dibuat sebelum template pink
+// didaftarkan → tidak ada baris frame pink → tombol Frame Pink tidak
+// muncul di AsetPeserta dan AsetSemua menampilkan "master belum
+// di-upload" + Generate nonaktif, padahal master bawaan pink ada di
+// situs. effectiveTemplate mengembalikan baris sintetis dari master
+// bawaan bila baris tersimpan belum ada (tanpa Simpan di Designer).
+// Setelah restruktur varian (2026-12-06): baris sintetis memakai desain
+// DEFAULT (Maroon); desain Pink hanya dari baris tersimpan yang dipilih
+// Owner di Template Designer (atau pemetaan baris pink lama).
+
+/** State demo dengan event 3 (OPEN) TANPA baris template frame — replika event lama. */
+const stateTanpaBarisFrame = (): AppState => {
   const s = demoState()
   return {
     ...s,
     events: s.events.map((e) => (e.id === 3
-      ? { ...e, templates: e.templates.filter((t) => t.templateType !== 'PARTICIPANT_FRAME_PINK') }
+      ? { ...e, templates: e.templates.filter((t) => t.templateType !== 'PARTICIPANT_FRAME') }
       : e)),
   }
 }
@@ -3522,77 +3597,114 @@ const stateTanpaBarisPink = (): AppState => {
 test('effectiveTemplate: baris tersimpan dipakai apa adanya', () => {
   const s = demoState()
   const event = s.events[2]
-  const stored = event.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME_PINK')!
-  const tpl = effectiveTemplate(event, 'PARTICIPANT_FRAME_PINK')!
+  const stored = event.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
+  const tpl = effectiveTemplate(event, 'PARTICIPANT_FRAME')!
   assert.ok(tpl)
   assert.equal(tpl.id, stored.id)
-  assert.equal(tpl.templateType, 'PARTICIPANT_FRAME_PINK')
+  assert.equal(tpl.templateType, 'PARTICIPANT_FRAME')
   assert.equal(templateHasMaster(tpl), true)
 })
 
-test('effectiveTemplate: event lama tanpa baris pink → baris sintetis Route A', () => {
-  const s = stateTanpaBarisPink()
+test('effectiveTemplate: event lama tanpa baris frame → baris sintetis Route A (desain default Maroon)', () => {
+  const s = stateTanpaBarisFrame()
   const event = s.events[2]
-  assert.equal(event.templates.some((t) => t.templateType === 'PARTICIPANT_FRAME_PINK'), false)
-  const tpl = effectiveTemplate(event, 'PARTICIPANT_FRAME_PINK')
+  assert.equal(event.templates.some((t) => t.templateType === 'PARTICIPANT_FRAME'), false)
+  const tpl = effectiveTemplate(event, 'PARTICIPANT_FRAME')
   assert.ok(tpl, 'harus ada baris sintetis dari master bawaan')
-  assert.equal(tpl!.templateType, 'PARTICIPANT_FRAME_PINK')
+  assert.equal(tpl!.templateType, 'PARTICIPANT_FRAME')
   assert.equal(tpl!.eventId, 3)
   assert.equal(tpl!.canvasWidth, 1254)
   assert.equal(tpl!.canvasHeight, 1254)
-  assert.equal(tpl!.id, 'bundled-PARTICIPANT_FRAME_PINK')
+  assert.equal(tpl!.id, 'bundled-PARTICIPANT_FRAME')
   assert.equal(tpl!.photopea, undefined)
-  // photoBox persen dari seed (slot foto pink x131..657 y281..938 di kanvas 1254).
-  assert.deepEqual(tpl!.layoutConfig.photoBox, { x: 10.45, y: 22.41, width: 41.95, height: 52.39, shape: 'RECT' })
+  // Desain default = Maroon: photoBox persen dari seed (slot foto maroon).
+  assert.equal(designForTemplate(tpl!)?.id, 'maroon')
+  assert.deepEqual(tpl!.layoutConfig.photoBox, { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' })
   assert.equal(templateHasMaster(tpl), true)
   // Baris generate tetap ada (19 foto approved event 3) meski tanpa baris tersimpan.
-  assert.equal(buildRows(s, 3, 'PARTICIPANT_FRAME_PINK').length, 19)
+  assert.equal(buildRows(s, 3, 'PARTICIPANT_FRAME').length, 19)
 })
 
 test('effectiveTemplate: tanpa event → undefined (Generate tetap menolak)', () => {
-  assert.equal(effectiveTemplate(undefined, 'PARTICIPANT_FRAME_PINK'), undefined)
+  assert.equal(effectiveTemplate(undefined, 'PARTICIPANT_FRAME'), undefined)
   assert.equal(templateHasMaster(undefined), false)
 })
 
-test('AsetSemua: event tanpa baris pink tetap tampil "master bawaan" + Generate aktif', () => {
+test('AsetSemua: event tanpa baris frame tetap tampil "master bawaan" + Generate aktif + Desain Maroon', () => {
   try {
-    remountWith(stateTanpaBarisPink())
+    remountWith(stateTanpaBarisFrame())
     const html = renderPublic('/admin/aset-semua', AsetSemua)
-    assert.ok(html.includes('Frame Peserta — Pink'), 'baris pink tidak ada')
-    assert.equal(html.includes('master belum di-upload'), false, 'pink masih dianggap belum di-upload')
-    // Semua 16 jenis punya master bawaan → tidak ada satupun "belum di-upload".
-    assert.equal((html.match(/master bawaan/g) || []).length, 16, 'bukan semua jenis tampil sebagai master bawaan')
-    // Tombol Generate pink tidak disabled: potong segmen kartu pink
-    // (di antara judul pink dan judul kartu berikutnya).
-    const pinkIdx = html.indexOf('Frame Peserta — Pink')
-    const nextCard = html.indexOf('Poster Pemenang', pinkIdx)
-    const pinkCard = html.slice(pinkIdx, nextCard === -1 ? undefined : nextCard)
-    assert.equal(/<button[^>]*disabled/.test(pinkCard), false, 'tombol Generate pink masih disabled')
+    assert.ok(html.includes('Frame Peserta'), 'kartu Frame Peserta tidak ada')
+    assert.equal(html.includes('Frame Peserta — Pink'), false, 'pink masih tampil sebagai kategori terpisah')
+    assert.equal(html.includes('master belum di-upload'), false, 'frame masih dianggap belum di-upload')
+    // Semua 15 kategori punya master bawaan → tidak ada satupun "belum di-upload".
+    assert.equal((html.match(/master bawaan/g) || []).length, 15, 'bukan semua kategori tampil sebagai master bawaan')
+    // Kartu Frame Peserta menampilkan desain aktif (default Maroon).
+    assert.ok(html.includes('Desain: Maroon'), 'kartu Frame Peserta tidak menampilkan desain aktif Maroon')
+    // Tombol Generate frame tidak disabled: potong segmen kartu frame
+    // (di antara judul frame dan judul kartu berikutnya).
+    const frameIdx = html.indexOf('Frame Peserta')
+    const nextCard = html.indexOf('Poster Pemenang', frameIdx)
+    const frameCard = html.slice(frameIdx, nextCard === -1 ? undefined : nextCard)
+    assert.equal(/<button[^>]*disabled/.test(frameCard), false, 'tombol Generate frame masih disabled')
   } finally {
     resetDemo()
   }
 })
 
-test('AsetPeserta: event tanpa baris pink tetap menampilkan tombol Frame Pink', () => {
+test('AsetSemua: kartu Frame Peserta menampilkan nama rename varian (Kelola Desain)', () => {
   try {
-    remountWith(stateTanpaBarisPink())
-    const html = renderPublic('/admin/aset', AsetPeserta)
-    assert.ok(html.includes('Frame Pink'), 'tombol Frame Pink tidak muncul di event tanpa baris pink')
+    const s = demoState()
+    const renamed: AppState = {
+      ...s,
+      events: s.events.map((e) => (e.id === 3
+        ? {
+          ...e,
+          templates: e.templates.map((t) => (t.templateType === 'PARTICIPANT_FRAME'
+            ? { ...t, layoutConfig: { ...t.layoutConfig, designId: 'pink', designLabels: { pink: 'Pink Ceria' } } }
+            : t)),
+        }
+        : e)),
+    }
+    remountWith(renamed)
+    const html = renderPublic('/admin/aset-semua', AsetSemua)
+    assert.ok(html.includes('Desain: Pink Ceria'), 'nama rename "Pink Ceria" tidak tampil di kartu Frame Peserta')
+    assert.equal(html.includes('Frame Peserta — Pink'), false, 'pink masih tampil sebagai kategori terpisah')
   } finally {
     resetDemo()
   }
 })
 
-test('generateType dengan template sintetis pink (tanpa photopea) menghasilkan 19 PNG pink', async () => {
+test('AsetPeserta: satu tombol Frame saja (tidak ada lagi tombol Frame Pink terpisah)', () => {
+  try {
+    remountWith(stateTanpaBarisFrame())
+    const html = renderPublic('/admin/aset', AsetPeserta)
+    assert.ok(html.includes('Frame'), 'tombol Frame tidak muncul di event tanpa baris frame')
+    assert.equal(html.includes('Frame Pink'), false, 'tombol Frame Pink masih ada')
+  } finally {
+    resetDemo()
+  }
+})
+
+test('generateType dengan template varian Pink (tanpa photopea) menghasilkan 19 PNG pink + label desain', async () => {
   const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
   ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown) => {
     if (String(url).includes('master-frame-peserta-pink.psd')) return { ok: true, arrayBuffer: async () => pinkBytes }
     throw new Error(`fetch tak terduga: ${url}`)
   }
   try {
-    const s = stateTanpaBarisPink()
-    const tpl = effectiveTemplate(s.events[2], 'PARTICIPANT_FRAME_PINK')!
-    const rows = buildRows(s, 3, 'PARTICIPANT_FRAME_PINK')
+    const s = demoState()
+    // Baris tersimpan Frame Peserta dengan desain aktif Pink + rename
+    // "Pink Ceria" (seperti disimpan Template Designer via layoutConfig).
+    const tpl: EventTemplate = {
+      ...s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!,
+      layoutConfig: {
+        ...s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!.layoutConfig,
+        designId: 'pink', designLabels: { pink: 'Pink Ceria' },
+      },
+      photopea: undefined,
+    }
+    const rows = buildRows(s, 3, 'PARTICIPANT_FRAME')
     assert.equal(rows.length, 19)
     const saved: any[] = []
     const { files, failed, psdPending } = await generateType(tpl, rows, (d) => { saved.push(d) }, () => {})
@@ -3601,7 +3713,10 @@ test('generateType dengan template sintetis pink (tanpa photopea) menghasilkan 1
     assert.equal(saved.length, 19)
     assert.equal(psdPending, true)
     assert.ok(files[0].dataUrl.startsWith('data:image/png;base64,'))
-    assert.equal(saved[0].templateType, 'PARTICIPANT_FRAME_PINK')
+    // Hasil generate tetap bertipe PARTICIPANT_FRAME, dengan jejak varian.
+    assert.equal(saved[0].templateType, 'PARTICIPANT_FRAME')
+    assert.equal(saved[0].designId, 'pink')
+    assert.equal(saved[0].designLabel, 'Pink Ceria')
   } finally {
     ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
   }
@@ -4065,11 +4180,12 @@ test('AsetPemenang merender foto berbingkai + predikat + status/resi', () => {
   assert.ok(clean.includes('COMPLETED'))
 })
 
-test('AsetSemua merender 16 jenis + catatan master PSD', () => {
+test('AsetSemua merender 15 kategori + catatan master PSD', () => {
   const html = renderPublic('/admin/aset-semua', AsetSemua)
-  for (const marker of ['Generate Semua Aset', 'Frame Peserta', 'Frame Peserta — Pink', 'Poster Pemenang', 'Grid 20 Golden Ticket', 'Grid 20 Voucher', 'E-Sertifikat', 'Stiker Piala 1 Kaki', 'Stiker Piala 2 Kaki', 'Stiker Piala 4 Kaki', 'Teaser Opening', 'Banner Utama', 'Slide Syarat', 'Slide Kriteria', 'Poster Anti Zonk', 'Poster Giveaway', 'Banner Penutup', 'Owner upload master PSD per jenis']) {
+  for (const marker of ['Generate Semua Aset', 'Frame Peserta', 'Poster Pemenang', 'Grid 20 Golden Ticket', 'Grid 20 Voucher', 'E-Sertifikat', 'Stiker Piala 1 Kaki', 'Stiker Piala 2 Kaki', 'Stiker Piala 4 Kaki', 'Teaser Opening', 'Banner Utama', 'Slide Syarat', 'Slide Kriteria', 'Poster Anti Zonk', 'Poster Giveaway', 'Banner Penutup', 'Owner upload master PSD per jenis']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada`)
   }
+  assert.equal(html.includes('Frame Peserta — Pink'), false, 'pink masih tampil sebagai kategori terpisah')
 })
 
 test('Template merender tanpa Photopea + tombol uji baru', () => {
@@ -4084,8 +4200,13 @@ test('Template merender tanpa Photopea + tombol uji baru', () => {
   // bukan '&amp;' seperti lt2 lama; yang diassert adalah keberadaan tombol.
   assert.ok(src.includes('Simpan, Uji & Unduh 1 Peserta'))
   assert.ok(src.includes('renderPsdPng'))
-  // Slot ke-16: Frame Peserta — Pink ada di daftar TYPES Template Designer.
-  assert.ok(src.includes("{ id: 'PARTICIPANT_FRAME_PINK', label: 'Frame Peserta — Pink' }"), 'slot Frame Peserta — Pink tidak ada di TYPES Template')
+  // Pink bukan lagi slot ke-16 di TYPES Template Designer — pink adalah
+  // VARIAN di dalam Frame Peserta: pemilih "Pilih desain" + kartu
+  // "Kelola Desain" (rename/sembunyikan/pulihkan) di Designer, dan
+  // tidak ada lagi tipe PARTICIPANT_FRAME_PINK di berkas ini.
+  assert.ok(src.includes('Pilih desain'), 'pemilih desain tidak ada di Template Designer')
+  assert.ok(src.includes('Kelola Desain'), 'kartu Kelola Desain tidak ada di Template Designer')
+  assert.equal(src.includes('PARTICIPANT_FRAME_PINK'), false, 'tipe pink masih ada di Template Designer')
   assert.equal(src.includes('photopeaExport'), false, 'masih mengimpor photopeaExport')
   assert.equal(src.includes('exportPng'), false, 'masih memakai exportPng Photopea')
   assert.equal(src.includes('<iframe'), false, 'masih ada iframe')
@@ -4199,19 +4320,21 @@ test('generateType lokal: 19 PNG frame event 3, PSD menyusul di latar belakang',
   assert.equal(saved[0].psdKey, undefined)
 })
 
-test('generateType lokal: 19 PNG frame pink event 3 dari master pink', async () => {
+test('generateType lokal: 19 PNG frame pink event 3 dari master pink (varian aktif)', async () => {
   const s = demoState()
   const masterDataUrl = bytesToDataUrl(pinkBytes, 'image/vnd.adobe.photoshop')
   const masterKey = await saveArtwork(new Blob([pinkBytes], { type: 'image/vnd.adobe.photoshop' }), masterDataUrl)
-  const seedTpl = s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME_PINK')!
+  const seedTpl = s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
   const template = {
     ...seedTpl,
+    // Desain aktif Pink dipilih di Template Designer (layoutConfig.designId).
+    layoutConfig: { ...seedTpl.layoutConfig, designId: 'pink' },
     photopea: {
       assetKey: masterKey,
       layers: { foto: 'foto', tema_event: 'tema_event', biaya_daftar: 'biaya_daftar', nomor_peserta: 'nomor_peserta', kategori: 'kategori', nama_anak: 'nama_anak', usia: 'usia', domisili: 'domisili' },
     },
   }
-  const rows = buildRows(s, 3, 'PARTICIPANT_FRAME_PINK')
+  const rows = buildRows(s, 3, 'PARTICIPANT_FRAME')
   assert.equal(rows.length, 19)
   const saved: any[] = []
   const { files, failed, psdPending } = await generateType(template, rows, (d) => { saved.push(d) }, () => {})
@@ -4223,6 +4346,9 @@ test('generateType lokal: 19 PNG frame pink event 3 dari master pink', async () 
   assert.ok(files[0].dataUrl.startsWith('data:image/png;base64,'))
   assert.ok(saved[0].pngKey)
   assert.equal(saved[0].psdKey, undefined)
+  assert.equal(saved[0].templateType, 'PARTICIPANT_FRAME')
+  assert.equal(saved[0].designId, 'pink')
+  assert.equal(saved[0].designLabel, 'Pink')
 })
 
 test('A7/A8: generateType gagalkan baris tanpa foto dengan alasan, baris itu tidak masuk ZIP', async () => {
@@ -4325,10 +4451,11 @@ test('Route A canvas: renderTemplateDetailed PARTICIPANT_FRAME tanpa photopea me
   }
 })
 
-test('Route A canvas: renderTemplateDetailed PARTICIPANT_FRAME_PINK tanpa photopea memakai master PSD bawaan pink', async () => {
-  // Jalur yang sama dengan frame maroon, tapi master pink: fetch situs
-  // menjawab byte master pink dari disk; semua token pink (termasuk
-  // usia/domisi/biaya_daftar) harus digambar dari master, bukan fallback.
+test('Route A canvas: renderTemplateDetailed Frame Peserta varian Pink tanpa photopea memakai master PSD bawaan pink', async () => {
+  // Jalur yang sama dengan frame maroon, tapi desain aktif Pink:
+  // fetch situs menjawab byte master pink dari disk; semua token pink
+  // (termasuk usia/domisi/biaya_daftar) harus digambar dari master,
+  // bukan fallback.
   const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
   let fetchedUrl = ''
   ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown) => {
@@ -4337,8 +4464,12 @@ test('Route A canvas: renderTemplateDetailed PARTICIPANT_FRAME_PINK tanpa photop
   }
   try {
     graphics.length = 0
+    const pinkTpl = {
+      ...templateOf('PARTICIPANT_FRAME'),
+      layoutConfig: { ...templateOf('PARTICIPANT_FRAME').layoutConfig, designId: 'pink' },
+    }
     const detail = await renderTemplateDetailed({
-      template: templateOf('PARTICIPANT_FRAME_PINK'),
+      template: pinkTpl,
       photoUrl: 'data:image/png;base64,AAAA',
       data: { nama_anak: 'Uji Foto 01', nomor_peserta: '#008', kategori: 'KIDS', predikat_juara: 'Uji Foto 01', tema_event: 'Bebas', usia: 'Usia : 6 tahun 6 bulan', domisili: 'Domisili : Temanggung', biaya_daftar: '20rbu' },
     })
@@ -4356,19 +4487,20 @@ test('Route A canvas: renderTemplateDetailed PARTICIPANT_FRAME_PINK tanpa photop
   }
 })
 
-test('Route A canvas: renderTemplateDetailed dengan template sintetis pink memakai master bawaan pink', async () => {
-  // Tes ini HARUS di bawah tes Route A pink sebelumnya: canvasEngine
-  // meng-cache byte master per nama berkas, jadi unduhan master pink
+test('Route A canvas: renderTemplateDetailed dengan template sintetis (tanpa baris tersimpan) memakai master bawaan Maroon', async () => {
+  // Tes ini HARUS di bawah tes Route A maroon sebelumnya: canvasEngine
+  // meng-cache byte master per nama berkas, jadi unduhan master maroon
   // hanya terjadi sekali per proses — tes sebelumnya sudah membuktikan
   // fetch-nya; di sini yang dibuktikan adalah hasil render dari template
-  // sintetis (tanpa baris tersimpan): bukan fallback generik dan semua
-  // token pink digambar dari master.
+  // sintetis (tanpa baris tersimpan): desain DEFAULT (Maroon), bukan
+  // fallback generik, dan semua token digambar dari master.
   const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
-  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => ({ ok: true, arrayBuffer: async () => pinkBytes })
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => ({ ok: true, arrayBuffer: async () => masterV2Bytes })
   try {
     graphics.length = 0
-    const s = stateTanpaBarisPink()
-    const tpl = effectiveTemplate(s.events[2], 'PARTICIPANT_FRAME_PINK')!
+    const s = stateTanpaBarisFrame()
+    const tpl = effectiveTemplate(s.events[2], 'PARTICIPANT_FRAME')!
+    assert.equal(designForTemplate(tpl)?.id, 'maroon', 'baris sintetis harus memakai desain default Maroon')
     const detail = await renderTemplateDetailed({
       template: tpl,
       photoUrl: 'data:image/png;base64,AAAA',
@@ -4377,8 +4509,8 @@ test('Route A canvas: renderTemplateDetailed dengan template sintetis pink memak
     assert.equal(detail.usedGenericFallback, false)
     assert.equal(detail.photoFailed, false)
     assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
-    assert.ok(graphics.includes('text:Uji Foto 01'), 'nama peserta tidak digambar dari master pink')
-    assert.ok(graphics.includes('text:20rbu'), 'biaya_daftar tidak digambar dari master pink')
+    assert.ok(graphics.includes('text:Uji Foto 01'), 'nama peserta tidak digambar dari master maroon')
+    assert.ok(graphics.includes('text:20rbu'), 'biaya_daftar tidak digambar dari master maroon')
     assert.equal(graphics.includes(`text:${GENERIC_FALLBACK_LABEL}`), false, 'label fallback generik masih tercetak')
   } finally {
     ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch

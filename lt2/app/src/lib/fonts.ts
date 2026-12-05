@@ -55,11 +55,11 @@ export const BUILTIN_FONT_FILES: FontEntry[] = [
   { family: 'Playfair Display', file: 'PlayfairDisplay-Regular.ttf', format: 'ttf', weight: '400', source: 'builtin', status: 'active' },
   { family: 'Playfair Display', file: 'PlayfairDisplay-Bold.ttf', format: 'ttf', weight: '700', source: 'builtin', status: 'active' },
   { family: 'Dancing Script', file: 'DancingScript-Bold.ttf', format: 'ttf', weight: '700', source: 'builtin', status: 'active' },
-  // Frame Peserta — Pink (master-frame-peserta-pink.psd, branch
-  // pasang-template-frame-pink): Great Vibes untuk tema_event (script) +
-  // Baloo 2 ExtraBold untuk biaya_daftar. File font-nya ada di
-  // public/fonts/ (pekerja pink); entri di sini supaya registry + mesin
-  // render mengenalinya sebagai bawaan.
+  // Varian Pink Frame Peserta (master-frame-peserta-pink.psd): Great
+  // Vibes untuk tema_event (script) + Baloo 2 ExtraBold untuk
+  // biaya_daftar. File font-nya ada di public/fonts/ (pekerja pink);
+  // entri di sini supaya registry + mesin render mengenalinya sebagai
+  // bawaan.
   { family: 'Great Vibes', file: 'GreatVibes-Regular.ttf', format: 'ttf', weight: '400', source: 'builtin', status: 'active' },
   { family: 'Baloo 2', file: 'Baloo2-ExtraBold.ttf', format: 'ttf', weight: '800', source: 'builtin', status: 'active' },
   { family: 'Montserrat', file: 'Montserrat-Regular.ttf', format: 'ttf', weight: '400', source: 'builtin', status: 'active' },

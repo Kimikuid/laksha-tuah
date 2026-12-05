@@ -22,7 +22,7 @@ const text = (
  * baris sintetis Route A untuk event lama yang belum punya baris jenis
  * itu — satu sumber kebenaran, jangan duplikasi di tempat lain.
  */
-export const defaultLayout = (type: TemplateType): LayoutConfig => {
+export const defaultLayout = (type: TemplateType, designId?: string): LayoutConfig => {
   if (type.startsWith('GRID_20')) {
     return {
       photoBox: { x: 5, y: 12, width: 90, height: 80, shape: 'RECT' },
@@ -31,6 +31,21 @@ export const defaultLayout = (type: TemplateType): LayoutConfig => {
     }
   }
   if (type === 'PARTICIPANT_FRAME') {
+    if (designId === 'pink') {
+      // Varian Pink Frame Peserta: slot foto pink (master 1254×1254,
+      // layer "foto" x131..657 y281..938) + posisi teks sesuai PSD pink —
+      // hanya dipakai jalur fallback generik; jalur Route A membaca
+      // posisi dari layer PSD-nya sendiri.
+      return {
+        photoBox: { x: 10.45, y: 22.41, width: 41.95, height: 52.39, shape: 'RECT' },
+        texts: [
+          text('t_theme', 'tema_event', 59.3, 22.1, 30.8, 5, 'center', '#be0060'),
+          text('t_num', 'nomor_peserta', 69.1, 77.1, 4.9, 4, 'left', '#111111'),
+          text('t_cat', 'kategori', 75, 77.1, 5.9, 4, 'right', '#111111'),
+          text('t_name', 'nama_anak', 62.8, 85.5, 30.8, 3, 'left', '#111111'),
+        ],
+      }
+    }
     return {
       photoBox: { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' },
       texts: [
@@ -39,20 +54,6 @@ export const defaultLayout = (type: TemplateType): LayoutConfig => {
         text('t_num', 'nomor_peserta', 49.9, 75.6, 23.1, 4, 'left', '#3d2530'),
         text('t_cat', 'kategori', 73, 75.6, 23.1, 4, 'right', '#3d2530'),
         text('t_name', 'nama_anak', 51.5, 85.8, 43.1, 3, 'left', '#3d2530'),
-      ],
-    }
-  }
-  if (type === 'PARTICIPANT_FRAME_PINK') {
-    // Slot foto pink (master 1254×1254, layer "foto" x131..657 y281..938)
-    // + posisi teks sesuai PSD pink — hanya dipakai jalur fallback generik;
-    // jalur Route A membaca posisi dari layer PSD-nya sendiri.
-    return {
-      photoBox: { x: 10.45, y: 22.41, width: 41.95, height: 52.39, shape: 'RECT' },
-      texts: [
-        text('t_theme', 'tema_event', 59.3, 22.1, 30.8, 5, 'center', '#be0060'),
-        text('t_num', 'nomor_peserta', 69.1, 77.1, 4.9, 4, 'left', '#111111'),
-        text('t_cat', 'kategori', 75, 77.1, 5.9, 4, 'right', '#111111'),
-        text('t_name', 'nama_anak', 62.8, 85.5, 30.8, 3, 'left', '#111111'),
       ],
     }
   }
@@ -164,9 +165,11 @@ export const defaultLayout = (type: TemplateType): LayoutConfig => {
   }
 }
 
-/** 16 jenis template live — 15 jenis lama + Frame Peserta — Pink (master-frame-peserta-pink.psd). */
+/** 15 kategori template — jumlah kategori TETAP; desain baru adalah VARIAN
+ *  di dalam kategorinya (lihat TEMPLATE_DESIGNS di assets/masterPsd.ts),
+ *  bukan kategori baru. Frame Peserta punya varian Maroon + Pink. */
 const TEMPLATE_TYPES: TemplateType[] = [
-  'PARTICIPANT_FRAME', 'PARTICIPANT_FRAME_PINK', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
+  'PARTICIPANT_FRAME', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
   'E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS',
   'TEASER_OPENING', 'MAIN_BANNER', 'TERMS_SLIDE', 'CRITERIA_SLIDE',
   'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER',
@@ -175,7 +178,6 @@ const TEMPLATE_TYPES: TemplateType[] = [
 /** Ukuran kanvas per jenis template — dipakai makeTemplates + effectiveTemplate. */
 export const dims: Record<TemplateType, [number, number]> = {
   PARTICIPANT_FRAME: [1254, 1254],
-  PARTICIPANT_FRAME_PINK: [1254, 1254],
   WINNER_SINGLE_FRAME: [1080, 1350],
   GRID_20_GOLDEN_TICKET: [1080, 1350],
   GRID_20_VOUCHER: [1080, 1350],

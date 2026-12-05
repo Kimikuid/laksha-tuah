@@ -82,13 +82,15 @@ export function loadMasterPsdBytes(): Promise<ArrayBuffer> {
 // jadi jalan di browser mana pun tanpa upload manual dan tanpa login Owner.
 // ---------------------------------------------------------------------------
 
-/** Nama file master bawaan per jenis template (berkas di public/templates/). */
+/** Nama file master bawaan per jenis template (berkas di public/templates/).
+ *  Ini file DESAIN DEFAULT tiap jenis (desain pertama di TEMPLATE_DESIGNS)
+ *  — dipakai gerbang "punya master bawaan" (templateHasMaster) dan fallback
+ *  bila baris template belum memilih desain. */
 export const BUNDLED_MASTER_FILES: Record<TemplateType, string> = {
   // Frame Peserta memakai master v2 "Sadar Kamera" yang sudah disetujui
   // (ada test yang melarang desain FRESH dipakai sebagai bawaan); 14 jenis
   // lain memakai master desain barunya masing-masing.
   PARTICIPANT_FRAME: 'master-sadar-kamera-v2.psd',
-  PARTICIPANT_FRAME_PINK: 'master-frame-peserta-pink.psd',
   WINNER_SINGLE_FRAME: 'master-winner-single-frame.psd',
   GRID_20_GOLDEN_TICKET: 'master-grid-20-golden-ticket.psd',
   GRID_20_VOUCHER: 'master-grid-20-voucher.psd',
@@ -105,6 +107,96 @@ export const BUNDLED_MASTER_FILES: Record<TemplateType, string> = {
   CLOSE_BANNER: 'master-close-banner.psd',
 }
 
+/**
+ * Satu varian desain di dalam satu kategori template (bukan kategori baru).
+ * Kategori template TETAP 15; desain baru (mis. Frame Peserta — Pink)
+ * adalah varian di dalam kategorinya, dipilih sekali per event di Template
+ * Designer. Varian baru hasil upload PSD nantinya masuk daftar ini.
+ */
+export interface TemplateDesign {
+  /** Id stabil (dipakai layoutConfig.designId + hiddenDesigns). */
+  id: string
+  /** Nama bawaan (bisa di-override per event lewat layoutConfig.designLabels). */
+  name: string
+  /** Berkas master PSD bawaan di public/templates/. */
+  file: string
+}
+
+/** Daftar varian desain per kategori — desain pertama = default. */
+export const TEMPLATE_DESIGNS: Record<TemplateType, TemplateDesign[]> = {
+  PARTICIPANT_FRAME: [
+    { id: 'maroon', name: 'Maroon', file: 'master-sadar-kamera-v2.psd' },
+    { id: 'pink', name: 'Pink', file: 'master-frame-peserta-pink.psd' },
+  ],
+  WINNER_SINGLE_FRAME: [{ id: 'pemenang', name: 'Pemenang', file: 'master-winner-single-frame.psd' }],
+  GRID_20_GOLDEN_TICKET: [{ id: 'golden-ticket', name: 'Golden Ticket', file: 'master-grid-20-golden-ticket.psd' }],
+  GRID_20_VOUCHER: [{ id: 'voucher', name: 'Voucher', file: 'master-grid-20-voucher.psd' }],
+  E_CERTIFICATE: [{ id: 'sertifikat', name: 'Sertifikat', file: 'master-e-certificate.psd' }],
+  TROPHY_STICKER_1_LEG: [{ id: 'piala-1-kaki', name: 'Piala 1 Kaki', file: 'master-trophy-sticker-1-leg.psd' }],
+  TROPHY_STICKER_2_LEGS: [{ id: 'piala-2-kaki', name: 'Piala 2 Kaki', file: 'master-trophy-sticker-2-legs.psd' }],
+  TROPHY_STICKER_4_LEGS: [{ id: 'piala-4-kaki', name: 'Piala 4 Kaki', file: 'master-trophy-sticker-4-legs.psd' }],
+  TEASER_OPENING: [{ id: 'teaser', name: 'Teaser', file: 'master-teaser-opening.psd' }],
+  MAIN_BANNER: [{ id: 'banner', name: 'Banner', file: 'master-main-banner.psd' }],
+  TERMS_SLIDE: [{ id: 'syarat', name: 'Syarat', file: 'master-terms-slide.psd' }],
+  CRITERIA_SLIDE: [{ id: 'kriteria', name: 'Kriteria', file: 'master-criteria-slide.psd' }],
+  ANTI_ZONK_POSTER: [{ id: 'anti-zonk', name: 'Anti Zonk', file: 'master-anti-zonk-poster.psd' }],
+  GIVEAWAY_POSTER: [{ id: 'giveaway', name: 'Giveaway', file: 'master-giveaway-poster.psd' }],
+  CLOSE_BANNER: [{ id: 'penutup', name: 'Penutup', file: 'master-close-banner.psd' }],
+}
+
+/** Semua varian sebuah kategori (termasuk yang disembunyikan). */
+export const designsForType = (type: TemplateType): TemplateDesign[] => TEMPLATE_DESIGNS[type] ?? []
+
+/** Desain default sebuah kategori (varian pertama). */
+export const defaultDesignForType = (type: TemplateType): TemplateDesign | undefined => designsForType(type)[0]
+
+/** Varian berdasarkan id (undefined bila id tidak dikenal di kategori itu). */
+export const designById = (type: TemplateType, id?: string): TemplateDesign | undefined =>
+  id ? designsForType(type).find((d) => d.id === id) : undefined
+
+/** Varian yang masih TERLIHAT di pemilih desain (di luar hiddenDesigns). */
+export const visibleDesignsForType = (type: TemplateType, layoutConfig?: { hiddenDesigns?: string[] }): TemplateDesign[] => {
+  const hidden = new Set(layoutConfig?.hiddenDesigns ?? [])
+  return designsForType(type).filter((d) => !hidden.has(d.id))
+}
+
+/** Nama tampilan varian — override rename Kelola Desain menang atas nama bawaan. */
+export const designLabelFor = (design: TemplateDesign, layoutConfig?: { designLabels?: Record<string, string> }): string =>
+  layoutConfig?.designLabels?.[design.id]?.trim() || design.name
+
+/**
+ * Varian AKTIF sebuah baris template: layoutConfig.designId bila varian itu
+ * masih ada DAN masih terlihat; bila tidak (belum dipilih / id lama /
+ * disembunyikan), fallback ke desain default yang terlihat — generate
+ * TIDAK PERNAH gagal karena desain aktif hilang.
+ */
+export const designForTemplate = (template: { templateType: TemplateType; layoutConfig?: { designId?: string; hiddenDesigns?: string[] } }): TemplateDesign | undefined => {
+  const visible = visibleDesignsForType(template.templateType, template.layoutConfig)
+  if (!visible.length) return defaultDesignForType(template.templateType)
+  return visible.find((d) => d.id === template.layoutConfig?.designId) ?? visible[0]
+}
+
+/** Berkas master PSD untuk varian aktif sebuah baris template (Route A). */
+export const bundledMasterFileForTemplate = (template: { templateType: TemplateType; layoutConfig?: { designId?: string; hiddenDesigns?: string[] } }): string | undefined =>
+  designForTemplate(template)?.file ?? BUNDLED_MASTER_FILES[template.templateType]
+
+/** Label desain untuk badge hasil generate — tampil hanya bila bukan desain
+ *  default tanpa rename (baris Maroon biasa tidak perlu label tambahan).
+ *  Pink (tanpa rename) tampil "Pink"; Maroon yang di-rename tampil nama
+ *  barunya; Maroon biasa tidak tampil. */
+export const designBadgeLabel = (type: TemplateType, designId?: string, designLabel?: string): string | undefined => {
+  if (!designLabel) return undefined
+  const def = defaultDesignForType(type)
+  if (designId === def?.id && designLabel === def?.name) return undefined
+  return designLabel
+}
+
+/** Nama tampilan varian aktif sebuah baris template (dengan override rename). */
+export const designLabelForTemplate = (template: { templateType: TemplateType; layoutConfig?: { designId?: string; designLabels?: Record<string, string>; hiddenDesigns?: string[] } }): string | undefined => {
+  const design = designForTemplate(template)
+  return design ? designLabelFor(design, template.layoutConfig) : undefined
+}
+
 /** Prefix kunci aset untuk master bawaan — stabil lintas browser (bukan
  *  kunci acak dari saveArtwork), sehingga resolveArtwork yang gagal bisa
  *  jatuh ke fetch berkas dari situs. */
@@ -114,6 +206,11 @@ export const bundledMasterFile = (type: TemplateType): string => BUNDLED_MASTER_
 
 export const bundledAssetKey = (type: TemplateType): string =>
   `${BUNDLED_ASSET_KEY_PREFIX}${BUNDLED_MASTER_FILES[type]}`
+
+/** Kunci aset bawaan dari nama berkas master (dipakai generate saat desain
+ *  aktif bukan default — kuncinya mengikuti berkas variannya, bukan jenis). */
+export const bundledAssetKeyForFile = (fileName: string): string =>
+  `${BUNDLED_ASSET_KEY_PREFIX}${fileName}`
 
 export const isBundledAssetKey = (key?: string): key is string =>
   !!key && key.startsWith(BUNDLED_ASSET_KEY_PREFIX)

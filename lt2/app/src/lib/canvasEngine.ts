@@ -2,7 +2,7 @@ import JSZip from 'jszip'
 import type { BoxConfig, EventTemplate, TextConfig, TextKey } from '../types'
 import { resolveArtwork } from './assetStore'
 import { downloadDataUrl } from './utils'
-import { BUNDLED_MASTER_FILES, defaultMappingForLayers, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
+import { BUNDLED_MASTER_FILES, bundledMasterFileForTemplate, defaultMappingForLayers, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { readPsdLayers, renderPsdPng } from './psdEngine'
 
 /* Route A di jalur canvas — template tanpa master kustom memakai master
@@ -38,7 +38,11 @@ const renderBundledMasterPng = async (
   data: RenderOptions['data'],
   photoUrls: string[],
 ): Promise<string> => {
-  const file = BUNDLED_MASTER_FILES[template.templateType]
+  // Berkas master = VARIAN AKTIF baris template (layoutConfig.designId),
+  // bukan selalu default jenisnya — Frame Peserta dengan desain Pink
+  // merender master-frame-peserta-pink.psd di jalur canvas ini juga.
+  const file = bundledMasterFileForTemplate(template)
+  if (!file) throw new Error('Master bawaan tidak tersedia untuk jenis template ini.')
   const bytes = await loadBundledMasterBytesCached(file)
   const layerNames = readPsdLayers(bytes).layers.map((l) => l.name)
   const mapping = { ...defaultMappingForLayers(layerNames), ...(template.photopea?.layers ?? {}) }

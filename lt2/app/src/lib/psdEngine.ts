@@ -827,9 +827,9 @@ export const psdFontStack = (fontName?: string, registry?: FontEntry[]): string 
   if (/ebgaramond|eb garamond/.test(name)) return `'EB Garamond', Georgia, 'Liberation Serif', serif`
   if (/cormorant/.test(name)) return `'Cormorant Garamond', Georgia, 'Liberation Serif', serif`
   if (/playfair/.test(name)) return `'Playfair Display', Georgia, 'Liberation Serif', serif`
-  // Frame Peserta — Pink: Great Vibes + Baloo 2 harus dicek SEBELUM cabang
-  // script generik ('Dancing Script') — keduanya font script/display yang
-  // namanya tidak mengandung penanda cabang di atas.
+  // Varian Pink Frame Peserta: Great Vibes + Baloo 2 harus dicek
+  // SEBELUM cabang script generik ('Dancing Script') — keduanya font
+  // script/display yang namanya tidak mengandung penanda cabang di atas.
   if (/greatvibes|great-vibes/.test(name)) return `'Great Vibes', 'Dancing Script', 'Segoe Script', cursive`
   if (/baloo/.test(name)) return `'Baloo 2', Montserrat, 'DejaVu Sans', Arial, sans-serif`
   if (/script|allura|dancing|cursive|handwriting/.test(name)) return `'Dancing Script', 'Segoe Script', cursive`

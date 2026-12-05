@@ -9,7 +9,8 @@ import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderT
 import { resolveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { PhotoImg } from '../../components/PhotoImg'
-import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster } from '../../lib/assetGenerator'
+import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
+import { designBadgeLabel } from '../../assets/masterPsd'
 import type { EventTemplate, GeneratedDesign, Registration } from '../../types'
 
 export function AsetPeserta() {
@@ -22,12 +23,11 @@ export function AsetPeserta() {
   const [summary, setSummary] = useState('')
   const [engagement, setEngagement] = useState<Record<string, { likes: number; comments: number }>>({})
   const event = getEvent(state.events, eventId)
-  const template = event?.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')
-  // Varian pink (master-frame-peserta-pink.psd) — baris efektif: baris
-  // tersimpan bila ada, bila belum ada dipakai baris sintetis Route A
-  // (effectiveTemplate) supaya tombol Frame Pink tetap muncul di event
-  // lama yang dibuat sebelum template pink didaftarkan.
-  const pinkTemplate = effectiveTemplate(event, 'PARTICIPANT_FRAME_PINK')
+  // Desain aktif event dipakai di sini: baris tersimpan (dengan designId
+  // dari Template Designer) bila ada; bila belum ada, baris sintetis
+  // Route A dengan desain default (Maroon) — event lama tetap bisa
+  // download/generate tanpa Owner memasang dulu di Designer.
+  const template = effectiveTemplate(event, 'PARTICIPANT_FRAME')
   const approved = useMemo(() => state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status)), [state.registrations, eventId])
   const generated = (state.generatedDesigns ?? []).filter((d) => d.eventId === eventId && d.templateType === 'PARTICIPANT_FRAME')
 
@@ -84,15 +84,15 @@ export function AsetPeserta() {
     finally { setBusy(null) }
   }
 
-  const downloadOne = async (reg: Registration, photo: Registration['photos'][number], index: number, tpl: EventTemplate = template!, pink = false) => {
-    setBusy(pink ? `${reg.id}-pink-${index}` : `${reg.id}-${index}`)
+  const downloadOne = async (reg: Registration, photo: Registration['photos'][number], index: number) => {
+    setBusy(`${reg.id}-${index}`)
     try {
       const url = await resolvePhotoUrl(photo)
       if (!url) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
       // A8: renderTemplateDetailed melaporkan foto gagal + fallback generik.
-      const r = await renderOne(reg, url, tpl)
+      const r = await renderOne(reg, url)
       if (r.photoFailed) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
-      downloadDataUrl(r.dataUrl, `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + index)}${pink ? '-pink' : ''}.png`)
+      downloadDataUrl(r.dataUrl, `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + index)}.png`)
       if (r.usedGenericFallback) toast(GENERIC_FALLBACK_LABEL, 'info')
     } catch { toast('Gagal merender frame.', 'error') }
     finally { setBusy(null) }
@@ -219,11 +219,6 @@ export function AsetPeserta() {
                         <button title="Download frame ini" onClick={() => downloadOne(reg, p, i)} className="flex items-center gap-1 rounded-md bg-white/20 px-2 py-1 text-[11px] font-semibold hover:bg-white/30">
                           {busy === `${reg.id}-${i}` ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Frame
                         </button>
-                        {pinkTemplate && (
-                          <button title="Download frame pink ini" onClick={() => downloadOne(reg, p, i, pinkTemplate, true)} className="flex items-center gap-1 rounded-md bg-pink-600/80 px-2 py-1 text-[11px] font-semibold hover:bg-pink-600">
-                            {busy === `${reg.id}-pink-${i}` ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Frame Pink
-                          </button>
-                        )}
                       </div>
                     </div>
                   ))}
@@ -236,9 +231,11 @@ export function AsetPeserta() {
           <div className="mt-6 border-t border-slate-100 pt-4">
             <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700"><Sparkles size={15} /> Hasil Generate ({generated.length})</p>
             <div className="space-y-2">
-              {generated.map((design) => (
+              {generated.map((design) => {
+                const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
+                return (
                 <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{design.templateType}</Badge></span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{TEMPLATE_LABELS[design.templateType]}{designSuffix ? ` — ${designSuffix}` : ''}</Badge></span>
                   {/* A11: status PSD per desain (pending/ready/failed). */}
                   <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
                     PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
@@ -248,7 +245,8 @@ export function AsetPeserta() {
                   {design.psdKey && <Button size="sm" variant="ghost" onClick={() => downloadPsd(design)}><Download size={14} /> PSD</Button>}
                   <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={14} /></Button>
                 </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         )}
