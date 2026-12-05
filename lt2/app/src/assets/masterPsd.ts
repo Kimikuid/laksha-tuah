@@ -88,6 +88,7 @@ export const BUNDLED_MASTER_FILES: Record<TemplateType, string> = {
   // (ada test yang melarang desain FRESH dipakai sebagai bawaan); 14 jenis
   // lain memakai master desain barunya masing-masing.
   PARTICIPANT_FRAME: 'master-sadar-kamera-v2.psd',
+  PARTICIPANT_FRAME_PINK: 'master-frame-peserta-pink.psd',
   WINNER_SINGLE_FRAME: 'master-winner-single-frame.psd',
   GRID_20_GOLDEN_TICKET: 'master-grid-20-golden-ticket.psd',
   GRID_20_VOUCHER: 'master-grid-20-voucher.psd',

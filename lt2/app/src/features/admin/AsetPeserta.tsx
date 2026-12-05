@@ -10,7 +10,7 @@ import { resolveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { PhotoImg } from '../../components/PhotoImg'
 import { buildRowsDetailed, downloadTypeZip, generateType, templateHasMaster } from '../../lib/assetGenerator'
-import type { GeneratedDesign, Registration } from '../../types'
+import type { EventTemplate, GeneratedDesign, Registration } from '../../types'
 
 export function AsetPeserta() {
   const { state, markPosted, saveGeneratedDesign, removeGeneratedDesign, updateEngagement } = useStore()
@@ -23,6 +23,11 @@ export function AsetPeserta() {
   const [engagement, setEngagement] = useState<Record<string, { likes: number; comments: number }>>({})
   const event = getEvent(state.events, eventId)
   const template = event?.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')
+  // Varian pink (master-frame-peserta-pink.psd) — hanya ada di event yang
+  // dibuat setelah template ke-16 didaftarkan, atau setelah Owner memasang
+  // master pink di halaman Template; tombol Frame Pink disembunyikan bila
+  // record-nya belum ada (Route A tetap butuh record template).
+  const pinkTemplate = event?.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME_PINK')
   const approved = useMemo(() => state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status)), [state.registrations, eventId])
   const generated = (state.generatedDesigns ?? []).filter((d) => d.eventId === eventId && d.templateType === 'PARTICIPANT_FRAME')
 
@@ -35,8 +40,8 @@ export function AsetPeserta() {
     return fetchPhotoDataUrl(p.id)
   }
 
-  const renderOne = async (reg: Registration, photoUrl: string) => renderTemplateDetailed({
-    template, photoUrl,
+  const renderOne = async (reg: Registration, photoUrl: string, tpl: EventTemplate = template!) => renderTemplateDetailed({
+    template: tpl, photoUrl,
     data: {
       nama_anak: reg.childFullName,
       nomor_peserta: `#${padNumber(reg.participantNumber ?? 0)}`,
@@ -79,15 +84,15 @@ export function AsetPeserta() {
     finally { setBusy(null) }
   }
 
-  const downloadOne = async (reg: Registration, photo: Registration['photos'][number], index: number) => {
-    setBusy(`${reg.id}-${index}`)
+  const downloadOne = async (reg: Registration, photo: Registration['photos'][number], index: number, tpl: EventTemplate = template!, pink = false) => {
+    setBusy(pink ? `${reg.id}-pink-${index}` : `${reg.id}-${index}`)
     try {
       const url = await resolvePhotoUrl(photo)
       if (!url) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
       // A8: renderTemplateDetailed melaporkan foto gagal + fallback generik.
-      const r = await renderOne(reg, url)
+      const r = await renderOne(reg, url, tpl)
       if (r.photoFailed) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
-      downloadDataUrl(r.dataUrl, `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + index)}.png`)
+      downloadDataUrl(r.dataUrl, `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + index)}${pink ? '-pink' : ''}.png`)
       if (r.usedGenericFallback) toast(GENERIC_FALLBACK_LABEL, 'info')
     } catch { toast('Gagal merender frame.', 'error') }
     finally { setBusy(null) }
@@ -210,9 +215,16 @@ export function AsetPeserta() {
                     <div key={p.id} className="group relative">
                       {/* C3: thumbnail lewat proksi getPhoto. */}
                       <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-24 w-20 rounded-lg border border-slate-200 object-cover" />
-                      <button title="Download frame ini" onClick={() => downloadOne(reg, p, i)} className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-900/60 text-white opacity-0 transition group-hover:opacity-100">
-                        {busy === `${reg.id}-${i}` ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
-                      </button>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 rounded-lg bg-slate-900/60 text-white opacity-0 transition group-hover:opacity-100">
+                        <button title="Download frame ini" onClick={() => downloadOne(reg, p, i)} className="flex items-center gap-1 rounded-md bg-white/20 px-2 py-1 text-[11px] font-semibold hover:bg-white/30">
+                          {busy === `${reg.id}-${i}` ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Frame
+                        </button>
+                        {pinkTemplate && (
+                          <button title="Download frame pink ini" onClick={() => downloadOne(reg, p, i, pinkTemplate, true)} className="flex items-center gap-1 rounded-md bg-pink-600/80 px-2 py-1 text-[11px] font-semibold hover:bg-pink-600">
+                            {busy === `${reg.id}-pink-${i}` ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Frame Pink
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

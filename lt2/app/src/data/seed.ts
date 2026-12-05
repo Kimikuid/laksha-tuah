@@ -38,6 +38,20 @@ const defaultLayout = (type: TemplateType): LayoutConfig => {
       ],
     }
   }
+  if (type === 'PARTICIPANT_FRAME_PINK') {
+    // Slot foto pink (master 1254×1254, layer "foto" x131..657 y281..938)
+    // + posisi teks sesuai PSD pink — hanya dipakai jalur fallback generik;
+    // jalur Route A membaca posisi dari layer PSD-nya sendiri.
+    return {
+      photoBox: { x: 10.45, y: 22.41, width: 41.95, height: 52.39, shape: 'RECT' },
+      texts: [
+        text('t_theme', 'tema_event', 59.3, 22.1, 30.8, 5, 'center', '#be0060'),
+        text('t_num', 'nomor_peserta', 69.1, 77.1, 4.9, 4, 'left', '#111111'),
+        text('t_cat', 'kategori', 75, 77.1, 5.9, 4, 'right', '#111111'),
+        text('t_name', 'nama_anak', 62.8, 85.5, 30.8, 3, 'left', '#111111'),
+      ],
+    }
+  }
   if (type === 'E_CERTIFICATE') {
     return {
       photoBox: { x: 38, y: 30, width: 24, height: 30, shape: 'RECT' },
@@ -146,9 +160,9 @@ const defaultLayout = (type: TemplateType): LayoutConfig => {
   }
 }
 
-/** 15 jenis template live (event 7 artifact) — 8 jenis lama + 7 poster SOP Bagian III. */
+/** 16 jenis template live — 15 jenis lama + Frame Peserta — Pink (master-frame-peserta-pink.psd). */
 const TEMPLATE_TYPES: TemplateType[] = [
-  'PARTICIPANT_FRAME', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
+  'PARTICIPANT_FRAME', 'PARTICIPANT_FRAME_PINK', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
   'E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS',
   'TEASER_OPENING', 'MAIN_BANNER', 'TERMS_SLIDE', 'CRITERIA_SLIDE',
   'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER',
@@ -156,6 +170,7 @@ const TEMPLATE_TYPES: TemplateType[] = [
 
 const dims: Record<TemplateType, [number, number]> = {
   PARTICIPANT_FRAME: [1254, 1254],
+  PARTICIPANT_FRAME_PINK: [1254, 1254],
   WINNER_SINGLE_FRAME: [1080, 1350],
   GRID_20_GOLDEN_TICKET: [1080, 1350],
   GRID_20_VOUCHER: [1080, 1350],

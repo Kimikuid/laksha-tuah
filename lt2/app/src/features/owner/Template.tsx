@@ -10,10 +10,12 @@ import { bytesToDataUrl, downloadDataUrl, formatBiayaRibu, isApprovedStatus, pad
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { generateDesign, readPsdLayers, renderPsdPng, type PsdLayer } from '../../lib/psdEngine'
 import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKey, bundledMasterFile, isBundledAssetKey, loadBundledMasterBytes } from '../../assets/masterPsd'
+import { loadFontRegistry } from '../../lib/fonts'
 import type { EventPackage, EventTemplate, Registration, TextKey } from '../../types'
 
 const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
   { id: 'PARTICIPANT_FRAME', label: 'Frame Peserta' },
+  { id: 'PARTICIPANT_FRAME_PINK', label: 'Frame Peserta — Pink' },
   { id: 'WINNER_SINGLE_FRAME', label: 'Frame Pemenang' },
   { id: 'GRID_20_GOLDEN_TICKET', label: 'Grid 20 Golden Ticket' },
   { id: 'GRID_20_VOUCHER', label: 'Grid 20 Voucher' },
@@ -45,9 +47,10 @@ const TOKENS: { key: TextKey | 'foto'; label: string }[] = [
 const SAMPLE_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><rect width="400" height="500" fill="#652d3f"/><circle cx="200" cy="200" r="80" fill="#ddb45f"/><text x="200" y="400" font-family="Arial" font-size="28" fill="white" text-anchor="middle">SAMPLE</text></svg>')}`
 
 const dims: Partial<Record<EventTemplate['templateType'], [number, number]>> = {
-  // Frame Peserta mengikuti master PSD v2 "Sadar Kamera": kanvas persegi 1254×1254.
+  // Frame Peserta (maroon + pink) mengikuti master PSD v2 "Sadar Kamera"
+  // / frame pink: kanvas persegi 1254×1254.
   // Tujuh jenis SOP (teaser/banner/slide/poster) memakai ukuran baku 1080×1350.
-  PARTICIPANT_FRAME: [1254, 1254], WINNER_SINGLE_FRAME: [1080, 1350],
+  PARTICIPANT_FRAME: [1254, 1254], PARTICIPANT_FRAME_PINK: [1254, 1254], WINNER_SINGLE_FRAME: [1080, 1350],
   GRID_20_GOLDEN_TICKET: [1080, 1350], GRID_20_VOUCHER: [1080, 1350],
   E_CERTIFICATE: [2480, 3508], TROPHY_STICKER_1_LEG: [1200, 1600],
   TROPHY_STICKER_2_LEGS: [2400, 1200], TROPHY_STICKER_4_LEGS: [3600, 1200],
@@ -55,7 +58,7 @@ const dims: Partial<Record<EventTemplate['templateType'], [number, number]>> = {
 
 const newDraft = (eventId: number, type: EventTemplate['templateType']): EventTemplate => ({
   id: uid('tpl'), eventId, templateType: type,
-  // Semua 15 jenis punya master bawaan (Route A); dims memuat 8 tipe utama
+  // Semua 16 jenis punya master bawaan (Route A); dims memuat 8 tipe utama
   // — 7 tipe SOP memakai ukuran baku 1080×1350. Kanvas disesuaikan lagi
   // dari PSD saat master bawaan dipasang.
   canvasWidth: (dims[type] ?? [1080, 1350])[0], canvasHeight: (dims[type] ?? [1080, 1350])[1],
@@ -190,6 +193,32 @@ export function Template() {
     () => layers.filter((l) => /^foto_\d+$/i.test(l.name)).map((l) => l.name).sort((a, b) => Number(a.split('_')[1]) - Number(b.split('_')[1])),
     [layers],
   )
+  // Daftar font (bawaan + upload-an Owner) untuk pemilih font per layer.
+  const [fontFamilies, setFontFamilies] = useState<string[]>([])
+  useEffect(() => {
+    void loadFontRegistry().then((entries) => setFontFamilies(entries.map((e) => e.family)))
+  }, [])
+  // Layer teks yang sudah dipetakan (satu baris per layer, bukan per token).
+  const textLayers = useMemo(() => {
+    const seen = new Set<string>()
+    const out: { token: string; layer: string; psdFont: string }[] = []
+    for (const token of TOKENS) {
+      if (token.key === 'foto') continue
+      const layer = mapping[token.key]
+      if (!layer || seen.has(layer)) continue
+      seen.add(layer)
+      out.push({ token: token.key, layer, psdFont: layers.find((l) => l.name === layer)?.font ?? '' })
+    }
+    return out
+  }, [mapping, layers])
+  const setLayerFont = (layerName: string, family: string) => {
+    setDraft((d) => {
+      const layerFonts = { ...(d.layoutConfig?.layerFonts ?? {}) }
+      if (family) layerFonts[layerName] = family
+      else delete layerFonts[layerName]
+      return { ...d, layoutConfig: { ...d.layoutConfig, layerFonts } }
+    })
+  }
 
   useEffect(() => {
     const existing = state.events.find((e) => e.id === eventId)?.templates.find((t) => t.templateType === type)
@@ -241,7 +270,7 @@ export function Template() {
           // mengembalikan Promise<string> (data URL) — dipakai langsung.
           // (Jangan ubah signature renderPsdPng lt2; untuk PSD+PNG
           // sekaligus, testOne di bawah sudah memakai generateDesign.)
-          url = await renderPsdPng(await loadMasterBytes(masterKey, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)), values, photoList)
+          url = await renderPsdPng(await loadMasterBytes(masterKey, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)), values, photoList, { fontOverrides: draft.layoutConfig?.layerFonts })
         } else {
           url = draft.templateType.startsWith('GRID_20')
             ? await renderGrid20(draft, samplePhotos.length ? samplePhotos : Array(20).fill(SAMPLE_PHOTO), '20 GOLDEN TICKET', data.tema_event ?? '', 0.22)
@@ -471,7 +500,7 @@ export function Template() {
           : []
       // Satu parse master menghasilkan PNG (dirender lokal) + PSD editable;
       // keduanya langsung diunduh sebagai bukti uji berhasil sampai download.
-      const { psdBytes, pngBytes } = await generateDesign(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)), values, photoList)
+      const { psdBytes, pngBytes } = await generateDesign(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFile(draft.templateType)), values, photoList, { fontOverrides: draft.layoutConfig?.layerFonts })
       const safeName = registration.childFullName.replace(/[^a-z0-9]+/gi, '-')
       setPreview(bytesToDataUrl(pngBytes, 'image/png'))
       downloadDataUrl(bytesToDataUrl(pngBytes, 'image/png'), `uji-${safeName}.png`)
@@ -566,6 +595,26 @@ export function Template() {
                 </label>
               ))}
             </div>
+          </Card>
+
+          <Card className="p-4">
+            <p className="label">Font per Layer Teks</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-slate-400">Pilih font untuk tiap layer teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font asli PSD. Teks melengkung (arc) tetap memakai font master.</p>
+            {textLayers.length === 0 ? (
+              <p className="mt-2 text-xs text-slate-400">Belum ada layer teks yang dipetakan — petakan token ke layer dulu.</p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {textLayers.map(({ layer, psdFont }) => (
+                  <label key={layer} className="block">
+                    <span className="text-[11px] font-semibold text-slate-600">{layer}{psdFont ? ` · PSD: ${psdFont}` : ''}</span>
+                    <Select className="mt-1 w-full" value={draft.layoutConfig?.layerFonts?.[layer] ?? ''} onChange={(e) => setLayerFont(layer, e.target.value)}>
+                      <option value="">{psdFont ? `Font PSD (${psdFont})` : 'Font PSD bawaan'}</option>
+                      {fontFamilies.map((f) => <option key={f} value={f}>{f}</option>)}
+                    </Select>
+                  </label>
+                ))}
+              </div>
+            )}
           </Card>
 
           <Card className="p-4">

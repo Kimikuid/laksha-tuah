@@ -1,9 +1,21 @@
 import { readPsd, writePsd, type Layer, type Psd } from 'ag-psd'
+import {
+  BUILTIN_FONT_FILES,
+  ensureFontLoaded,
+  ensureRegistryFonts,
+  fontStackFor,
+  genericFallbackForFamily,
+  getCachedFonts,
+  normalizeFamilyName,
+} from './fonts'
+import type { FontEntry } from './fonts'
 
 export interface PsdLayer {
   name: string
   kind: 'group' | 'text' | 'smart' | 'raster'
   text: string
+  /** Nama font PSD layer ini (dari layer.text.style.font.name). */
+  font?: string
   bounds: { x: number; y: number; width: number; height: number }
 }
 
@@ -317,6 +329,10 @@ const boundsOf = (layer: Layer) => ({
   height: Math.max(0, (layer.bottom ?? 0) - (layer.top ?? 0)),
 })
 
+/** true bila dua kotak (x/y/width/height) bersinggungan. */
+const rectsIntersect = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): boolean =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
 const walk = (layers: Layer[] | undefined, out: PsdLayer[]) => {
   for (const layer of layers ?? []) {
     const kind: PsdLayer['kind'] = layer.children
@@ -330,6 +346,7 @@ const walk = (layers: Layer[] | undefined, out: PsdLayer[]) => {
       name: layer.name ?? '',
       kind,
       text: layer.text?.text ?? '',
+      font: layer.text?.style?.font?.name ?? '',
       bounds: boundsOf(layer),
     })
     if (layer.children) walk(layer.children, out)
@@ -561,10 +578,20 @@ export const generatePsd = async (
   bytes: ArrayBuffer,
   values: PsdValues,
   photos: PsdPhoto[] = [],
+  opts: { fontOverrides?: Record<string, string> } = {},
 ): Promise<ArrayBuffer> => {
   // v4: font master harus terdaftar SEBELUM huruf arc digambar ke kanvas
   // (arcLetterCanvas) — kalau tidak, huruf render dengan font pengganti.
   await ensurePsdFonts()
+  // Font override harus termuat SEBELUM paintDesign (composite) — sama
+  // seperti renderPsdPngFromParsedDetailed; di Node (tanpa FontFace)
+  // dilewati.
+  const failedOverrideFonts = new Set<string>()
+  if (opts.fontOverrides && typeof document !== 'undefined' && 'FontFace' in globalThis) {
+    await Promise.all(Object.values(opts.fontOverrides).map(async (fam) => {
+      if (!(await ensureFontLoaded(fam))) failedOverrideFonts.add(normalizeFamilyName(fam))
+    }))
+  }
   const psd: Psd = readPsd(bytes, { skipThumbnail: true })
   const changed: string[] = []
 
@@ -575,6 +602,12 @@ export const generatePsd = async (
         // v6: reflow nilai mengikuti jumlah baris teks asli layer (bila
         // teks asli 2 baris tapi nilai baru 1 baris, bagi ke 2 baris).
         layer.text.text = reflowTextValue(layer.text.text ?? '', String(values[layer.name ?? '']))
+        // Font override: nama font layer di PSD editable ikut diganti
+        // supaya PSD yang diunduh benar-benar memakai font pilihan Owner.
+        const override = opts.fontOverrides?.[layer.name ?? '']
+        if (override && layer.text.style) {
+          layer.text.style.font = { ...(layer.text.style.font ?? {}), name: override }
+        }
         changed.push(layer.name ?? '')
       }
     }
@@ -593,7 +626,7 @@ export const generatePsd = async (
     const ctx = canvas.getContext('2d')
     if (ctx) {
       ctx.drawImage(psd.canvas, 0, 0)
-      await paintDesign(ctx, psd, values, photos)
+      await paintDesign(ctx, psd, values, photos, { fontOverrides: opts.fontOverrides, failedOverrideFonts })
       psd.canvas = canvas
     }
   }
@@ -723,20 +756,11 @@ let cachedMasterPsd: Psd | null = null
  * UI aplikasi — UI tetap Inter seperti AGENTS.md.
  * ========================================================================== */
 
-/** Font master PSD yang di-bundle di `public/fonts/` (family, weight, file). */
+/** Font master PSD yang di-bundle di `public/fonts/` (family, weight, file).
+ *  Daftar tunggal tinggal di lib/fonts.ts (BUILTIN_FONT_FILES) — alias ini
+ *  dipertahankan demi kompatibilitas impor lama. */
 export interface PsdFontFile { family: string; weight: string; file: string }
-export const PSD_FONT_FILES: PsdFontFile[] = [
-  { family: 'Cinzel', weight: '400', file: 'Cinzel-Regular.ttf' },
-  { family: 'EB Garamond', weight: '400', file: 'EBGaramond-Regular.ttf' },
-  { family: 'EB Garamond', weight: '500', file: 'EBGaramond-Medium.ttf' },
-  { family: 'Playfair Display', weight: '400', file: 'PlayfairDisplay-Regular.ttf' },
-  { family: 'Playfair Display', weight: '700', file: 'PlayfairDisplay-Bold.ttf' },
-  { family: 'Dancing Script', weight: '700', file: 'DancingScript-Bold.ttf' },
-  { family: 'Montserrat', weight: '400', file: 'Montserrat-Regular.ttf' },
-  { family: 'Montserrat', weight: '600', file: 'Montserrat-SemiBold.ttf' },
-  { family: 'Montserrat', weight: '700', file: 'Montserrat-Bold.ttf' },
-  { family: 'Poppins', weight: '700', file: 'Poppins-Bold.ttf' },
-]
+export const PSD_FONT_FILES: PsdFontFile[] = BUILTIN_FONT_FILES
 
 let psdFontsPromise: Promise<void> | null = null
 
@@ -766,18 +790,22 @@ export const ensurePsdFonts = (): Promise<void> => {
         }
       })
       await Promise.allSettled(loads)
+      // Font upload-an Owner (registry listFonts) dimuat juga — sekali per
+      // sesi. Gagal memuat registry tidak menggagalkan render.
+      await ensureRegistryFonts()
     })()
   }
   return psdFontsPromise
 }
 
-/** true bila nama font PSD termasuk font yang di-bundle (tidak disubstitusi). */
-export const isBundledPsdFont = (fontName?: string): boolean => {
-  const name = (fontName ?? '').toLowerCase().replace(/[^a-z]/g, '')
+/** true bila nama font PSD termasuk font yang di-bundle / di-registry. */
+export const isBundledPsdFont = (fontName?: string, registry?: FontEntry[]): boolean => {
+  const name = normalizeFamilyName(fontName)
   if (!name) return false
-  return PSD_FONT_FILES.some(({ family }) => {
-    const fam = family.toLowerCase().replace(/[^a-z]/g, '')
-    return name === fam || name.startsWith(fam)
+  const entries = registry ?? getCachedFonts() ?? BUILTIN_FONT_FILES
+  return entries.some(({ family }) => {
+    const fam = normalizeFamilyName(family)
+    return name === fam || name.startsWith(fam) || fam.startsWith(name)
   })
 }
 
@@ -789,14 +817,21 @@ export const loadMasterPsd = (bytes: ArrayBuffer): Psd => {
   return psd
 }
 
-export const psdFontStack = (fontName?: string): string => {
+export const psdFontStack = (fontName?: string, registry?: FontEntry[]): string => {
+  // Font yang dikenal registry (bawaan + upload-an Owner) — kembalikan
+  // family ASLI + fallback generiknya, bukan substitusi (v4: render = PSD).
+  const resolved = fontStackFor(fontName, registry ?? getCachedFonts() ?? BUILTIN_FONT_FILES)
+  if (resolved) return resolved
   const name = (fontName ?? '').toLowerCase()
-  // Font master yang di-bundle (public/fonts, dimuat ensurePsdFonts) —
-  // kembalikan family ASLI, bukan substitusi (v4: render = PSD).
   if (/cinzel/.test(name)) return `'Cinzel', Georgia, 'Liberation Serif', serif`
   if (/ebgaramond|eb garamond/.test(name)) return `'EB Garamond', Georgia, 'Liberation Serif', serif`
   if (/cormorant/.test(name)) return `'Cormorant Garamond', Georgia, 'Liberation Serif', serif`
   if (/playfair/.test(name)) return `'Playfair Display', Georgia, 'Liberation Serif', serif`
+  // Frame Peserta — Pink: Great Vibes + Baloo 2 harus dicek SEBELUM cabang
+  // script generik ('Dancing Script') — keduanya font script/display yang
+  // namanya tidak mengandung penanda cabang di atas.
+  if (/greatvibes|great-vibes/.test(name)) return `'Great Vibes', 'Dancing Script', 'Segoe Script', cursive`
+  if (/baloo/.test(name)) return `'Baloo 2', Montserrat, 'DejaVu Sans', Arial, sans-serif`
   if (/script|allura|dancing|cursive|handwriting/.test(name)) return `'Dancing Script', 'Segoe Script', cursive`
   if (/montserrat/.test(name)) return `'Montserrat', 'DejaVu Sans', Arial, sans-serif`
   if (/poppins/.test(name)) return `'Poppins', 'DejaVu Sans', Arial, sans-serif`
@@ -1002,8 +1037,13 @@ export const reflowTextValue = (originalText: string, value: string): string => 
   return lines.join('\n')
 }
 
-/** Pita tinta (ink) satu baris teks asli di dalam sebuah layer PSD,
- *  dalam koordinat dokumen (bukan koordinat kanvas layer). */
+/** Layer latar penuh-kanvas terendah (bila ada) — pikselnya = latar asli di
+ * bawah teks; dipakai eraseBox untuk memulihkan latar non-solid (gradien
+ * cat air) tanpa persegi putih. Bila tidak ada, eraseBox memakai warna
+ * cincin seperti semula. */
+export const findFullCanvasBackgroundLayer = (layers: Layer[], width: number, height: number): Layer | undefined =>
+  layers.find((l) => !l.text && !l.hidden && (l as unknown as { canvas?: unknown }).canvas
+    && (l.left ?? 1) <= 0 && (l.top ?? 1) <= 0 && (l.right ?? 0) >= width && (l.bottom ?? 0) >= height)
 export interface TextInkBand {
   top: number
   bottom: number
@@ -1143,14 +1183,19 @@ export const anchorsFromInkBands = (
   })
 }
 
-const drawPsdText = (ctx: CanvasRenderingContext2D, layer: Layer, value: string) => {
+const drawPsdText = (ctx: CanvasRenderingContext2D, layer: Layer, value: string, overrideFamily?: string) => {
   const style = layer.text?.style
   const box = boundsOf(layer)
   if (!style || box.width <= 0 || box.height <= 0) return
   // v4: nama 2 baris master memakai '\r' sebagai pemisah — dulu hanya '\n'
   // yang dipisah sehingga nama tampil 1 baris di PNG (tapi 2 baris di PSD).
   const lines = value.split(/\r\n|\r|\n/)
-  const family = psdFontStack(style.font?.name)
+  // Font override (pemilih font Template Designer / layerFonts): family
+  // pilihan Owner menggantikan font PSD layer ini; fallback generiknya
+  // dicatat di fontWarnings bila family itu tidak termuat.
+  const family = overrideFamily
+    ? `'${overrideFamily}', ${genericFallbackForFamily(overrideFamily)}`
+    : psdFontStack(style.font?.name)
   const weight = style.fauxBold ? 'bold ' : ''
   // v4: hormati scaleX transform layer (master men-stretch teks agar
   // selebar kotak tinta contoh, mis. nama EB Garamond sx~1.22) — dulu
@@ -1349,10 +1394,10 @@ export const isPersonalDataLayer = (layerName: string): boolean => {
  * untuk font-font itu. DejaVu/Liberation (dipakai layer hidden/arcdef,
  * bukan teks tampil) tetap disubstitusi seperti dulu.
  */
-export const isSubstitutedPsdFont = (fontName?: string): boolean => {
+export const isSubstitutedPsdFont = (fontName?: string, registry?: FontEntry[]): boolean => {
   const name = (fontName ?? '').toLowerCase()
   if (!name) return false
-  if (isBundledPsdFont(fontName)) return false
+  if (isBundledPsdFont(fontName, registry)) return false
   if (/^(inter|georgia|dancing script|arial)$/.test(name)) return false
   try {
     const fonts = (globalThis as { document?: { fonts?: { check: (font: string, text?: string) => boolean } } }).document?.fonts
@@ -1383,11 +1428,19 @@ export interface PsdRenderDetail {
  * (untuk membangun ulang composite PSD hasil generate) — satu sumber
  * kebenaran, jadi PNG dan composite PSD tidak pernah berbeda.
  */
+/** Opsi render: font override per nama layer (layoutConfig.layerFonts). */
+export interface PaintDesignOpts {
+  fontOverrides?: Record<string, string>
+  /** Family override yang GAGAL dimuat (dinormalisasi) — dicatat di fontWarnings. */
+  failedOverrideFonts?: Set<string>
+}
+
 const paintDesign = async (
   ctx: CanvasRenderingContext2D,
   psd: Psd,
   values: PsdValues,
   photos: PsdPhoto[] = [],
+  opts: PaintDesignOpts = {},
 ): Promise<Omit<PsdRenderDetail, 'dataUrl'>> => {
   const flat: Layer[] = []
   collectLayers(psd.children, flat)
@@ -1397,14 +1450,44 @@ const paintDesign = async (
   const fontWarnings: string[] = []
   const arcRegenerated: string[] = []
   const photoClipped: string[] = []
+  // Layer latar penuh-kanvas (bila ada): pikselnya = latar asli di bawah
+  // teks — dipakai eraseBox untuk memulihkan latar non-solid (lihat bawah).
+  const bgLayer = findFullCanvasBackgroundLayer(flat, psd.width, psd.height)
   const eraseBox = (layer: Layer) => {
     const box = boundsOf(layer)
+    // Pulihkan latar dari layer Background bila AMAN: tidak ada layer lain
+    // (selain Background + layer ini sendiri) yang menyentuh kotak teks —
+    // maka piksel latar di bawah teks sama persis dengan Background, dan
+    // penghapusan tidak meninggalkan persegi putih di latar non-solid
+    // (gradien cat air frame pink). Bila tidak aman (ada dekorasi/foto/
+    // teks lain yang menimpa kotak), pakai warna cincin seperti semula.
+    const bgCanvas = bgLayer?.canvas as unknown as CanvasImageSource | undefined
+    const overlapsOther = !!bgLayer && flat.some((l) => l !== layer && l !== bgLayer && !l.hidden
+      && rectsIntersect(boundsOf(l), box))
+    ctx.save()
+    if (bgLayer && bgCanvas && !overlapsOther) {
+      ctx.drawImage(bgCanvas, box.x - (bgLayer.left ?? 0), box.y - (bgLayer.top ?? 0), box.width, box.height, box.x, box.y, box.width, box.height)
+      ctx.restore()
+      return
+    }
     const ring = sampleRingColor(ctx, box, psd.width, psd.height)
     if (!ring.solid) unsolidLayers.push(layer.name ?? '')
     const [r, g, b] = ring.color
-    ctx.save()
     ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
-    ctx.fillRect(box.x, box.y, box.width, box.height)
+    // Hapus hanya pita tinta teks ASLI (bukan seluruh kotak layer): di latar
+    // non-solid kotak penuh meninggalkan persegi putih besar yang merusak
+    // desain — pita tinta jauh lebih sempit. Bila pita tidak bisa diukur
+    // (kanvas stub di test, layer tanpa kanvas), jatuh ke kotak penuh
+    // (perilaku lama). Di latar solid (master maroon/pemenang) hasilnya
+    // identik: warna hapusannya sama.
+    const bands = measureLayerTextInkBands(layer)
+    if (bands?.length) {
+      for (const band of bands) {
+        ctx.fillRect(band.left - 2, band.top - 2, band.right - band.left + 4, band.bottom - band.top + 4)
+      }
+    } else {
+      ctx.fillRect(box.x, box.y, box.width, box.height)
+    }
     ctx.restore()
   }
 
@@ -1418,11 +1501,20 @@ const paintDesign = async (
       // A9/A10: hapus teks lama lalu gambar teks baru; catat bila latar
       // tidak solid atau font disubstitusi — JANGAN diam-diam.
       eraseBox(layer)
-      if (isSubstitutedPsdFont(layer.text.style?.font?.name)) {
+      const override = opts.fontOverrides?.[name]
+      if (override) {
+        // Teks melengkung (arc) TIDAK di-override — huruf arc memakai
+        // font master (def.font); hanya teks horizontal yang di-override.
+        if (opts.failedOverrideFonts?.has(normalizeFamilyName(override))) {
+          fontWarnings.push(`Font '${override}' (layer '${name}') gagal dimuat — memakai font pengganti.`)
+        } else if (isSubstitutedPsdFont(override)) {
+          fontWarnings.push(`Font '${override}' (layer '${name}') tidak tersedia — memakai font pengganti.`)
+        }
+      } else if (isSubstitutedPsdFont(layer.text.style?.font?.name)) {
         fontWarnings.push(`Font PSD '${layer.text.style?.font?.name}' (layer '${name}') disubstitusi — tampilan huruf mendekati, bukan identik.`)
       }
       // v6: reflow nilai mengikuti jumlah baris teks asli layer.
-      drawPsdText(ctx, layer, reflowTextValue(layer.text?.text ?? '', String(values[name])))
+      drawPsdText(ctx, layer, reflowTextValue(layer.text?.text ?? '', String(values[name])), override)
     } else if (isPersonalDataLayer(name)) {
       // A9: layer data pribadi tanpa nilai → kosongkan, jangan tampilkan
       // data contoh master (nama/usia/domisili anak contoh).
@@ -1527,6 +1619,7 @@ export const renderPsdPngFromParsedDetailed = async (
   psd: Psd,
   values: PsdValues,
   photos: PsdPhoto[] = [],
+  opts: { fontOverrides?: Record<string, string> } = {},
 ): Promise<PsdRenderDetail> => {
   const composite = psd.canvas
   if (!composite) {
@@ -1535,12 +1628,22 @@ export const renderPsdPngFromParsedDetailed = async (
   // v4: font master harus terdaftar SEBELUM paintDesign menggambar teks —
   // kalau tidak, teks render dengan font pengganti (dulu: Georgia).
   await ensurePsdFonts()
+  // Font override harus termuat SEBELUM teks digambar — tunggu tiap family;
+  // yang gagal dicatat di fontWarnings (bukan diam-diam fallback). Di Node
+  // (tanpa document/FontFace) dilewati — harness Node mendaftarkan font
+  // sendiri lewat GlobalFonts.
+  const failedOverrideFonts = new Set<string>()
+  if (opts.fontOverrides && typeof document !== 'undefined' && 'FontFace' in globalThis) {
+    await Promise.all(Object.values(opts.fontOverrides).map(async (fam) => {
+      if (!(await ensureFontLoaded(fam))) failedOverrideFonts.add(normalizeFamilyName(fam))
+    }))
+  }
   const canvas = document.createElement('canvas')
   canvas.width = psd.width
   canvas.height = psd.height
   const ctx = canvas.getContext('2d')!
   ctx.drawImage(composite, 0, 0)
-  const detail = await paintDesign(ctx, psd, values, photos)
+  const detail = await paintDesign(ctx, psd, values, photos, { fontOverrides: opts.fontOverrides, failedOverrideFonts })
   return { dataUrl: canvas.toDataURL('image/png'), ...detail }
 }
 
@@ -1548,14 +1651,16 @@ export const renderPsdPngFromParsed = async (
   psd: Psd,
   values: PsdValues,
   photos: PsdPhoto[] = [],
-): Promise<string> => (await renderPsdPngFromParsedDetailed(psd, values, photos)).dataUrl
+  opts: { fontOverrides?: Record<string, string> } = {},
+): Promise<string> => (await renderPsdPngFromParsedDetailed(psd, values, photos, opts)).dataUrl
 
 /** Render PNG lokal penuh dari master PSD (parse sekali via cache) + nilai teks + foto. */
 export const renderPsdPng = async (
   bytes: ArrayBuffer,
   values: PsdValues,
   photos: PsdPhoto[] = [],
-): Promise<string> => renderPsdPngFromParsed(loadMasterPsd(bytes), values, photos)
+  opts: { fontOverrides?: Record<string, string> } = {},
+): Promise<string> => renderPsdPngFromParsed(loadMasterPsd(bytes), values, photos, opts)
 
 /* ============================================================================
  * SHIM LIVE — generateDesign (dipakai Template.tsx live).
@@ -1582,7 +1687,8 @@ export const generateDesign = async (
   bytes: ArrayBuffer,
   values: PsdValues,
   photos: PsdPhoto[] = [],
+  opts: { fontOverrides?: Record<string, string> } = {},
 ): Promise<{ psdBytes: ArrayBuffer; pngBytes: ArrayBuffer }> => ({
-  psdBytes: await generatePsd(bytes, values, photos),
-  pngBytes: dataUrlToBytes(await renderPsdPng(bytes, values, photos)),
+  psdBytes: await generatePsd(bytes, values, photos, opts),
+  pngBytes: dataUrlToBytes(await renderPsdPng(bytes, values, photos, opts)),
 })

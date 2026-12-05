@@ -38,6 +38,7 @@ export interface BuildRowsResult {
 
 export const TEMPLATE_LABELS: Record<TemplateType, string> = {
   PARTICIPANT_FRAME: 'Frame Peserta',
+  PARTICIPANT_FRAME_PINK: 'Frame Peserta — Pink',
   WINNER_SINGLE_FRAME: 'Poster Pemenang',
   GRID_20_GOLDEN_TICKET: 'Grid 20 Golden Ticket',
   GRID_20_VOUCHER: 'Grid 20 Voucher',
@@ -129,6 +130,11 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
   }
 
   if (type === 'PARTICIPANT_FRAME') {
+    return { rows: approved.flatMap((reg) => perPhoto(reg, state, reg.childFullName, reg.id)), skipped }
+  }
+  if (type === 'PARTICIPANT_FRAME_PINK') {
+    // Varian pink = baris yang sama persis dengan frame maroon (satu aset
+    // per foto peserta approved); bedanya hanya master PSD yang dipakai.
     return { rows: approved.flatMap((reg) => perPhoto(reg, state, reg.childFullName, reg.id)), skipped }
   }
   if (type === 'E_CERTIFICATE') {
@@ -337,7 +343,7 @@ export const generateType = async (
         throw new Error(`Token belum terpetakan nilainya: ${missingTokens.join(', ')} — perbaiki mapping template sebelum generate.`)
       }
       const photos = buildPsdPhotos(row, slots)
-      const detail = await renderPsdPngFromParsedDetailed(master, values, photos)
+      const detail = await renderPsdPngFromParsedDetailed(master, values, photos, { fontOverrides: template.layoutConfig?.layerFonts })
       let pngDataUrl = detail.dataUrl
       if (template.templateType.startsWith('TROPHY_STICKER')) pngDataUrl = withDpi(pngDataUrl, 300)
       for (const layer of detail.blankedLayers) {
@@ -396,7 +402,7 @@ export const generateType = async (
         try {
           const { values } = buildPsdValues(row, mapping)
           const photos = buildPsdPhotos(row, slots)
-          const psdBytes = await generatePsd(masterBytes, values, photos)
+          const psdBytes = await generatePsd(masterBytes, values, photos, { fontOverrides: template.layoutConfig?.layerFonts })
           const psdDataUrl = bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop')
           const psdKey = await saveArtwork(new Blob([psdBytes], { type: 'image/vnd.adobe.photoshop' }), psdDataUrl)
           saveGeneratedDesignMeta({

@@ -63,6 +63,7 @@ export type Category = 'BABY' | 'KIDS'
 
 export type TemplateType =
   | 'PARTICIPANT_FRAME'
+  | 'PARTICIPANT_FRAME_PINK'
   | 'WINNER_SINGLE_FRAME'
   | 'GRID_20_GOLDEN_TICKET'
   | 'GRID_20_VOUCHER'
@@ -112,6 +113,11 @@ export interface LayoutConfig {
   photoBox: BoxConfig
   texts: TextConfig[]
   gridArea?: BoxConfig
+  /** Font override per nama layer teks (layer → family). Disimpan di
+   *  template (Template Designer → pemilih font); dipakai mesin render
+   *  (psdEngine/canvasEngine/assetGenerator) menggantikan font PSD layer.
+   *  '' / tidak ada = font PSD bawaan layer. */
+  layerFonts?: Record<string, string>
 }
 
 export interface PhotopeaTemplate {

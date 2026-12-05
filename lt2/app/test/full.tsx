@@ -24,7 +24,7 @@ import {
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
-import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
+import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
@@ -32,7 +32,8 @@ import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/
 import { buildFinance, costItemTotal } from '../src/lib/finance'
 import { buildSectionCsv } from '../src/lib/exportData'
 import { buildRows, buildRowsDetailed, generateType, templateHasMaster } from '../src/lib/assetGenerator'
-import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
+import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
+import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey } from '../src/assets/masterPsd'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, RegistrationPhoto, TemplateType, Winner } from '../src/types'
@@ -54,6 +55,7 @@ import { Pengiriman } from '../src/features/admin/Pengiriman'
 import { Dashboard as OwnerDashboard, dashboardTotals } from '../src/features/owner/Dashboard'
 import { Event } from '../src/features/owner/Event'
 import { Template, testOneBlocker, buildPreviewData } from '../src/features/owner/Template'
+import { Font } from '../src/features/owner/Font'
 import { Penjurian, buildPublishSelections, readSavedSelections, restoreSelections, slimSelections, writeSavedSelections } from '../src/features/owner/Penjurian'
 import { Histori } from '../src/features/owner/Histori'
 import { Keuangan } from '../src/features/owner/Keuangan'
@@ -351,7 +353,7 @@ test('konstanta MAIN_AWARDS, REQUIREMENTS, dan CRITERIA lengkap', () => {
 
 console.log('\n=== 2. INTEGRITAS DATA SEED ===')
 
-test('seed live: 1 event Ke-1 OPEN dengan 15 template dan 5 paket', () => {
+test('seed live: 1 event Ke-1 OPEN dengan 16 template dan 5 paket', () => {
   const s = createSeedState()
   assert.equal(s.events.length, 1)
   assert.deepEqual(s.events.map((e) => e.status), ['OPEN'])
@@ -360,7 +362,7 @@ test('seed live: 1 event Ke-1 OPEN dengan 15 template dan 5 paket', () => {
   assert.equal(s.events[0].openDate, '2026-12-03T00:00:00.000Z')
   assert.equal(s.events[0].closeDate, '2027-01-02T00:00:00.000Z')
   assert.equal(s.events[0].announcementDate, '2027-01-09T00:00:00.000Z')
-  assert.equal(s.events[0].templates.length, 15)
+  assert.equal(s.events[0].templates.length, 16)
   assert.equal(s.events[0].packages.length, 5)
   assert.deepEqual(s.registrations, [])
   assert.deepEqual(s.winners, [])
@@ -383,7 +385,7 @@ test('dimensi template live (PARTICIPANT_FRAME 1254x1254, sertifikat, stiker, po
   assert.equal(dim('TEASER_OPENING').canvasWidth, 1080)
   assert.equal(dim('TEASER_OPENING').canvasHeight, 1350)
   assert.equal(dim('CLOSE_BANNER').canvasWidth, 1080)
-  assert.equal(templates.length, 15)
+  assert.equal(templates.length, 16)
 })
 
 test('seed live tanpa kupon demo; fixture demo berisi kupon aktif dan harga paket sesuai live', () => {
@@ -631,7 +633,7 @@ test('createEvent membuat event DRAFT dengan paket dan template default', () => 
   assert.equal(created.eventNumber, 5)
   assert.equal(created.status, 'DRAFT')
   assert.equal(created.packages.length, 5)
-  assert.equal(created.templates.length, 15)
+  assert.equal(created.templates.length, 16)
 })
 
 test('createEvent dengan duplicateFrom menyalin paket dan template dengan id unik', () => {
@@ -663,7 +665,7 @@ test('saveTemplate menambah dan memperbarui template berdasarkan templateType', 
   const updatedText = template.layoutConfig.texts[0]
   updatedText.x = 42
   act(() => store.saveTemplate(template))
-  assert.equal(store.state.events.find((e) => e.id === 4)!.templates.length, 15)
+  assert.equal(store.state.events.find((e) => e.id === 4)!.templates.length, 16)
   assert.equal(store.state.events.find((e) => e.id === 4)!.templates[0].layoutConfig.texts[0].x, 42)
 })
 
@@ -950,7 +952,6 @@ test('REGRESI Beranda blank: cache lama tanpa kunci faqs + hidrasi GAS tetap mer
 
 
 
-act(() => storeRenderer.unmount())
 
 console.log('\n=== 4. CANVAS ENGINE ===')
 
@@ -1219,7 +1220,7 @@ const pages: [string, () => ReactElement, string[]][] = [
   ['/admin/dashboard', AdminDashboard, ['Dashboard Operasional']],
   ['/admin/verifikasi', Verifikasi, ['Antrean Verifikasi', 'Approve']],
   ['/admin/manual', Manual, ['Input Manual']],
-  ['/admin/aset', AsetPeserta, ['Aset Peserta', 'Download ZIP']],
+  ['/admin/aset', AsetPeserta, ['Aset Peserta', 'Download ZIP', 'Frame Pink']],
   ['/admin/pemenang', AsetPemenang, ['Aset Pemenang', 'Grid 20 Golden Ticket']],
   ['/admin/publikasi', Publikasi, ['Publikasi SOP', 'Katalog Caption']],
   ['/admin/pengiriman', Pengiriman, ['Pengiriman Hadiah']],
@@ -1349,7 +1350,7 @@ test('Layout menyediakan navigasi bawah bergaya aplikasi untuk mobile', () => {
   resetDemo()
 })
 
-test('halaman Template menampilkan 15 jenis slot dan token teks dinamis', () => {
+test('halaman Template menampilkan 16 jenis slot dan token teks dinamis', () => {
   const html = renderToString(
     <MemoryRouter initialEntries={['/owner/template']}>
       <StoreProvider><ToastProvider><Template /></ToastProvider></StoreProvider>
@@ -3297,6 +3298,9 @@ initializeCanvas((w: number, h: number) => {
 const masterV2Buffer = readFileSync('public/templates/master-sadar-kamera-v2.psd')
 const masterV2Bytes = masterV2Buffer.buffer.slice(masterV2Buffer.byteOffset, masterV2Buffer.byteOffset + masterV2Buffer.byteLength) as ArrayBuffer
 
+const pinkBuffer = readFileSync('public/templates/master-frame-peserta-pink.psd')
+const pinkBytes = pinkBuffer.buffer.slice(pinkBuffer.byteOffset, pinkBuffer.byteOffset + pinkBuffer.byteLength) as ArrayBuffer
+
 test('psdFontStack memetakan font PSD ke stack web', () => {
   assert.match(psdFontStack('DejaVuSans'), /Inter/)
   assert.match(psdFontStack('LiberationSerif'), /Georgia/)
@@ -3392,18 +3396,19 @@ test('findClipLayer menemukan layer clip dari nama layer foto', () => {
   assert.equal(findClipLayer(layers, 'tidak-ada'), undefined)
 })
 
-test('master bawaan: ke-15 jenis template punya berkas PSD bawaan + kunci stabil', () => {
+test('master bawaan: ke-16 jenis template punya berkas PSD bawaan + kunci stabil', () => {
   const types: TemplateType[] = [
-    'PARTICIPANT_FRAME', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
+    'PARTICIPANT_FRAME', 'PARTICIPANT_FRAME_PINK', 'WINNER_SINGLE_FRAME', 'GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER',
     'E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS',
     'TEASER_OPENING', 'MAIN_BANNER', 'TERMS_SLIDE', 'CRITERIA_SLIDE',
     'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER',
   ]
-  assert.equal(Object.keys(BUNDLED_MASTER_FILES).length, 15)
+  assert.equal(Object.keys(BUNDLED_MASTER_FILES).length, 16)
   for (const type of types) {
     assert.ok(BUNDLED_MASTER_FILES[type]?.endsWith('.psd'), type)
   }
   assert.equal(BUNDLED_MASTER_FILES.PARTICIPANT_FRAME, 'master-sadar-kamera-v2.psd')
+  assert.equal(BUNDLED_MASTER_FILES.PARTICIPANT_FRAME_PINK, 'master-frame-peserta-pink.psd')
   assert.equal(BUNDLED_MASTER_FILES.WINNER_SINGLE_FRAME, 'master-winner-single-frame.psd')
   assert.equal(BUNDLED_MASTER_FILES.E_CERTIFICATE, 'master-e-certificate.psd')
   // Kunci bawaan stabil lintas browser dan round-trip ke nama file.
@@ -3427,6 +3432,83 @@ test('defaultMappingForLayers memetakan token yang ada + slot foto grid', () => 
     { tema_event: 'tema_event', foto_1: 'foto_1', foto_2: 'foto_2' },
   )
   assert.deepEqual(defaultMappingForLayers([]), {})
+})
+
+test('Frame Peserta — Pink: master PSD punya 15 layer, slot foto + layer teks sesuai TextKey', () => {
+  const psd = readPsd(pinkBuffer, { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
+  assert.equal(psd.width, 1254)
+  assert.equal(psd.height, 1254)
+  const layers = psd.children ?? []
+  assert.equal(layers.length, 15)
+  const names = layers.map((l) => l.name)
+  for (const name of ['foto', 'tema_event', 'biaya_daftar', 'nomor_peserta', 'kategori', 'nama_anak', 'usia', 'domisili']) {
+    assert.ok(names.includes(name), `layer "${name}" tidak ada`)
+  }
+  // Tidak ada layer label terpisah (v2): usia/domisi membawa prefix sendiri.
+  assert.equal(names.includes('label_usia'), false, 'label_usia harus sudah dihapus di PSD v2')
+  assert.equal(names.includes('label_domisili'), false, 'label_domisili harus sudah dihapus di PSD v2')
+  // PSD pink TIDAK punya layer predikat_juara (bukan frame pemenang).
+  assert.equal(names.includes('predikat_juara'), false, 'pink tidak boleh punya predikat_juara')
+  const foto = layers.find((l) => l.name === 'foto')!
+  assert.deepEqual([foto.left, foto.top, foto.right, foto.bottom], [131, 281, 657, 938])
+  const fonts = new Set(layers.filter((l) => l.text).map((l) => l.text!.style.font.name))
+  assert.ok(fonts.has('GreatVibes-Regular'), 'font Great Vibes tidak ada di PSD pink')
+  assert.ok(fonts.has('Baloo2-ExtraBold'), 'font Baloo 2 tidak ada di PSD pink')
+})
+
+test('Frame Peserta — Pink: defaultMappingForLayers memetakan 7 token + foto, tanpa predikat_juara', () => {
+  const pinkLayers = ['Background', 'foto', 'tema_event', 'biaya_daftar', 'nomor_peserta', 'kategori', 'nama_anak', 'usia', 'domisili', 'LAKSHA', 'TUAH', 'PHOTO CONTEST']
+  assert.deepEqual(
+    defaultMappingForLayers(pinkLayers),
+    { foto: 'foto', tema_event: 'tema_event', biaya_daftar: 'biaya_daftar', nomor_peserta: 'nomor_peserta', kategori: 'kategori', nama_anak: 'nama_anak', usia: 'usia', domisili: 'domisili' },
+  )
+})
+
+test('Frame Peserta — Pink: mapGasTemplateToLocal mempertahankan tipe (bukan cast ke PARTICIPANT_FRAME)', () => {
+  const row = {
+    id: 'tpl-pink-1', eventId: 3, templateType: 'PARTICIPANT_FRAME_PINK',
+    canvasWidth: 1254, canvasHeight: 1254,
+    layoutConfig: JSON.stringify({ photoBox: { x: 10.45, y: 22.41, width: 41.95, height: 52.39, shape: 'RECT' }, texts: [] }),
+  }
+  const tpl = mapGasTemplateToLocal(row)
+  assert.ok(tpl, 'baris template pink harus terpetakan')
+  assert.equal(tpl!.templateType, 'PARTICIPANT_FRAME_PINK')
+  assert.equal(tpl!.canvasWidth, 1254)
+})
+
+test('Frame Peserta — Pink: font Great Vibes + Baloo 2 terdaftar di bundle + psdFontStack', () => {
+  const families = PSD_FONT_FILES.map((f) => f.family)
+  assert.ok(families.includes('Great Vibes'), 'Great Vibes tidak ada di PSD_FONT_FILES')
+  assert.ok(families.includes('Baloo 2'), 'Baloo 2 tidak ada di PSD_FONT_FILES')
+  assert.match(psdFontStack('GreatVibes-Regular'), /Great Vibes/)
+  assert.match(psdFontStack('Baloo2-ExtraBold'), /Baloo 2/)
+  assert.equal(isBundledPsdFont('Great Vibes'), true)
+  assert.equal(isBundledPsdFont('Baloo2-ExtraBold'), true)
+  // Bukan substitusi: render harus memakai huruf aslinya.
+  assert.equal(isSubstitutedPsdFont('GreatVibes-Regular'), false)
+  assert.equal(isSubstitutedPsdFont('Baloo2-ExtraBold'), false)
+})
+
+test('buildRows PARTICIPANT_FRAME_PINK sama dengan PARTICIPANT_FRAME (satu aset per foto)', () => {
+  const s = demoState()
+  const maroon = buildRows(s, 3, 'PARTICIPANT_FRAME')
+  const pink = buildRows(s, 3, 'PARTICIPANT_FRAME_PINK')
+  assert.equal(pink.length, maroon.length)
+  assert.equal(pink.length, 19)
+  assert.deepEqual(pink.map((r) => r.key), maroon.map((r) => r.key))
+  assert.deepEqual(pink.map((r) => r.title), maroon.map((r) => r.title))
+  assert.deepEqual(pink.map((r) => r.values), maroon.map((r) => r.values))
+})
+
+test('erase latar: findFullCanvasBackgroundLayer menemukan layer latar penuh-kanvas', () => {
+  const pink = loadMasterPsd(pinkBytes)
+  assert.equal(findFullCanvasBackgroundLayer(pink.children ?? [], 1254, 1254)?.name, 'Background')
+  const maroon = loadMasterPsd(masterV2Bytes)
+  assert.equal(findFullCanvasBackgroundLayer(maroon.children ?? [], 1254, 1254)?.name, 'bg_base')
+  assert.equal(findFullCanvasBackgroundLayer([], 1254, 1254), undefined)
+  // Layer parsial / layer teks bukan latar penuh-kanvas.
+  assert.equal(findFullCanvasBackgroundLayer([{ name: 'x', left: 10, top: 10, right: 100, bottom: 100 } as any], 1254, 1254), undefined)
+  assert.equal(findFullCanvasBackgroundLayer([{ name: 't', text: { text: 'x' }, left: 0, top: 0, right: 1254, bottom: 1254 } as any], 1254, 1254), undefined)
 })
 
 test('formatBiayaRibu menulis harga paket seperti contoh master ("20rbu")', () => {
@@ -3525,9 +3607,11 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v27'), 'CACHE sw.js belum naik ke v27')
+  assert.ok(sw.includes('laksha-tuah-v28'), 'CACHE sw.js belum naik ke v28')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
+  // Font upload-an juga network-first (nama file tidak ber-hash).
+  assert.ok(sw.includes('/fonts/'), 'sw.js tidak punya cabang khusus font (network-first /fonts/)')
 })
 
 test('templateHasMaster: master bawaan dihitung siap walau tanpa photopea', () => {
@@ -3874,9 +3958,9 @@ test('AsetPemenang merender foto berbingkai + predikat + status/resi', () => {
   assert.ok(clean.includes('COMPLETED'))
 })
 
-test('AsetSemua merender 15 jenis + catatan master PSD', () => {
+test('AsetSemua merender 16 jenis + catatan master PSD', () => {
   const html = renderPublic('/admin/aset-semua', AsetSemua)
-  for (const marker of ['Generate Semua Aset', 'Frame Peserta', 'Poster Pemenang', 'Grid 20 Golden Ticket', 'Grid 20 Voucher', 'E-Sertifikat', 'Stiker Piala 1 Kaki', 'Stiker Piala 2 Kaki', 'Stiker Piala 4 Kaki', 'Teaser Opening', 'Banner Utama', 'Slide Syarat', 'Slide Kriteria', 'Poster Anti Zonk', 'Poster Giveaway', 'Banner Penutup', 'Owner upload master PSD per jenis']) {
+  for (const marker of ['Generate Semua Aset', 'Frame Peserta', 'Frame Peserta — Pink', 'Poster Pemenang', 'Grid 20 Golden Ticket', 'Grid 20 Voucher', 'E-Sertifikat', 'Stiker Piala 1 Kaki', 'Stiker Piala 2 Kaki', 'Stiker Piala 4 Kaki', 'Teaser Opening', 'Banner Utama', 'Slide Syarat', 'Slide Kriteria', 'Poster Anti Zonk', 'Poster Giveaway', 'Banner Penutup', 'Owner upload master PSD per jenis']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada`)
   }
 })
@@ -3893,6 +3977,8 @@ test('Template merender tanpa Photopea + tombol uji baru', () => {
   // bukan '&amp;' seperti lt2 lama; yang diassert adalah keberadaan tombol.
   assert.ok(src.includes('Simpan, Uji & Unduh 1 Peserta'))
   assert.ok(src.includes('renderPsdPng'))
+  // Slot ke-16: Frame Peserta — Pink ada di daftar TYPES Template Designer.
+  assert.ok(src.includes("{ id: 'PARTICIPANT_FRAME_PINK', label: 'Frame Peserta — Pink' }"), 'slot Frame Peserta — Pink tidak ada di TYPES Template')
   assert.equal(src.includes('photopeaExport'), false, 'masih mengimpor photopeaExport')
   assert.equal(src.includes('exportPng'), false, 'masih memakai exportPng Photopea')
   assert.equal(src.includes('<iframe'), false, 'masih ada iframe')
@@ -4006,6 +4092,32 @@ test('generateType lokal: 19 PNG frame event 3, PSD menyusul di latar belakang',
   assert.equal(saved[0].psdKey, undefined)
 })
 
+test('generateType lokal: 19 PNG frame pink event 3 dari master pink', async () => {
+  const s = demoState()
+  const masterDataUrl = bytesToDataUrl(pinkBytes, 'image/vnd.adobe.photoshop')
+  const masterKey = await saveArtwork(new Blob([pinkBytes], { type: 'image/vnd.adobe.photoshop' }), masterDataUrl)
+  const seedTpl = s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME_PINK')!
+  const template = {
+    ...seedTpl,
+    photopea: {
+      assetKey: masterKey,
+      layers: { foto: 'foto', tema_event: 'tema_event', biaya_daftar: 'biaya_daftar', nomor_peserta: 'nomor_peserta', kategori: 'kategori', nama_anak: 'nama_anak', usia: 'usia', domisili: 'domisili' },
+    },
+  }
+  const rows = buildRows(s, 3, 'PARTICIPANT_FRAME_PINK')
+  assert.equal(rows.length, 19)
+  const saved: any[] = []
+  const { files, failed, psdPending } = await generateType(template, rows, (d) => { saved.push(d) }, () => {})
+  assert.equal(failed.length, 0)
+  assert.equal(files.length, 19)
+  assert.equal(saved.length, 19)
+  assert.equal(psdPending, true)
+  assert.ok(files[0].name.endsWith('.png'))
+  assert.ok(files[0].dataUrl.startsWith('data:image/png;base64,'))
+  assert.ok(saved[0].pngKey)
+  assert.equal(saved[0].psdKey, undefined)
+})
+
 test('A7/A8: generateType gagalkan baris tanpa foto dengan alasan, baris itu tidak masuk ZIP', async () => {
   const s = demoState()
   const masterDataUrl = bytesToDataUrl(masterV2Bytes, 'image/vnd.adobe.photoshop')
@@ -4100,6 +4212,37 @@ test('Route A canvas: renderTemplateDetailed PARTICIPANT_FRAME tanpa photopea me
     assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
     // Teks PSD (bukan latar generik): nama digambar dari master.
     assert.ok(graphics.includes('text:Uji Foto 01'), 'nama peserta tidak digambar dari master PSD')
+    assert.equal(graphics.includes(`text:${GENERIC_FALLBACK_LABEL}`), false, 'label fallback generik masih tercetak')
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
+test('Route A canvas: renderTemplateDetailed PARTICIPANT_FRAME_PINK tanpa photopea memakai master PSD bawaan pink', async () => {
+  // Jalur yang sama dengan frame maroon, tapi master pink: fetch situs
+  // menjawab byte master pink dari disk; semua token pink (termasuk
+  // usia/domisi/biaya_daftar) harus digambar dari master, bukan fallback.
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  let fetchedUrl = ''
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown) => {
+    fetchedUrl = String(url)
+    return { ok: true, arrayBuffer: async () => pinkBytes }
+  }
+  try {
+    graphics.length = 0
+    const detail = await renderTemplateDetailed({
+      template: templateOf('PARTICIPANT_FRAME_PINK'),
+      photoUrl: 'data:image/png;base64,AAAA',
+      data: { nama_anak: 'Uji Foto 01', nomor_peserta: '#008', kategori: 'KIDS', predikat_juara: 'Uji Foto 01', tema_event: 'Bebas', usia: 'Usia : 6 tahun 6 bulan', domisili: 'Domisili : Temanggung', biaya_daftar: '20rbu' },
+    })
+    assert.ok(fetchedUrl.includes('master-frame-peserta-pink.psd'), `master bawaan pink tidak diunduh: ${fetchedUrl}`)
+    assert.equal(detail.usedGenericFallback, false)
+    assert.equal(detail.photoFailed, false)
+    assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
+    assert.ok(graphics.includes('text:Uji Foto 01'), 'nama peserta tidak digambar dari master pink')
+    assert.ok(graphics.includes('text:Usia : 6 tahun 6 bulan'), 'usia tidak digambar dari master pink')
+    assert.ok(graphics.includes('text:Domisili : Temanggung'), 'domisili tidak digambar dari master pink')
+    assert.ok(graphics.includes('text:20rbu'), 'biaya_daftar tidak digambar dari master pink')
     assert.equal(graphics.includes(`text:${GENERIC_FALLBACK_LABEL}`), false, 'label fallback generik masih tercetak')
   } finally {
     ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
@@ -5107,6 +5250,163 @@ test('publish mengirim awardTitle polos tanpa " · KIDS" (BUG-7)', () => {
   assert.equal(chosen[0].registrationId, 'reg-8')
   // Slot tanpa pilihan tidak menghasilkan baris.
   assert.equal(buildPublishSelections(slots, {}).length, 0)
+})
+
+console.log('\n=== 19. PENYIMPANAN FONT ===')
+
+test('font: suggestFamilyName menebak nama family dari nama file', () => {
+  assert.equal(suggestFamilyName('GreatVibes-Regular.ttf'), 'Great Vibes')
+  assert.equal(suggestFamilyName('Baloo2-ExtraBold.ttf'), 'Baloo 2')
+  assert.equal(suggestFamilyName('Poppins-Bold.ttf'), 'Poppins')
+  assert.equal(suggestFamilyName('DancingScript-Bold.ttf'), 'Dancing Script')
+  assert.equal(suggestFamilyName('Montserrat-SemiBold.ttf'), 'Montserrat')
+})
+
+test('font: detectWeightFromFileName + detectStyleFromFileName', () => {
+  assert.equal(detectWeightFromFileName('Baloo2-ExtraBold.ttf'), '800')
+  assert.equal(detectWeightFromFileName('Montserrat-Bold.ttf'), '700')
+  assert.equal(detectWeightFromFileName('Cinzel-Regular.ttf'), '400')
+  assert.equal(detectWeightFromFileName('Font-600.ttf'), '600')
+  assert.equal(detectWeightFromFileName('Font.ttf'), '400')
+  assert.equal(detectStyleFromFileName('X-Italic.ttf'), 'italic')
+  assert.equal(detectStyleFromFileName('X-Oblique.ttf'), 'italic')
+  assert.equal(detectStyleFromFileName('X-Regular.ttf'), 'normal')
+})
+
+test('font: fontFamilyError + validateFontFile', () => {
+  assert.ok(fontFamilyError(''))
+  assert.ok(fontFamilyError('A'.repeat(61)))
+  assert.ok(fontFamilyError('Pop/pins'))
+  assert.equal(fontFamilyError('Poppins'), null)
+  assert.equal(fontFamilyError("O'Brien"), null)
+  assert.ok(validateFontFile('x.png', 1000))
+  assert.ok(validateFontFile('x.ttf', 0))
+  assert.ok(validateFontFile('x.ttf', 3 * 1024 * 1024))
+  assert.ok(validateFontFile('sub/x.ttf', 1000))
+  assert.equal(validateFontFile('x.ttf', 1024 * 1024), null)
+  assert.equal(validateFontFile('x.woff2', 500), null)
+})
+
+test('font: fontFileNameFor + formatFontBytes + fontPagesUrl', () => {
+  assert.equal(fontFileNameFor('Great Vibes', 'ttf'), 'Great-Vibes.ttf')
+  assert.equal(fontFileNameFor('Baloo 2', 'ttf'), 'Baloo-2.ttf')
+  assert.equal(formatFontBytes(500), '500 B')
+  assert.equal(formatFontBytes(2048), '2 KB')
+  assert.equal(formatFontBytes(1572864), '1,5 MB')
+  assert.equal(formatFontBytes(0), '—')
+  assert.equal(fontPagesUrl('Poppins-Bold.ttf'), '/fonts/Poppins-Bold.ttf')
+})
+
+test('font: detectVariableFont dari buffer sintetis (tabel fvar)', () => {
+  const ttf = (tag: string) => {
+    const buf = new Uint8Array(28)
+    buf[4] = 0; buf[5] = 1 // numTables = 1
+    for (let i = 0; i < 4; i++) buf[12 + i] = tag.charCodeAt(i)
+    return buf
+  }
+  const woff = (tag: string) => {
+    const buf = new Uint8Array(64)
+    'wOFF'.split('').forEach((c, i) => { buf[i] = c.charCodeAt(0) })
+    buf[12] = 0; buf[13] = 1
+    for (let i = 0; i < 4; i++) buf[44 + i] = tag.charCodeAt(i)
+    return buf
+  }
+  assert.equal(detectVariableFont(ttf('fvar'), 'ttf'), true)
+  assert.equal(detectVariableFont(ttf('cmap'), 'ttf'), false)
+  assert.equal(detectVariableFont(woff('fvar'), 'woff'), true)
+  assert.equal(detectVariableFont(woff('cmap'), 'woff'), false)
+  assert.equal(detectVariableFont(new Uint8Array(64), 'woff2'), false)
+  assert.equal(detectVariableFont(new Uint8Array(5), 'ttf'), false)
+})
+
+test('font: resolveRegistryFamily + fontStackFor + genericFallbackForFamily', () => {
+  assert.equal(resolveRegistryFamily('EBGaramond-Regular', BUILTIN_FONT_FILES), 'EB Garamond')
+  assert.equal(resolveRegistryFamily('Poppins-Bold', BUILTIN_FONT_FILES), 'Poppins')
+  assert.equal(resolveRegistryFamily('GreatVibes-Regular', BUILTIN_FONT_FILES), 'Great Vibes')
+  assert.equal(resolveRegistryFamily('FontTidakAda', BUILTIN_FONT_FILES), undefined)
+  assert.match(fontStackFor('EBGaramond-Regular', BUILTIN_FONT_FILES)!, /EB Garamond/)
+  assert.match(fontStackFor('Poppins', BUILTIN_FONT_FILES)!, /Poppins/)
+  assert.equal(fontStackFor('FontTidakAda', BUILTIN_FONT_FILES), undefined)
+  assert.match(genericFallbackForFamily('Great Vibes'), /cursive/)
+  assert.match(genericFallbackForFamily('Cinzel'), /Georgia/)
+  assert.match(genericFallbackForFamily('Poppins'), /sans-serif/)
+  assert.equal(normalizeFamilyName('EB Garamond'), 'ebgaramond')
+  assert.equal(normalizeFamilyName('Baloo 2'), 'baloo2')
+})
+
+test('font: registry bawaan berisi 8 family termasuk Great Vibes + Baloo 2 (frame pink)', () => {
+  const families = registryFamilies(BUILTIN_FONT_FILES)
+  for (const f of ['Cinzel', 'EB Garamond', 'Playfair Display', 'Dancing Script', 'Montserrat', 'Great Vibes', 'Baloo 2', 'Poppins']) {
+    assert.ok(families.includes(f), `family bawaan '${f}' tidak ada`)
+  }
+  assert.equal(families.length, 8)
+})
+
+test('font: fontUsageByFamily memetakan pemakaian layerFonts per template', () => {
+  const usage = fontUsageByFamily([
+    { templateType: 'PARTICIPANT_FRAME', layoutConfig: { layerFonts: { nama_anak: 'Poppins', tema_event: 'Great Vibes' } } },
+    { templateType: 'WINNER_SINGLE_FRAME', layoutConfig: { layerFonts: { nama_anak: 'Poppins' } } },
+    { templateType: 'E_CERTIFICATE', layoutConfig: {} },
+  ], { PARTICIPANT_FRAME: 'Frame Peserta', WINNER_SINGLE_FRAME: 'Frame Pemenang' })
+  assert.deepEqual(usage.poppins, ['Frame Peserta', 'Frame Pemenang'])
+  assert.deepEqual(usage.greatvibes, ['Frame Peserta'])
+  assert.equal(usage.cinzel, undefined)
+})
+
+test('font: halaman Kelola Font menampilkan judul + form upload (Owner)', () => {
+  const html = renderToString(
+    <MemoryRouter initialEntries={['/owner/font']}>
+      <StoreProvider><ToastProvider><Font /></ToastProvider></StoreProvider>
+    </MemoryRouter>,
+  )
+  assert.ok(html.includes('Kelola Font'), 'judul Kelola Font tidak ada')
+  assert.ok(html.includes('Unggah font baru'), 'form upload tidak ada')
+  assert.ok(html.includes('Daftar font'), 'daftar font tidak ada')
+})
+
+test('font: render PSD memakai font override per layer (bukan font PSD)', async () => {
+  // Poppins adalah family bawaan yang TIDAK dipakai layer mana pun di
+  // master v2 — tanpa override, namanya tidak boleh muncul di ctx.font;
+  // dengan override nama_anak → Poppins, harus muncul.
+  const seenFonts: string[] = []
+  let currentFont = ''
+  Object.defineProperty(ctxStub, 'font', {
+    configurable: true,
+    get: () => currentFont,
+    set: (v: string) => { currentFont = v; seenFonts.push(v) },
+  })
+  try {
+    const values = {
+      nama_anak: 'Uji Polos', nomor_peserta: '#001', kategori: 'KIDS',
+      predikat_juara: 'Peserta', tema_event: 'Bebas',
+      usia: 'Usia : 7 tahun 6 bulan', domisili: 'Domisili : Temanggung', biaya_daftar: '20rbu',
+    }
+    seenFonts.length = 0
+    await renderPsdPngFromParsedDetailed(loadMasterPsd(masterV2Bytes), values, [])
+    assert.equal(seenFonts.some((f) => f.includes('Poppins')), false, 'tanpa override, Poppins tidak boleh dipakai')
+    assert.ok(seenFonts.some((f) => f.includes('EB Garamond')), 'tanpa override, nama memakai EB Garamond')
+    seenFonts.length = 0
+    const detail = await renderPsdPngFromParsedDetailed(loadMasterPsd(masterV2Bytes), values, [], { fontOverrides: { nama_anak: 'Poppins' } })
+    assert.ok(seenFonts.some((f) => f.includes('Poppins')), 'dengan override, Poppins harus dipakai untuk nama_anak')
+    assert.ok(detail.dataUrl.startsWith('data:image/png;base64,'))
+    assert.equal(detail.fontWarnings.some((w) => w.includes('Poppins')), false, 'Poppins termuat — tanpa peringatan')
+  } finally {
+    delete (ctxStub as any).font
+    ctxStub.font = ''
+  }
+})
+
+test('font: generatePsd menulis font override ke layer PSD editable', async () => {
+  const values = { nama_anak: 'Uji Polos', tema_event: 'Bebas' }
+  const bytes = await generatePsd(masterV2Bytes, values, [], { fontOverrides: { nama_anak: 'Poppins' } })
+  const layers = readPsdLayers(bytes)
+  const nama = layers.layers.find((l) => l.name === 'nama_anak')
+  assert.ok(nama, 'layer nama_anak tidak ada di PSD hasil generate')
+  assert.equal(nama!.font, 'Poppins', 'font layer nama_anak di PSD harus Poppins')
+  // Tanpa override, font layer tetap font PSD aslinya (EB Garamond).
+  const bytes2 = await generatePsd(masterV2Bytes, values, [])
+  const nama2 = readPsdLayers(bytes2).layers.find((l) => l.name === 'nama_anak')
+  assert.equal(nama2!.font, 'EBGaramond-Regular')
 })
 
 act(() => storeRenderer.unmount())
