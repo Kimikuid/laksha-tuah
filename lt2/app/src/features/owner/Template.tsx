@@ -257,9 +257,36 @@ export function Template() {
     loadedDraftRef.current = next
     setDraft(next)
     setMapping(next.photopea?.layers ?? {})
-    setLayers([])
     setPreviewRegId('')
   }, [eventId, type, state.events])
+
+  // Hidrasi daftar layer dari master yang terpasang — BUG tampilan 2026-12-06:
+  // pemetaan tersimpan (`mapping`) memang dimuat dari template, tapi daftar
+  // `layers` untuk opsi select selama ini hanya diisi tombol "Baca Layer"
+  // manual: efek pemuat draft di atas selalu `setLayers([])` (dan jalan lagi
+  // tiap `state.events` berubah identitas — mis. setelah Simpan/testOne),
+  // sehingga semua select menampilkan "— tidak dipakai —" dan Master
+  // "0 layer" padahal pemetaan utuh dan preview/generate benar. Efek ini
+  // membaca ulang layer dari master terpasang setiap kali kunci master
+  // berubah, dan DIAM saat kunci sama — Simpan/testOne/ganti event tidak
+  // lagi mengosongkan select. Gagal baca (master rusak) → daftar kosong,
+  // pemetaan tersimpan tidak disentuh.
+  const masterKey = draft.photopea?.assetKey ?? ''
+  const masterFileName = draft.photopea?.fileName ?? ''
+  useEffect(() => {
+    if (!masterKey) { setLayers([]); return }
+    let alive = true
+    void (async () => {
+      try {
+        const result = readPsdLayers(await loadMasterBytes(masterKey, masterFileName || bundledMasterFileForTemplate(draft)))
+        if (alive) setLayers(result.layers)
+      } catch {
+        if (alive) setLayers([])
+      }
+    })()
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [masterKey, masterFileName])
 
   useEffect(() => {
     let alive = true

@@ -34,7 +34,7 @@ import { buildSectionCsv } from '../src/lib/exportData'
 import { buildRows, buildRowsDetailed, effectiveTemplate, generateType, templateHasMaster } from '../src/lib/assetGenerator'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
-import { BUNDLED_MASTER_FILES, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
+import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, RegistrationPhoto, TemplateType, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
@@ -4256,6 +4256,182 @@ test('Template Designer menyediakan pilihan data preview peserta terdaftar', () 
   assert.ok(src.includes('Label contoh'), 'opsi "Label contoh" tidak ada')
   assert.ok(src.includes('buildPreviewData'), 'preview tidak memakai buildPreviewData')
   assert.ok(src.includes('previewRegId'), 'efek preview tidak bergantung pada pilihan peserta')
+})
+
+// --- Reproduksi bug tampilan Template Designer (2026-12-06, live 07:40):
+// saat halaman dimuat dengan master terpasang + pemetaan tersimpan, semua
+// select token menampilkan "— tidak dipakai —" dan Master "0 layer", padahal
+// pemetaan tersimpan utuh (header lipatan 9/9 + preview benar). Penyebab:
+// state `layers` direset ke [] saat draft dimuat dan hanya diisi oleh tombol
+// "Baca Layer" manual — select tidak punya opsi layer. Tes-tes di bawah
+// me-mount Template Designer dengan master bawaan + pemetaan tersimpan, lalu
+// memastikan select menampilkan layer tanpa klik "Baca Layer" — saat halaman
+// dimuat, setelah Simpan, dan setelah ganti desain bolak-balik.
+// CATATAN: Template memakai fallback SSR bila `window` undefined, dan Select
+// adalah komponen kustom (bukan <select> native) — jadi tes ini men-stub
+// window secara lokal (dikembalikan di finally, supaya tes fallback SSR
+// Template tidak rusak) dan memeriksa opsi lewat props komponen Select.
+const stubWindow = () => {
+  const g = globalThis as unknown as Record<string, unknown>
+  const prevWindow = g.window
+  g.window = { innerHeight: 800, innerWidth: 1200, addEventListener() {}, removeEventListener() {} }
+  return prevWindow
+}
+const restoreWindow = (prevWindow: unknown) => {
+  const g = globalThis as unknown as Record<string, unknown>
+  if (prevWindow === undefined) delete g.window
+  else g.window = prevWindow
+}
+
+const stubMasterFetch = () => {
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown) => {
+    const u = String(url)
+    if (u.includes('master-sadar-kamera-v2.psd')) return { ok: true, arrayBuffer: async () => masterV2Bytes }
+    if (u.includes('master-frame-peserta-pink.psd')) return { ok: true, arrayBuffer: async () => pinkBytes }
+    return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }
+  }
+  return prevFetch
+}
+
+/** State demo dengan Frame Peserta event 3 sudah terpasang master bawaan
+ *  Maroon + pemetaan tersimpan (seperti setelah installBundled + simpan). */
+const demoStateWithInstalledFrame = (): AppState => {
+  const s = demoState()
+  const frame = s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
+  frame.photopea = {
+    assetKey: 'bundled:master-sadar-kamera-v2.psd',
+    layers: { ...MASTER_PSD_DEFAULT_LAYERS },
+    fileName: 'master-sadar-kamera-v2.psd',
+  }
+  return s
+}
+
+/** Mount Template Designer (provider sendiri, state dari localStorage stub). */
+const mountDesigner = async () => {
+  let r: any
+  await act(async () => {
+    r = TR.create(
+      <MemoryRouter initialEntries={['/owner/template']}>
+        <StoreProvider><ToastProvider><Template /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+      { createNodeMock: testNodeMock },
+    )
+  })
+  return r
+}
+
+/** Tunggu hidrasi layer dari master terpasang (tanpa menunggu debounce
+ *  preview 400ms — timer itu dibatalkan saat unmount). */
+const flushLayerHydration = async (ms = 100) => {
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
+}
+
+/** Select token untuk satu token, dicari dari nilai pemetaannya. */
+const tokenSelect = (r: any, token: string) =>
+  r.root.findAllByType(Select).find((sel: any) => String(sel.props.value ?? '') === token)
+/** Nilai semua opsi sebuah select (anak bisa berupa array bersarang karena
+ *  layers.map(...) jadi satu anak array). */
+const selectOptionValues = (sel: any): string[] => {
+  const flat: any[] = []
+  const walk = (node: any) => {
+    if (Array.isArray(node)) node.forEach(walk)
+    else if (node) flat.push(node)
+  }
+  walk(sel.props.children)
+  return flat.map((o: any) => o?.props?.value).filter((v: unknown) => typeof v === 'string')
+}
+/** Teks render sebagai satu string (JSON.stringify memecah node teks menjadi
+ *  elemen string terpisah, mis. "53"," layer" — substring tidak ketemu). */
+const flatText = (node: any): string => {
+  if (typeof node === 'string') return node
+  if (Array.isArray(node)) return node.map(flatText).join('')
+  if (node && typeof node === 'object') return flatText(node.children)
+  return ''
+}
+/** Select menampilkan layer dari master yang diberikan (bukan "0 layer"). */
+const assertLayersShown = (r: any, bytes: ArrayBuffer) => {
+  const layerCount = readPsdLayers(bytes).layers.length
+  const text = flatText(r.toJSON())
+  assert.ok(text.includes(`${layerCount} layer`), `Master harus menampilkan ${layerCount} layer, bukan 0 layer`)
+  assert.ok(text.includes('biaya_daftar · text'), 'pemicu select Biaya Daftar harus menampilkan label layer (bukan "— tidak dipakai —")')
+  const biaya = tokenSelect(r, 'biaya_daftar')
+  assert.ok(biaya, 'select Biaya Daftar tidak ditemukan')
+  assert.ok(selectOptionValues(biaya).includes('biaya_daftar'), 'select Biaya Daftar harus punya opsi layer biaya_daftar')
+  const nama = tokenSelect(r, 'nama_anak')
+  assert.ok(nama && selectOptionValues(nama).includes('nama_anak'), 'select Nama Anak harus punya opsi layer nama_anak')
+}
+
+test('Template Designer: select token menampilkan pemetaan tersimpan saat halaman dimuat (tanpa Baca Layer)', async () => {
+  const prevFetch = stubMasterFetch()
+  const prevWindow = stubWindow()
+  let r: any
+  try {
+    remountWith(demoStateWithInstalledFrame())
+    r = await mountDesigner()
+    await flushLayerHydration()
+    assertLayersShown(r, masterV2Bytes)
+  } finally {
+    if (r) act(() => { r.unmount() })
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    restoreWindow(prevWindow)
+    resetDemo()
+  }
+})
+
+test('Template Designer: select token tetap menampilkan layer setelah Simpan Template', async () => {
+  const prevFetch = stubMasterFetch()
+  const prevWindow = stubWindow()
+  let r: any
+  try {
+    remountWith(demoStateWithInstalledFrame())
+    r = await mountDesigner()
+    await flushLayerHydration()
+    assertLayersShown(r, masterV2Bytes)
+    // Simpan → state.events berubah identitas → efek pemuat draft jalan
+    // lagi (inilah yang dulu mengosongkan select setelah testOne).
+    const btn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan Template'))
+    assert.ok(btn, 'tombol Simpan Template tidak ditemukan')
+    await act(async () => { await btn.props.onClick() })
+    await flushLayerHydration()
+    assertLayersShown(r, masterV2Bytes)
+  } finally {
+    if (r) act(() => { r.unmount() })
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    restoreWindow(prevWindow)
+    resetDemo()
+  }
+})
+
+test('Template Designer: select token ikut berganti layer saat ganti desain Pink ↔ Maroon', async () => {
+  const prevFetch = stubMasterFetch()
+  const prevWindow = stubWindow()
+  let r: any
+  try {
+    remountWith(demoStateWithInstalledFrame())
+    r = await mountDesigner()
+    await flushLayerHydration()
+    assertLayersShown(r, masterV2Bytes)
+    const designSelect = () => r.root.findAllByType(Select).find((sel: any) => sel.props.value === 'maroon' || sel.props.value === 'pink')
+    assert.ok(designSelect(), 'pemilih desain tidak ditemukan')
+    await act(async () => {
+      designSelect().props.onChange({ target: { value: 'pink' } })
+      await new Promise((resolve) => setTimeout(resolve, 800))
+    })
+    await flushLayerHydration()
+    assertLayersShown(r, pinkBytes)
+    await act(async () => {
+      designSelect().props.onChange({ target: { value: 'maroon' } })
+      await new Promise((resolve) => setTimeout(resolve, 800))
+    })
+    await flushLayerHydration()
+    assertLayersShown(r, masterV2Bytes)
+  } finally {
+    if (r) act(() => { r.unmount() })
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    restoreWindow(prevWindow)
+    resetDemo()
+  }
 })
 
 test('Dashboard Admin menautkan halaman kerja admin', () => {
