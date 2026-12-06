@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { ArrowUpFromLine, Eye, FileUp, Loader2, Save, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { ArrowUpFromLine, ChevronDown, Eye, FileUp, Loader2, Save, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
@@ -161,6 +161,24 @@ export const buildPreviewData = (
   return { data, orderedRegistrations: ordered }
 }
 
+/** Seksi lipat Template Designer — konten sekunder (token, font, Kelola
+ *  Desain) tersimpan di balik ringkasan satu baris supaya alur inti (pilih
+ *  kategori → pilih desain → lihat preview → uji) muat di layar HP tanpa
+ *  scroll panjang. Konten tetap ada di DOM saat tertutup (bukan
+ *  di-unmount), jadi tes renderToString tetap menemukannya dan tidak ada
+ *  fitur yang hilang — hanya dilipat. */
+function Fold({ title, summary, children }: { title: string; summary?: string; children: ReactNode }) {
+  return (
+    <details className="card group">
+      <summary className="flex cursor-pointer list-none select-none items-center gap-2 text-sm font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1 truncate">{title}{summary && <span className="ml-2 text-[11px] font-normal text-slate-400">{summary}</span>}</span>
+        <ChevronDown size={16} className="shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="mt-3">{children}</div>
+    </details>
+  )
+}
+
 export function Template() {
   const { state, saveTemplate } = useStore()
   const toast = useToast()
@@ -210,6 +228,13 @@ export function Template() {
     }
     return out
   }, [mapping, layers])
+  // Entri token untuk lipatan "Petakan Token" (dipakai juga untuk hitungan
+  // "X/Y terpetakan" di ringkasan lipatan).
+  const tokenEntries = useMemo(
+    () => [...TOKENS, ...photoSlots.map((name) => ({ key: name, label: name }))],
+    [photoSlots],
+  )
+  const mappedCount = tokenEntries.filter((t) => mapping[t.key]).length
   const setLayerFont = (layerName: string, family: string) => {
     setDraft((d) => {
       const layerFonts = { ...(d.layoutConfig?.layerFonts ?? {}) }
@@ -616,82 +641,119 @@ export function Template() {
   }
 
   return (
-    <div className="space-y-3">
-      <Card className="p-4">
-        <SectionTitle title="Visual Template Builder" subtitle="Upload master PSD, petakan layer, lalu generate semua peserta otomatis" action={
-          <div className="flex flex-wrap gap-2">
-            <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-36">
+    <div className="space-y-2">
+      <Card dense>
+        <SectionTitle dense title="Visual Template Builder" subtitle="Master PSD → petakan layer → generate otomatis" action={
+          <div className="flex w-full gap-2">
+            <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="min-w-0 flex-1">
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
             </Select>
-            <Select value={type} onChange={(e) => setType(e.target.value as EventTemplate['templateType'])} className="w-52">
+            <Select value={type} onChange={(e) => setType(e.target.value as EventTemplate['templateType'])} className="min-w-0 flex-1">
               {TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
             </Select>
           </div>
         } />
       </Card>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <Card className="p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-slate-700">Master Desain</p>
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()}><FileUp size={14} /> Upload PSD</Button>
-              <Button size="sm" variant="ghost" onClick={useSample} disabled={busy}><FileUp size={14} /> Master Bawaan</Button>
-              <Button size="sm" onClick={readLayers} disabled={busy || !draft.photopea?.assetKey}>{busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpFromLine size={14} />} Baca Layer</Button>
+      <div className="grid gap-2 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="min-w-0 space-y-2">
+          <Card dense>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-slate-700">Master Desain</p>
+              <div className="flex flex-wrap gap-1.5">
+                <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()}><FileUp size={14} /> Upload PSD</Button>
+                <Button size="sm" variant="ghost" onClick={useSample} disabled={busy}><FileUp size={14} /> Master Bawaan</Button>
+                <Button size="sm" onClick={readLayers} disabled={busy || !draft.photopea?.assetKey}>{busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpFromLine size={14} />} Baca Layer</Button>
+              </div>
             </div>
-          </div>
-          <input ref={masterRef} type="file" accept=".psd" hidden onChange={onMaster} />
-          {allDesigns.length > 1 && (
-            <label className="mb-3 block">
-              <span className="text-[11px] font-semibold text-slate-600">Pilih desain</span>
-              <Select className="mt-1 w-full" value={activeDesign?.id ?? ''} onChange={(e) => void selectDesign(e.target.value)} disabled={busy}>
-                {visibleDesigns.map((d) => (
-                  <option key={d.id} value={d.id}>{designLabelFor(d, draft.layoutConfig)}</option>
+            <input ref={masterRef} type="file" accept=".psd" hidden onChange={onMaster} />
+            {allDesigns.length > 1 && (
+              <label className="mb-2 block">
+                <span className="text-[11px] font-semibold text-slate-600">Pilih desain</span>
+                <Select className="mt-1 w-full" value={activeDesign?.id ?? ''} onChange={(e) => void selectDesign(e.target.value)} disabled={busy}>
+                  {visibleDesigns.map((d) => (
+                    <option key={d.id} value={d.id}>{designLabelFor(d, draft.layoutConfig)}</option>
+                  ))}
+                </Select>
+                <span className="mt-1 block text-[10px] leading-relaxed text-slate-400">Dipilih sekali per event — preview, uji & generate memakai desain ini.</span>
+              </label>
+            )}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
+              {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang Master Bawaan.'}
+              <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
+              {/* A2: label jujur — master bawaan tersimpan di situs dan bisa
+                  dipakai generate di perangkat mana pun; master kustom yang
+                  di-upload hanya ada di browser ini (file PSD-nya belum
+                  tersimpan bersama; yang tersimpan ke server hanya pemetaan
+                  layer + layout template). */}
+              {draft.photopea?.assetKey && isBundledAssetKey(draft.photopea.assetKey) ? (
+                <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">Master bawaan tersimpan di situs — Admin di perangkat lain bisa langsung generate tanpa upload.</p>
+              ) : (
+                <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">File master PSD hanya tersimpan di browser ini — pemetaan layer &amp; layout tersimpan ke server, tetapi file PSD-nya belum tersimpan bersama.</p>
+              )}
+            </div>
+            {status && <p className="mt-2 rounded-lg bg-brand-50 px-3 py-2 text-[11px] text-brand-800">{status}</p>}
+            <details className="group mt-2">
+              <summary className="flex cursor-pointer list-none select-none items-center justify-between gap-2 text-[11px] font-semibold text-brand-600 [&::-webkit-details-marker]:hidden">
+                <span>Detail master & ukuran kanvas</span>
+                <ChevronDown size={14} className="shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="mt-2 space-y-2">
+                {draft.photopea?.fileName === MASTER_PSD_FILE_NAME && (
+                  <p className="rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-800">
+                    Master PSD v2 terpasang: desain ulang dari nol di grid presisi 1254×1254 (50 layer, 30 teks editable, tanpa latar poster lama, tidak ada teks bertabrakan). Token foto, nama, nomor, kategori, predikat, tema, usia, domisili &amp; biaya daftar terpetakan otomatis dan diisi data asli pendaftar; baris hadiah adalah teks statis di dalam PSD.
+                  </p>
+                )}
+                <p className="text-[11px] leading-relaxed text-slate-500">Semua proses lokal di browser: layer dibaca dari file PSD, preview & generate PNG dirender langsung dari layer PSD (tanpa Photopea, tanpa internet), dan PSD editable ditulis dari parse yang sama — jauh lebih cepat.</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <Input label="Lebar" type="number" value={draft.canvasWidth} onChange={(e) => setDraft({ ...draft, canvasWidth: Number(e.target.value) })} />
+                  <Input label="Tinggi" type="number" value={draft.canvasHeight} onChange={(e) => setDraft({ ...draft, canvasHeight: Number(e.target.value) })} />
+                </div>
+                <Button variant="ghost" size="sm" className="w-full" onClick={() => { setDraft(newDraft(eventId, type)); setMapping({}); setLayers([]) }}><Trash2 size={14} /> Kosongkan</Button>
+              </div>
+            </details>
+          </Card>
+
+          <Card dense>
+            <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Live Preview</p>
+            <p className="mb-2 text-[10px] text-slate-400">{draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
+            <label className="mb-2 block">
+              <span className="text-[11px] font-semibold text-slate-600">Data preview</span>
+              <Select className="mt-1 w-full" value={previewRegId} onChange={(e) => setPreviewRegId(e.target.value)}>
+                <option value="">Label contoh</option>
+                {approvedRegs.map((r) => (
+                  <option key={r.id} value={r.id}>{r.childFullName} — #{padNumber(r.participantNumber ?? 0)} ({r.category})</option>
                 ))}
               </Select>
-              <span className="mt-1 block text-[10px] leading-relaxed text-slate-400">Desain dipilih sekali per event — preview, uji, dan generate memakai desain ini. Desain baru nantinya muncul sebagai pilihan di sini.</span>
             </label>
-          )}
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-            {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang Master Bawaan.'}
-            <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
-            {/* A2: label jujur — master bawaan tersimpan di situs dan bisa
-                dipakai generate di perangkat mana pun; master kustom yang
-                di-upload hanya ada di browser ini (file PSD-nya belum
-                tersimpan bersama; yang tersimpan ke server hanya pemetaan
-                layer + layout template). */}
-            {draft.photopea?.assetKey && isBundledAssetKey(draft.photopea.assetKey) ? (
-              <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">Master bawaan tersimpan di situs — Admin di perangkat lain bisa langsung generate tanpa upload.</p>
-            ) : (
-              <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">File master PSD hanya tersimpan di browser ini — pemetaan layer &amp; layout tersimpan ke server, tetapi file PSD-nya belum tersimpan bersama.</p>
+            <p className="mb-2 text-[10px] leading-relaxed text-slate-400">Label contoh = teks generik; pilih peserta untuk melihat data aslinya.</p>
+            {preview
+              ? <img src={preview} alt="Preview template" className="mx-auto max-h-56 rounded-lg border border-slate-200" />
+              : <div className="flex h-32 items-center justify-center text-xs text-slate-400">Menyiapkan preview...</div>}
+            {allDesigns.length > 1 && activeDesign && (
+              <p className="mt-2 text-[11px] font-semibold text-slate-600">Desain: {activeDesignLabel}</p>
             )}
-            {draft.photopea?.fileName === MASTER_PSD_FILE_NAME && (
-              <p className="mt-2 rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-800">
-                Master PSD v2 terpasang: desain ulang dari nol di grid presisi 1254×1254 (50 layer, 30 teks editable, tanpa latar poster lama, tidak ada teks bertabrakan). Token foto, nama, nomor, kategori, predikat, tema, usia, domisili &amp; biaya daftar terpetakan otomatis dan diisi data asli pendaftar; baris hadiah adalah teks statis di dalam PSD.
-              </p>
-            )}
-          </div>
-          {status && <p className="mt-3 rounded-lg bg-brand-50 px-3 py-2 text-[11px] text-brand-800">{status}</p>}
-          <p className="mt-3 text-[11px] leading-relaxed text-slate-500">Semua proses lokal di browser: layer dibaca dari file PSD, preview & generate PNG dirender langsung dari layer PSD (tanpa Photopea, tanpa internet), dan PSD editable ditulis dari parse yang sama — jauh lebih cepat.</p>
-        </Card>
+            {previewError && <p className="mt-2 rounded-lg bg-rose-50 px-2 py-1.5 text-[11px] text-rose-700">{previewError}</p>}
+            <div className="mt-2"><Badge tone="slate">{draft.canvasWidth} × {draft.canvasHeight}</Badge></div>
+          </Card>
+        </div>
 
-        <div className="space-y-3">
-          <Card className="p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="label">Petakan Token → Layer</p>
+        <div className="min-w-0 space-y-2">
+          <Fold title="Petakan Token → Layer" summary={`${mappedCount}/${tokenEntries.length} terpetakan`}>
+            <div className="flex items-center justify-end">
               <button className="text-[11px] font-semibold text-brand-600 underline" onClick={() => setMapping(autoMap(layers))}>petakan otomatis</button>
             </div>
-            <div className="mt-1 flex flex-wrap gap-1">
-              {[...TOKENS, ...photoSlots.map((name) => ({ key: name, label: name }))].map((token) => (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {tokenEntries.map((token) => (
                 <span key={token.key} className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${mapping[token.key] ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>
                   {mapping[token.key] ? `✓ ${token.label}` : `○ ${token.label}`}
                 </span>
               ))}
             </div>
             <div className="mt-3 space-y-2">
-              {[...TOKENS, ...photoSlots.map((name) => ({ key: name, label: `Slot ${name}` }))].map((token) => (
+              {tokenEntries.map((token) => (
                 <label key={token.key} className="block">
-                  <span className="text-[11px] font-semibold text-slate-600">{token.label}</span>
+                  <span className="text-[11px] font-semibold text-slate-600">{token.key.startsWith('foto_') ? `Slot ${token.label}` : token.label}</span>
                   <Select className="mt-1 w-full" value={mapping[token.key] ?? ''} onChange={(e) => changeMap(token.key, e.target.value)}>
                     <option value="">— tidak dipakai —</option>
                     {layers.map((layer) => <option key={layer.name} value={layer.name}>{layer.name} · {layer.kind}{layer.text ? ` "${layer.text.slice(0, 14)}"` : ''}</option>)}
@@ -699,11 +761,10 @@ export function Template() {
                 </label>
               ))}
             </div>
-          </Card>
+          </Fold>
 
-          <Card className="p-4">
-            <p className="label">Font per Layer Teks</p>
-            <p className="mt-1 text-[10px] leading-relaxed text-slate-400">Pilih font untuk tiap layer teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font asli PSD. Teks melengkung (arc) tetap memakai font master.</p>
+          <Fold title="Font per Layer Teks" summary={textLayers.length ? `${textLayers.length} layer teks` : 'Belum ada layer teks'}>
+            <p className="text-[10px] leading-relaxed text-slate-400">Pilih font untuk tiap layer teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font asli PSD. Teks melengkung (arc) tetap memakai font master.</p>
             {textLayers.length === 0 ? (
               <p className="mt-2 text-xs text-slate-400">Belum ada layer teks yang dipetakan — petakan token ke layer dulu.</p>
             ) : (
@@ -719,11 +780,10 @@ export function Template() {
                 ))}
               </div>
             )}
-          </Card>
+          </Fold>
 
-          <Card className="p-4">
-            <p className="label">Kelola Desain</p>
-            <p className="mt-1 text-[10px] leading-relaxed text-slate-400">Ganti nama tampilan atau sembunyikan varian desain kategori ini. Desain yang disembunyikan tidak muncul di pemilih desain, tapi file master-nya tetap tersimpan di situs dan bisa dipulihkan. Bila desain yang sedang aktif disembunyikan, desain aktif beralih otomatis ke desain default.</p>
+          <Fold title="Kelola Desain" summary={`Aktif: ${activeDesignLabel}`}>
+            <p className="text-[10px] leading-relaxed text-slate-400">Ganti nama tampilan atau sembunyikan varian desain kategori ini. Desain yang disembunyikan tidak muncul di pemilih desain, tapi file master-nya tetap tersimpan di situs dan bisa dipulihkan. Bila desain yang sedang aktif disembunyikan, desain aktif beralih otomatis ke desain default.</p>
             <div className="mt-3 space-y-2">
               {allDesigns.map((d) => {
                 const hidden = draft.layoutConfig?.hiddenDesigns?.includes(d.id)
@@ -755,38 +815,20 @@ export function Template() {
               })}
             </div>
             {allDesigns.length <= 1 && <p className="mt-2 text-[11px] text-slate-400">Kategori ini baru punya satu desain — varian baru nantinya muncul di sini.</p>}
-          </Card>
+          </Fold>
 
-          <Card className="p-4">
-            <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Live Preview</p>
-            <p className="mb-2 text-[10px] text-slate-400">{draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
-            <label className="mb-2 block">
-              <span className="text-[11px] font-semibold text-slate-600">Data preview</span>
-              <Select className="mt-1 w-full" value={previewRegId} onChange={(e) => setPreviewRegId(e.target.value)}>
-                <option value="">Label contoh</option>
-                {approvedRegs.map((r) => (
-                  <option key={r.id} value={r.id}>{r.childFullName} — #{padNumber(r.participantNumber ?? 0)} ({r.category})</option>
-                ))}
-              </Select>
-            </label>
-            <p className="mb-2 text-[10px] leading-relaxed text-slate-400">Label contoh memakai teks generik (Nama Anak, Nomor Peserta, …). Pilih peserta terdaftar untuk melihat data aslinya di preview.</p>
-            {preview
-              ? <img src={preview} alt="Preview template" className="mx-auto max-h-56 rounded-lg border border-slate-200" />
-              : <div className="flex h-32 items-center justify-center text-xs text-slate-400">Menyiapkan preview...</div>}
-            {allDesigns.length > 1 && activeDesign && (
-              <p className="mt-2 text-[11px] font-semibold text-slate-600">Desain: {activeDesignLabel}</p>
-            )}
-            {previewError && <p className="mt-2 rounded-lg bg-rose-50 px-2 py-1.5 text-[11px] text-rose-700">{previewError}</p>}
-            <div className="mt-2"><Badge tone="slate">{draft.canvasWidth} × {draft.canvasHeight}</Badge></div>
-          </Card>
+        </div>
+      </div>
 
-          <Button className="w-full" onClick={save} disabled={!draft.photopea?.assetKey}><Save size={16} /> Simpan Template</Button>
-          <Button variant="ghost" className="w-full" onClick={testOne} disabled={busy || !draft.photopea?.assetKey}><Eye size={14} /> Simpan, Uji & Unduh 1 Peserta</Button>
-          <Button variant="ghost" className="w-full" onClick={() => { setDraft(newDraft(eventId, type)); setMapping({}); setLayers([]) }}><Trash2 size={14} /> Kosongkan</Button>
-          <div className="grid grid-cols-2 gap-2">
-            <Input label="Lebar" type="number" value={draft.canvasWidth} onChange={(e) => setDraft({ ...draft, canvasWidth: Number(e.target.value) })} />
-            <Input label="Tinggi" type="number" value={draft.canvasHeight} onChange={(e) => setDraft({ ...draft, canvasHeight: Number(e.target.value) })} />
-          </div>
+      {/* Bar aksi menempel di bawah area konten: tombol utama selalu
+          terjangkau tanpa scroll ke ujung halaman. Bar ini sticky di dalam
+          <main> (tepat di atas nav bawah), bukan fixed di viewport, jadi
+          tidak pernah menutupi nav; konten tetap bisa di-scroll sampai
+          terlihat semua. */}
+      <div data-testid="template-actionbar" className="sticky bottom-0 z-10 -mx-2.5 border-t border-[var(--line)] bg-white/95 px-2.5 py-2 shadow-[0_-4px_16px_rgba(94,20,46,0.08)] backdrop-blur md:-mx-6 md:px-6">
+        <div className="flex gap-2">
+          <Button variant="ghost" onClick={save} disabled={!draft.photopea?.assetKey}><Save size={16} /> Simpan Template</Button>
+          <Button className="min-w-0 flex-1" onClick={testOne} disabled={busy || !draft.photopea?.assetKey}><Eye size={14} /> Simpan, Uji & Unduh 1 Peserta</Button>
         </div>
       </div>
     </div>
