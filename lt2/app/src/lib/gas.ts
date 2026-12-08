@@ -240,13 +240,16 @@ export const resizeImageToJpeg = async (source: Blob | string): Promise<string> 
  * pendaftaran) → GAS membuat/memakai SATU topik Telegram per peserta;
  * `childName` = judul topik sebelum approve. Tanpa keduanya, foto masuk
  * channel lama seperti dulu (kompatibel mundur).
+ * `isPaymentProof` = true untuk BUKTI BAYAR → GAS mengirimnya ke topik
+ * tetap "Bukti Transfer" (bukan topik peserta), karena isinya sensitif
+ * (data bank) dan bukan foto lomba. Bukti lama tetap di topik peserta.
  * C3: server TIDAK PERNAH lagi mengembalikan URL Telegram — respons hanya
  * `{photoId, ...}`; `url` dipertahankan opsional demi kompatibilitas
  * pemanggil lama (selalu undefined di mode GAS).
  */
 export const uploadPhotoToGas = async (
   dataUrlOrBase64: string,
-  opts: { caption?: string; registrationId?: string; photoIndex?: number; draftId?: string; childName?: string } = {},
+  opts: { caption?: string; registrationId?: string; photoIndex?: number; draftId?: string; childName?: string; isPaymentProof?: boolean } = {},
 ): Promise<{ photoId: string; url?: string; topicId?: number | null; messageId?: number; chatId?: number | string }> => {
   const base64 = dataUrlToBase64(dataUrlOrBase64)
   if (!base64) throw new GasError('Data foto tidak ditemukan.')
@@ -257,6 +260,7 @@ export const uploadPhotoToGas = async (
     photoIndex: opts.photoIndex ?? 0,
     draftId: opts.draftId ?? '',
     childName: opts.childName ?? '',
+    isPaymentProof: opts.isPaymentProof ?? false,
   })
 }
 

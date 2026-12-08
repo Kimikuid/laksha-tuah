@@ -1368,6 +1368,8 @@ export const mirrorRegistrationToGas = async (
         caption: `Bukti bayar ${reg.childFullName}`,
         draftId: reg.id,
         childName: reg.childFullName,
+        // Bukti bayar → topik tetap "Bukti Transfer" di Telegram (bukan topik peserta).
+        isPaymentProof: true,
       })
       paymentProofPhotoId = uploaded.photoId
     }
@@ -1443,6 +1445,8 @@ export const mirrorManualRegistrationToGas = async (
         caption: `Bukti bayar ${reg.childFullName}`,
         draftId: reg.id,
         childName: reg.childFullName,
+        // Bukti bayar → topik tetap "Bukti Transfer" di Telegram (bukan topik peserta).
+        isPaymentProof: true,
       })
       paymentProofPhotoId = uploaded.photoId
     }

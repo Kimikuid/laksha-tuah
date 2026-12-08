@@ -5294,6 +5294,20 @@ test('gas: uploadPhotoToGas mengirim draftId + childName untuk topik per peserta
   }
 })
 
+test('gas: uploadPhotoToGas mengirim isPaymentProof untuk bukti bayar (topik Bukti Transfer)', async () => {
+  const { calls, restore } = withMockGasFetch({ ok: true, photoId: 'pho-2', topicId: 9, messageId: 43, chatId: -100123 })
+  try {
+    const res = await uploadPhotoToGas('data:image/jpeg;base64,/9j/def', { caption: 'Bukti bayar Uji Anak', draftId: 'reg_lokal_1', childName: 'Uji Anak', isPaymentProof: true })
+    assert.equal(res.photoId, 'pho-2')
+    assert.equal(calls.length, 1)
+    const body = JSON.parse(calls[0].body) as Record<string, unknown>
+    assert.equal(body.action, 'uploadPhoto')
+    assert.equal(body.isPaymentProof, true)
+  } finally {
+    restore()
+  }
+})
+
 test('gasMap: resolveGasRegistrationId memetakan id lokal → id GAS, tanpa entri dikembalikan apa adanya', () => {
   registerGasRegistrationId('reg_lokal_1', 'reg_gas_abc')
   assert.equal(resolveGasRegistrationId('reg_lokal_1'), 'reg_gas_abc')
