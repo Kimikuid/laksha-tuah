@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Download, Loader2, Package, Sparkles, Trash2 } from 'lucide-react'
+import { Download, Loader2, Package, Pencil, Sparkles, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { cleanupOrphanArtwork, resolveArtwork } from '../../lib/assetStore'
+import { GeneratedThumb } from '../../components/GeneratedThumb'
+import { DesignEditor } from '../../components/DesignEditor'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { buildRows, buildRowsDetailed, downloadAllZip, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
 import { designBadgeLabel, designLabelForTemplate, designsForType, isBundledAssetKey } from '../../assets/masterPsd'
@@ -39,6 +41,7 @@ export function AsetSemua() {
   const [filterQuery, setFilterQuery] = useState('')
   const [confirmCleanup, setConfirmCleanup] = useState(false)
   const [cleaning, setCleaning] = useState(false)
+  const [editingDesign, setEditingDesign] = useState<GeneratedDesign | null>(null)
   const event = getEvent(state.events, eventId)
   const designs = (state.generatedDesigns ?? []).filter((d) =>
     d.eventId === eventId
@@ -215,12 +218,16 @@ export function AsetSemua() {
               const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
               return (
               <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
+                <GeneratedThumb pngKey={design.pngKey} alt={`Hasil generate — ${design.title}`} />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{TEMPLATE_LABELS[design.templateType]}{designSuffix ? ` — ${designSuffix}` : ''}</Badge></span>
                 {/* A11: status PSD + pelaku per desain. */}
                 <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
                   PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
                 </Badge>
                 {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
+                {(design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME') && (
+                  <Button size="sm" variant="ghost" onClick={() => setEditingDesign(design)}><Pencil size={13} /> Edit</Button>
+                )}
                 <Button size="sm" variant="ghost" onClick={() => download(design, 'pngKey')}><Download size={13} /> PNG</Button>
                 {design.psdKey && <Button size="sm" variant="ghost" onClick={() => download(design, 'psdKey')}><Download size={13} /> PSD</Button>}
                 <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={13} /></Button>
@@ -239,6 +246,7 @@ export function AsetSemua() {
         danger
         onConfirm={() => void cleanupOrphans()}
       />
+      <DesignEditor design={editingDesign} onClose={() => setEditingDesign(null)} />
     </div>
   )
 }

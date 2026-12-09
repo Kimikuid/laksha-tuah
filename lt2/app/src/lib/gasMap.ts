@@ -1244,6 +1244,7 @@ const restoreGeneratedDesignsFromMeta = (
       if (m.kind === 'png') existing.pngKey = m.key
       else existing.psdKey = m.key
       if (existing.pngKey && existing.psdKey) existing.psdStatus = 'ready'
+      if (m.edit && !existing.edit) existing.edit = m.edit
       continue
     }
     byKey.set(dedupeKey, {
@@ -1256,6 +1257,7 @@ const restoreGeneratedDesignsFromMeta = (
       pngKey: m.kind === 'png' ? m.key : '',
       psdKey: m.kind === 'psd' ? m.key : undefined,
       psdStatus: m.kind === 'psd' ? 'ready' : 'pending',
+      ...(m.edit ? { edit: m.edit } : {}),
       createdAt: m.createdAt,
     })
   }

@@ -1,8 +1,8 @@
-import type { AppState, ContestEvent, EventTemplate, GeneratedDesign, Registration, TemplateType, TextKey, Winner } from '../types'
+import type { AppState, ContestEvent, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration, TemplateType, TextKey, Winner } from '../types'
 import { resolveArtwork, saveArtwork, saveGeneratedDesignMeta } from './assetStore'
 import { recordAssetEvent } from './assetAudit'
 import { downloadZip, withDpi } from './canvasEngine'
-import { generatePsd, loadMasterPsd, readPsdLayers, renderPsdPngFromParsedDetailed } from './psdEngine'
+import { generatePsd, loadMasterPsd, photoBoxOf, readPsdLayers, renderPsdPngFromParsedDetailed, type PsdRenderDetail } from './psdEngine'
 import { BUNDLED_MASTER_FILES, bundledAssetKeyForFile, defaultMappingForLayers, designForTemplate, designLabelFor, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { defaultLayout, dims } from '../data/seed'
 import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
@@ -56,6 +56,8 @@ export interface AssetRow {
   /** Nilai teks per token (termasuk 'usia'/'domisili' untuk layer PSD — A9). */
   values: Record<string, string>
   photos: string[]
+  /** Penyesuaian live-edit foto (geser + zoom) — dipakai semua slot foto baris ini. */
+  photoFit?: PhotoFit
 }
 
 /** Baris yang dilewati saat membangun daftar (A7): judul + alasan jelas. */
@@ -296,6 +298,8 @@ export interface GenerateTypeResult {
 export interface GenerateTypeOptions {
   /** Nama/email pelaku untuk jejak audit (A11); default 'staf'. */
   actor?: string
+  /** Penyesuaian live-edit (v1) — dicatat di desain + meta hasil generate. */
+  edit?: DesignEdit
 }
 
 const buildPsdValues = (row: AssetRow, mapping: Record<string, string>): { values: Record<string, string>; missingTokens: string[] } => {
@@ -314,17 +318,27 @@ const buildPsdPhotos = (row: AssetRow, slots: { key: string; layer: string | und
   slots.flatMap((slot, index) => {
     const url = row.photos[index]
     if (!url || !slot.layer) return []
-    return [{ layerName: slot.layer, dataUrl: url }]
+    return [{ layerName: slot.layer, dataUrl: url, ...(row.photoFit ? { fit: row.photoFit } : {}) }]
   })
 
-export const generateType = async (
-  template: EventTemplate,
-  rows: AssetRow[],
-  onSave: (design: GeneratedDesign) => void,
-  onProgress: (done: number, total: number, title: string) => void,
-  opts: GenerateTypeOptions = {},
-): Promise<GenerateTypeResult> => {
-  const actor = opts.actor ?? 'staf'
+/**
+ * Konteks render satu template (master + pemetaan + slot foto) — dipakai
+ * generateType (fase PNG + PSD) DAN pratinjau live-edit, supaya keduanya
+ * memakai jalur render yang sama persis.
+ */
+export interface RenderSetup {
+  masterBytes: ArrayBuffer
+  master: ReturnType<typeof loadMasterPsd>
+  mapping: Record<string, string>
+  slots: { key: string; layer: string | undefined }[]
+  /** Id + label varian aktif (sudah termasuk override rename). */
+  designId?: string
+  designLabel?: string
+  /** Kotak foto efektif slot pertama (untuk pemetaan drag di editor). */
+  photoBox?: { x: number; y: number; width: number; height: number }
+}
+
+export const loadRenderSetup = async (template: EventTemplate): Promise<RenderSetup> => {
   // Route A — master bawaan: template tanpa photopea (mis. record hasil
   // hidrasi GAS, yang tidak menyimpan photopea) tetap bisa generate dari
   // PSD bawaan situs; template dengan master kustom tetap memakainya dulu,
@@ -356,6 +370,42 @@ export const generateType = async (
   const defaultMapping = defaultMappingForLayers(readPsdLayers(masterBytes).layers.map((l) => l.name))
   const mapping = { ...defaultMapping, ...(template.photopea?.layers ?? {}) }
   const slots = photoSlots({ ...template, photopea: { assetKey: masterKey, layers: mapping } })
+  const firstLayer = slots.find((s) => s.layer)?.layer
+  return {
+    masterBytes, master, mapping, slots,
+    designId: activeDesignId, designLabel: activeDesignLabel,
+    photoBox: firstLayer ? photoBoxOf(master, firstLayer) : undefined,
+  }
+}
+
+/** Render PNG satu baris dari konteks render (dipakai generateType + pratinjau live-edit). */
+export const renderRowPng = async (
+  setup: RenderSetup,
+  template: EventTemplate,
+  row: AssetRow,
+): Promise<PsdRenderDetail> => {
+  const { values, missingTokens } = buildPsdValues(row, setup.mapping)
+  if (missingTokens.length) {
+    // A9: token yang dipetakan tapi tak punya nilai → gagalkan baris
+    // dengan pesan, JANGAN render dengan teks contoh master.
+    throw new Error(`Token belum terpetakan nilainya: ${missingTokens.join(', ')} — perbaiki mapping template sebelum generate.`)
+  }
+  const photos = buildPsdPhotos(row, setup.slots)
+  return renderPsdPngFromParsedDetailed(setup.master, values, photos, { fontOverrides: template.layoutConfig?.layerFonts })
+}
+
+export const generateType = async (
+  template: EventTemplate,
+  rows: AssetRow[],
+  onSave: (design: GeneratedDesign) => void,
+  onProgress: (done: number, total: number, title: string) => void,
+  opts: GenerateTypeOptions = {},
+): Promise<GenerateTypeResult> => {
+  const actor = opts.actor ?? 'staf'
+  const setup = await loadRenderSetup(template)
+  const { masterBytes, mapping, slots } = setup
+  const activeDesignId = setup.designId
+  const activeDesignLabel = setup.designLabel
   const files: { name: string; dataUrl: string }[] = []
   const failed: string[] = []
   const warnings: string[] = []
@@ -374,14 +424,7 @@ export const generateType = async (
       if (photoRequired && !row.photos.length && slots.length > 0) {
         throw new Error('Tidak ada foto untuk baris ini — lewati, jangan render poster kosong.')
       }
-      const { values, missingTokens } = buildPsdValues(row, mapping)
-      if (missingTokens.length) {
-        // A9: token yang dipetakan tapi tak punya nilai → gagalkan baris
-        // dengan pesan, JANGAN render dengan teks contoh master.
-        throw new Error(`Token belum terpetakan nilainya: ${missingTokens.join(', ')} — perbaiki mapping template sebelum generate.`)
-      }
-      const photos = buildPsdPhotos(row, slots)
-      const detail = await renderPsdPngFromParsedDetailed(master, values, photos, { fontOverrides: template.layoutConfig?.layerFonts })
+      const detail = await renderRowPng(setup, template, row)
       let pngDataUrl = detail.dataUrl
       if (template.templateType.startsWith('TROPHY_STICKER')) pngDataUrl = withDpi(pngDataUrl, 300)
       for (const layer of detail.blankedLayers) {
@@ -402,6 +445,7 @@ export const generateType = async (
         // A11: pelaku + status PSD (menyusul) tercatat di desain.
         generatedBy: actor,
         psdStatus: 'pending',
+        ...(opts.edit ? { edit: opts.edit } : {}),
         createdAt: new Date().toISOString(),
       }
       designByRow[i] = design
@@ -410,6 +454,7 @@ export const generateType = async (
         key: pngKey, kind: 'png', eventId: template.eventId, registrationId: row.registrationId,
         templateType: template.templateType, variant: row.variant, title: row.title, createdAt: design.createdAt,
         designId: activeDesignId, designLabel: activeDesignLabel,
+        ...(opts.edit ? { edit: opts.edit } : {}),
       })
       onSave(design)
       recordAssetEvent({
@@ -449,6 +494,7 @@ export const generateType = async (
             key: psdKey, kind: 'psd', eventId: template.eventId, registrationId: row.registrationId,
             templateType: template.templateType, variant: row.variant, title: row.title, createdAt: design.createdAt,
             designId: activeDesignId, designLabel: activeDesignLabel,
+            ...(opts.edit ? { edit: opts.edit } : {}),
           })
           onSave({ ...design, psdKey, psdStatus: 'ready' })
           recordAssetEvent({

@@ -33,11 +33,14 @@ import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/
 import { buildFinance, costItemTotal } from '../src/lib/finance'
 import { buildSectionCsv } from '../src/lib/exportData'
 import { buildRows, buildRowsDetailed, effectiveTemplate, generateType, templateHasMaster } from '../src/lib/assetGenerator'
+import { clampPhotoFit, defaultPhotoFit, buildEditRow, saveEditedDesign, resolveEditDefaults, dragFitDelta, renderDesignPreview } from '../src/lib/designEdit'
+import { GeneratedThumb } from '../src/components/GeneratedThumb'
+import { DesignEditor } from '../src/components/DesignEditor'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
 import { downloadCertificate } from '../src/lib/certificate'
-import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
+import type { AppState, ContestEvent, Coupon, EventTemplate, GeneratedDesign, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
 import { Daftar, STEPS, PAYMENT_METHODS, wizardEventFor, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
@@ -817,6 +820,245 @@ test('auto-generate: updateWinnerAward (edit) TIDAK memicu poster', async () => 
   })
   assert.equal(res!.ok, true)
   assert.equal(store.state.autoGenerateJobs, undefined)
+})
+
+test('auto-generate: updateWinnerAward (edit) TIDAK memicu poster', async () => {
+  resetDemo()
+  const winner = store.state.winners.find((w) => w.awardTitle === 'Best of the Best')!
+  let res: { ok: boolean } | undefined
+  await act(async () => {
+    res = await store.updateWinnerAward(winner.id, { awardTitle: 'Best of the Best (edit)' })
+  })
+  assert.equal(res!.ok, true)
+  assert.equal(store.state.autoGenerateJobs, undefined)
+})
+
+// --- Live-edit hasil generate: thumbnail + editor (v1) --------------------
+test('live-edit: clampPhotoFit membatasi geser dan zoom', () => {
+  assert.deepEqual(clampPhotoFit({ dx: 2, dy: -2, zoom: 9 }), { dx: 0.5, dy: -0.5, zoom: 3 })
+  assert.deepEqual(clampPhotoFit({ dx: 0.1, dy: -0.1, zoom: 0.5 }), { dx: 0.1, dy: -0.1, zoom: 1 })
+  assert.deepEqual(clampPhotoFit({ dx: NaN, dy: NaN, zoom: NaN }), { dx: 0, dy: 0, zoom: 1 })
+  assert.deepEqual(defaultPhotoFit(), { dx: 0, dy: 0, zoom: 1 })
+  assert.deepEqual(
+    dragFitDelta({ dx: 0, dy: 0, zoom: 1 }, 100, 50, 500, 500, 1000, 1000, 500, 500),
+    { dx: 0.4, dy: 0.2, zoom: 1 },
+  )
+})
+
+test('live-edit: render dengan photoFit menggeser dan memperbesar foto di kanvas', async () => {
+  const psd = loadMasterPsd(masterV2Bytes)
+  const values: Record<string, string> = {}
+  for (const [token, layer] of Object.entries(MASTER_PSD_DEFAULT_LAYERS)) {
+    if (token === 'foto') continue
+    values[layer] = token === 'nomor_peserta' ? '#001' : token
+  }
+  const photo = svgPhoto('#7c1d3e', 'Cinta')
+  const calls: number[][] = []
+  const prevDraw = ctxStub.drawImage
+  ctxStub.drawImage = (...args: unknown[]) => {
+    if (args.length === 5) calls.push((args.slice(1) as number[]).map((n) => Math.round(n * 100) / 100))
+    graphics.push('drawImage')
+  }
+  try {
+    calls.length = 0
+    await renderPsdPngFromParsedDetailed(psd, values, [{ layerName: 'foto', dataUrl: photo }])
+    const base = calls.map((c) => c.join(','))
+    assert.ok(base.length > 0, 'render default harus menggambar foto')
+    calls.length = 0
+    await renderPsdPngFromParsedDetailed(psd, values, [
+      { layerName: 'foto', dataUrl: photo, fit: { dx: 0.2, dy: 0.1, zoom: 1.5 } } as Parameters<typeof renderPsdPngFromParsedDetailed>[2][number],
+    ])
+    const fitted = calls.map((c) => c.join(','))
+    assert.notDeepEqual(fitted, base, 'render dengan fit harus menggambar foto di posisi/ukuran berbeda')
+  } finally {
+    ctxStub.drawImage = prevDraw
+  }
+})
+
+test('live-edit: buildEditRow memakai foto pilihan + fit + override teks', () => {
+  resetDemo()
+  const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  assert.equal(cinta.photos.length, 3)
+  const design: GeneratedDesign = {
+    id: 'gen_uji', eventId: cinta.eventId, registrationId: cinta.id,
+    templateType: 'PARTICIPANT_FRAME', variant: `${cinta.id}-foto-2`,
+    title: `${cinta.childFullName} · Foto 2`, pngKey: 'uji-png',
+    createdAt: '2026-03-02T00:00:00.000Z',
+  }
+  const row = buildEditRow(store.state, design, {
+    photoId: cinta.photos[1].id,
+    photoFit: { dx: 0.2, dy: -0.1, zoom: 1.5 },
+    textOverrides: { nama_anak: 'Cinta (edit)' },
+  })
+  assert.ok(row, 'baris edit harus bisa dibangun')
+  assert.equal(row!.photos[0], cinta.photos[1].rawPhotoUrl)
+  assert.deepEqual(row!.photoFit, { dx: 0.2, dy: -0.1, zoom: 1.5 })
+  assert.equal(row!.values['nama_anak'], 'Cinta (edit)')
+  assert.equal(row!.values['nomor_peserta'], `#${padNumber(cinta.participantNumber ?? 0)}`)
+  // Tanpa edit: baris = default varian (foto ke-2, nilai asli).
+  const plain = buildEditRow(store.state, design, {})
+  assert.ok(plain, 'baris default harus bisa dibangun')
+  assert.equal(plain!.photos[0], cinta.photos[1].rawPhotoUrl)
+  assert.equal(plain!.values['nama_anak'], cinta.childFullName)
+})
+
+/** Tunggu PSD pendahulu satu desain selesai (psdKey terisi) supaya fase
+ *  PSD latar belakang tidak menimpa hasil edit varian yang sama. */
+const waitForDesignPsd = async (designId: string, timeoutMs = 60000) => {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const d = (store.state.generatedDesigns ?? []).find((x) => x.id === designId)
+    if (d?.psdKey) return d
+    if (Date.now() > deadline) throw new Error(`Desain ${designId} tidak kunjung punya psdKey`)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+  }
+}
+
+test('live-edit: saveEditedDesign mengganti desain lama (varian sama, edit tersimpan, blob lama dihapus)', async () => {
+  await withMasterFetch(async () => {
+    resetDemoWithMasters()
+    const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+    let res: { ok: boolean } | undefined
+    act(() => { res = store.markPosted(cinta.id) as { ok: boolean } })
+    assert.equal(res!.ok, true)
+    const job = await waitForAutoGenerateJob(`frame:${cinta.id}`, ['ready'])
+    assert.equal(job.status, 'ready')
+    const before = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)
+    assert.ok(before.length > 0, 'harus ada desain frame dulu')
+    const old = before[0]
+    await waitForDesignPsd(old.id)
+    const oldPngKey = old.pngKey
+    clearAssetAuditLog()
+    const saved = await saveEditedDesign(store.state, old, {
+      photoFit: { dx: 0.2, dy: 0, zoom: 1.5 },
+      designId: 'pink',
+    }, { saveDesign: (d) => act(() => store.saveGeneratedDesign(d)), actor: 'penguji' })
+    assert.equal(saved.ok, true, saved.message)
+    const after = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id && d.variant === old.variant)
+    assert.equal(after.length, 1, 'varian yang sama harus tinggal satu desain')
+    assert.notEqual(after[0].id, old.id, 'desain pengganti harus id baru')
+    assert.deepEqual(after[0].edit?.photoFit, { dx: 0.2, dy: 0, zoom: 1.5 })
+    assert.equal(after[0].edit?.designId, 'pink')
+    assert.equal(after[0].designId, 'pink', 'varian desain pengganti harus Pink')
+    assert.equal(await resolveArtwork(oldPngKey), undefined, 'blob PNG lama harus terhapus')
+    assert.ok(readAssetAuditLog().some((e) => e.action === 'EDIT_DESAIN'), 'jejak audit EDIT_DESAIN harus tercatat')
+  })
+})
+
+test('live-edit: thumbnail hasil generate muncul dari blob tersimpan', async () => {
+  const pngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const pngKey = await saveArtwork(new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }), pngDataUrl)
+  const state = demoState()
+  const cinta = state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  state.generatedDesigns = [{
+    id: 'gen_thumb', eventId: cinta.eventId, registrationId: cinta.id,
+    templateType: 'PARTICIPANT_FRAME', variant: `${cinta.id}-foto-1`,
+    title: `${cinta.childFullName} · Foto 1`, pngKey,
+    createdAt: '2026-03-02T00:00:00.000Z',
+  }]
+  remountWith(state)
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/admin/aset']}>
+          <StoreProvider><ToastProvider><AsetPeserta /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+        { createNodeMock: testNodeMock },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 800))
+    })
+    const thumbs = r.root.findAllByType('img').filter((im: any) => im.props['data-testid'] === 'generated-thumb')
+    assert.equal(thumbs.length, 1, 'thumbnail hasil generate harus tampil sebagai <img>')
+    assert.ok(typeof thumbs[0].props.src === 'string' && thumbs[0].props.src.length > 0, 'thumbnail harus punya src')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
+})
+
+test('live-edit: thumbnail blob hilang menampilkan placeholder, bukan baris kosong', async () => {
+  const state = demoState()
+  const cinta = state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  state.generatedDesigns = [{
+    id: 'gen_hilang', eventId: cinta.eventId, registrationId: cinta.id,
+    templateType: 'PARTICIPANT_FRAME', variant: `${cinta.id}-foto-1`,
+    title: `${cinta.childFullName} · Foto 1`, pngKey: 'art_tidak_ada',
+    createdAt: '2026-03-02T00:00:00.000Z',
+  }]
+  remountWith(state)
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/admin/aset']}>
+          <StoreProvider><ToastProvider><AsetPeserta /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+        { createNodeMock: testNodeMock },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 800))
+    })
+    const text = flatText(r.toJSON())
+    assert.ok(text.includes('Pratinjau tidak tersedia'), 'blob hilang harus menampilkan placeholder yang jelas')
+    assert.ok(text.includes('Cinta Aulia'), 'baris hasil generate harus tetap tampil (judul tidak hilang)')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
+})
+
+test('live-edit: editor menampilkan pratinjau dan Simpan mengganti desain lama', async () => {
+  await withMasterFetch(async () => {
+    resetDemoWithMasters()
+    const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+    act(() => { store.markPosted(cinta.id) })
+    const job = await waitForAutoGenerateJob(`frame:${cinta.id}`, ['ready'])
+    assert.equal(job.status, 'ready')
+    const design = (store.state.generatedDesigns ?? []).find((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)!
+    await waitForDesignPsd(design.id)
+    // State segar untuk provider di dalam mount (baca localStorage stub).
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
+    let innerStore: ReturnType<typeof useStore> | undefined
+    const CaptureInner = () => { innerStore = useStore(); return null }
+    let r: any
+    try {
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset']}>
+            <StoreProvider><CaptureInner /><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+      })
+      // Polling (bukan satu sleep panjang): efek pasif yang dipicu update
+      // promise (resolve foto → setReg → pratinjau) baru di-flush test
+      // renderer pada tiap act kecil — pola yang sama dengan
+      // waitForAutoGenerateJob / waitForDesignPsd.
+      const preview = await (async () => {
+        const deadline = Date.now() + 15000
+        for (;;) {
+          const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
+          if (found.length > 0) return found
+          if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil')
+          await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+        }
+      })()
+      assert.ok(preview.length > 0, 'pratinjau editor harus tampil')
+      const saveBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan'))
+      assert.ok(saveBtn, 'tombol Simpan harus ada')
+      await act(async () => {
+        await saveBtn.props.onClick()
+        await new Promise((resolve) => setTimeout(resolve, 800))
+      })
+      const after = (innerStore!.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id && d.variant === design.variant)
+      assert.equal(after.length, 1, 'varian yang sama harus tinggal satu desain')
+      assert.notEqual(after[0].id, design.id, 'desain pengganti harus id baru')
+      assert.ok(after[0].edit, 'desain pengganti harus menyimpan state edit')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
 })
 
 test('createEvent dengan duplicateFrom menyalin paket dan template dengan id unik', () => {

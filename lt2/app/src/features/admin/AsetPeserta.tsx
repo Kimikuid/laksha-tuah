@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, ClipboardCopy, Download, Heart, Image as ImageIcon, Loader2, MessageCircle, Package, Sparkles, Trash2 } from 'lucide-react'
+import { Check, ClipboardCopy, Download, Heart, Image as ImageIcon, Loader2, MessageCircle, Package, Pencil, Sparkles, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
@@ -9,6 +9,8 @@ import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderT
 import { resolveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { PhotoImg } from '../../components/PhotoImg'
+import { GeneratedThumb } from '../../components/GeneratedThumb'
+import { DesignEditor } from '../../components/DesignEditor'
 import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
 import { designBadgeLabel } from '../../assets/masterPsd'
 import type { EventTemplate, GeneratedDesign, Registration } from '../../types'
@@ -22,6 +24,7 @@ export function AsetPeserta() {
   const [progress, setProgress] = useState('')
   const [summary, setSummary] = useState('')
   const [engagement, setEngagement] = useState<Record<string, { likes: number; comments: number }>>({})
+  const [editingDesign, setEditingDesign] = useState<GeneratedDesign | null>(null)
   const event = getEvent(state.events, eventId)
   // Desain aktif event dipakai di sini: baris tersimpan (dengan designId
   // dari Template Designer) bila ada; bila belum ada, baris sintetis
@@ -236,12 +239,14 @@ export function AsetPeserta() {
                 const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
                 return (
                 <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
+                  <GeneratedThumb pngKey={design.pngKey} alt={`Hasil generate — ${design.title}`} />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{TEMPLATE_LABELS[design.templateType]}{designSuffix ? ` — ${designSuffix}` : ''}</Badge></span>
                   {/* A11: status PSD per desain (pending/ready/failed). */}
                   <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
                     PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
                   </Badge>
                   {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
+                  <Button size="sm" variant="ghost" onClick={() => setEditingDesign(design)}><Pencil size={14} /> Edit</Button>
                   <Button size="sm" variant="ghost" onClick={() => downloadDesign(design)}><Download size={14} /> PNG</Button>
                   {design.psdKey && <Button size="sm" variant="ghost" onClick={() => downloadPsd(design)}><Download size={14} /> PSD</Button>}
                   <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={14} /></Button>
@@ -252,6 +257,7 @@ export function AsetPeserta() {
           </div>
         )}
       </Card>
+      <DesignEditor design={editingDesign} onClose={() => setEditingDesign(null)} />
     </div>
   )
 }

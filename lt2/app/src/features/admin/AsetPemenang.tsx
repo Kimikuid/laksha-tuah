@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { Award, Download, Grid3X3, Loader2, Sparkles, Sticker, Trash2 } from 'lucide-react'
+import { Award, Download, Grid3X3, Loader2, Pencil, Sparkles, Sticker, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
+import { GeneratedThumb } from '../../components/GeneratedThumb'
+import { DesignEditor } from '../../components/DesignEditor'
 import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../lib/utils'
 import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderGrid20Detailed, renderTemplateDetailed } from '../../lib/canvasEngine'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
@@ -18,6 +20,7 @@ export function AsetPemenang() {
   const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0)
   const [busy, setBusy] = useState('')
   const [summary, setSummary] = useState('')
+  const [editingDesign, setEditingDesign] = useState<GeneratedDesign | null>(null)
   const event = getEvent(state.events, eventId)
   const winners = state.winners.filter((w) => w.eventId === eventId)
   // Auto-generate: poster yang dibuat otomatis saat pemenang diterbitkan
@@ -253,11 +256,13 @@ export function AsetPemenang() {
                     const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
                     return (
                       <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
+                        <GeneratedThumb pngKey={design.pngKey} alt={`Hasil generate — ${design.title}`} />
                         <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">Poster Pemenang{designSuffix ? ` — ${designSuffix}` : ''}</Badge></span>
                         <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
                           PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
                         </Badge>
                         {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
+                        <Button size="sm" variant="ghost" onClick={() => setEditingDesign(design)}><Pencil size={14} /> Edit</Button>
                         <Button size="sm" variant="ghost" onClick={() => downloadDesign(design)}><Download size={14} /> PNG</Button>
                         {design.psdKey && <Button size="sm" variant="ghost" onClick={() => downloadPsd(design)}><Download size={14} /> PSD</Button>}
                         <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={14} /></Button>
@@ -270,6 +275,7 @@ export function AsetPemenang() {
           </>
         )}
       </Card>
+      <DesignEditor design={editingDesign} onClose={() => setEditingDesign(null)} />
     </div>
   )
 }

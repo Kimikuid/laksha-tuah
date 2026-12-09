@@ -1,0 +1,171 @@
+/**
+ * Live-edit hasil generate (v1).
+ *
+ * Editor membuka satu GeneratedDesign, merekonstruksi baris render aslinya
+ * (nilai teks + foto dari pendaftaran/pemenang), lalu membiarkan staf
+ * mengubah: foto yang dipakai, posisi/zoom foto, varian desain
+ * (Maroon/Pink), dan override teks nama/nomor. Pratinjau di-render ulang
+ * live lewat jalur render yang sama dengan generate
+ * (renderPsdPngFromParsedDetailed via loadRenderSetup/renderRowPng);
+ * Simpan me-render penuh lewat generateType (PNG + PSD) dan mengganti
+ * desain lama (varian sama, id baru — dedupe applySaveGeneratedDesign
+ * menghapus blob lama). Jejak audit EDIT_DESAIN tercatat.
+ *
+ * Batasan v1 (didokumentasikan):
+ * - Generate ulang manual (Generate Semua / batch) atas varian yang sama
+ *   menimpa hasil edit dengan render default; auto-generate TIDAK menimpa
+ *   (melewati varian yang sudah ada).
+ * - Editor hanya untuk PARTICIPANT_FRAME dan WINNER_SINGLE_FRAME.
+ * - Simpan dimatikan sementara PSD desain masih 'pending' (fase PSD
+ *   latar belakang bisa menimpa hasil edit varian yang sama).
+ */
+import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
+import type { AssetRow } from './assetGenerator'
+import { buildRowsDetailed, effectiveTemplate, generateType, loadRenderSetup, renderRowPng, templateHasMaster } from './assetGenerator'
+import { clampPhotoFit, defaultPhotoFit } from './psdEngine'
+import { resolveRegistrationPhotos } from './gasPhoto'
+import { recordAssetEvent } from './assetAudit'
+import { getEvent, padNumber } from './utils'
+
+export { clampPhotoFit, defaultPhotoFit }
+
+/**
+ * Geser (drag) pada pratinjau → penyesuaian foto baru. `dxPx`/`dyPx`
+ * diukur dalam piksel layar pratinjau; dipetakan ke fraksi kotak foto
+ * lewat rasio lebar kanvas : lebar kotak foto.
+ */
+export const dragFitDelta = (
+  start: PhotoFit,
+  dxPx: number,
+  dyPx: number,
+  displayedWidth: number,
+  displayedHeight: number,
+  canvasWidth: number,
+  canvasHeight: number,
+  boxWidth: number,
+  boxHeight: number,
+): PhotoFit => {
+  if (!displayedWidth || !displayedHeight || !boxWidth || !boxHeight) return start
+  return clampPhotoFit({
+    dx: start.dx + (dxPx / displayedWidth) * (canvasWidth / boxWidth),
+    dy: start.dy + (dyPx / displayedHeight) * (canvasHeight / boxHeight),
+    zoom: start.zoom,
+  })
+}
+
+/** Pendaftaran pemilik satu desain (null bila tidak ditemukan). */
+export const registrationOfDesign = (state: AppState, design: GeneratedDesign): Registration | undefined =>
+  state.registrations.find((r) => r.id === design.registrationId)
+
+/** Foto default satu desain: foto varian (frame) / foto terpilih pemenang (poster). */
+const defaultPhotoIdOf = (state: AppState, design: GeneratedDesign, reg: Registration): string | undefined => {
+  if (design.templateType === 'WINNER_SINGLE_FRAME') {
+    const winner = state.winners.find((w) => `${w.id}-poster` === design.variant)
+    return winner?.selectedPhotoId ?? reg.photos[0]?.id
+  }
+  // Frame peserta: varian `${reg.id}-foto-${i}` → foto ke-i.
+  const match = /-foto-(\d+)$/.exec(design.variant ?? '')
+  const index = match ? Number(match[1]) - 1 : 0
+  return reg.photos[index]?.id ?? reg.photos[0]?.id
+}
+
+/** Penyesuaian awal editor untuk satu desain (dari edit tersimpan / default). */
+export const resolveEditDefaults = (state: AppState, design: GeneratedDesign): DesignEdit => {
+  const reg = registrationOfDesign(state, design)
+  return {
+    photoId: design.edit?.photoId ?? (reg ? defaultPhotoIdOf(state, design, reg) : undefined),
+    photoFit: design.edit?.photoFit ? { ...design.edit.photoFit } : defaultPhotoFit(),
+    designId: design.edit?.designId ?? design.designId,
+    textOverrides: design.edit?.textOverrides ? { ...design.edit.textOverrides } : {},
+  }
+}
+
+/**
+ * Rekonstruksi baris render untuk satu desain + penyesuaiannya.
+ * Mengembalikan null bila baris asli tidak bisa dibangun lagi
+ * (pendaftaran/pemenang/foto sudah dihapus, atau foto belum ter-resolve).
+ * Pemanggil wajib me-resolve foto dulu (resolveRegistrationPhotos) bila
+ * mode GAS — rawPhotoUrl kosong tidak bisa di-render.
+ */
+export const buildEditRow = (state: AppState, design: GeneratedDesign, edit: DesignEdit): AssetRow | null => {
+  const reg = registrationOfDesign(state, design)
+  if (!reg) return null
+  const { rows } = buildRowsDetailed(state, design.eventId, design.templateType)
+  const base = rows.find((r) => r.variant === design.variant)
+  if (!base) return null
+  const chosenId = edit.photoId ?? defaultPhotoIdOf(state, design, reg)
+  const chosen = reg.photos.find((p) => p.id === chosenId) ?? reg.photos[0]
+  if (!chosen?.rawPhotoUrl) return null
+  const values = { ...base.values }
+  const overrides = edit.textOverrides ?? {}
+  if (overrides.nama_anak?.trim()) values['nama_anak'] = overrides.nama_anak.trim()
+  if (overrides.nomor_peserta?.trim()) {
+    const v = overrides.nomor_peserta.trim()
+    values['nomor_peserta'] = /^\d+$/.test(v) ? `#${padNumber(Number(v))}` : v
+  }
+  return {
+    ...base,
+    photos: [chosen.rawPhotoUrl],
+    ...(edit.photoFit ? { photoFit: clampPhotoFit(edit.photoFit) } : {}),
+    values,
+  }
+}
+
+/** Render pratinjau PNG untuk satu baris edit (jalur render yang sama dengan generate). */
+export const renderDesignPreview = async (template: EventTemplate, row: AssetRow): Promise<string> => {
+  const setup = await loadRenderSetup(template)
+  const detail = await renderRowPng(setup, template, row)
+  return detail.dataUrl
+}
+
+export interface SaveEditedDesignDeps {
+  /** store.saveGeneratedDesign — mengganti desain lama (varian sama). */
+  saveDesign: (design: GeneratedDesign) => void
+  /** Nama/email pelaku untuk jejak audit. */
+  actor: string
+}
+
+/**
+ * Simpan hasil edit: render penuh lewat generateType (PNG + PSD) lalu
+ * ganti desain lama. Mengembalikan { ok:false } bila baris tidak bisa
+ * dibangun / template belum tersedia / render gagal (desain lama utuh).
+ */
+export const saveEditedDesign = async (
+  state: AppState,
+  design: GeneratedDesign,
+  edit: DesignEdit,
+  deps: SaveEditedDesignDeps,
+): Promise<{ ok: boolean; message: string }> => {
+  const reg = registrationOfDesign(state, design)
+  if (!reg) return { ok: false, message: 'Pendaftaran pemilik desain tidak ditemukan.' }
+  const event = getEvent(state.events, design.eventId)
+  const template = effectiveTemplate(event, design.templateType)
+  if (!template || !templateHasMaster(template)) return { ok: false, message: 'Master template belum tersedia.' }
+  // A1: foto di-resolve dulu (mode GAS: rawPhotoUrl kosong).
+  const [resolved] = await resolveRegistrationPhotos([reg])
+  const resolvedState: AppState = {
+    ...state,
+    registrations: state.registrations.map((r) => (r.id === reg.id ? resolved : r)),
+  }
+  const row = buildEditRow(resolvedState, design, edit)
+  if (!row) return { ok: false, message: 'Baris asli desain tidak ditemukan — foto mungkin sudah dihapus.' }
+  const templateForEdit: EventTemplate = edit.designId && edit.designId !== design.designId
+    ? { ...template, layoutConfig: { ...template.layoutConfig, designId: edit.designId } }
+    : template
+  const normalizedEdit: DesignEdit = {
+    ...(edit.photoId ? { photoId: edit.photoId } : {}),
+    ...(edit.photoFit ? { photoFit: clampPhotoFit(edit.photoFit) } : {}),
+    ...(edit.designId ? { designId: edit.designId } : {}),
+    ...(edit.textOverrides ? { textOverrides: edit.textOverrides } : {}),
+  }
+  const { files, failed } = await generateType(
+    templateForEdit, [row], deps.saveDesign, () => {}, { actor: deps.actor, edit: normalizedEdit },
+  )
+  if (!files.length) return { ok: false, message: failed[0] ?? 'Render gagal — desain tidak berubah.' }
+  recordAssetEvent({
+    actor: deps.actor, action: 'EDIT_DESAIN', templateType: design.templateType,
+    registrationId: design.registrationId, title: design.title, result: 'sukses',
+    detail: `Edit disimpan (varian ${design.variant ?? '-'})${edit.designId && edit.designId !== design.designId ? `, desain ${edit.designId}` : ''}.`,
+  })
+  return { ok: true, message: 'Hasil edit tersimpan.' }
+}

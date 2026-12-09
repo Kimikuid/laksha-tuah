@@ -177,7 +177,38 @@ export interface GeneratedDesign {
   /** A11 — status PSD menyusul: 'pending' saat PNG jadi, 'ready' bila PSD
    *  berhasil dibuat, 'failed' bila PSD gagal (PNG tetap ada). */
   psdStatus?: 'pending' | 'ready' | 'failed'
+  /** Penyesuaian live-edit terakhir (v1): foto yang dipakai, geser/zoom
+   *  foto, varian desain, dan override teks. Disimpan supaya editor dibuka
+   *  lagi dari penyesuaian yang sama, dan bertahan lewat meta (assetStore). */
+  edit?: DesignEdit
   createdAt: string
+}
+
+/**
+ * Penyesuaian posisi foto di dalam kotak foto (live-edit v1).
+ * `dx`/`dy` = geser sebagai fraksi lebar/tinggi kotak foto (-0.5..0.5,
+ * positif = ke kanan / ke bawah); `zoom` = pengali skala cover-fit
+ * (>= 1; 1 = seperti generate biasa).
+ */
+export interface PhotoFit {
+  dx: number
+  dy: number
+  zoom: number
+}
+
+/** Penyesuaian live-edit satu hasil generate (disimpan di desain). */
+export interface DesignEdit {
+  /** Id foto peserta yang dipakai render (bila beda dari default varian). */
+  photoId?: string
+  /** Geser + zoom foto. */
+  photoFit?: PhotoFit
+  /** Varian desain override (mis. 'pink') — bila beda dari designId desain. */
+  designId?: string
+  /** Override teks (kosong = pakai nilai asli pendaftaran). */
+  textOverrides?: {
+    nama_anak?: string
+    nomor_peserta?: string
+  }
 }
 
 /** Status pekerjaan auto-generate aset (latar belakang, per pendaftaran /

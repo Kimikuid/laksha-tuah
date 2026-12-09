@@ -17,6 +17,7 @@ export type AssetAuditAction =
   | 'PSD_GAGAL'
   | 'UNDUH_ZIP'
   | 'HAPUS_HASIL'
+  | 'EDIT_DESAIN'
 
 export interface AssetAuditEntry {
   id: string

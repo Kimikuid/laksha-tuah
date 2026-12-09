@@ -66,9 +66,49 @@ export const resolveArtwork = async (key?: string): Promise<string | undefined> 
   }
 }
 
+/**
+ * Ambil blob asli satu artwork (untuk thumbnail via object URL — lebih
+ * hemat daripada data URL base64). Salinan memori hanya menyimpan data
+ * URL, jadi diubah ke Blob lewat fetch data: bila IndexedDB kosong.
+ * Mengembalikan undefined bila kunci tidak ada / blob rusak.
+ */
+const blobCache = new Map<string, Blob>()
+
+export const getArtworkBlob = async (key?: string): Promise<Blob | undefined> => {
+  if (!key) return undefined
+  const cached = blobCache.get(key)
+  if (cached) return cached
+  if (typeof indexedDB !== 'undefined') {
+    try {
+      const db = await openDb()
+      const blob = await new Promise<Blob | undefined>((resolve, reject) => {
+        const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key)
+        request.onsuccess = () => resolve(request.result as Blob | undefined)
+        request.onerror = () => reject(request.error)
+      })
+      if (blob) {
+        blobCache.set(key, blob)
+        return blob
+      }
+    } catch {
+      // Jatuh ke salinan memori di bawah.
+    }
+  }
+  const dataUrl = memory.get(key)
+  if (!dataUrl) return undefined
+  try {
+    const blob = await (await fetch(dataUrl)).blob()
+    blobCache.set(key, blob)
+    return blob
+  } catch {
+    return undefined
+  }
+}
+
 export const deleteArtwork = async (key?: string) => {
   if (!key) return
   memory.delete(key)
+  blobCache.delete(key)
   if (typeof indexedDB === 'undefined') return
   try {
     const db = await openDb()
@@ -114,6 +154,9 @@ export interface GeneratedDesignMeta {
   designLabel?: string
   title: string
   createdAt: string
+  /** Penyesuaian live-edit terakhir (lihat DesignEdit di types.ts) —
+   *  supaya editor dibuka lagi dari penyesuaian yang sama setelah hidrasi. */
+  edit?: import('../types').DesignEdit
 }
 
 const META_KEY = 'laksha-tuah-generated-designs-v1'

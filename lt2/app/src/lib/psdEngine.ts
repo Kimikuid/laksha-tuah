@@ -1,4 +1,5 @@
 import { readPsd, writePsd, type Layer, type Psd } from 'ag-psd'
+import type { PhotoFit } from '../types'
 import {
   BUILTIN_FONT_FILES,
   ensureFontLoaded,
@@ -26,6 +27,50 @@ export interface PsdValues {
 export interface PsdPhoto {
   layerName: string
   dataUrl: string
+  /** Penyesuaian live-edit v1: geser + zoom foto di dalam kotak fotonya. */
+  fit?: PhotoFit
+}
+
+/**
+ * Penyesuaian foto default (seperti generate biasa: terpusat, tanpa zoom).
+ * `dx`/`dy` = geser sebagai fraksi lebar/tinggi kotak foto (-0.5..0.5);
+ * `zoom` = pengali skala cover-fit (>= 1).
+ */
+export const defaultPhotoFit = (): PhotoFit => ({ dx: 0, dy: 0, zoom: 1 })
+
+/** Batas aman penyesuaian foto: geser maks setengah kotak, zoom 1..3x. */
+export const clampPhotoFit = (fit: PhotoFit): PhotoFit => {
+  const num = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback)
+  return {
+    dx: Math.max(-0.5, Math.min(0.5, num(fit.dx, 0))),
+    dy: Math.max(-0.5, Math.min(0.5, num(fit.dy, 0))),
+    zoom: Math.max(1, Math.min(3, num(fit.zoom, 1))),
+  }
+}
+
+/**
+ * Posisi + ukuran gambar hasil cover-fit di dalam kotak foto, dengan
+ * penyesuaian live-edit. Dipakai drawPsdPhoto, photoCanvas, dan
+ * photoCanvasClipped supaya PNG dan PSD memakai matematika yang sama.
+ */
+export const fittedPhotoRect = (
+  imgWidth: number,
+  imgHeight: number,
+  box: PsdLayer['bounds'],
+  fit?: PhotoFit,
+): { x: number; y: number; width: number; height: number } => {
+  const f = clampPhotoFit(fit ?? defaultPhotoFit())
+  const w = Math.max(1, Math.round(box.width))
+  const h = Math.max(1, Math.round(box.height))
+  const scale = Math.max(w / imgWidth, h / imgHeight) * f.zoom
+  const iw = imgWidth * scale
+  const ih = imgHeight * scale
+  return {
+    x: (w - iw) / 2 + f.dx * w,
+    y: (h - ih) / 2 + f.dy * h,
+    width: iw,
+    height: ih,
+  }
 }
 
 /* ============================================================================
@@ -200,6 +245,17 @@ export const findClipLayer = (layers: Layer[] | undefined, photoLayerName: strin
     if (found) return found
   }
   return undefined
+}
+
+/** Kotak foto efektif satu layer foto di master (kotak clip bila ada
+ *  layer `<nama>_clip_arch`/`<nama>_clip`, kalau tidak kotak layer itu
+ *  sendiri) — sama dengan logika paintDesign. Dipakai editor live-edit
+ *  untuk memetakan drag di pratinjau ke penyesuaian foto. */
+export const photoBoxOf = (psd: Psd, layerName: string): PsdLayer['bounds'] | undefined => {
+  const target = findLayer(psd.children, layerName)
+  if (!target) return undefined
+  const clip = findClipLayer(psd.children, layerName)
+  return boundsOf(clip ?? target)
 }
 
 /** Semua layer teks di pohon (rekursif, urutan dokumen). */
@@ -387,16 +443,14 @@ const loadImage = (dataUrl: string): Promise<HTMLImageElement> => new Promise((r
   img.src = dataUrl
 })
 
-const photoCanvas = async (dataUrl: string, box: PsdLayer['bounds']) => {
+const photoCanvas = async (dataUrl: string, box: PsdLayer['bounds'], fit?: PhotoFit) => {
   const img = await loadImage(dataUrl)
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(box.width))
   canvas.height = Math.max(1, Math.round(box.height))
   const ctx = canvas.getContext('2d')!
-  const scale = Math.max(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight)
-  const w = img.naturalWidth * scale
-  const h = img.naturalHeight * scale
-  ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2 - Math.min(24, h * 0.05), w, h)
+  const r = fittedPhotoRect(img.naturalWidth, img.naturalHeight, box, fit)
+  ctx.drawImage(img, r.x, r.y - Math.min(24, r.height * 0.05), r.width, r.height)
   return canvas
 }
 
@@ -411,16 +465,15 @@ const photoCanvasClipped = async (
   dataUrl: string,
   box: PsdLayer['bounds'],
   clipCanvas?: HTMLCanvasElement | null,
+  fit?: PhotoFit,
 ): Promise<HTMLCanvasElement> => {
   const img = await loadImage(dataUrl)
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(box.width))
   canvas.height = Math.max(1, Math.round(box.height))
   const ctx = canvas.getContext('2d')!
-  const scale = Math.max(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight)
-  const w = img.naturalWidth * scale
-  const h = img.naturalHeight * scale
-  ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h)
+  const r = fittedPhotoRect(img.naturalWidth, img.naturalHeight, box, fit)
+  ctx.drawImage(img, r.x, r.y, r.width, r.height)
   if (clipCanvas) {
     ctx.save()
     ctx.globalCompositeOperation = 'destination-in'
@@ -646,8 +699,8 @@ export const generatePsd = async (
     const clipBox = clip ? boundsOf(clip) : boundsOf(target)
     const clipCanvas = clip?.canvas as HTMLCanvasElement | undefined
     const canvas = clip && clipCanvas
-      ? await photoCanvasClipped(photo.dataUrl, clipBox, clipCanvas)
-      : await photoCanvas(photo.dataUrl, boundsOf(target))
+      ? await photoCanvasClipped(photo.dataUrl, clipBox, clipCanvas, photo.fit)
+      : await photoCanvas(photo.dataUrl, boundsOf(target), photo.fit)
     // Mask PSD memakai kanal RED sebagai nilai mask (getMaskChannels):
     // kanvas clip (matte blush, R≈246) tidak boleh dipakai langsung —
     // ubah dulu jadi siluet PUTIH (R=255 di dalam bentuk, 0 di luar).
@@ -1319,15 +1372,16 @@ const drawPsdPhoto = async (
   box: PsdLayer['bounds'],
   dataUrl: string,
   clipCanvas?: HTMLCanvasElement | null,
+  fit?: PhotoFit,
 ) => {
   const w = Math.max(1, Math.round(box.width))
   const h = Math.max(1, Math.round(box.height))
   const img = await loadImage(dataUrl)
   const iw0 = img.naturalWidth || img.width
   const ih0 = img.naturalHeight || img.height
-  const scale = Math.max(w / iw0, h / ih0)
-  const iw = iw0 * scale
-  const ih = ih0 * scale
+  const r = fittedPhotoRect(iw0, ih0, box, fit)
+  const iw = r.width
+  const ih = r.height
   if (clipCanvas) {
     // Bentuk clip dari master (mis. arch): foto terpotong bentuk itu,
     // tanpa rim — bingkai sudah ada di composite master.
@@ -1335,7 +1389,7 @@ const drawPsdPhoto = async (
     tmp.width = w
     tmp.height = h
     const tctx = tmp.getContext('2d')!
-    tctx.drawImage(img, (w - iw) / 2, (h - ih) / 2, iw, ih)
+    tctx.drawImage(img, r.x, r.y, iw, ih)
     tctx.save()
     tctx.globalCompositeOperation = 'destination-in'
     tctx.drawImage(clipCanvas, 0, 0, w, h)
@@ -1346,7 +1400,7 @@ const drawPsdPhoto = async (
   ctx.save()
   roundedRectPath(ctx, box.x, box.y, w, h, Math.min(w, h) * 0.04)
   ctx.clip()
-  ctx.drawImage(img, box.x + (w - iw) / 2, box.y + (h - ih) / 2, iw, ih)
+  ctx.drawImage(img, box.x + r.x, box.y + r.y, iw, ih)
   ctx.restore()
   // Bingkai resmi Laksha: rim marun + pita emas.
   const radius = Math.min(w, h) * 0.04
@@ -1578,7 +1632,7 @@ const paintDesign = async (
     const clip = findClipLayer(psd.children, photo.layerName)
     const box = clip ? boundsOf(clip) : boundsOf(target)
     const clipCanvas = clip?.canvas as HTMLCanvasElement | undefined
-    await drawPsdPhoto(ctx, box, photo.dataUrl, clipCanvas ?? null)
+    await drawPsdPhoto(ctx, box, photo.dataUrl, clipCanvas ?? null, photo.fit)
     if (clip) photoClipped.push(photo.layerName)
     // v4: foto harus berada di posisi tumpukannya, bukan di atas segalanya.
     // Layer raster DI ATAS foto (mis. frame_arch: pita marun + garis emas
