@@ -343,7 +343,7 @@ export const uploadTestimonialMediaToGas = async (
 export const resolveTestimonialToken = async (
   token: string,
 ): Promise<{ registration: Record<string, unknown> }> => {
-  return gas<{ registration: Record<string, unknown> }>('resolveTestimonialToken', { token })
+  return gas<{ registration: Record<string, unknown> }>('resolveTestimonialToken', { testimonialToken: token })
 }
 
 /**

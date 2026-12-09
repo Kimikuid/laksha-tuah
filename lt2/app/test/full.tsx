@@ -5318,6 +5318,16 @@ test('gas: buildGasPayload menyertakan action + token + sesi (bila ada)', () => 
   assert.equal(withSession.session, 'SES-123')
 })
 
+// Regresi v19: resolveTestimonialToken sempat mengirim token testimoni
+// sebagai param `token`, sehingga menimpa token API di payload dan semua
+// resolve gagal "Token API tidak valid." — param testimoni harus bernama
+// testimonialToken supaya token API tetap utuh.
+test('gas: buildGasPayload resolve testimoni tidak menimpa token API', () => {
+  const p = buildGasPayload('resolveTestimonialToken', { testimonialToken: 'TOK123' }, 'TOKEN-CONTOH')
+  assert.equal(p.token, 'TOKEN-CONTOH')
+  assert.equal(p.testimonialToken, 'TOK123')
+})
+
 test('gas: unwrapGasResponse mengembalikan data bila ok, melempar pesan Indonesia bila gagal', () => {
   assert.deepEqual(unwrapGasResponse({ ok: true, event: { id: 1 } }), { ok: true, event: { id: 1 } })
   assert.throws(() => unwrapGasResponse({ ok: false, error: 'Token API tidak valid.' }), /Token API tidak valid/)
