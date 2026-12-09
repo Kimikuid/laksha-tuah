@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, Camera, Heart, MessageSquareQuote, PenLine, Quote, Search, Sparkles, Star } from 'lucide-react'
+import { ArrowRight, Camera, ExternalLink, Heart, MessageSquareQuote, PenLine, Quote, Search, Sparkles, Star } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Select, Textarea, useToast } from '../../components/ui'
+import { TestimonialMedia } from '../../components/TestimonialMedia'
 import { OfflineBanner } from './OfflineBanner'
 import { isTestEventTitle } from '../../lib/utils'
 
@@ -101,7 +102,15 @@ export function Testimoni() {
                 <div className="flex items-center gap-1 text-amber-400">
                   {Array.from({ length: 5 }, (_, i) => <Star key={i} size={12} fill="currentColor" />)}
                 </div>
-                <p className="mt-3 flex-1 text-sm leading-relaxed text-slate-600">“{t.quote}”</p>
+                {t.mediaType && (
+                  <TestimonialMedia testimonialId={t.id} mediaType={t.mediaType} alt={`Testimoni ${t.name}`} className="mt-3 h-56 w-full overflow-hidden rounded-xl bg-slate-100" />
+                )}
+                {t.quote && <p className="mt-3 flex-1 text-sm leading-relaxed text-slate-600">“{t.quote}”</p>}
+                {t.postUrl && (
+                  <a href={t.postUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12px] font-semibold text-brand-700 underline">
+                    <ExternalLink size={12} /> Lihat postingan di akun pemenang
+                  </a>
+                )}
                 <div className="mt-4 flex items-center gap-2.5 border-t border-slate-100 pt-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-bold text-brand-700">
                     {t.name.charAt(0)}

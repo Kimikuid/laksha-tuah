@@ -23,8 +23,9 @@ import {
   totalPrizeCash, prizeCashBreakdown, parseStatusQuery,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
-import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas } from '../src/lib/gas'
-import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId } from '../src/lib/gasMap'
+import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile } from '../src/lib/gas'
+import { fetchTestimonialMediaDataUrl } from '../src/lib/gasPhoto'
+import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasTestimonialToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId, testimonialToGasRow } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
@@ -36,7 +37,7 @@ import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromPa
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
 import { downloadCertificate } from '../src/lib/certificate'
-import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, RegistrationPhoto, TemplateType, Winner } from '../src/types'
+import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
 import { Daftar, STEPS, PAYMENT_METHODS, wizardEventFor, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
@@ -2704,6 +2705,118 @@ test('Testimoni: empty state jujur + form kirim (tanpa testimoni palsu)', () => 
   // (bukan testimoni yang diterbitkan) — itu wajar, bukan konten palsu.
   assert.ok(html.includes('Contoh: Ibu Rina'), 'placeholder contoh nama tidak ada')
   assert.equal(html.includes('Ayah Dimas'), false, 'testimoni hardcode masih ada')
+})
+
+console.log('\n=== 9b. TESTIMONI MEDIA PEMENANG (2026-12-09) ===')
+
+test('validasi file media testimoni: foto/video ≤10 MB, format video didukung', () => {
+  assert.deepEqual(validateTestimonialMediaFile({ type: 'image/jpeg', size: 2 * 1024 * 1024 }), { ok: true, mediaType: 'photo' })
+  assert.deepEqual(validateTestimonialMediaFile({ type: 'image/png', size: 10 * 1024 * 1024 }), { ok: true, mediaType: 'photo' })
+  assert.deepEqual(validateTestimonialMediaFile({ type: 'video/mp4', size: 9 * 1024 * 1024 }), { ok: true, mediaType: 'video' })
+  assert.equal(validateTestimonialMediaFile({ type: 'image/jpeg', size: 10 * 1024 * 1024 + 1 }).ok, false)
+  assert.equal(validateTestimonialMediaFile({ type: 'video/mp4', size: 10 * 1024 * 1024 + 1 }).ok, false)
+  assert.equal(validateTestimonialMediaFile({ type: 'video/x-msvideo', size: 1024 }).ok, false)
+  assert.equal(validateTestimonialMediaFile({ type: 'text/plain', size: 1024 }).ok, false)
+  assert.match(validateTestimonialMediaFile({ type: 'image/jpeg', size: 11 * 1024 * 1024 }).message ?? '', /10 MB/)
+})
+
+test('link postingan IG: normalisasi + validasi post/reel', () => {
+  assert.equal(normalizePostUrl('instagram.com/p/ABC123/'), 'https://instagram.com/p/ABC123/')
+  assert.equal(normalizePostUrl('https://www.instagram.com/reel/XYZ_9/'), 'https://www.instagram.com/reel/XYZ_9/')
+  assert.equal(normalizePostUrl('  '), '')
+  assert.equal(isInstagramPostUrl('https://www.instagram.com/p/ABC123/'), true)
+  assert.equal(isInstagramPostUrl('https://instagram.com/reel/XYZ_9/?x=1'), true)
+  assert.equal(isInstagramPostUrl('https://www.instagram.com/kimikuid'), false)
+  assert.equal(isInstagramPostUrl('https://www.tiktok.com/@x/video/123'), false)
+  assert.equal(isInstagramPostUrl(''), false)
+})
+
+test('mapper testimoni: media + postUrl + registrationId bolak-balik utuh; teks lama tetap jalan', () => {
+  const row = { id: 'tst_m1', name: 'Ibu Uji', role: 'Orang tua peserta', eventLabel: 'Event Ke-2', body: 'Anak saya senang sekali ikut lomba foto ini', status: 'APPROVED', createdAt: '2026-12-09T00:00:00.000Z', mediaType: 'video', mediaFileId: 'FILE_VID', postUrl: 'https://www.instagram.com/p/ABC123/', registrationId: 'reg-1' }
+  const item = mapGasTestimonialToLocal(row)
+  assert.equal(item.mediaType, 'video')
+  assert.equal(item.mediaFileId, 'FILE_VID')
+  assert.equal(item.postUrl, 'https://www.instagram.com/p/ABC123/')
+  assert.equal(item.registrationId, 'reg-1')
+  const back = testimonialToGasRow(item, 2)
+  assert.equal(back.mediaType, 'video')
+  assert.equal(back.mediaFileId, 'FILE_VID')
+  assert.equal(back.postUrl, 'https://www.instagram.com/p/ABC123/')
+  assert.equal(back.registrationId, 'reg-1')
+  assert.equal(back.eventId, 2)
+  const legacy = mapGasTestimonialToLocal({ id: 'tst_old', name: 'Ibu Lama', role: 'Orang tua peserta', eventLabel: 'Event Ke-1', body: 'Lomba ini menyenangkan sekali untuk anak saya', status: 'APPROVED', createdAt: '2026-12-01T00:00:00.000Z' })
+  assert.equal(legacy.mediaType, '')
+  assert.equal(legacy.postUrl, undefined)
+  assert.equal(testimonialToGasRow(legacy).mediaType, '')
+})
+
+test('Testimoni: kartu APPROVED bermedia tampilkan placeholder media + link postingan; teks lama tetap tampil', () => {
+  const demo = demoState()
+  demo.testimonials = [
+    { id: 'tst_vid', name: 'Ibu Sari', role: 'Orang tua peserta', eventLabel: 'Event Ke-2', quote: 'Anak saya senang sekali ikut lomba foto ini', status: 'APPROVED', createdAt: '2026-12-09T00:00:00.000Z', mediaType: 'video', mediaFileId: 'FILE_VID', postUrl: 'https://www.instagram.com/p/ABC123/', registrationId: 'reg-1' },
+    { id: 'tst_img', name: 'Ibu Foto', role: 'Orang tua peserta', eventLabel: 'Event Ke-2', quote: '', status: 'APPROVED', createdAt: '2026-12-09T00:00:00.000Z', mediaType: 'photo', mediaFileId: 'FILE_IMG', registrationId: 'reg-2' },
+    { id: 'tst_txt', name: 'Ibu Lama', role: 'Orang tua peserta', eventLabel: 'Event Ke-1', quote: 'Lomba ini menyenangkan sekali untuk anak saya', status: 'APPROVED', createdAt: '2026-12-01T00:00:00.000Z' },
+    { id: 'tst_pen', name: 'Ibu Tunggu', role: 'Orang tua peserta', eventLabel: 'Event Ke-2', quote: 'Menunggu persetujuan dari panitia lomba ini', status: 'PENDING', createdAt: '2026-12-09T00:00:00.000Z' },
+  ] as TestimonialItem[]
+  remountWith(demo)
+  try {
+    const html = renderPublic('/public/testimoni', Testimoni)
+    assert.ok(html.includes('Memuat media testimoni'), 'placeholder media testimoni tidak ada')
+    assert.ok(html.includes('Lihat postingan di akun pemenang'), 'link postingan pemenang tidak ada')
+    assert.ok(html.includes('https://www.instagram.com/p/ABC123/'), 'href postingan tidak ada')
+    assert.ok(html.includes('Lomba ini menyenangkan sekali untuk anak saya'), 'testimoni teks lama tidak tampil')
+    assert.equal(html.includes('Menunggu persetujuan dari panitia lomba ini'), false, 'testimoni PENDING ikut tampil')
+    assert.equal(html.includes('“”'), false, 'testimoni bermedia tanpa teks menampilkan kutip kosong')
+  } finally {
+    resetDemo()
+  }
+})
+
+test('Konten: moderasi testimoni bermedia tampilkan preview + link postingan', () => {
+  const demo = demoState()
+  demo.testimonials = [
+    { id: 'tst_vid', name: 'Ibu Sari', role: 'Orang tua peserta', eventLabel: 'Event Ke-2', quote: 'Anak saya senang sekali ikut lomba foto ini', status: 'PENDING', createdAt: '2026-12-09T00:00:00.000Z', mediaType: 'video', mediaFileId: 'FILE_VID', postUrl: 'https://www.instagram.com/p/ABC123/', registrationId: 'reg-1' },
+  ] as TestimonialItem[]
+  remountWith(demo)
+  try {
+    const html = renderPublic('/owner/konten', Konten)
+    assert.ok(html.includes('Moderasi Testimoni'), 'bagian moderasi testimoni tidak ada')
+    assert.ok(html.includes('Memuat media testimoni'), 'preview media moderasi tidak ada')
+    assert.ok(html.includes('Lihat postingan di akun pemenang'), 'link postingan di moderasi tidak ada')
+    assert.ok(html.includes('Setujui &amp; tampilkan'), 'tombol setujui tidak ada')
+  } finally {
+    resetDemo()
+  }
+})
+
+test('fetchTestimonialMediaDataUrl: proksi GAS → data URL video/mp4 (tanpa URL Telegram)', async () => {
+  const { restore } = withMockGasFetchByAction({
+    getTestimonialMedia: () => ({ ok: true, mediaType: 'video', mimeType: 'video/mp4', base64: 'AAAAIGZ0eXBpc29t' }),
+  }, false)
+  try {
+    const url = await fetchTestimonialMediaDataUrl('tst_vid_fetch')
+    assert.ok(url.startsWith('data:video/mp4;base64,AAAAIGZ0eXBpc29t'), 'data URL video tidak sesuai')
+    const cached = await fetchTestimonialMediaDataUrl('tst_vid_fetch')
+    assert.equal(cached, url, 'cache media testimoni tidak dipakai')
+  } finally {
+    restore()
+  }
+})
+
+test('submitWinnerTestimonial (lokal): tolak tanpa isi, tolak link buruk, terima teks/media', async () => {
+  resetDemo()
+  const winner = store.state.winners.find((w) => w.fulfillmentStatus === 'COMPLETED')!
+  const base = { registrationId: winner.registrationId, eventId: winner.eventId, name: 'Ibu Sari', body: '', postUrl: '' }
+  let res: { ok: boolean; message?: string } | undefined
+  await act(async () => { res = await store.submitWinnerTestimonial({ ...base, body: '' }) })
+  assert.equal(res!.ok, false, 'tanpa teks dan tanpa media harus ditolak')
+  await act(async () => { res = await store.submitWinnerTestimonial({ ...base, body: 'Anak saya senang sekali ikut lomba foto ini', postUrl: 'https://www.instagram.com/kimikuid' }) })
+  assert.equal(res!.ok, false, 'link profil IG (bukan postingan) harus ditolak')
+  await act(async () => { res = await store.submitWinnerTestimonial({ ...base, body: 'Anak saya senang sekali ikut lomba foto ini', postUrl: 'instagram.com/p/ABC123/' }) })
+  assert.equal(res!.ok, true, 'testimoni teks pemenang harus diterima')
+  assert.equal(store.state.testimonials.some((t) => t.registrationId === winner.registrationId && t.status === 'PENDING'), true, 'testimoni pemenang tidak tersimpan sebagai PENDING')
+  await act(async () => { res = await store.submitWinnerTestimonial({ ...base, body: '', mediaType: 'video', mediaFileId: 'FILE_VID', mediaMessageId: 950, mediaChatId: -1006091730130 }) })
+  assert.equal(res!.ok, true, 'testimoni bermedia tanpa teks harus diterima')
 })
 
 test('Lightbox: fullscreen dengan counter dan navigasi', () => {

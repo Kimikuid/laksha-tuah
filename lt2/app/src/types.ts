@@ -512,6 +512,14 @@ export interface TestimonialItem {
   quote: string
   status: TestimonialStatus
   createdAt: string
+  /** Media testimoni pemenang ('' = teks saja). */
+  mediaType?: '' | 'photo' | 'video'
+  /** Referensi file Telegram (bukan URL) — konten diambil lewat getTestimonialMedia. */
+  mediaFileId?: string
+  /** Link postingan/reel Instagram pemenang ('' bila tidak ada). */
+  postUrl?: string
+  /** Id pendaftaran pemenang ('' untuk testimoni teks publik). */
+  registrationId?: string
 }
 
 /** Sesi login staf di perangkat ini (token + ringkasan akun, tanpa hash). */

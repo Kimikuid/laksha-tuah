@@ -468,6 +468,10 @@ export const mapGasTestimonialToLocal = (row: GasRow): TestimonialItem => ({
   quote: toStr(row.body),
   status: castOr(row.status, ['PENDING', 'APPROVED', 'HIDDEN'] as const, 'PENDING'),
   createdAt: toStr(row.createdAt),
+  mediaType: (toStr(row.mediaType) || '') as TestimonialItem['mediaType'],
+  mediaFileId: toStr(row.mediaFileId) || undefined,
+  postUrl: toStr(row.postUrl) || undefined,
+  registrationId: toStr(row.registrationId) || undefined,
 })
 
 export const mapGasHomeSlideToLocal = (row: GasRow): HomeSlide => ({
@@ -852,6 +856,10 @@ export const testimonialToGasRow = (t: TestimonialItem, eventId?: number): GasRo
   body: t.quote,
   status: t.status,
   createdAt: t.createdAt,
+  mediaType: t.mediaType ?? '',
+  mediaFileId: t.mediaFileId ?? '',
+  postUrl: t.postUrl ?? '',
+  registrationId: t.registrationId ?? '',
 })
 
 export const homeSlideToGasRow = (s: HomeSlide): GasRow => ({

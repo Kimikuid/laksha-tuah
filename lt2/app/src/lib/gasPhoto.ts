@@ -44,6 +44,42 @@ export const fetchPhotoDataUrl = (photoId: string): Promise<string | null> => {
   return p
 }
 
+/** Cache data URL media testimoni per testimonialId (hidup selama sesi halaman). */
+const testimonialMediaCache = new Map<string, string>()
+/** Request getTestimonialMedia yang sedang berjalan (dedup). */
+const testimonialMediaInflight = new Map<string, Promise<string | null>>()
+
+/**
+ * Ambil media testimoni (foto/video) sebagai data URL lewat aksi GAS
+ * `getTestimonialMedia` — base64 lewat getFile segar; token Telegram
+ * tidak pernah sampai ke klien. `withSession` = true untuk preview
+ * moderasi item PENDING (Owner saja; APPROVED bisa dibaca publik).
+ * Gagal / mode GAS mati → null (komponen menampilkan fallback).
+ */
+export const fetchTestimonialMediaDataUrl = (testimonialId: string, opts: { withSession?: boolean } = {}): Promise<string | null> => {
+  if (!testimonialId) return Promise.resolve(null)
+  const cached = testimonialMediaCache.get(testimonialId)
+  if (cached) return Promise.resolve(cached)
+  const running = testimonialMediaInflight.get(testimonialId)
+  if (running) return running
+  const p = (async (): Promise<string | null> => {
+    try {
+      if (!isGasEnabled()) return null
+      const res = await gas<{ mediaType: string; mimeType: string; base64: string }>('getTestimonialMedia', { testimonialId }, { withSession: opts.withSession ?? false })
+      if (!res.base64) return null
+      const url = `data:${res.mimeType || 'application/octet-stream'};base64,${res.base64}`
+      testimonialMediaCache.set(testimonialId, url)
+      return url
+    } catch {
+      return null
+    } finally {
+      testimonialMediaInflight.delete(testimonialId)
+    }
+  })()
+  testimonialMediaInflight.set(testimonialId, p)
+  return p
+}
+
 /** Isi `rawPhotoUrl` foto-foto yang masih kosong lewat getPhoto (mode GAS).
  *  Foto lokal (data URL sudah terisi) dibiarkan apa adanya. Dipakai jalur
  *  yang butuh URL mentah: generator aset, sertifikat, Lightbox. */
@@ -66,4 +102,6 @@ export const resolveRegistrationPhotos = async (regs: Registration[]): Promise<R
 export const clearPhotoCache = (): void => {
   photoCache.clear()
   inflight.clear()
+  testimonialMediaCache.clear()
+  testimonialMediaInflight.clear()
 }

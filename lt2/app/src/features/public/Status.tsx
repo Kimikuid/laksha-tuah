@@ -7,7 +7,8 @@ import { downloadCertificate } from '../../lib/certificate'
 import { resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
 import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
-import { eventIg, eventWa, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateWaNumber } from '../../lib/utils'
+import { isInstagramPostUrl, normalizePostUrl, readFileAsDataUrl, resizeImageToJpeg, uploadTestimonialMediaToGas, validateTestimonialMediaFile } from '../../lib/gas'
+import { eventIg, eventWa, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateTestimonial, validateWaNumber } from '../../lib/utils'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration } from '../../types'
 
@@ -191,6 +192,140 @@ function WinnerSection({ res, query: _query, onRefresh }: { res: StatusLookupRes
           </div>
         </div>
       )}
+      {info.fulfillmentStatus === 'COMPLETED' && (
+        <WinnerTestimonialForm res={res} onRefresh={onRefresh} />
+      )}
+    </div>
+  )
+}
+
+/**
+ * Formulir "Kirim Testimoni" — hanya untuk pemenang yang hadiahnya sudah
+ * COMPLETED. Teks boleh kosong bila ada media; media (foto/video, maks.
+ * 10 MB) diunggah dulu lewat uploadTestimonialMedia lalu diserahkan
+ * referensinya ke submitWinnerTestimonial (server memvalidasi ulang:
+ * Winner COMPLETED, satu testimoni PENDING/APPROVED per pendaftaran,
+ * postUrl harus postingan/reel Instagram). Status testimoni dibaca dari
+ * lookup — PENDING/APPROVED menggantikan formulir dengan catatan.
+ */
+function WinnerTestimonialForm({ res, onRefresh }: { res: StatusLookupResult; onRefresh: () => Promise<void> }) {
+  const { submitWinnerTestimonial } = useStore()
+  const toast = useToast()
+  const info = res.winnerInfo
+  const [name, setName] = useState('')
+  const [body, setBody] = useState('')
+  const [postUrl, setPostUrl] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const [previewUrl, setPreviewUrl] = useState('')
+  const [error, setError] = useState('')
+  const [sending, setSending] = useState(false)
+  if (!info) return null
+  const status = info.testimonialStatus
+  if (status === 'PENDING') {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 sm:px-4">
+        <p className="flex items-center gap-1.5 text-[13px] font-bold text-amber-800 sm:text-sm"><Clock3 size={15} /> Testimoni menunggu persetujuan</p>
+        <p className="mt-1 text-[12px] leading-relaxed text-amber-800/80 sm:text-[13px]">Terima kasih! Testimoni Anda sedang ditinjau Owner dan akan tampil di halaman Testimoni setelah disetujui.</p>
+      </div>
+    )
+  }
+  if (status === 'APPROVED') {
+    return (
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 sm:px-4">
+        <p className="flex items-center gap-1.5 text-[13px] font-bold text-emerald-800 sm:text-sm"><CheckCircle2 size={15} /> Testimoni Anda sudah tampil</p>
+        <p className="mt-1 text-[12px] leading-relaxed text-emerald-800/80 sm:text-[13px]">Terima kasih sudah berbagi! Testimoni Anda bisa dilihat di halaman Testimoni.</p>
+        <Link to="/public/testimoni" className="mt-2 inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-800 underline sm:text-[13px]">Lihat halaman Testimoni</Link>
+      </div>
+    )
+  }
+  const onPickFile = (f: File | null) => {
+    setError('')
+    if (!f) { setFile(null); setPreviewUrl(''); return }
+    const check = validateTestimonialMediaFile(f)
+    if (!check.ok) { setError(check.message ?? 'File tidak valid.'); return }
+    setFile(f)
+    setPreviewUrl(URL.createObjectURL(f))
+  }
+  const submit = async () => {
+    const trimmedName = name.trim()
+    if (trimmedName.length < 2 || trimmedName.length > 100) { setError('Nama harus 2–100 karakter.'); return }
+    const trimmedBody = body.trim()
+    if (trimmedBody) {
+      const check = validateTestimonial(trimmedBody)
+      if (!check.ok) { setError(check.message ?? 'Testimoni tidak valid.'); return }
+    }
+    if (!trimmedBody && !file) { setError('Tulis testimoni atau lampirkan foto/video.'); return }
+    const normalizedUrl = postUrl ? normalizePostUrl(postUrl) : ''
+    if (normalizedUrl && !isInstagramPostUrl(normalizedUrl)) { setError('Link postingan harus berupa URL postingan atau reel Instagram (instagram.com/p/... atau /reel/...).'); return }
+    setError('')
+    setSending(true)
+    try {
+      let mediaRef: { mediaType: 'photo' | 'video'; mediaFileId: string; mediaMessageId: number; mediaChatId: number | string } | null = null
+      if (file) {
+        const check = validateTestimonialMediaFile(file)
+        if (!check.ok || !check.mediaType) { setError(check.message ?? 'File tidak valid.'); setSending(false); return }
+        const dataUrl = check.mediaType === 'photo' ? await resizeImageToJpeg(file) : await readFileAsDataUrl(file)
+        mediaRef = await uploadTestimonialMediaToGas(dataUrl, { registrationId: res.registration.id, eventId: res.registration.eventId, mediaType: check.mediaType, fileName: file.name })
+      }
+      const result = await submitWinnerTestimonial({
+        registrationId: res.registration.id,
+        eventId: res.registration.eventId,
+        name: trimmedName,
+        body: trimmedBody,
+        mediaType: mediaRef?.mediaType,
+        mediaFileId: mediaRef?.mediaFileId,
+        mediaMessageId: mediaRef?.mediaMessageId,
+        mediaChatId: mediaRef?.mediaChatId,
+        postUrl: normalizedUrl,
+      })
+      setSending(false)
+      if (!result.ok) { setError(result.message); return }
+      toast(result.message)
+      await onRefresh()
+    } catch (e) {
+      setSending(false)
+      setError(e instanceof Error ? e.message : 'Gagal mengirim testimoni.')
+    }
+  }
+  return (
+    <div className="rounded-xl border border-brand-200 bg-brand-50/60 px-3 py-3 sm:px-4">
+      <p className="flex items-center gap-1.5 text-[13px] font-bold text-brand-800 sm:text-sm"><MessageCircle size={15} /> Kirim Testimoni</p>
+      <p className="mt-1 text-[12px] leading-relaxed text-slate-600 sm:text-[13px]">
+        Hadiah sudah Anda terima — ceritakan pengalaman Anda! Testimoni bisa berupa tulisan, foto, atau video, dan akan tampil di halaman Testimoni setelah disetujui Owner.
+      </p>
+      <div className="mt-2.5 space-y-2">
+        <Input label="Nama Anda" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Ibu Sari" />
+        <Textarea label="Cerita Anda (opsional bila ada foto/video)" value={body} onChange={(e) => setBody(e.target.value)} placeholder="Ceritakan pengalaman mengikuti Laksha Tuah…" rows={3} />
+        <div>
+          <label className="mb-1 block text-[12px] font-semibold text-slate-700">Foto / video (opsional, maks. 10 MB)</label>
+          <input
+            type="file"
+            accept="image/*,video/*"
+            onChange={(e) => onPickFile(e.target.files?.[0] ?? null)}
+            className="w-full text-[12px] text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-brand-100 file:px-3 file:py-1.5 file:text-[12px] file:font-semibold file:text-brand-800"
+          />
+          {file && previewUrl && (
+            <div className="mt-2 flex items-start gap-2">
+              {file.type.startsWith('video/') ? (
+                <video src={previewUrl} controls className="h-24 w-auto rounded-lg border border-[var(--line)] object-contain" />
+              ) : (
+                <img src={previewUrl} alt="Pratinjau media testimoni" className="h-24 w-auto rounded-lg border border-[var(--line)] object-contain" />
+              )}
+              <div className="min-w-0">
+                <p className="break-words text-[12px] text-slate-600">{file.name}</p>
+                <Button size="sm" variant="ghost" className="mt-1" onClick={() => onPickFile(null)}>Hapus file</Button>
+              </div>
+            </div>
+          )}
+        </div>
+        <Input label="Link postingan Instagram Anda (opsional)" value={postUrl} onChange={(e) => setPostUrl(e.target.value)} placeholder="instagram.com/p/..." inputMode="url" />
+      </div>
+      {error && <p className="mt-2 text-[12px] font-medium text-rose-600" role="alert">{error}</p>}
+      <div className="mt-2.5">
+        <Button size="sm" onClick={() => void submit()} disabled={sending}>
+          {sending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {sending ? 'Mengirim…' : 'Kirim testimoni'}
+        </Button>
+      </div>
     </div>
   )
 }

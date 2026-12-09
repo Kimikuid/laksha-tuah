@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { ArrowDown, ArrowUp, Check, Eye, EyeOff, ImagePlus, MessagesSquare, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ExternalLink, Eye, EyeOff, ImagePlus, MessagesSquare, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
+import { TestimonialMedia } from '../../components/TestimonialMedia'
 import { resolveArtwork } from '../../lib/assetStore'
 import { formatDate, readFileAsDataURL, uid } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
@@ -448,6 +449,14 @@ export function Konten() {
                   </Badge>
                 </div>
                 <p className="mt-1 break-words text-xs leading-relaxed text-slate-600">“{t.quote}”</p>
+                {t.mediaType && (
+                  <TestimonialMedia testimonialId={t.id} mediaType={t.mediaType} alt={`Media testimoni ${t.name}`} withSession className="mt-2 h-48 w-full max-w-sm overflow-hidden rounded-xl bg-slate-100" />
+                )}
+                {t.postUrl && (
+                  <a href={t.postUrl} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1 text-[12px] font-semibold text-brand-700 underline">
+                    <ExternalLink size={12} /> Lihat postingan di akun pemenang
+                  </a>
+                )}
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {t.status !== 'APPROVED' && (
                     <Button size="sm" onClick={() => void run(t.id, () => setTestimonialStatus(t.id, 'APPROVED'))} disabled={busyId === t.id}><Check size={13} /> Setujui & tampilkan</Button>
@@ -509,7 +518,7 @@ export function Konten() {
         open={!!deleteTesti}
         onClose={() => setDeleteTesti(null)}
         title="Hapus testimoni ini?"
-        message={deleteTesti ? `Testimoni dari ${deleteTesti.name} akan dihapus permanen.` : ''}
+        message={deleteTesti ? `Testimoni dari ${deleteTesti.name} akan dihapus permanen${deleteTesti.mediaType ? ' beserta foto/videonya di Telegram' : ''}.` : ''}
         confirmLabel="Ya, hapus"
         danger
         onConfirm={async () => {

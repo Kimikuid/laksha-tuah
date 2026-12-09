@@ -26,6 +26,10 @@ export const GAS_MAX_PHOTO_SIDE = 1600
 export const GAS_JPEG_QUALITY = 0.8
 /** Batas Bot API Telegram: 20 MB per foto. */
 export const GAS_MAX_PHOTO_BYTES = 20 * 1024 * 1024
+/** Batas media testimoni (foto/video): 10 MB — sama dengan proksi getPhoto
+ *  (base64 ±13 MB, jauh di bawah batas respons doPost ±50 MB; di bawah
+ *  batas Bot API sendPhoto 10 MB & sendVideo 50 MB). */
+export const TESTIMONIAL_MEDIA_MAX_BYTES = 10 * 1024 * 1024
 
 /** Batas waktu satu panggilan GAS (M10): tanpa ini layar loading bisa menggantung selamanya bila koneksi menggantung. */
 export const GAS_REQUEST_TIMEOUT_MS = 30_000
@@ -261,6 +265,73 @@ export const uploadPhotoToGas = async (
     draftId: opts.draftId ?? '',
     childName: opts.childName ?? '',
     isPaymentProof: opts.isPaymentProof ?? false,
+  })
+}
+
+// --- Testimoni pemenang: media foto/video + link postingan IG ---
+
+/** Jenis video yang diterima untuk testimoni (yang umum dari HP). */
+export const TESTIMONIAL_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska']
+
+/** Validasi file media testimoni sebelum diunggah (murni — bisa diuji unit):
+ *  foto (image/*, nanti di-resize ke JPEG) atau video yang didukung,
+ *  ukuran maks. 10 MB. */
+export const validateTestimonialMediaFile = (file: { type: string; size: number }): { ok: boolean; mediaType?: 'photo' | 'video'; message?: string } => {
+  if (file.type.startsWith('image/')) {
+    if (file.size > TESTIMONIAL_MEDIA_MAX_BYTES) return { ok: false, message: 'Ukuran foto maksimal 10 MB.' }
+    return { ok: true, mediaType: 'photo' }
+  }
+  if (file.type.startsWith('video/')) {
+    if (!TESTIMONIAL_VIDEO_TYPES.includes(file.type)) return { ok: false, message: 'Format video harus MP4, MOV, atau WEBM.' }
+    if (file.size > TESTIMONIAL_MEDIA_MAX_BYTES) return { ok: false, message: 'Ukuran video maksimal 10 MB.' }
+    return { ok: true, mediaType: 'video' }
+  }
+  return { ok: false, message: 'File harus berupa foto atau video.' }
+}
+
+/** Normalisasi link postingan: buang spasi, tambah https:// bila belum ada skema (murni). */
+export const normalizePostUrl = (raw: string): string => {
+  const s = String(raw || '').trim()
+  if (!s) return ''
+  if (/^https?:\/\//i.test(s)) return s
+  return `https://${s}`
+}
+
+/** Link postingan/reel Instagram yang sah (murni — sama dengan server):
+ *  instagram.com/p/... atau /reel/...; profil saja tidak cukup. */
+export const isInstagramPostUrl = (url: string): boolean =>
+  /^https?:\/\/(www\.)?instagram\.com\/(p|reel)\/[A-Za-z0-9_-]+\/?(\?.*)?(#.*)?$/.test(String(url || '').trim())
+
+/** Baca file sebagai data URL (untuk video testimoni — dikirim apa adanya, tanpa resize). */
+export const readFileAsDataUrl = async (file: Blob): Promise<string> => {
+  if (typeof FileReader === 'undefined') throw new GasError('Browser tidak mendukung pembacaan file.')
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('Gagal membaca file.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+/**
+ * Unggah media testimoni pemenang (foto/video, maks. 10 MB) ke topik
+ * Telegram "Testimoni" via GAS. Hanya untuk Winner COMPLETED — server
+ * memvalidasi registrationId + eventId. Mengembalikan referensi media
+ * (tanpa URL) yang dipakai submitTestimonial; baris Testimonials baru
+ * dibuat saat submit, bukan di sini.
+ */
+export const uploadTestimonialMediaToGas = async (
+  dataUrlOrBase64: string,
+  opts: { registrationId: string; eventId: number; mediaType: 'photo' | 'video'; fileName?: string },
+): Promise<{ mediaType: 'photo' | 'video'; mediaFileId: string; mediaMessageId: number; mediaChatId: number | string }> => {
+  const base64 = dataUrlToBase64(dataUrlOrBase64)
+  if (!base64) throw new GasError('Data media tidak ditemukan.')
+  return gas<{ mediaType: 'photo' | 'video'; mediaFileId: string; mediaMessageId: number; mediaChatId: number | string }>('uploadTestimonialMedia', {
+    base64,
+    registrationId: opts.registrationId,
+    eventId: opts.eventId,
+    mediaType: opts.mediaType,
+    fileName: opts.fileName ?? (opts.mediaType === 'video' ? 'testimoni.mp4' : 'testimoni.jpg'),
   })
 }
 

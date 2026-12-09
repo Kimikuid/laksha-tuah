@@ -8,7 +8,7 @@ import type {
 import { createSeedState, makeCatalogPackages, makePackages, makeTemplates } from '../data/seed'
 import { buildBackupJson, buildSectionCsv, type ExportSection } from '../lib/exportData'
 import { hashPassword, hashRecoveryCode, randomPassword, randomRecoveryCode, randomSalt, verifyPassword } from '../lib/hash'
-import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, getGasSession, isGasEnabled, setGasSession } from '../lib/gas'
+import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, getGasSession, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession } from '../lib/gas'
 import {
   announcementToGasRow, applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap,
   catalogPackageCode, catalogPackageToGasRow, costItemToGasRow, createGasRow, eventCouponToGasRow, eventToGasRow,
@@ -197,6 +197,9 @@ export interface WinnerInfo {
   selectedPhotoId: string | null
   fulfillmentStatus: string
   trackingNumber: string | null
+  /** Status testimoni pemenang ini: '' (belum ada) / PENDING / APPROVED /
+   *  HIDDEN — dari lookupRegistration server (mode lokal: dari state). */
+  testimonialStatus: string
   addressSubmitted: boolean
   addressLocked: boolean
   addressSubmittedAt: string | null
@@ -356,7 +359,11 @@ interface StoreValue {
   /** Kirim testimoni publik (live) — di atas Testimonial lt2 (status
    *  PENDING) + mirror GAS Testimonials. */
   submitTestimonial: (input: { name: string; role: string; eventLabel: string; quote: string }) => Promise<ActionResult>
-  /** Hapus testimoni (live) — hapus lokal + mirror GAS deleteRow. */
+  /** Kirim testimoni pemenang (foto/video + link IG) dari Cek Status —
+   *  hanya Winner COMPLETED; server memvalidasi semuanya. */
+  submitWinnerTestimonial: (input: { registrationId: string; eventId: number; name: string; body: string; mediaType?: 'photo' | 'video'; mediaFileId?: string; mediaMessageId?: number; mediaChatId?: number | string; postUrl?: string }) => Promise<ActionResult>
+  /** Hapus testimoni (live) — hapus lokal + aksi GAS deleteTestimonial
+   *  (Owner saja; ikut menghapus pesan media di Telegram). */
   deleteTestimonial: (id: string) => Promise<ActionResult>
   setTestimonialStatus: (id: string, status: TestimonialStatus) => ActionResult | Promise<ActionResult>
   saveHomeConfig: (config: HomeConfig) => void
@@ -2309,6 +2316,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               selectedPhotoId: (serverInfo.selectedPhotoId as string | null) ?? null,
               fulfillmentStatus: String(serverInfo.fulfillmentStatus ?? 'PENDING'),
               trackingNumber: (serverInfo.trackingNumber as string | null) ?? null,
+              testimonialStatus: String(serverInfo.testimonialStatus ?? ''),
               addressSubmitted: !!serverInfo.addressSubmitted,
               addressLocked: serverInfo.fulfillmentStatus === 'COMPLETED',
               addressSubmittedAt: null,
@@ -2319,6 +2327,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               selectedPhotoId: primary.selectedPhotoId ?? null,
               fulfillmentStatus: primary.fulfillmentStatus,
               trackingNumber: primary.trackingNumber || null,
+              testimonialStatus: ((state.testimonials ?? []).find((t) => t.registrationId === r.id && t.status === 'PENDING')
+                ?? (state.testimonials ?? []).find((t) => t.registrationId === r.id && t.status === 'APPROVED'))?.status ?? '',
               addressSubmitted: primary.shippingSubmittedBy != null,
               addressLocked: primary.fulfillmentStatus === 'COMPLETED',
               addressSubmittedAt: primary.shippingSubmittedAt ?? null,
@@ -3767,13 +3777,65 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return { ok: true, message: 'Terima kasih! Testimoni Anda menunggu persetujuan Owner sebelum tampil.' }
     },
 
+    submitWinnerTestimonial: async (input) => {
+      // Validasi klien (cermin server — server tetap memvalidasi ulang
+      // tanpa percaya klien): teks boleh kosong bila ada media, wajib
+      // bermakna bila diisi; postUrl harus postingan/reel Instagram.
+      const body = input.body.trim()
+      if (body) {
+        const check = validateTestimonial(body)
+        if (!check.ok) return { ok: false, message: check.message ?? 'Testimoni tidak valid.' }
+      }
+      if (!body && !input.mediaFileId) return { ok: false, message: 'Tulis testimoni atau lampirkan foto/video.' }
+      const postUrl = input.postUrl ? normalizePostUrl(input.postUrl) : ''
+      if (postUrl && !isInstagramPostUrl(postUrl)) return { ok: false, message: 'Link postingan harus berupa URL postingan atau reel Instagram (instagram.com/p/... atau /reel/...).' }
+      if (isGasEnabled()) {
+        try {
+          await gas('submitTestimonial', {
+            registrationId: input.registrationId,
+            eventId: input.eventId,
+            name: input.name.trim(),
+            body,
+            mediaType: input.mediaType ?? '',
+            mediaFileId: input.mediaFileId ?? '',
+            mediaMessageId: input.mediaMessageId ?? '',
+            mediaChatId: input.mediaChatId ?? '',
+            postUrl,
+          })
+        } catch (e) {
+          const message = e instanceof Error ? e.message : 'Gagal mengirim testimoni.'
+          return { ok: false, message }
+        }
+      }
+      const event = state.events.find((e) => e.id === input.eventId)
+      setState((s) => ({
+        ...s,
+        testimonials: [...(s.testimonials ?? []), {
+          id: uid('tst'),
+          name: input.name.trim(),
+          role: 'Orang tua peserta',
+          eventLabel: event?.title ?? '',
+          quote: body,
+          status: 'PENDING',
+          createdAt: new Date().toISOString(),
+          mediaType: input.mediaType ?? '',
+          mediaFileId: input.mediaFileId,
+          postUrl: postUrl || undefined,
+          registrationId: input.registrationId,
+        }],
+      }))
+      return { ok: true, message: 'Terima kasih! Testimoni Anda menunggu persetujuan Owner sebelum tampil.' }
+    },
+
     deleteTestimonial: async (id) => {
       if (!(state.testimonials ?? []).some((t) => t.id === id)) {
         return { ok: false, message: 'Testimoni tidak ditemukan.' }
       }
       if (isGasEnabled()) {
         try {
-          await gas('deleteRow', { table: 'Testimonials', id }, { withSession: true })
+          // Aksi khusus (Owner saja): hapus baris + pesan media di
+          // Telegram — deleteRow generik tidak menghapus pesan media.
+          await gas('deleteTestimonial', { testimonialId: id }, { withSession: true })
         } catch (e) {
           const message = e instanceof Error ? e.message : 'Gagal menghapus testimoni.'
           setGasError(`Hapus testimoni gagal: ${message}`)
