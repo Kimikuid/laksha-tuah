@@ -54,6 +54,18 @@ export const dragFitDelta = (
   })
 }
 
+/**
+ * Zoom dari gestur pinch dua jari: skala jarak antar jari terhadap jarak
+ * awal. Dibatasi 100–300% seperti slider (clampPhotoFit). Jarak tidak
+ * valid → zoom awal (tanpa perubahan).
+ */
+export const pinchZoom = (startZoom: number, startDistance: number, distance: number): number => {
+  if (!Number.isFinite(startZoom) || !Number.isFinite(startDistance) || !Number.isFinite(distance) || startDistance <= 0 || distance <= 0) {
+    return clampPhotoFit({ ...defaultPhotoFit(), zoom: startZoom }).zoom
+  }
+  return clampPhotoFit({ ...defaultPhotoFit(), zoom: (startZoom * distance) / startDistance }).zoom
+}
+
 /** Pendaftaran pemilik satu desain (null bila tidak ditemukan). */
 export const registrationOfDesign = (state: AppState, design: GeneratedDesign): Registration | undefined =>
   state.registrations.find((r) => r.id === design.registrationId)

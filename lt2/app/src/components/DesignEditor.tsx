@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, RotateCcw } from 'lucide-react'
+import { Image as ImageIcon, Loader2, Move, Palette, RotateCcw, Type } from 'lucide-react'
 import { useStore } from '../store/store'
 import { Button, Input, Modal, useToast } from './ui'
 import { PhotoImg } from './PhotoImg'
 import {
-  buildEditRow, clampPhotoFit, defaultPhotoFit, dragFitDelta,
+  buildEditRow, clampPhotoFit, defaultPhotoFit, dragFitDelta, pinchZoom,
   registrationOfDesign, resolveEditDefaults, saveEditedDesign,
 } from '../lib/designEdit'
 import { effectiveTemplate, loadRenderSetup, renderRowPng, templateHasMaster, type RenderSetup } from '../lib/assetGenerator'
@@ -20,6 +20,9 @@ interface DesignEditorProps {
   /** Dipanggil setelah simpan berhasil (desain lama terganti). */
   onSaved?: () => void
 }
+
+/** Satu panel kontrol yang terbuka dalam satu waktu (tab bawah editor). */
+type EditorTab = 'foto' | 'posisi' | 'varian' | 'teks'
 
 /**
  * Live-edit hasil generate (v1).
@@ -45,9 +48,16 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewNonce, setPreviewNonce] = useState(0)
   const [saving, setSaving] = useState(false)
+  /** Panel kontrol yang sedang terbuka (satu dalam satu waktu). */
+  const [tab, setTab] = useState<EditorTab>('posisi')
   const setupRef = useRef<RenderSetup | null>(null)
   const dragRef = useRef<{ x: number; y: number; fit: PhotoFit } | null>(null)
   const previewBoxRef = useRef<HTMLDivElement | null>(null)
+  const previewImgRef = useRef<HTMLImageElement | null>(null)
+  /** Jari yang sedang menyentuh pratinjau (pointerId → posisi layar). */
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>())
+  /** Pinch dua jari yang sedang berjalan (jarak awal + zoom awal). */
+  const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(null)
   const designId = design?.id
 
   const aliveRef = useRef(true)
@@ -93,6 +103,10 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
     setPreviewNonce(0)
     setLoadingIds(new Set())
     setFailedIds(new Set())
+    setTab('posisi')
+    pointersRef.current.clear()
+    dragRef.current = null
+    pinchRef.current = null
     const owner = registrationOfDesign(state, design)
     if (!owner) { setReg(null); return }
     setReg(owner)
@@ -213,18 +227,58 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
     })
   }
 
-  const onDragStart = (e: React.PointerEvent) => {
+  // Tab yang tersedia untuk desain ini: Foto hanya bila peserta punya
+  // lebih dari satu foto; Varian hanya bila ada pilihan desain.
+  const tabs: { id: EditorTab; label: string; icon: typeof ImageIcon }[] = [
+    ...(reg && reg.photos.length > 1 ? [{ id: 'foto' as const, label: 'Foto', icon: ImageIcon }] : []),
+    { id: 'posisi' as const, label: 'Posisi', icon: Move },
+    ...(designs.length > 1 ? [{ id: 'varian' as const, label: 'Varian', icon: Palette }] : []),
+    { id: 'teks' as const, label: 'Teks', icon: Type },
+  ]
+  // Tab aktif harus selalu salah satu tab yang tersedia (mis. desain
+  // berganti saat tab lama tidak ada) — jatuh ke Posisi.
+  const activeTab: EditorTab = tabs.some((t) => t.id === tab) ? tab : 'posisi'
+  // Panel selain Foto nonaktif sampai pratinjau siap (foto utama termuat);
+  // panel Foto tetap aktif walau pratinjau belum siap (pemilih foto).
+  const panelDisabled = !row
+
+  /**
+   * Gestur pratinjau: satu jari = geser foto (drag), dua jari = pinch
+   * zoom. Jari dilacak per pointerId; jari kedua menghentikan drag dan
+   * memulai pinch (zoom dari jarak awal). Setelah pinch selesai, drag
+   * hanya mulai lagi dari sentuhan baru — satu jari yang tersisa harus
+   * diangkat dulu — supaya tidak memakai posisi awal yang basi.
+   * Pratinjau dihitung dari kotak gambar yang benar-benar tampil
+   * (object-contain bisa memberi ruang kosong di wadah), bukan wadah.
+   */
+  const onPointerDown = (e: React.PointerEvent) => {
     if (!row || !templateForEdit) return
     const box = setupRef.current?.photoBox
     if (!box) return
-    dragRef.current = { x: e.clientX, y: e.clientY, fit }
-    try { (e.target as HTMLElement).setPointerCapture?.(e.pointerId) } catch { /* abaikan */ }
+    try { previewBoxRef.current?.setPointerCapture?.(e.pointerId) } catch { /* abaikan */ }
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointersRef.current.size === 2) {
+      dragRef.current = null
+      const [a, b] = [...pointersRef.current.values()]
+      pinchRef.current = { startDist: Math.hypot(a.x - b.x, a.y - b.y), startZoom: fit.zoom }
+    } else if (pointersRef.current.size === 1) {
+      dragRef.current = { x: e.clientX, y: e.clientY, fit }
+    }
   }
-  const onDragMove = (e: React.PointerEvent) => {
+  const onPointerMove = (e: React.PointerEvent) => {
+    const pts = pointersRef.current
+    if (!pts.has(e.pointerId)) return
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const pinch = pinchRef.current
+    if (pinch && pts.size === 2) {
+      const [a, b] = [...pts.values()]
+      setFit({ zoom: pinchZoom(pinch.startZoom, pinch.startDist, Math.hypot(a.x - b.x, a.y - b.y)) })
+      return
+    }
     const drag = dragRef.current
     const box = setupRef.current?.photoBox
     if (!drag || !box || !templateForEdit) return
-    const rect = previewBoxRef.current?.getBoundingClientRect()
+    const rect = previewImgRef.current?.getBoundingClientRect() ?? previewBoxRef.current?.getBoundingClientRect()
     if (!rect || !rect.width || !rect.height) return
     const next = dragFitDelta(
       drag.fit, e.clientX - drag.x, e.clientY - drag.y,
@@ -233,7 +287,11 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
     )
     setEdit((prev) => ({ ...prev, photoFit: next }))
   }
-  const onDragEnd = () => { dragRef.current = null }
+  const onPointerEnd = (e: React.PointerEvent) => {
+    pointersRef.current.delete(e.pointerId)
+    dragRef.current = null
+    pinchRef.current = null
+  }
 
   const save = async () => {
     if (saving || psdPending) return
@@ -258,7 +316,7 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
   }
 
   return (
-    <Modal open onClose={onClose} title={`Edit — ${design.title}`} width="max-w-2xl">
+    <Modal open onClose={onClose} title={`Edit — ${design.title}`} width="max-w-2xl" fillHeight>
       {!editableType && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Jenis aset ini belum bisa diedit — live-edit v1 hanya untuk Frame Peserta dan Poster Pemenang.</p>
       )}
@@ -278,28 +336,28 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
         <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — pendaftaran atau foto aslinya tidak ditemukan (mungkin sudah dihapus).</p>
       )}
       {editableType && template && reg && reg.photos.length > 0 && (row || !selectedReady) && (
-        <div className="space-y-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
           {/* Foto utama gagal: pesan jelas + tombol coba-lagi (bukan loading tanpa akhir). */}
           {selectedFailed && (
-            <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">
+            <p className="shrink-0 rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">
               Foto utama gagal dimuat — mungkin koneksi lambat atau foto tidak tersedia.{' '}
               <button type="button" className="font-semibold underline" onClick={() => retryPhoto()}>Coba lagi</button>
             </p>
           )}
-          {/* Pratinjau live — geser foto langsung di sini. */}
+          {/* Pratinjau live — geser foto satu jari, cubit dua jari untuk zoom. */}
           <div
             ref={previewBoxRef}
-            className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
+            className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
             style={{ touchAction: 'none' }}
-            onPointerDown={onDragStart}
-            onPointerMove={onDragMove}
-            onPointerUp={onDragEnd}
-            onPointerCancel={onDragEnd}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerEnd}
+            onPointerCancel={onPointerEnd}
           >
             {previewUrl ? (
-              <img src={previewUrl} alt={`Pratinjau ${design.title}`} className="w-full" draggable={false} />
+              <img ref={previewImgRef} src={previewUrl} alt={`Pratinjau ${design.title}`} className="h-full w-full object-contain" draggable={false} />
             ) : (
-              <div className="flex h-48 flex-col items-center justify-center gap-2 px-4 text-center text-sm text-slate-400">
+              <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-sm text-slate-400">
                 {selectedLoading ? (
                   <>
                     <Loader2 size={18} className="animate-spin" />
@@ -322,98 +380,113 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
             )}
           </div>
           {previewError && (
-            <p className="text-xs text-rose-600">
+            <p className="shrink-0 text-xs text-rose-600">
               {previewError}{' '}
               <button type="button" className="font-semibold underline" onClick={() => setPreviewNonce((n) => n + 1)}>Coba lagi</button>
             </p>
           )}
-          <p className="text-[11px] text-slate-400">Geser foto langsung di pratinjau, atau pakai slider di bawah. Pratinjau diperbarui otomatis setiap perubahan.</p>
 
-          {/* Pilih foto — tetap aktif walau pratinjau belum siap, supaya
-           *  bisa pindah ke foto lain yang sudah termuat. Foto yang belum
-           *  siap tidak di-render lewat PhotoImg (akan memicu fetch
-           *  sendiri tanpa batas waktu dan berebut koneksi dengan foto
-           *  utama); slotnya menampilkan status per foto. */}
-          {reg.photos.length > 1 && (
-            <div>
-              <p className="mb-2 text-xs font-semibold text-slate-600">Foto peserta</p>
-              <div className="flex flex-wrap gap-2">
-                {reg.photos.map((p) => {
-                  const resolved = !!p.rawPhotoUrl
-                  const failed = failedIds.has(p.id)
-                  const loading = loadingIds.has(p.id)
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      disabled={loading}
-                      onClick={() => {
-                        if (resolved) setEdit((prev) => ({ ...prev, photoId: p.id }))
-                        else retryPhoto(p.id)
-                      }}
-                      className={`overflow-hidden rounded-lg border-2 ${edit.photoId === p.id ? 'border-brand-500' : 'border-transparent'} ${resolved ? '' : 'opacity-80'}`}
-                      title={resolved ? `Foto ${p.photoIndex}` : failed ? `Foto ${p.photoIndex} gagal dimuat — ketuk untuk coba lagi` : `Foto ${p.photoIndex} masih dimuat…`}
+          {/* Bar tab: satu panel terbuka dalam satu waktu. */}
+          <div role="tablist" aria-label="Panel edit" className="grid shrink-0 gap-1 rounded-xl bg-slate-100 p-1" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === t.id}
+                onClick={() => setTab(t.id)}
+                className={`flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold transition ${activeTab === t.id ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                <t.icon size={17} /> {t.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Panel aktif saja yang dirender — kontrol lain tidak tampil. */}
+          <div className="max-h-[30dvh] shrink-0 overflow-y-auto overscroll-contain">
+
+            {activeTab === 'foto' && (
+              <div>
+                <p className="mb-2 text-xs font-semibold text-slate-600">Foto peserta</p>
+                <div className="flex flex-wrap gap-2">
+                  {reg.photos.map((p) => {
+                    const resolved = !!p.rawPhotoUrl
+                    const failed = failedIds.has(p.id)
+                    const loading = loadingIds.has(p.id)
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={loading}
+                        onClick={() => {
+                          if (resolved) setEdit((prev) => ({ ...prev, photoId: p.id }))
+                          else retryPhoto(p.id)
+                        }}
+                        className={`overflow-hidden rounded-lg border-2 ${edit.photoId === p.id ? 'border-brand-500' : 'border-transparent'} ${resolved ? '' : 'opacity-80'}`}
+                        title={resolved ? `Foto ${p.photoIndex}` : failed ? `Foto ${p.photoIndex} gagal dimuat — ketuk untuk coba lagi` : `Foto ${p.photoIndex} masih dimuat…`}
+                      >
+                        {resolved ? (
+                          <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-16 w-14 object-cover" eager />
+                        ) : (
+                          <span className="flex h-16 w-14 flex-col items-center justify-center bg-slate-100 text-[10px] font-medium text-slate-500">
+                            {loading ? 'Memuat…' : failed ? 'Gagal' : 'Memuat…'}
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+            {activeTab === 'posisi' && (
+              <div className={panelDisabled ? 'pointer-events-none opacity-50' : undefined} aria-disabled={panelDisabled}>
+                <div className="space-y-3 rounded-xl bg-slate-50 p-3">
+                  <p className="text-xs font-semibold text-slate-600">Posisi foto</p>
+                  <p className="text-[11px] text-slate-400">Geser foto langsung di pratinjau (satu jari), atau cubit dua jari untuk zoom. Pratinjau diperbarui otomatis setiap perubahan.</p>
+                  <label className="block text-xs text-slate-600">
+                    Geser kiri–kanan: {Math.round(fit.dx * 100)}%
+                    <input type="range" min={-50} max={50} value={Math.round(fit.dx * 100)} onChange={(e) => setFit({ dx: Number(e.target.value) / 100 })} className="mt-1 h-8 w-full" />
+                  </label>
+                  <label className="block text-xs text-slate-600">
+                    Geser atas–bawah: {Math.round(fit.dy * 100)}%
+                    <input type="range" min={-50} max={50} value={Math.round(fit.dy * 100)} onChange={(e) => setFit({ dy: Number(e.target.value) / 100 })} className="mt-1 h-8 w-full" />
+                  </label>
+                  <label className="block text-xs text-slate-600">
+                    Zoom: {Math.round(fit.zoom * 100)}%
+                    <input type="range" min={100} max={300} value={Math.round(fit.zoom * 100)} onChange={(e) => setFit({ zoom: Number(e.target.value) / 100 })} className="mt-1 h-8 w-full" />
+                  </label>
+                </div>
+              </div>
+            )}
+            {activeTab === 'varian' && (
+              <div className={panelDisabled ? 'pointer-events-none opacity-50' : undefined} aria-disabled={panelDisabled}>
+                <p className="mb-2 text-xs font-semibold text-slate-600">Varian desain</p>
+                <div className="flex flex-wrap gap-2">
+                  {designs.map((d) => (
+                    <Button
+                      key={d.id}
+                      size="sm"
+                      variant={(edit.designId ?? design.designId) === d.id ? 'primary' : 'ghost'}
+                      onClick={() => setEdit((prev) => ({ ...prev, designId: d.id }))}
+                      className="min-h-11 px-4"
                     >
-                      {resolved ? (
-                        <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-14 w-12 object-cover" eager />
-                      ) : (
-                        <span className="flex h-14 w-12 flex-col items-center justify-center bg-slate-100 text-[10px] font-medium text-slate-500">
-                          {loading ? 'Memuat…' : failed ? 'Gagal' : 'Memuat…'}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
+                      {designLabelFor(d, template.layoutConfig)}
+                    </Button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-
-          {/* Kontrol edit — nonaktif sampai pratinjau siap (foto utama termuat). */}
-          <div className={row ? undefined : 'pointer-events-none opacity-50'} aria-disabled={!row}>
-          {/* Geser + zoom foto. */}
-          <div className="space-y-3 rounded-xl bg-slate-50 p-3">
-            <p className="text-xs font-semibold text-slate-600">Posisi foto</p>
-            <label className="block text-xs text-slate-600">
-              Geser kiri–kanan: {Math.round(fit.dx * 100)}%
-              <input type="range" min={-50} max={50} value={Math.round(fit.dx * 100)} onChange={(e) => setFit({ dx: Number(e.target.value) / 100 })} className="mt-1 w-full" />
-            </label>
-            <label className="block text-xs text-slate-600">
-              Geser atas–bawah: {Math.round(fit.dy * 100)}%
-              <input type="range" min={-50} max={50} value={Math.round(fit.dy * 100)} onChange={(e) => setFit({ dy: Number(e.target.value) / 100 })} className="mt-1 w-full" />
-            </label>
-            <label className="block text-xs text-slate-600">
-              Zoom: {Math.round(fit.zoom * 100)}%
-              <input type="range" min={100} max={300} value={Math.round(fit.zoom * 100)} onChange={(e) => setFit({ zoom: Number(e.target.value) / 100 })} className="mt-1 w-full" />
-            </label>
-          </div>
-
-          {/* Varian desain (hanya bila ada pilihan). */}
-          {designs.length > 1 && (
-            <div>
-              <p className="mb-2 text-xs font-semibold text-slate-600">Varian desain</p>
-              <div className="flex flex-wrap gap-2">
-                {designs.map((d) => (
-                  <Button
-                    key={d.id}
-                    size="sm"
-                    variant={(edit.designId ?? design.designId) === d.id ? 'primary' : 'ghost'}
-                    onClick={() => setEdit((prev) => ({ ...prev, designId: d.id }))}
-                  >
-                    {designLabelFor(d, template.layoutConfig)}
-                  </Button>
-                ))}
+            )}
+            {activeTab === 'teks' && (
+              <div className={panelDisabled ? 'pointer-events-none opacity-50' : undefined} aria-disabled={panelDisabled}>
+                <div className="flex flex-col gap-3">
+                  <Input label="Nama anak" value={nameValue} onChange={(e) => setTextOverride('nama_anak', e.target.value)} className="min-h-11" />
+                  <Input label="Nomor peserta" value={numberValue} onChange={(e) => setTextOverride('nomor_peserta', e.target.value)} className="min-h-11" />
+                </div>
               </div>
-            </div>
-          )}
-
-          {/* Override teks nama/nomor. */}
-          <div className="grid grid-cols-2 gap-3">
-            <Input label="Nama anak" value={nameValue} onChange={(e) => setTextOverride('nama_anak', e.target.value)} />
-            <Input label="Nomor peserta" value={numberValue} onChange={(e) => setTextOverride('nomor_peserta', e.target.value)} />
-          </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
             <Button size="sm" variant="ghost" disabled={!row} onClick={() => setEdit(resolveEditDefaults(state, design))}>
               <RotateCcw size={14} /> Reset perubahan
             </Button>
@@ -430,7 +503,7 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
             </div>
           </div>
           {psdPending && (
-            <p className="text-[11px] text-amber-700">Menunggu PSD hasil generate selesai dibuat sebelum menyimpan edit…</p>
+            <p className="shrink-0 text-[11px] text-amber-700">Menunggu PSD hasil generate selesai dibuat sebelum menyimpan edit…</p>
           )}
         </div>
       )}

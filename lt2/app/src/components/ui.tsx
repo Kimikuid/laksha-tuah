@@ -322,7 +322,7 @@ export const Toggle = ({ checked, onChange, label }: { checked: boolean; onChang
   </button>
 )
 
-export const Modal = ({ open, onClose, title, children, width = 'max-w-lg' }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: string }) => {
+export const Modal = ({ open, onClose, title, children, width = 'max-w-lg', fillHeight = false }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: string; fillHeight?: boolean }) => {
   const titleId = useId()
   useEffect(() => {
     if (!open) return
@@ -335,10 +335,13 @@ export const Modal = ({ open, onClose, title, children, width = 'max-w-lg' }: { 
   // tumpuk sendiri (animasi halaman), sehingga tanpa portal bilah navigasi
   // bawah ikut menimpa bagian bawah popup. Di level body, lapisan modal
   // menutupi seluruh layar termasuk navbar — seperti modal pada umumnya.
+  // fillHeight: panel hampir setinggi layar dan berlayout kolom (header
+  // tetap, isi mengisi sisa ruang) — dipakai editor layar penuh; isi yang
+  // mengatur scroll-nya sendiri, bukan panel.
   return createPortal(
     <div className="animate-fade fixed inset-0 z-50 flex items-end justify-center bg-brand-900/50 sm:items-center sm:p-4" onClick={onClose} role="presentation">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`animate-modal fit-scroll w-full ${width} max-h-[92dvh] overflow-y-auto rounded-t-[1.75rem] bg-white p-4 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] shadow-2xl sm:rounded-3xl sm:p-6`} onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-start justify-between gap-2 sm:mb-5">
+      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`animate-modal fit-scroll w-full ${width} ${fillHeight ? 'flex h-[92dvh] flex-col overflow-hidden' : 'max-h-[92dvh] overflow-y-auto'} rounded-t-[1.75rem] bg-white p-4 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] shadow-2xl sm:rounded-3xl sm:p-6`} onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex shrink-0 items-start justify-between gap-2 sm:mb-5">
           <h3 id={titleId} className="min-w-0 break-words font-display text-base font-bold [overflow-wrap:anywhere] sm:text-lg">{title}</h3>
           <button autoFocus onClick={onClose} aria-label="Tutup" className="app-press shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-brand-50 hover:text-brand-700"><X size={18} /></button>
         </div>

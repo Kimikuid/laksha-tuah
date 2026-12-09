@@ -34,6 +34,7 @@ import { buildFinance, costItemTotal } from '../src/lib/finance'
 import { buildSectionCsv } from '../src/lib/exportData'
 import { buildRows, buildRowsDetailed, effectiveTemplate, generateType, templateHasMaster } from '../src/lib/assetGenerator'
 import { clampPhotoFit, defaultPhotoFit, buildEditRow, saveEditedDesign, resolveEditDefaults, dragFitDelta, renderDesignPreview } from '../src/lib/designEdit'
+import * as designEditLib from '../src/lib/designEdit'
 import { GeneratedThumb } from '../src/components/GeneratedThumb'
 import { DesignEditor } from '../src/components/DesignEditor'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
@@ -845,6 +846,19 @@ test('live-edit: clampPhotoFit membatasi geser dan zoom', () => {
   )
 })
 
+test('live-edit: pinchZoom mengikuti rasio jarak jari dan dibatasi 100–300%', () => {
+  // Diakses lewat namespace supaya fail-before tidak memecahkan bundle
+  // (named import fungsi yang belum ada akan gagal saat build tes).
+  const pinchZoom = (designEditLib as unknown as { pinchZoom?: (startZoom: number, startDistance: number, distance: number) => number }).pinchZoom
+  assert.ok(typeof pinchZoom === 'function', 'pinchZoom harus diekspor dari designEdit')
+  assert.equal(pinchZoom(1, 100, 200), 2, 'jarak dua kali lipat → zoom 2x')
+  assert.equal(pinchZoom(2, 100, 150), 3, 'zoom tidak boleh lewat 300%')
+  assert.equal(pinchZoom(1, 100, 50), 1, 'zoom tidak boleh di bawah 100%')
+  assert.equal(pinchZoom(1.5, 100, 100), 1.5, 'jarak sama → zoom tetap')
+  assert.equal(pinchZoom(1, 0, 100), 1, 'jarak awal tidak valid → zoom awal')
+  assert.equal(pinchZoom(2, 100, 0), 2, 'jarak akhir tidak valid → zoom awal')
+})
+
 test('live-edit: render dengan photoFit menggeser dan memperbesar foto di kanvas', async () => {
   const psd = loadMasterPsd(masterV2Bytes)
   const values: Record<string, string> = {}
@@ -1107,6 +1121,8 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
       const maroonDraws = drawsOf()
       assert.ok(maroonDraws.length > 0, 'pratinjau awal harus menggambar foto')
       // Langkah uji live: ganti varian Maroon → Pink + zoom 200%.
+      // Panel varian/posisi kini di balik tab — buka tabnya dulu.
+      await clickEditorTab(r, 'Varian')
       photoDraws.length = 0
       const pinkBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).trim() === 'Pink')
       assert.ok(pinkBtn, 'tombol varian Pink harus ada')
@@ -1119,6 +1135,7 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
       assert.ok(pinkDraws.length > 0, 'pratinjau Pink harus menggambar foto')
       assert.notDeepEqual(pinkDraws, maroonDraws, 'ganti varian harus mengubah gambar pratinjau (master berbeda)')
       photoDraws.length = 0
+      await clickEditorTab(r, 'Posisi')
       const zoomInput = r.root.findAllByType('input').find((i: any) => i.props.type === 'range' && i.props.min === 100 && i.props.max === 300)
       assert.ok(zoomInput, 'slider zoom harus ada')
       await act(async () => {
@@ -1329,6 +1346,16 @@ const waitEditorPreview = async (r: any, timeoutMs = 10000) => {
   }
 }
 
+/** Ketuk tab editor (Foto/Posisi/Varian/Teks) pada DesignEditor yang sudah ter-mount. */
+const clickEditorTab = async (r: any, label: string) => {
+  const btn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).trim() === label)
+  assert.ok(btn, `tab ${label} harus ada`)
+  await act(async () => {
+    btn.props.onClick()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  })
+}
+
 test('gasPhoto: fetchPhotoDataUrlTimed mengembalikan null saat foto tak kunjung selesai, dan retry sesudahnya berhasil', async () => {
   clearPhotoCache()
   let calls = 0
@@ -1375,6 +1402,8 @@ test('editor progresif: pratinjau tampil begitu foto utama siap meski foto lain 
         )
       })
       await waitEditorPreview(r, 15000)
+      // Penanda memuat per foto kini ada di panel Foto — buka tabnya dulu.
+      await clickEditorTab(r, 'Foto')
       // Saat pratinjau pertama tampil, foto lain harus masih tertunda:
       // teks loading lama (blokir semua foto) sudah hilang, tapi penanda
       // memuat per foto lain masih ada.
@@ -1439,6 +1468,82 @@ test('editor progresif: foto utama gagal menampilkan tombol coba-lagi, dan retry
       })
       await waitEditorPreview(r)
       assert.equal(primaryAttempts, 2, 'klik coba-lagi harus mencoba lagi foto utama')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
+test('live-edit: editor baru hanya menampilkan satu panel per tab', async () => {
+  const { state, cinta } = gasModeEditorState()
+  const design = editorDesignFor(cinta)
+  await withPhotoFetch(() => ({ delayMs: 0, ok: true }), async () => {
+    remountWith(state)
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(state))
+    let r: any
+    try {
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset']}>
+            <StoreProvider><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+      })
+      await waitEditorPreview(r, 15000)
+      // Default: panel Posisi saja — panel lain tidak tampil.
+      let text = rootText(r.root)
+      assert.ok(text.includes('Posisi foto'), 'panel Posisi harus tampil saat editor dibuka')
+      assert.ok(!text.includes('Varian desain'), 'panel Varian tidak boleh tampil bersama Posisi')
+      assert.ok(!text.includes('Nama anak'), 'panel Teks tidak boleh tampil bersama Posisi')
+      assert.ok(!text.includes('Foto peserta'), 'panel Foto tidak boleh tampil bersama Posisi')
+      // Tab Varian → hanya panel Varian.
+      await clickEditorTab(r, 'Varian')
+      text = rootText(r.root)
+      assert.ok(text.includes('Varian desain'), 'panel Varian harus tampil setelah tab Varian diketuk')
+      assert.ok(!text.includes('Posisi foto'), 'panel Posisi harus hilang setelah pindah tab')
+      // Tab Teks → hanya panel Teks.
+      await clickEditorTab(r, 'Teks')
+      text = rootText(r.root)
+      assert.ok(text.includes('Nama anak'), 'panel Teks harus tampil setelah tab Teks diketuk')
+      assert.ok(!text.includes('Varian desain'), 'panel Varian harus hilang setelah pindah tab')
+      // Tab Foto → hanya panel Foto (pemilih foto peserta).
+      await clickEditorTab(r, 'Foto')
+      text = rootText(r.root)
+      assert.ok(text.includes('Foto peserta'), 'panel Foto harus tampil setelah tab Foto diketuk')
+      assert.ok(!text.includes('Nama anak'), 'panel Teks harus hilang setelah pindah tab')
+      // Target sentuh tab: min 44px (min-h-11).
+      const fotoTab = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).trim() === 'Foto')
+      assert.ok(String(fotoTab.props.className).includes('min-h-11'), 'tombol tab harus setinggi min 44px')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
+test('live-edit: tombol Simpan nonaktif saat PSD desain masih pending', async () => {
+  const { state, cinta } = gasModeEditorState()
+  const design: GeneratedDesign = { ...editorDesignFor(cinta), psdStatus: 'pending' }
+  await withPhotoFetch(() => ({ delayMs: 0, ok: true }), async () => {
+    remountWith(state)
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(state))
+    let r: any
+    try {
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset']}>
+            <StoreProvider><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+      })
+      await waitEditorPreview(r, 15000)
+      const saveBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan'))
+      assert.ok(saveBtn, 'tombol Simpan harus ada')
+      assert.equal(saveBtn.props.disabled, true, 'Simpan harus nonaktif saat PSD pending')
+      assert.ok(rootText(r.root).includes('Menunggu PSD'), 'penanda menunggu PSD harus tampil')
     } finally {
       if (r) act(() => { r.unmount() })
       resetDemo()
