@@ -278,15 +278,16 @@ export function FabricDesignEditor({ design, onClose, onSaved }: FabricDesignEdi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [designId, row, templateForEdit, previewNonce])
 
-  if (!design) return null
-
-  const liveDesign = (state.generatedDesigns ?? []).find((d) => d.id === design.id) ?? design
-  const psdPending = liveDesign.psdStatus === 'pending'
-  const editableType = design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME'
+  // Nilai turunan di bawah ini harus aman saat design=null (editor
+  // tertutup): parent selalu me-render komponen ini tanpa kondisional,
+  // jadi semua hook di atas dan di bawah harus jalan di setiap render.
+  const liveDesign = design ? ((state.generatedDesigns ?? []).find((d) => d.id === design.id) ?? design) : null
+  const psdPending = liveDesign?.psdStatus === 'pending'
+  const editableType = design?.templateType === 'PARTICIPANT_FRAME' || design?.templateType === 'WINNER_SINGLE_FRAME'
   const fit = edit.photoFit ?? defaultPhotoFit()
   const setFit = (patch: Partial<PhotoFit>) =>
     setEdit((prev) => ({ ...prev, photoFit: clampPhotoFit({ ...(prev.photoFit ?? defaultPhotoFit()), ...patch }, minZoomRef.current) }))
-  const designs = template ? visibleDesignsForType(design.templateType, template.layoutConfig) : []
+  const designs = template && design ? visibleDesignsForType(design.templateType, template.layoutConfig) : []
   // Nilai nama/nomor: dari baris render bila sudah ada; sebelum foto utama
   // siap, pakai data pendaftaran (nilainya sama — baris juga dari sana).
   const nameValue = edit.textOverrides?.nama_anak ?? row?.values['nama_anak'] ?? reg?.childFullName ?? ''
@@ -505,7 +506,7 @@ export function FabricDesignEditor({ design, onClose, onSaved }: FabricDesignEdi
   }, [previewUrl])
 
   const save = async () => {
-    if (saving || psdPending) return
+    if (!design || saving || psdPending) return
     setSaving(true)
     try {
       const res = await saveEditedDesign(state, design, edit, {
@@ -525,6 +526,12 @@ export function FabricDesignEditor({ design, onClose, onSaved }: FabricDesignEdi
       setSaving(false)
     }
   }
+
+  // Early return HARUS di sini, setelah SEMUA hook — bukan di atas.
+  // Regresi 2026-12-09: return sebelum 5 hook di bawah (2 useCallback +
+  // 3 useEffect) membuat jumlah hook berubah saat design null → terisi,
+  // React #310 melempar dan seluruh app crash saat user klik Edit.
+  if (!design) return null
 
   return (
     <Modal open onClose={onClose} title={`Edit — ${design.title}`} width="max-w-2xl" fillHeight>

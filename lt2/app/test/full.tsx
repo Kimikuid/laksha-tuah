@@ -1524,6 +1524,71 @@ test('fabric-fusion: Simpan dari editor Fabric menghasilkan PSD yang sama dengan
   })
 })
 
+test('fabric-fusion: editor yang di-mount dengan design=null lalu dibuka tidak crash (React #310)', async () => {
+  await withMasterFetch(async () => {
+    resetDemoWithMasters()
+    const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+    act(() => { store.markPosted(cinta.id) })
+    const job = await waitForAutoGenerateJob(`frame:${cinta.id}`, ['ready'])
+    assert.equal(job.status, 'ready')
+    const design = (store.state.generatedDesigns ?? []).find((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)!
+    await waitForDesignPsd(design.id)
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
+    const fabricStub = (fabricModule as unknown as { __lastCanvas?: () => any; __resetLastCanvas?: () => void })
+    fabricStub.__resetLastCanvas?.()
+    // Elemen editor dengan design yang bisa diganti — meniru parent
+    // (AsetPeserta) yang selalu me-render editor dengan design=null saat
+    // tertutup, lalu design terisi saat user klik Edit.
+    const renderEditor = (d: typeof design | null) => (
+      <MemoryRouter initialEntries={['/admin/aset']}>
+        <StoreProvider><ToastProvider><FabricDesignEditor design={d} onClose={() => {}} /></ToastProvider></StoreProvider>
+      </MemoryRouter>
+    )
+    let r: any
+    try {
+      await act(async () => {
+        r = TR.create(renderEditor(null), { createNodeMock: testNodeMock })
+      })
+      // Saat tertutup editor tidak merender apa pun — tapi semua hook harus
+      // sudah jalan, supaya update ke desain tidak mengubah jumlah hook.
+      assert.equal(r.root.findAllByType('canvas').length, 0, 'editor tertutup (design=null) tidak boleh merender kanvas')
+      await act(async () => {
+        r.update(renderEditor(design))
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      // Bila hook di bawah early return tidak jalan saat null, React
+      // melempar #310 ("Rendered more hooks than during the previous
+      // render") pada update di atas dan test ini gagal di situ.
+      const waitPreview = async () => {
+        const deadline = Date.now() + 15000
+        for (;;) {
+          const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
+          if (found.length > 0) return found
+          if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil setelah dibuka')
+          await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+        }
+      }
+      const waitFabricCanvas = async () => {
+        const deadline = Date.now() + 15000
+        for (;;) {
+          const c = fabricStub.__lastCanvas?.()
+          if (c) return c
+          if (Date.now() > deadline) throw new Error('Kanvas Fabric tidak kunjung dibuat setelah editor dibuka')
+          await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+        }
+      }
+      await waitPreview()
+      const canvas = await waitFabricCanvas()
+      assert.ok(canvas, 'kanvas Fabric harus dibuat setelah editor dibuka dari null')
+      assert.equal(r.root.findAllByType('canvas').length, 1, 'editor harus merender tepat satu elemen kanvas (Fabric)')
+      assert.equal(canvas.getObjects().length, 1, 'kanvas Fabric harus punya satu rect seleksi foto')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
 test('live-edit: download frame per foto menampilkan toast sukses dan status terlihat saat membuat', async () => {
   await withMasterFetch(async () => {
     resetDemoWithMasters()
