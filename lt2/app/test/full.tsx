@@ -7,7 +7,7 @@ import type { ReactElement } from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
 import { StoreProvider, useStore, type StatusLookupResult } from '../src/store/store'
 import { GasHydrationGate, RequireStaff } from '../src/App'
-import { Accordion, AnimatedNumber, Button, Modal, Select, ToastProvider } from '../src/components/ui'
+import { Accordion, AnimatedNumber, Button, Lightbox as UiLightbox, Modal, Select, ToastProvider } from '../src/components/ui'
 import { RoleSwitcher } from '../src/components/RoleSwitcher'
 import { Login } from '../src/features/Login'
 import { Layout, RoleSwitch } from '../src/components/Layout'
@@ -24,7 +24,7 @@ import {
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile } from '../src/lib/gas'
-import { fetchTestimonialMediaDataUrl } from '../src/lib/gasPhoto'
+import { clearPhotoCache, fetchPhotoDataUrlTimed, fetchTestimonialMediaDataUrl, PHOTO_LOAD_TIMEOUT_MS } from '../src/lib/gasPhoto'
 import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasTestimonialToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId, testimonialToGasRow } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx, clearBundledMasterBytesCache } from '../src/lib/canvasEngine'
@@ -1234,6 +1234,218 @@ test('live-edit: download frame per foto menampilkan toast sukses dan status ter
   })
 })
 
+// --- Editor progresif: pratinjau tidak menunggu semua foto -----------------
+// Regresi laporan user 2026-12-09: editor Hasil Generate "stuck" di
+// "Memuat foto peserta…" karena menunggu SEMUA foto peserta selesai
+// dimuat lewat getPhoto (di HP dengan koneksi lambat, 10 foto bisa
+// bermenit-menit), padahal pratinjau hanya butuh SATU foto — foto yang
+// dipakai desain itu. Editor baru memuat foto utama dulu, foto lain
+// menyusul di latar belakang, dengan timeout per foto + tombol coba-lagi.
+
+/** Fetch gabungan untuk tes editor progresif: master PSD bawaan + aksi GAS
+ *  getPhoto dengan perilaku per foto (langsung / tertunda / gagal). */
+const withPhotoFetch = async (
+  behavior: (photoId: string) => { delayMs: number; ok: boolean },
+  fn: () => Promise<void>,
+) => {
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  clearGasSession()
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown, init?: { body?: string }) => {
+    const u = String(url)
+    if (u.includes('master-sadar-kamera-v2.psd')) return { ok: true, arrayBuffer: async () => masterV2Bytes }
+    if (u.includes('master-frame-peserta-pink.psd')) return { ok: true, arrayBuffer: async () => pinkBytes }
+    if (u.includes('master-winner-single-frame.psd')) return { ok: true, arrayBuffer: async () => winnerMasterBytes }
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    if (body.action === 'getPhoto') {
+      const b = behavior(String(body.photoId))
+      return {
+        json: async () => {
+          if (b.delayMs) await new Promise((resolve) => setTimeout(resolve, b.delayMs))
+          return b.ok
+            ? { ok: true, photoId: body.photoId, mimeType: 'image/jpeg', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }
+            : { ok: false, error: 'Foto tidak bisa diambil dari Telegram.' }
+        },
+      }
+    }
+    return { json: async () => ({ ok: true, items: [] }) }
+  }
+  try { await fn() } finally {
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+    clearPhotoCache()
+  }
+}
+
+/** Teks seluruh pohon render termasuk isi portal Modal (toJSON tidak
+ *  mencakup portal — DesignEditor dirender lewat createPortal ke body). */
+const rootText = (node: any): string => {
+  if (typeof node === 'string') return node
+  if (Array.isArray(node)) return node.map(rootText).join('')
+  if (node && typeof node === 'object') {
+    if (Array.isArray(node.children)) return rootText(node.children)
+    if (node.props && 'children' in node.props) return rootText(node.props.children)
+  }
+  return ''
+}
+
+/** State demo dengan master terpasang + foto Cinta TANPA rawPhotoUrl
+ *  (mode GAS: editor harus mengambilnya lewat getPhoto). */
+const gasModeEditorState = () => {
+  const s = demoStateWithInstalledMasters()
+  const cinta = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  cinta.photos = cinta.photos.map((p) => ({ ...p, rawPhotoUrl: undefined }))
+  return { state: s, cinta }
+}
+
+/** Desain frame foto-1 Cinta untuk tes editor (tanpa generate dulu). */
+const editorDesignFor = (cinta: Registration): GeneratedDesign => ({
+  id: 'gen_prog', eventId: cinta.eventId, registrationId: cinta.id,
+  templateType: 'PARTICIPANT_FRAME', variant: `${cinta.id}-foto-1`,
+  title: `${cinta.childFullName} · Foto 1`, pngKey: 'uji-png',
+  createdAt: '2026-03-02T00:00:00.000Z',
+})
+
+/** Tunggu pratinjau editor tampil (img stub data:image/png;base64,AAAA). */
+const waitEditorPreview = async (r: any, timeoutMs = 10000) => {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
+    if (found.length > 0) return found
+    if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+  }
+}
+
+test('gasPhoto: fetchPhotoDataUrlTimed mengembalikan null saat foto tak kunjung selesai, dan retry sesudahnya berhasil', async () => {
+  clearPhotoCache()
+  let calls = 0
+  await withPhotoFetch(() => {
+    calls += 1
+    // Panggilan pertama menggantung (json selesai 5 dtk lagi); sesudahnya langsung.
+    return calls === 1 ? { delayMs: 5000, ok: true } : { delayMs: 0, ok: true }
+  }, async () => {
+    const started = Date.now()
+    const first = await fetchPhotoDataUrlTimed('photo-timeout-uji', 60)
+    assert.equal(first, null, 'foto yang timeout harus null')
+    assert.ok(Date.now() - started < 1000, 'timeout harus terjadi cepat (bukan menunggu 5 dtk)')
+    // Retry harus mengirim request baru (bukan menunggu janji lama): bila
+    // entri inflight janji lama tidak dibersihkan, panggilan ini ikut
+    // menunggu 5 dtk dan assert di bawah gagal.
+    const started2 = Date.now()
+    const second = await fetchPhotoDataUrlTimed('photo-timeout-uji', 5000)
+    assert.ok(typeof second === 'string' && second.startsWith('data:image/jpeg;base64,'), 'retry sesudah timeout harus berhasil')
+    assert.ok(Date.now() - started2 < 1000, 'retry harus cepat (request baru, bukan janji lama)')
+    assert.equal(PHOTO_LOAD_TIMEOUT_MS, 30_000, 'batas default timeout foto harus 30 dtk')
+  })
+})
+
+test('editor progresif: pratinjau tampil begitu foto utama siap meski foto lain masih tertunda', async () => {
+  const { state, cinta } = gasModeEditorState()
+  const design = editorDesignFor(cinta)
+  await withPhotoFetch((photoId) => {
+    // Foto utama (foto-1) langsung; foto lain tertunda 12 dtk (pratinjau
+    // di Node bisa butuh beberapa detik — margin harus longgar).
+    const idx = cinta.photos.findIndex((p) => p.id === photoId)
+    return idx === 0 ? { delayMs: 0, ok: true } : { delayMs: 12000, ok: true }
+  }, async () => {
+    remountWith(state)
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(state))
+    let r: any
+    const started = Date.now()
+    try {
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset']}>
+            <StoreProvider><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+      })
+      await waitEditorPreview(r, 15000)
+      // Saat pratinjau pertama tampil, foto lain harus masih tertunda:
+      // teks loading lama (blokir semua foto) sudah hilang, tapi penanda
+      // memuat per foto lain masih ada.
+      const text = rootText(r.root)
+      assert.ok(!text.includes('Memuat foto peserta…'), 'teks loading lama (blokir semua foto) harus sudah hilang')
+      assert.ok(text.includes('Memuat'), 'foto lain yang masih dimuat harus ditandai memuat')
+      assert.ok(Date.now() - started < 12000, 'pratinjau harus tampil sebelum foto lain selesai (12 dtk)')
+      // Setelah foto lain selesai, pemilih foto harus lengkap (tak ada lagi
+      // penanda memuat).
+      const deadline = Date.now() + 30000
+      for (;;) {
+        if (!rootText(r.root).includes('Memuat')) break
+        if (Date.now() > deadline) throw new Error('Foto lain tidak kunjung selesai dimuat')
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
+test('editor progresif: foto utama gagal menampilkan tombol coba-lagi, dan retry menampilkan pratinjau', async () => {
+  const { state, cinta } = gasModeEditorState()
+  const design = editorDesignFor(cinta)
+  let primaryAttempts = 0
+  await withPhotoFetch((photoId) => {
+    const idx = cinta.photos.findIndex((p) => p.id === photoId)
+    if (idx === 0) {
+      primaryAttempts += 1
+      // Percobaan pertama foto utama gagal; retry berhasil.
+      return primaryAttempts === 1 ? { delayMs: 0, ok: false } : { delayMs: 0, ok: true }
+    }
+    return { delayMs: 0, ok: true }
+  }, async () => {
+    remountWith(state)
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(state))
+    let r: any
+    try {
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset']}>
+            <StoreProvider><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+      })
+      // Tunggu tombol coba-lagi tampil.
+      const deadline = Date.now() + 10000
+      let retryBtn: any
+      for (;;) {
+        retryBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Coba lagi'))
+        if (retryBtn) break
+        if (Date.now() > deadline) throw new Error('Tombol coba-lagi tidak kunjung tampil')
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
+      assert.ok(rootText(r.root).includes('Foto utama gagal dimuat'), 'pesan gagal foto utama harus tampil')
+      assert.equal(primaryAttempts, 1, 'foto utama baru dicoba sekali sebelum retry')
+      await act(async () => {
+        await retryBtn.props.onClick()
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      })
+      await waitEditorPreview(r)
+      assert.equal(primaryAttempts, 2, 'klik coba-lagi harus mencoba lagi foto utama')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
 test('createEvent dengan duplicateFrom menyalin paket dan template dengan id unik', () => {
   resetDemo()
   act(() => store.createEvent(5, 'Keluarga', 3))
@@ -1590,7 +1802,7 @@ const testNodeMock = () => ({
     }
     return { style: {}, setAttribute() {}, click() { graphics.push('click') }, remove() {} }
   },
-  body: { nodeType: 1, children: [] as unknown[], appendChild() {}, removeChild() {}, createNodeMock: testNodeMock },
+  body: { nodeType: 1, style: {}, children: [] as unknown[], appendChild() {}, removeChild() {}, createNodeMock: testNodeMock },
   addEventListener() {},
   removeEventListener() {},
 }
@@ -3422,21 +3634,109 @@ test('submitWinnerTestimonial (lokal): tolak tanpa isi, tolak link buruk, terima
 })
 
 test('Lightbox: fullscreen dengan counter dan navigasi', () => {
-  const html = renderToString(
-    <Lightbox
-      photos={[
-        { src: 'foto-1.jpg', alt: 'Foto 1' },
-        { src: 'foto-2.jpg', alt: 'Foto 2' },
-        { src: 'foto-3.jpg', alt: 'Foto 3' },
-      ]}
-      index={0}
-      onClose={() => {}}
-    />,
-  )
-  assert.ok(html.includes('1 / 3'), 'counter Lightbox tidak ada')
-  assert.ok(html.includes('Foto sebelumnya'), 'tombol sebelumnya tidak ada')
-  assert.ok(html.includes('Foto berikutnya'), 'tombol berikutnya tidak ada')
-  assert.ok(html.includes('Tutup'), 'tombol tutup tidak ada')
+  // Lightbox live memakai createPortal ke document.body — server renderer
+  // menolak portal, jadi dicek lewat test renderer (pola yang sama dengan
+  // tes Modal di bawah).
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let renderer: any
+  act(() => {
+    renderer = TR.create(
+      <Lightbox
+        photos={[
+          { src: 'foto-1.jpg', alt: 'Foto 1' },
+          { src: 'foto-2.jpg', alt: 'Foto 2' },
+          { src: 'foto-3.jpg', alt: 'Foto 3' },
+        ]}
+        index={0}
+        onClose={() => {}}
+      />,
+      { createNodeMock: testNodeMock },
+    )
+  })
+  const dialog = renderer.root.findByProps({ role: 'dialog' })
+  assert.ok(textOf(dialog).includes('1 / 3'), 'counter Lightbox tidak ada')
+  assert.ok(dialog.findByProps({ 'aria-label': 'Foto sebelumnya' }), 'tombol sebelumnya tidak ada')
+  assert.ok(dialog.findByProps({ 'aria-label': 'Foto berikutnya' }), 'tombol berikutnya tidak ada')
+  assert.ok(dialog.findByProps({ 'aria-label': 'Tutup' }), 'tombol tutup tidak ada')
+  act(() => renderer.unmount())
+})
+
+test('Lightbox (hasil generate): portal ke document.body, z di atas nav, caption safe-area', () => {
+  // Akar tabrakan dengan nav bawah: Lightbox dirender di dalam <main> yang
+  // punya stacking context sendiri (animasi halaman .animate-page), sehingga
+  // fixed z-[70] terjebak di dalamnya dan nav (sibling setelah main) ikut
+  // ter-gambar di atas overlay. Portal ke body + z-[100] memperbaikinya.
+  // (Test renderer tidak memanggil appendChild DOM — ia menempelkan anak
+  // portal ke `children` wadahnya — jadi portal dibuktikan lewat
+  // pertumbuhan `document.body.children`.)
+  const doc = (globalThis as any).document
+  const bodyChildren = doc.body.children as unknown[]
+  const before = bodyChildren.length
+  let renderer: any
+  try {
+    act(() => {
+      renderer = TR.create(
+        <Lightbox
+          photos={[{ src: 'foto-1.jpg', alt: 'Foto 1', caption: 'Hasil generate — Uji Foto 01 · Foto 1' }]}
+          index={0}
+          onClose={() => {}}
+        />,
+        { createNodeMock: testNodeMock },
+      )
+    })
+    assert.ok(bodyChildren.length > before, 'Lightbox harus dirender lewat portal ke document.body, bukan di dalam <main>')
+    const dialog = renderer.root.findByProps({ role: 'dialog' })
+    const cls = String((dialog.props as any).className ?? '')
+    assert.ok(cls.includes('z-[100]'), `Lightbox harus di atas nav/sheet (z-[100]), dapat: ${cls}`)
+    const divs = renderer.root.findAllByType('div')
+    assert.ok(
+      divs.some((d: any) => String(d.props.className ?? '').includes('safe-area-inset-bottom')),
+      'caption Lightbox harus punya padding bawah safe-area supaya tidak menumpuk nav',
+    )
+  } finally {
+    bodyChildren.length = before
+    if (renderer) act(() => renderer.unmount())
+  }
+})
+
+test('Lightbox ui (Galeri/Cek Status): portal ke document.body, z di atas nav', () => {
+  // Lightbox kedua di ui.tsx dipakai Galeri, Verifikasi, Daftar, Cek Status
+  // — sama-sama dirender di dalam <main> dan kena tabrakan yang sama.
+  const doc = (globalThis as any).document
+  const bodyChildren = doc.body.children as unknown[]
+  const before = bodyChildren.length
+  let renderer: any
+  try {
+    act(() => {
+      renderer = TR.create(
+        <UiLightbox
+          images={[{ src: 'foto-1.jpg', alt: 'Foto 1', caption: 'Keterangan foto' }]}
+          index={0}
+          onClose={() => {}}
+          onIndex={() => {}}
+        />,
+        { createNodeMock: testNodeMock },
+      )
+    })
+    assert.ok(bodyChildren.length > before, 'Lightbox ui harus dirender lewat portal ke document.body, bukan di dalam <main>')
+    const dialog = renderer.root.findByProps({ role: 'dialog' })
+    const cls = String((dialog.props as any).className ?? '')
+    assert.ok(cls.includes('z-[100]'), `Lightbox ui harus di atas nav/sheet (z-[100]), dapat: ${cls}`)
+    const ps = renderer.root.findAllByType('p')
+    assert.ok(
+      ps.some((p: any) => String(p.props.className ?? '').includes('safe-area-inset-bottom')),
+      'caption Lightbox ui harus punya padding bawah safe-area supaya tidak menumpuk nav',
+    )
+  } finally {
+    bodyChildren.length = before
+    if (renderer) act(() => renderer.unmount())
+  }
 })
 
 console.log('\n=== 9c. MAGIC LINK WA TESTIMONI (2026-12-09) ===')

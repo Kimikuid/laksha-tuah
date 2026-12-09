@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 
 export interface LightboxPhoto {
@@ -58,9 +59,15 @@ export function Lightbox({ photos, index, onClose, onIndexChange }: LightboxProp
     touchX.current = null
   }
 
-  return (
+  // Portal ke <body>: Lightbox dirender dari dalam <main> yang punya
+  // konteks tumpuk sendiri (animasi halaman .animate-page di Layout),
+  // sehingga tanpa portal bilah navigasi bawah — sibling setelah <main> —
+  // ikut ter-gambar di atas overlay dan menumpuk caption. Di level body,
+  // lapisan ini menutupi seluruh layar termasuk navbar (pola yang sama
+  // dengan Modal di ui.tsx).
+  return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex flex-col bg-slate-950/95 text-white"
+      className="fixed inset-0 z-[100] flex flex-col bg-slate-950/95 text-white"
       role="dialog"
       aria-modal="true"
       aria-label={photo.alt}
@@ -94,7 +101,7 @@ export function Lightbox({ photos, index, onClose, onIndexChange }: LightboxProp
           </>
         )}
       </div>
-      <div className="px-4 pb-5 pt-1 text-center">
+      <div className="px-4 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] pt-1 text-center">
         <p className="truncate text-sm font-semibold">{photo.alt}</p>
         {photo.caption && <p className="mt-0.5 text-xs text-slate-300">{photo.caption}</p>}
         {photos.length > 1 && (
@@ -110,6 +117,7 @@ export function Lightbox({ photos, index, onClose, onIndexChange }: LightboxProp
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

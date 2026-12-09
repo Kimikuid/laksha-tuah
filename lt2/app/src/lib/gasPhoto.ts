@@ -18,6 +18,11 @@ const photoCache = new Map<string, string>()
 /** Request getPhoto yang sedang berjalan (dedup: satu photoId = satu POST). */
 const inflight = new Map<string, Promise<string | null>>()
 
+/** Batas waktu satu foto saat dimuat progresif (editor hasil generate):
+ *  lewat dari ini foto dianggap tidak tersedia untuk saat ini — editor
+ *  tidak menunggu, dan percobaan ulang bisa dimulai dari tombol. */
+export const PHOTO_LOAD_TIMEOUT_MS = 30_000
+
 /** Ambil satu foto sebagai data URL lewat getPhoto (null bila gagal /
  *  mode GAS mati). Hasil di-cache; pemanggilan bersamaan digabung. */
 export const fetchPhotoDataUrl = (photoId: string): Promise<string | null> => {
@@ -26,7 +31,8 @@ export const fetchPhotoDataUrl = (photoId: string): Promise<string | null> => {
   if (cached) return Promise.resolve(cached)
   const running = inflight.get(photoId)
   if (running) return running
-  const p = (async (): Promise<string | null> => {
+  let p!: Promise<string | null>
+  p = (async (): Promise<string | null> => {
     try {
       if (!isGasEnabled()) return null
       const res = await gas<{ photoId: string; mimeType: string; base64: string }>('getPhoto', { photoId })
@@ -37,11 +43,39 @@ export const fetchPhotoDataUrl = (photoId: string): Promise<string | null> => {
     } catch {
       return null
     } finally {
-      inflight.delete(photoId)
+      // Hapus hanya bila masih janji ini (janji lain untuk foto yang sama
+      // bisa dimulai sesudah timeout — jangan hapus entri janji baru).
+      if (inflight.get(photoId) === p) inflight.delete(photoId)
     }
   })()
   inflight.set(photoId, p)
   return p
+}
+
+/**
+ * Ambil satu foto dengan batas waktu (null bila gagal / timeout).
+ * Berbeda dengan fetchPhotoDataUrl: request yang timeout tidak ditunggu —
+ * pemanggil langsung dapat null — dan entri inflight-nya dibersihkan
+ * supaya percobaan ulang benar-benar mengirim request baru (bukan
+ * menunggu janji lama yang menggantung). Request lama tetap berjalan;
+ * bila akhirnya berhasil, hasilnya tetap masuk cache untuk pemakaian
+ * berikutnya.
+ */
+export const fetchPhotoDataUrlTimed = (photoId: string, timeoutMs: number = PHOTO_LOAD_TIMEOUT_MS): Promise<string | null> => {
+  if (!photoId) return Promise.resolve(null)
+  const cached = photoCache.get(photoId)
+  if (cached) return Promise.resolve(cached)
+  const underlying = fetchPhotoDataUrl(photoId)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      if (inflight.get(photoId) === underlying) inflight.delete(photoId)
+      resolve(null)
+    }, timeoutMs)
+  })
+  return Promise.race([underlying, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer)
+  })
 }
 
 /** Cache data URL media testimoni per testimonialId (hidup selama sesi halaman). */
@@ -62,7 +96,8 @@ export const fetchTestimonialMediaDataUrl = (testimonialId: string, opts: { with
   if (cached) return Promise.resolve(cached)
   const running = testimonialMediaInflight.get(testimonialId)
   if (running) return running
-  const p = (async (): Promise<string | null> => {
+  let p!: Promise<string | null>
+  p = (async (): Promise<string | null> => {
     try {
       if (!isGasEnabled()) return null
       const res = await gas<{ mediaType: string; mimeType: string; base64: string }>('getTestimonialMedia', { testimonialId }, { withSession: opts.withSession ?? false })
@@ -73,7 +108,8 @@ export const fetchTestimonialMediaDataUrl = (testimonialId: string, opts: { with
     } catch {
       return null
     } finally {
-      testimonialMediaInflight.delete(testimonialId)
+      // Hapus hanya bila masih janji ini (lihat fetchPhotoDataUrl).
+      if (testimonialMediaInflight.get(testimonialId) === p) testimonialMediaInflight.delete(testimonialId)
     }
   })()
   testimonialMediaInflight.set(testimonialId, p)

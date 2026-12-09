@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, RotateCcw } from 'lucide-react'
 import { useStore } from '../store/store'
 import { Button, Input, Modal, useToast } from './ui'
@@ -9,8 +9,8 @@ import {
 } from '../lib/designEdit'
 import { effectiveTemplate, loadRenderSetup, renderRowPng, templateHasMaster, type RenderSetup } from '../lib/assetGenerator'
 import { designLabelFor, designForTemplate, visibleDesignsForType } from '../assets/masterPsd'
-import { getEvent } from '../lib/utils'
-import { resolveRegistrationPhotos } from '../lib/gasPhoto'
+import { getEvent, padNumber } from '../lib/utils'
+import { fetchPhotoDataUrlTimed, PHOTO_LOAD_TIMEOUT_MS } from '../lib/gasPhoto'
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
 
 interface DesignEditorProps {
@@ -36,6 +36,10 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
   const toast = useToast()
   const [edit, setEdit] = useState<DesignEdit>(() => (design ? resolveEditDefaults(state, design) : {}))
   const [reg, setReg] = useState<Registration | null>(null)
+  /** Foto yang sedang dimuat (per photoId) — pemilih foto menandainya. */
+  const [loadingIds, setLoadingIds] = useState<ReadonlySet<string>>(new Set())
+  /** Foto yang gagal dimuat / timeout (per photoId) — bisa dicoba lagi. */
+  const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(new Set())
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [previewBusy, setPreviewBusy] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
@@ -46,20 +50,67 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
   const previewBoxRef = useRef<HTMLDivElement | null>(null)
   const designId = design?.id
 
-  // Buka desain baru: muat penyesuaian tersimpan + resolve foto peserta.
+  const aliveRef = useRef(true)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => { aliveRef.current = false }
+  }, [])
+
+  /**
+   * Muat satu foto (batas waktu PHOTO_LOAD_TIMEOUT_MS) lalu gabungkan
+   * hasilnya ke reg. Gagal/timeout → foto dicatat di failedIds dan bisa
+   * dicoba lagi; editor TIDAK menunggu foto ini.
+   */
+  const loadPhoto = useCallback(async (photoId: string, alive: () => boolean): Promise<boolean> => {
+    if (!photoId) return false
+    setLoadingIds((prev) => new Set(prev).add(photoId))
+    const url = await fetchPhotoDataUrlTimed(photoId, PHOTO_LOAD_TIMEOUT_MS)
+    if (!alive()) return false
+    setLoadingIds((prev) => { const next = new Set(prev); next.delete(photoId); return next })
+    if (url) {
+      setFailedIds((prev) => { const next = new Set(prev); next.delete(photoId); return next })
+      setReg((prev) => (prev ? { ...prev, photos: prev.photos.map((p) => (p.id === photoId ? { ...p, rawPhotoUrl: url } : p)) } : prev))
+      return true
+    }
+    setFailedIds((prev) => new Set(prev).add(photoId))
+    return false
+  }, [])
+
+  // Buka desain baru: muat penyesuaian tersimpan + foto secara PROGRESIF.
+  // Dulu: resolveRegistrationPhotos menunggu SEMUA foto selesai — dengan
+  // koneksi lambat dan peserta 10 foto, editor "stuck" di "Memuat foto
+  // peserta…" bermenit-menit padahal pratinjau hanya butuh SATU foto.
+  // Kini: foto utama (foto yang dipakai desain) dimuat dulu agar pratinjau
+  // cepat tampil; foto lain menyusul di latar belakang, masing-masing
+  // dengan batas waktu sendiri. Pendaftaran langsung di-set (foto belum
+  // ter-resolve) supaya kerangka editor tampil sejak awal.
   useEffect(() => {
     if (!design) return
-    setEdit(resolveEditDefaults(state, design))
+    const initialEdit = resolveEditDefaults(state, design)
+    setEdit(initialEdit)
     setPreviewUrl(null)
     setPreviewError(null)
     setPreviewNonce(0)
-    setReg(null)
+    setLoadingIds(new Set())
+    setFailedIds(new Set())
     const owner = registrationOfDesign(state, design)
-    if (!owner) return
+    if (!owner) { setReg(null); return }
+    setReg(owner)
+    const needsLoad = (id: string | undefined) => !!id && !owner.photos.find((p) => p.id === id)?.rawPhotoUrl
+    const primaryId = initialEdit.photoId ?? owner.photos[0]?.id
     let cancelled = false
-    void resolveRegistrationPhotos([owner]).then(([resolved]) => {
-      if (!cancelled && resolved) setReg(resolved)
-    })
+    const alive = () => !cancelled && aliveRef.current
+    void (async () => {
+      // Fase 1: foto utama dulu (pratinjau bergantung padanya).
+      if (needsLoad(primaryId)) await loadPhoto(primaryId!, alive)
+      if (!alive()) return
+      // Fase 2: foto lain di latar belakang (hanya untuk pemilih foto).
+      await Promise.all(
+        owner.photos
+          .filter((p) => p.id !== primaryId && !p.rawPhotoUrl)
+          .map((p) => loadPhoto(p.id, alive)),
+      )
+    })()
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [designId])
@@ -92,6 +143,25 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
     if (!design || !resolvedState) return null
     return buildEditRow(resolvedState, design, edit)
   }, [design, resolvedState, edit])
+
+  /**
+   * Status foto yang sedang dipakai (dipilih di editor): pratinjau hanya
+   * butuh foto ini. Bila foto yang dipilih tidak ada lagi, pakai foto
+   * pertama (sama seperti fallback buildEditRow).
+   */
+  const selectedPhoto = useMemo(() => {
+    if (!reg) return undefined
+    return reg.photos.find((p) => p.id === edit.photoId) ?? reg.photos[0]
+  }, [reg, edit.photoId])
+  const selectedReady = !!selectedPhoto?.rawPhotoUrl
+  const selectedFailed = !!selectedPhoto && !selectedReady && failedIds.has(selectedPhoto.id)
+  const selectedLoading = !!reg && reg.photos.length > 0 && !selectedReady && !selectedFailed
+
+  /** Coba lagi memuat foto yang sedang dipakai (tombol saat foto gagal). */
+  const retryPhoto = (photoId?: string) => {
+    const id = photoId ?? edit.photoId ?? reg?.photos[0]?.id
+    if (id) void loadPhoto(id, () => aliveRef.current)
+  }
 
   // Pratinjau live: render ulang (debounce) setiap penyesuaian berubah.
   useEffect(() => {
@@ -130,8 +200,10 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
   const setFit = (patch: Partial<PhotoFit>) =>
     setEdit((prev) => ({ ...prev, photoFit: clampPhotoFit({ ...(prev.photoFit ?? defaultPhotoFit()), ...patch }) }))
   const designs = template ? visibleDesignsForType(design.templateType, template.layoutConfig) : []
-  const nameValue = edit.textOverrides?.nama_anak ?? row?.values['nama_anak'] ?? ''
-  const numberValue = edit.textOverrides?.nomor_peserta ?? row?.values['nomor_peserta'] ?? ''
+  // Nilai nama/nomor: dari baris render bila sudah ada; sebelum foto utama
+  // siap, pakai data pendaftaran (nilainya sama — baris juga dari sana).
+  const nameValue = edit.textOverrides?.nama_anak ?? row?.values['nama_anak'] ?? reg?.childFullName ?? ''
+  const numberValue = edit.textOverrides?.nomor_peserta ?? row?.values['nomor_peserta'] ?? (reg?.participantNumber ? `#${padNumber(reg.participantNumber)}` : '')
   const setTextOverride = (key: 'nama_anak' | 'nomor_peserta', value: string) => {
     setEdit((prev) => {
       const next = { ...(prev.textOverrides ?? {}) }
@@ -142,7 +214,7 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
   }
 
   const onDragStart = (e: React.PointerEvent) => {
-    if (!templateForEdit) return
+    if (!row || !templateForEdit) return
     const box = setupRef.current?.photoBox
     if (!box) return
     dragRef.current = { x: e.clientX, y: e.clientY, fit }
@@ -197,13 +269,23 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Master template belum terpasang — pasang master di halaman Template dulu.</p>
       )}
       {editableType && template && !reg && (
-        <p className="py-6 text-center text-sm text-slate-500">Memuat foto peserta…</p>
-      )}
-      {editableType && template && reg && !row && (
         <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — pendaftaran atau foto aslinya tidak ditemukan (mungkin sudah dihapus).</p>
       )}
-      {editableType && template && reg && row && (
+      {editableType && template && reg && reg.photos.length === 0 && (
+        <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — peserta ini tidak punya foto.</p>
+      )}
+      {editableType && template && reg && reg.photos.length > 0 && selectedReady && !row && (
+        <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — pendaftaran atau foto aslinya tidak ditemukan (mungkin sudah dihapus).</p>
+      )}
+      {editableType && template && reg && reg.photos.length > 0 && (row || !selectedReady) && (
         <div className="space-y-4">
+          {/* Foto utama gagal: pesan jelas + tombol coba-lagi (bukan loading tanpa akhir). */}
+          {selectedFailed && (
+            <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">
+              Foto utama gagal dimuat — mungkin koneksi lambat atau foto tidak tersedia.{' '}
+              <button type="button" className="font-semibold underline" onClick={() => retryPhoto()}>Coba lagi</button>
+            </p>
+          )}
           {/* Pratinjau live — geser foto langsung di sini. */}
           <div
             ref={previewBoxRef}
@@ -217,8 +299,22 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
             {previewUrl ? (
               <img src={previewUrl} alt={`Pratinjau ${design.title}`} className="w-full" draggable={false} />
             ) : (
-              <div className="flex h-48 items-center justify-center px-4 text-center text-sm text-slate-400">
-                {previewBusy ? 'Membuat pratinjau…' : (previewError ?? 'Pratinjau belum tersedia.')}
+              <div className="flex h-48 flex-col items-center justify-center gap-2 px-4 text-center text-sm text-slate-400">
+                {selectedLoading ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" />
+                    <span>Memuat foto… (koneksi lambat, mohon tunggu)</span>
+                  </>
+                ) : selectedFailed ? (
+                  <>
+                    <span>Foto utama gagal dimuat.</span>
+                    <button type="button" className="font-semibold text-brand-600 underline" onClick={() => retryPhoto()}>Coba lagi</button>
+                  </>
+                ) : previewBusy ? (
+                  'Membuat pratinjau…'
+                ) : (
+                  previewError ?? 'Pratinjau belum tersedia.'
+                )}
               </div>
             )}
             {previewBusy && previewUrl && (
@@ -233,26 +329,47 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
           )}
           <p className="text-[11px] text-slate-400">Geser foto langsung di pratinjau, atau pakai slider di bawah. Pratinjau diperbarui otomatis setiap perubahan.</p>
 
-          {/* Pilih foto. */}
+          {/* Pilih foto — tetap aktif walau pratinjau belum siap, supaya
+           *  bisa pindah ke foto lain yang sudah termuat. Foto yang belum
+           *  siap tidak di-render lewat PhotoImg (akan memicu fetch
+           *  sendiri tanpa batas waktu dan berebut koneksi dengan foto
+           *  utama); slotnya menampilkan status per foto. */}
           {reg.photos.length > 1 && (
             <div>
               <p className="mb-2 text-xs font-semibold text-slate-600">Foto peserta</p>
               <div className="flex flex-wrap gap-2">
-                {reg.photos.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setEdit((prev) => ({ ...prev, photoId: p.id }))}
-                    className={`overflow-hidden rounded-lg border-2 ${edit.photoId === p.id ? 'border-brand-500' : 'border-transparent'}`}
-                    title={`Foto ${p.photoIndex}`}
-                  >
-                    <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-14 w-12 object-cover" eager />
-                  </button>
-                ))}
+                {reg.photos.map((p) => {
+                  const resolved = !!p.rawPhotoUrl
+                  const failed = failedIds.has(p.id)
+                  const loading = loadingIds.has(p.id)
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        if (resolved) setEdit((prev) => ({ ...prev, photoId: p.id }))
+                        else retryPhoto(p.id)
+                      }}
+                      className={`overflow-hidden rounded-lg border-2 ${edit.photoId === p.id ? 'border-brand-500' : 'border-transparent'} ${resolved ? '' : 'opacity-80'}`}
+                      title={resolved ? `Foto ${p.photoIndex}` : failed ? `Foto ${p.photoIndex} gagal dimuat — ketuk untuk coba lagi` : `Foto ${p.photoIndex} masih dimuat…`}
+                    >
+                      {resolved ? (
+                        <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-14 w-12 object-cover" eager />
+                      ) : (
+                        <span className="flex h-14 w-12 flex-col items-center justify-center bg-slate-100 text-[10px] font-medium text-slate-500">
+                          {loading ? 'Memuat…' : failed ? 'Gagal' : 'Memuat…'}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
               </div>
             </div>
           )}
 
+          {/* Kontrol edit — nonaktif sampai pratinjau siap (foto utama termuat). */}
+          <div className={row ? undefined : 'pointer-events-none opacity-50'} aria-disabled={!row}>
           {/* Geser + zoom foto. */}
           <div className="space-y-3 rounded-xl bg-slate-50 p-3">
             <p className="text-xs font-semibold text-slate-600">Posisi foto</p>
@@ -294,9 +411,10 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
             <Input label="Nama anak" value={nameValue} onChange={(e) => setTextOverride('nama_anak', e.target.value)} />
             <Input label="Nomor peserta" value={numberValue} onChange={(e) => setTextOverride('nomor_peserta', e.target.value)} />
           </div>
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-            <Button size="sm" variant="ghost" onClick={() => setEdit(resolveEditDefaults(state, design))}>
+            <Button size="sm" variant="ghost" disabled={!row} onClick={() => setEdit(resolveEditDefaults(state, design))}>
               <RotateCcw size={14} /> Reset perubahan
             </Button>
             <div className="flex gap-2">

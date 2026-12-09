@@ -474,9 +474,13 @@ export function Lightbox({ images, index, onClose, onIndex }: { images: Lightbox
   if (index === null || count === 0) return null
   const current = images[Math.min(index, count - 1)]
   if (!current) return null
-  return (
+  // Portal ke <body> (pola yang sama dengan Modal di atas): Lightbox
+  // dirender dari dalam <main> yang punya konteks tumpuk sendiri (animasi
+  // halaman), sehingga tanpa portal bilah navigasi bawah ikut menimpa
+  // overlay dan caption.
+  return createPortal(
     <div
-      className="animate-fade fixed inset-0 z-[70] flex flex-col bg-slate-950/95 backdrop-blur-sm"
+      className="animate-fade fixed inset-0 z-[100] flex flex-col bg-slate-950/95 backdrop-blur-sm"
       role="dialog" aria-modal="true" aria-label="Pratinjau foto"
       onClick={onClose}
       onTouchStart={(e) => { touchX.current = e.touches[0]?.clientX ?? null }}
@@ -502,7 +506,8 @@ export function Lightbox({ images, index, onClose, onIndex }: { images: Lightbox
         )}
       </div>
       {current.caption && <p className="px-6 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] text-center text-sm font-medium text-white/85">{current.caption}</p>}
-    </div>
+    </div>,
+    document.body,
   )
 }
 
