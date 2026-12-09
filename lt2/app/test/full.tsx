@@ -434,10 +434,16 @@ function Capture() {
 
 const reset = () => act(() => store.resetData())
 
-/** Mount ulang StoreProvider dengan state demo (ditulis dulu ke localStorage stub). */
+/** Mount ulang StoreProvider dengan state demo.
+ *  URUTAN PENTING (balapan harness, 2026-12-09): unmount DULU, baru tulis
+ *  state segar ke localStorage stub, lalu mount. Pekerjaan latar
+ *  (auto-generate) dari tes sebelumnya masih bisa menunda setState; bila
+ *  tulis dilakukan sebelum unmount, flush efek persist provider lama saat
+ *  act(unmount) menimpa state segar itu dengan state basi (pemenang +
+ *  desain + job tes sebelumnya) dan tes berikutnya membaca state basi. */
 const remountWith = (state: AppState) => {
-  memory.set('laksha-tuah-studio-v1', JSON.stringify(state))
   try { act(() => { storeRenderer.unmount() }) } catch { /* renderer sudah unmount */ }
+  memory.set('laksha-tuah-studio-v1', JSON.stringify(state))
   act(() => {
     storeRenderer = TR.create(
       <StoreProvider>
@@ -635,6 +641,182 @@ test('createEvent membuat event DRAFT dengan paket dan template default', () => 
   assert.equal(created.status, 'DRAFT')
   assert.equal(created.packages.length, 5)
   assert.equal(created.templates.length, 15)
+})
+
+// --- Auto-generate aset (2026-12-09): frame peserta dibuat otomatis saat
+// Admin menandai "Diposting", poster pemenang dibuat otomatis saat Owner
+// menetapkan pemenang — di latar belakang, tanpa unduhan otomatis, tanpa
+// mengulang aset yang sudah ada. ---
+
+/** State demo dengan master bawaan terpasang (frame + poster event 3) —
+ *  seperti setelah installBundled + simpan di Template Designer. Poster
+ *  memakai pemetaan default dari layer masternya sendiri (layers kosong). */
+const demoStateWithInstalledMasters = (): AppState => {
+  const s = demoState()
+  const frame = s.events[2].templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
+  frame.photopea = {
+    assetKey: 'bundled:master-sadar-kamera-v2.psd',
+    layers: { ...MASTER_PSD_DEFAULT_LAYERS },
+    fileName: 'master-sadar-kamera-v2.psd',
+  }
+  const poster = s.events[2].templates.find((t) => t.templateType === 'WINNER_SINGLE_FRAME')!
+  poster.photopea = {
+    assetKey: 'bundled:master-winner-single-frame.psd',
+    layers: {},
+    fileName: 'master-winner-single-frame.psd',
+  }
+  return s
+}
+const resetDemoWithMasters = () => remountWith(demoStateWithInstalledMasters())
+
+/** Aktifkan stub fetch master bawaan selama pekerjaan auto-generate berjalan
+ *  (Node tidak bisa fetch URL relatif /templates/... tanpa stub ini). */
+const withMasterFetch = async (fn: () => Promise<void>) => {
+  const prevFetch = stubMasterFetch()
+  try { await fn() } finally { (globalThis as unknown as { fetch: unknown }).fetch = prevFetch }
+}
+
+/** Tunggu job auto-generate mencapai salah satu status akhir (polling di
+ *  dalam act agar setState latar belakang ikut ter-flush). */
+const waitForAutoGenerateJob = async (key: string, wanted: string[], timeoutMs = 90000) => {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const job = store.state.autoGenerateJobs?.[key]
+    if (job && wanted.includes(job.status)) return job
+    if (Date.now() > deadline) throw new Error(`Job ${key} tidak mencapai ${wanted.join('/')} (terakhir: ${job?.status ?? 'tidak ada'}: ${job?.message ?? ''})`)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+  }
+}
+
+test('auto-generate: markPosted memicu frame peserta di latar belakang', async () => {
+  await withMasterFetch(async () => {
+    resetDemoWithMasters()
+    const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+    assert.equal(cinta.status, 'REGISTERED')
+    assert.equal(store.state.autoGenerateJobs?.[`frame:${cinta.id}`], undefined)
+    let res: { ok: boolean } | undefined
+    act(() => { res = store.markPosted(cinta.id) as { ok: boolean } })
+    assert.equal(res!.ok, true)
+    assert.equal(store.state.registrations.find((r) => r.id === cinta.id)?.status, 'PUBLISHED')
+    // Aksi utama sudah selesai (cepat); frame dibuat di latar belakang.
+    const job = await waitForAutoGenerateJob(`frame:${cinta.id}`, ['ready'])
+    assert.equal(job.status, 'ready')
+    const designs = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)
+    assert.equal(designs.length, cinta.photos.length)
+  })
+})
+
+test('auto-generate: markPosted TIDAK generate ulang frame yang sudah ada', async () => {
+  resetDemo()
+  const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  // Frame untuk semua foto sudah ada (seolah dibuat sebelumnya).
+  cinta.photos.forEach((p, i) => {
+    act(() => store.saveGeneratedDesign({
+      id: `gen_uji_${i}`, eventId: cinta.eventId, registrationId: cinta.id,
+      templateType: 'PARTICIPANT_FRAME', variant: `${cinta.id}-foto-${i + 1}`,
+      title: `${cinta.childFullName} · Foto ${i + 1}`, pngKey: `uji-frame-${i}`,
+      createdAt: '2026-03-02T00:00:00.000Z',
+    }))
+  })
+  const before = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)
+  assert.equal(before.length, cinta.photos.length)
+  act(() => { store.markPosted(cinta.id) })
+  const job = await waitForAutoGenerateJob(`frame:${cinta.id}`, ['skipped'])
+  assert.equal(job.status, 'skipped')
+  const after = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)
+  assert.equal(after.length, before.length)
+  assert.deepEqual(after.map((d) => d.id).sort(), before.map((d) => d.id).sort())
+})
+
+test('auto-generate: approve / setRegistrationStatus / unpublish TIDAK memicu frame', () => {
+  resetDemo()
+  const elsa = store.state.registrations.find((r) => r.childFullName === 'Elsa Maharani')!
+  assert.equal(elsa.status, 'PENDING_VERIFY')
+  act(() => store.approveRegistration(elsa.id))
+  assert.equal(store.state.autoGenerateJobs, undefined)
+  const gita = store.state.registrations.find((r) => r.childFullName === 'Gita Salsabila')!
+  assert.equal(gita.status, 'PUBLISHED')
+  act(() => store.setRegistrationStatus(gita.id, 'JUDGED'))
+  assert.equal(store.state.autoGenerateJobs, undefined)
+  act(() => store.unpublishRegistration(gita.id))
+  assert.equal(store.state.autoGenerateJobs, undefined)
+})
+
+test('auto-generate: publishWinners memicu poster pemenang', async () => {
+  await withMasterFetch(async () => {
+    resetDemoWithMasters()
+    act(() => store.setEventStatus(3, 'CLOSED_JUDGING'))
+    const approved = store.state.registrations.filter((r) => r.eventId === 3 && isApprovedStatus(r.status))
+    const selections = [
+      { registrationId: approved[0].id, photoId: approved[0].photos[0].id, awardGroup: 'MAIN_CATEGORY' as const, awardTitle: 'Best of the Best', categoryScope: 'BABY' as const, cashPrize: 200000, trophyType: '4_LEGS' as const },
+      { registrationId: approved[1].id, photoId: approved[1].photos[0].id, awardGroup: 'GOLDEN_TICKET' as const, awardTitle: 'Golden Ticket #1', categoryScope: 'ALL' as const, cashPrize: 0 },
+      { registrationId: approved[2].id, photoId: approved[2].photos[0].id, awardGroup: 'VOUCHER_EXTRA' as const, awardTitle: 'Voucher 10rb #1', categoryScope: 'ALL' as const, cashPrize: 0 },
+    ]
+    const res = publishWinnersSync(3, selections)
+    assert.equal(res.ok, true)
+    const winners = store.state.winners.filter((w) => w.eventId === 3)
+    assert.equal(winners.length, 3)
+    for (const w of winners) {
+      const job = await waitForAutoGenerateJob(`poster:${w.id}`, ['ready'])
+      assert.equal(job.status, 'ready')
+    }
+    const designs = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'WINNER_SINGLE_FRAME' && d.eventId === 3)
+    assert.equal(designs.length, 3)
+  })
+})
+
+test('auto-generate: publishWinners kedua TIDAK generate ulang poster yang sudah ada', async () => {
+  await withMasterFetch(async () => {
+    resetDemoWithMasters()
+    act(() => store.setEventStatus(3, 'CLOSED_JUDGING'))
+    const approved = store.state.registrations.filter((r) => r.eventId === 3 && isApprovedStatus(r.status))
+    const selections = [
+      { registrationId: approved[0].id, photoId: approved[0].photos[0].id, awardGroup: 'MAIN_CATEGORY' as const, awardTitle: 'Best of the Best', categoryScope: 'BABY' as const, cashPrize: 200000, trophyType: '4_LEGS' as const },
+    ]
+    assert.equal(publishWinnersSync(3, selections).ok, true)
+    const winner = store.state.winners.find((w) => w.eventId === 3 && w.awardTitle === 'Best of the Best')!
+    await waitForAutoGenerateJob(`poster:${winner.id}`, ['ready'])
+    const before = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'WINNER_SINGLE_FRAME' && d.registrationId === winner.registrationId)
+    assert.equal(before.length, 1)
+    // Publish ulang seleksi yang sama: event kembali ke CLOSED_JUDGING
+    // (publish pertama mengubahnya jadi ANNOUNCED), poster sudah ada →
+    // dilewati.
+    act(() => store.setEventStatus(3, 'CLOSED_JUDGING'))
+    assert.equal(publishWinnersSync(3, selections).ok, true)
+    const job = await waitForAutoGenerateJob(`poster:${winner.id}`, ['skipped'])
+    assert.equal(job.status, 'skipped')
+    const after = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'WINNER_SINGLE_FRAME' && d.registrationId === winner.registrationId)
+    assert.equal(after.length, 1)
+    assert.equal(after[0].id, before[0].id)
+  })
+})
+
+test('auto-generate: addCustomWinner memicu poster pemenang baru', async () => {
+  await withMasterFetch(async () => {
+    resetDemoWithMasters()
+    const daffa = store.state.registrations.find((r) => r.childFullName === 'Daffa Rizky')!
+    let res: { ok: boolean } | undefined
+    await act(async () => {
+      res = await store.addCustomWinner({ eventId: 3, registrationId: daffa.id, awardTitle: 'Juara Harapan', prizeId: null })
+    })
+    assert.equal(res!.ok, true)
+    const winner = store.state.winners.find((w) => w.eventId === 3 && w.registrationId === daffa.id && w.awardTitle === 'Juara Harapan')!
+    const job = await waitForAutoGenerateJob(`poster:${winner.id}`, ['ready'])
+    assert.equal(job.status, 'ready')
+    const designs = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'WINNER_SINGLE_FRAME' && d.registrationId === daffa.id)
+    assert.equal(designs.length, 1)
+  })
+})
+
+test('auto-generate: updateWinnerAward (edit) TIDAK memicu poster', async () => {
+  resetDemo()
+  const winner = store.state.winners.find((w) => w.awardTitle === 'Best of the Best')!
+  let res: { ok: boolean } | undefined
+  await act(async () => {
+    res = await store.updateWinnerAward(winner.id, { awardTitle: 'Best of the Best (edit)' })
+  })
+  assert.equal(res!.ok, true)
+  assert.equal(store.state.autoGenerateJobs, undefined)
 })
 
 test('createEvent dengan duplicateFrom menyalin paket dan template dengan id unik', () => {
@@ -966,6 +1148,11 @@ const ctxStub: any = {
   fill() {}, stroke() {}, save() { graphics.push('save') }, restore() { graphics.push('restore') },
   fillRect() { graphics.push('fillRect') }, strokeRect() { graphics.push('strokeRect') },
   clearRect() {}, translate() {}, rotate() {}, scale() {}, setLineDash() {},
+  transform() {}, setTransform() {},
+  // Poster pemenang memakai arc (ctx.transform) + sampleRingColor /
+  // measureLineInk (getImageData). Stub mengembalikan data kosong → semua
+  // jalur jatuh ke fallback "tidak ada tinta" (seperti kanvas kosong).
+  getImageData() { return { data: new Uint8ClampedArray(0), width: 0, height: 0 } },
   drawImage() { graphics.push('drawImage') },
   fillText(v: string) { graphics.push(`text:${v}`) }, strokeText() {},
   measureText(v: string) { return { width: String(v).length * 10 } },
@@ -3636,6 +3823,9 @@ const masterV2Bytes = masterV2Buffer.buffer.slice(masterV2Buffer.byteOffset, mas
 const pinkBuffer = readFileSync('public/templates/master-frame-peserta-pink.psd')
 const pinkBytes = pinkBuffer.buffer.slice(pinkBuffer.byteOffset, pinkBuffer.byteOffset + pinkBuffer.byteLength) as ArrayBuffer
 
+const winnerMasterBuffer = readFileSync('public/templates/master-winner-single-frame.psd')
+const winnerMasterBytes = winnerMasterBuffer.buffer.slice(winnerMasterBuffer.byteOffset, winnerMasterBuffer.byteOffset + winnerMasterBuffer.byteLength) as ArrayBuffer
+
 test('psdFontStack memetakan font PSD ke stack web', () => {
   assert.match(psdFontStack('DejaVuSans'), /Inter/)
   assert.match(psdFontStack('LiberationSerif'), /Georgia/)
@@ -4624,6 +4814,7 @@ const stubMasterFetch = () => {
     const u = String(url)
     if (u.includes('master-sadar-kamera-v2.psd')) return { ok: true, arrayBuffer: async () => masterV2Bytes }
     if (u.includes('master-frame-peserta-pink.psd')) return { ok: true, arrayBuffer: async () => pinkBytes }
+    if (u.includes('master-winner-single-frame.psd')) return { ok: true, arrayBuffer: async () => winnerMasterBytes }
     return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }
   }
   return prevFetch
@@ -5699,7 +5890,10 @@ test('gas: publishWinners melewati setWinner untuk pemenang yang sudah ditetapka
     let res: { ok: boolean; message?: string } | undefined
     await act(async () => { res = await store.publishWinners(2, selections as Parameters<typeof store.publishWinners>[1]) })
     assert.equal(res!.ok, true)
-    const actions = calls.map((c) => (JSON.parse(c.body) as Record<string, unknown>).action)
+    // Auto-generate latar belakang ikut fetch master (GET tanpa body) —
+    // hanya panggilan GAS (POST ber-body) yang dihitung sebagai aksi.
+    const gasCalls = calls.filter((c) => c.body)
+    const actions = gasCalls.map((c) => (JSON.parse(c.body) as Record<string, unknown>).action)
     assert.equal(actions.filter((a) => a === 'setWinner').length, 0, 'setWinner tidak boleh dipanggil ulang untuk pemenang yang sudah ada')
     assert.equal(actions.filter((a) => a === 'publishWinners').length, 1)
     assert.equal(store.state.events.find((e) => e.id === 2)?.status, 'ANNOUNCED')
@@ -5723,10 +5917,13 @@ test('gas: publishWinners tetap memanggil setWinner untuk seleksi pemenang baru'
       }] as Parameters<typeof store.publishWinners>[1])
     })
     assert.equal(res!.ok, true)
-    const actions = calls.map((c) => (JSON.parse(c.body) as Record<string, unknown>).action)
+    // Auto-generate latar belakang ikut fetch master (GET tanpa body) —
+    // hanya panggilan GAS (POST ber-body) yang dihitung sebagai aksi.
+    const gasCalls = calls.filter((c) => c.body)
+    const actions = gasCalls.map((c) => (JSON.parse(c.body) as Record<string, unknown>).action)
     assert.equal(actions.filter((a) => a === 'setWinner').length, 1, 'seleksi baru tetap dibuat lewat setWinner')
     assert.equal(actions.filter((a) => a === 'publishWinners').length, 1)
-    const setWinnerBody = JSON.parse(calls.find((c) => (JSON.parse(c.body) as Record<string, unknown>).action === 'setWinner')!.body) as Record<string, unknown>
+    const setWinnerBody = JSON.parse(gasCalls.find((c) => (JSON.parse(c.body) as Record<string, unknown>).action === 'setWinner')!.body) as Record<string, unknown>
     assert.equal(setWinnerBody.awardTitle, 'Best of the Best')
     assert.equal(setWinnerBody.registrationId, approved[0].id)
     assert.equal(store.state.events.find((e) => e.id === 3)?.status, 'ANNOUNCED')

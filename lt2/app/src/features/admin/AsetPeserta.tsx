@@ -174,6 +174,7 @@ export function AsetPeserta() {
             {summary && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{summary}</p>}
           </div>
         )}
+        <p className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">Frame dibuat otomatis saat peserta ditandai Diposting di Verifikasi — hasilnya muncul di bawah, tanpa perlu menekan Generate Semua.</p>
         {/* A6: label jujur bila template memakai fallback generik (master
             PSD tidak termuat) — hasil unduhan bukan desain master. */}
         {isGenericFallbackTemplate(template) && !templateHasMaster(template) && (

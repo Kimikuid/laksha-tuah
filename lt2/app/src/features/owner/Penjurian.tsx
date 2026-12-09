@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Award, Camera, Check, Gavel, Heart, Images, MessageCircle, Pencil, Plus, Search, Star, Trash2, Trophy, Users, X } from 'lucide-react'
 import { useStore, type WinnerSelection } from '../../store/store'
-import { Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs, Toggle } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs, Toggle } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
+import { autoGenerateJobBadge, posterJobKey } from '../../lib/autoGenerate'
 import { certificateLabel, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
 import type { Category, Prize, Registration, TrophyType, Winner } from '../../types'
 
@@ -502,6 +503,9 @@ export function Penjurian() {
                 w.prizeTitle && !w.awardTitle.toLowerCase().includes(w.prizeTitle.toLowerCase()) ? `Hadiah: ${w.prizeTitle}` : null,
                 w.prizeCertificate ? certificateLabel(w.prizeCertificate) : null,
               ].filter((s): s is string => !!s)
+              // Auto-generate: penanda poster otomatis untuk pemenang ini.
+              const posterJob = state.autoGenerateJobs?.[posterJobKey(w.id)]
+              const posterBadge = autoGenerateJobBadge(posterJob, 'Poster')
               return (
                 <div key={w.id} className="rounded-xl border border-[var(--line)] p-2.5 sm:flex sm:items-center sm:gap-2.5">
                   {/* HP: ikon + teks memakai lebar penuh; tombol aksi pindah
@@ -523,6 +527,7 @@ export function Penjurian() {
                         <span>#{padNumber(reg?.participantNumber ?? 0)}</span>
                         <span aria-hidden="true" className="text-slate-300">•</span>
                         <span>{w.categoryScope === 'ALL' ? 'Semua kategori' : w.categoryScope === 'BABY' ? 'Baby' : 'Kids'}</span>
+                        {posterBadge && <span title={posterJob?.message}><Badge tone={posterBadge.tone}>{posterBadge.label}</Badge></span>}
                       </p>
                       {detailSegments.length > 0 && (
                         <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-slate-500">

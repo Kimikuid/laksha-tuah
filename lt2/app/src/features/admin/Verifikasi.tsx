@@ -6,6 +6,7 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Lightbox, Modal,
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { fetchPhotoDataUrl, resolvePhotoUrls } from '../../lib/gasPhoto'
+import { autoGenerateJobBadge, frameJobKey } from '../../lib/autoGenerate'
 import { formatDate, getEvent, isApprovedStatus, normalizeHandle, padNumber, participantWaLink, rupiah, SOP_STATUS_LABELS, totalEngagement } from '../../lib/utils'
 import type { Registration } from '../../types'
 
@@ -244,6 +245,9 @@ export function Verifikasi() {
               {regs.map((r) => {
                 const pkg = event?.packages.find((p) => p.id === r.packageId)
                 const coupon = state.coupons.find((c) => c.id === r.couponId)
+                // Auto-generate: penanda frame otomatis untuk baris ini.
+                const frameJob = state.autoGenerateJobs?.[frameJobKey(r.id)]
+                const frameBadge = autoGenerateJobBadge(frameJob, 'Frame')
                 return (
                   <article key={r.id} className="rounded-2xl border border-[var(--line)] bg-white p-3">
                     <div className="flex items-start gap-2.5">
@@ -257,6 +261,7 @@ export function Verifikasi() {
                           <Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge>
                           {coupon && <Badge tone="amber">{coupon.couponCode}</Badge>}
                           <span className="text-[11px] font-semibold text-slate-600">{rupiah(r.finalAmount)}</span>
+                          {frameBadge && <span title={frameJob?.message}><Badge tone={frameBadge.tone}>{frameBadge.label}</Badge></span>}
                         </div>
                       </div>
                     </div>
@@ -278,9 +283,11 @@ export function Verifikasi() {
                   {regs.map((r) => {
                     const pkg = event?.packages.find((p) => p.id === r.packageId)
                     const coupon = state.coupons.find((c) => c.id === r.couponId)
+                    const frameJob = state.autoGenerateJobs?.[frameJobKey(r.id)]
+                    const frameBadge = autoGenerateJobBadge(frameJob, 'Frame')
                     return (
                       <tr key={r.id} className="transition-colors hover:bg-brand-50/50">
-                        <td className="py-2"><p className="font-semibold text-slate-800">{r.childFullName}</p><p className="text-xs text-slate-400">{r.instagramHandle} · {r.domicile}</p></td>
+                        <td className="py-2"><p className="font-semibold text-slate-800">{r.childFullName}</p><p className="text-xs text-slate-400">{r.instagramHandle} · {r.domicile}</p>{frameBadge && <p className="mt-1"><span title={frameJob?.message}><Badge tone={frameBadge.tone}>{frameBadge.label}</Badge></span></p>}</td>
                         <td><Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge></td>
                         <td className="text-xs text-slate-600">{pkg?.packageName ?? '-'}<br /><span className="text-slate-400">{r.photos.length} foto · {r.intakeSource === 'ADMIN_MANUAL' ? 'Manual' : 'Portal'}</span></td>
                         <td className="font-semibold text-slate-700">{rupiah(r.finalAmount)}</td>

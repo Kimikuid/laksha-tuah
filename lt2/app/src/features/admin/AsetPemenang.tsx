@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Award, Download, Grid3X3, Loader2, Sticker } from 'lucide-react'
+import { Award, Download, Grid3X3, Loader2, Sparkles, Sticker, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
@@ -7,17 +7,22 @@ import { PhotoImg } from '../../components/PhotoImg'
 import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../lib/utils'
 import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderGrid20Detailed, renderTemplateDetailed } from '../../lib/canvasEngine'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
+import { resolveArtwork } from '../../lib/assetStore'
 import { buildRowsDetailed, downloadTypeZip, generateType, templateHasMaster } from '../../lib/assetGenerator'
-import type { Registration, Winner } from '../../types'
+import { designBadgeLabel } from '../../assets/masterPsd'
+import type { GeneratedDesign, Registration, Winner } from '../../types'
 
 export function AsetPemenang() {
-  const { state, saveGeneratedDesign } = useStore()
+  const { state, saveGeneratedDesign, removeGeneratedDesign } = useStore()
   const toast = useToast()
   const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0)
   const [busy, setBusy] = useState('')
   const [summary, setSummary] = useState('')
   const event = getEvent(state.events, eventId)
   const winners = state.winners.filter((w) => w.eventId === eventId)
+  // Auto-generate: poster yang dibuat otomatis saat pemenang diterbitkan
+  // masuk antrean yang sama dengan hasil generate manual di bawah.
+  const generated = (state.generatedDesigns ?? []).filter((d) => d.eventId === eventId && d.templateType === 'WINNER_SINGLE_FRAME')
   const antiZonk = state.registrations.filter((r) => {
     if (r.eventId !== eventId || !isApprovedStatus(r.status)) return false
     return event?.packages.find((p) => p.id === r.packageId)?.includesTrophy === true
@@ -58,6 +63,17 @@ export function AsetPemenang() {
       if (made) toast(`${label} berhasil dibuat.`)
     } catch { toast(`Gagal membuat ${label.toLowerCase()}.`, 'error') }
     setBusy('')
+  }
+
+  const downloadDesign = async (design: GeneratedDesign) => {
+    const url = await resolveArtwork(design.pngKey)
+    if (url) downloadDataUrl(url, `${design.title.replace(/\s+/g, '-')}-${design.templateType.toLowerCase()}.png`)
+  }
+
+  const downloadPsd = async (design: GeneratedDesign) => {
+    if (!design.psdKey) return
+    const url = await resolveArtwork(design.psdKey)
+    if (url) downloadDataUrl(url, `${design.title.replace(/\s+/g, '-')}.psd`)
   }
 
   // A7/A8: batch per baris — bukan Promise.all all-or-nothing. Baris
@@ -202,6 +218,7 @@ export function AsetPemenang() {
               <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">{GENERIC_FALLBACK_LABEL} — poster memakai desain sederhana sampai master PSD dipasang di halaman Template.</p>
             )}
             {summary && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{summary}</p>}
+            <p className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">Poster pemenang dibuat otomatis saat Owner menerbitkan pemenang di Penjurian — hasilnya muncul di bawah, tanpa perlu menekan tombol di atas.</p>
             <div className="grid gap-2 md:grid-cols-2">
               {winners.map((w) => {
                 const reg = regOf(w)
@@ -228,6 +245,28 @@ export function AsetPemenang() {
                 )
               })}
             </div>
+            {generated.length > 0 && (
+              <div className="mt-6 border-t border-slate-100 pt-4">
+                <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700"><Sparkles size={15} /> Hasil Generate ({generated.length})</p>
+                <div className="space-y-2">
+                  {generated.map((design) => {
+                    const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
+                    return (
+                      <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">Poster Pemenang{designSuffix ? ` — ${designSuffix}` : ''}</Badge></span>
+                        <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
+                          PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
+                        </Badge>
+                        {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
+                        <Button size="sm" variant="ghost" onClick={() => downloadDesign(design)}><Download size={14} /> PNG</Button>
+                        {design.psdKey && <Button size="sm" variant="ghost" onClick={() => downloadPsd(design)}><Download size={14} /> PSD</Button>}
+                        <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={14} /></Button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </>
         )}
       </Card>

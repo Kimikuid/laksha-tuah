@@ -180,6 +180,22 @@ export interface GeneratedDesign {
   createdAt: string
 }
 
+/** Status pekerjaan auto-generate aset (latar belakang, per pendaftaran /
+ *  pemenang): 'generating' saat render berjalan, 'ready' bila hasilnya
+ *  masuk generatedDesigns, 'failed' bila gagal (aksi utama tetap berhasil),
+ *  'skipped' bila asetnya sudah ada sehingga tidak digenerate ulang. */
+export type AutoGenerateStatus = 'generating' | 'ready' | 'failed' | 'skipped'
+
+export interface AutoGenerateJob {
+  /** `frame:<registrationId>` atau `poster:<winnerId>`. */
+  key: string
+  templateType: TemplateType
+  status: AutoGenerateStatus
+  /** Pesan untuk pengguna — alasan gagal / lokasi hasil. */
+  message: string
+  updatedAt: string
+}
+
 export interface EventPackage {
   id: number
   eventId: number
@@ -610,6 +626,9 @@ export interface AppState {
   costItems: CostItem[]
   auditLog: AuditEntry[]
   generatedDesigns?: GeneratedDesign[]
+  /** Pekerjaan auto-generate aset (frame/poster otomatis) — status sementara
+   *  per pendaftaran/pemenang; hasil PNG/PSD-nya hidup di generatedDesigns. */
+  autoGenerateJobs?: Record<string, AutoGenerateJob>
   /** Pengumuman yang sedang tampil di Beranda (banner + seksi). */
   announcements: Announcement[]
   /** Notifikasi peserta dari perubahan status (untuk Cek Status). */
