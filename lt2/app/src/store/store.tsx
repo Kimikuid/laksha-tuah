@@ -937,6 +937,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const resolved = resolveWinnerPhoto(s.registrations, target.registrationId, patch.selectedPhotoId)
         nextPatch = { ...patch, selectedPhotoId: resolved || patch.selectedPhotoId }
       }
+      // Alamat Admin: samakan state lokal dengan yang ditulis server
+      // (actionUpdateFulfillment menyusun shippingAddress + stempel ADMIN +
+      // waktu setiap edit alamat) — tanpa ini badge Pengiriman tetap
+      // "Alamat belum diisi" sampai muat ulang, padahal alamat tersimpan.
+      // Sama seperti applyLocal submitWinnerAddress (stempel WINNER).
+      const addressFields = ['recipientName', 'addressLine', 'districtCity', 'postalCode', 'recipientPhone'] as const
+      if (addressFields.some((f) => patch[f] !== undefined)) {
+        const merged = {
+          recipientName: patch.recipientName ?? target.recipientName ?? '',
+          addressLine: patch.addressLine ?? target.addressLine ?? '',
+          districtCity: patch.districtCity ?? target.districtCity ?? '',
+          postalCode: patch.postalCode ?? target.postalCode ?? '',
+          recipientPhone: patch.recipientPhone ?? target.recipientPhone ?? '',
+        }
+        nextPatch = {
+          ...nextPatch,
+          shippingAddress: formatWinnerAddress(merged),
+          shippingSubmittedBy: 'ADMIN' as const,
+          shippingSubmittedAt: new Date().toISOString(),
+        }
+      }
       const next: AppState = { ...s, winners: s.winners.map((w) => w.id === id ? { ...w, ...nextPatch } : w) }
       if (patch.fulfillmentStatus === 'COMPLETED') {
         next.registrations = s.registrations.map((r) =>

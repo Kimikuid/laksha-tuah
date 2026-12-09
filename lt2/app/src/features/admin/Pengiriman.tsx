@@ -17,9 +17,14 @@ const nextStatus: Record<FulfillmentStatus, FulfillmentStatus | null> = {
 }
 
 /** Sekilas status alamat kirim pemenang agar Admin tahu siapa yang masih
- *  perlu dihubungi: kosong / diisi pemenang / diisi Admin. */
+ *  perlu dihubungi: kosong / diisi pemenang / diisi Admin. Alamat terisi
+ *  bila string terkomposisi ada ATAU kelima field terstruktur lengkap —
+ *  field adalah data kanonis, string hanya turunannya, jadi badge tidak
+ *  boleh salah hanya karena stringnya basi/kosong. */
 function addressState(w: Winner): { label: string; tone: 'red' | 'green' | 'blue' | 'slate' } {
-  if (!w.shippingAddress.trim()) return { label: 'Alamat belum diisi', tone: 'red' }
+  const fields = [w.recipientName, w.addressLine, w.districtCity, w.postalCode, w.recipientPhone]
+  const hasAddress = w.shippingAddress.trim() !== '' || fields.every((v) => (v ?? '').trim() !== '')
+  if (!hasAddress) return { label: 'Alamat belum diisi', tone: 'red' }
   if (w.shippingSubmittedBy === 'WINNER') return { label: 'Diisi pemenang', tone: 'green' }
   if (w.shippingSubmittedBy === 'ADMIN') return { label: 'Diisi Admin', tone: 'blue' }
   return { label: 'Alamat terisi', tone: 'slate' }

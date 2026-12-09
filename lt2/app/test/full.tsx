@@ -3023,6 +3023,42 @@ test('Pengiriman: pemenang COMPLETED menampilkan tombol Salin link testimoni', (
   }
 })
 
+// Bug live 2026-12-08/09: Admin mengisi + menyimpan alamat di Pengiriman,
+// tapi baris tetap "Alamat belum diisi" (Cek Status justru "Alamat sudah
+// dikirim"). Akar: applyUpdateWinnerLocal menerapkan patch apa adanya —
+// field terstruktur tersimpan, tapi shippingAddress terkomposisi +
+// stempel ADMIN tidak ikut dibuat, padahal badge membacanya. Server
+// menulis keduanya; state lokal harus mencerminkannya tanpa muat ulang.
+test('Pengiriman: updateWinner alamat Admin menyusun shippingAddress + stempel ADMIN, badge "Diisi Admin"', () => {
+  const demo = demoState()
+  demo.activeEventId = 2
+  // Bima Pratama (SHIPPED, event 2) dibuat tanpa alamat — kondisi awal bug live.
+  demo.winners[1].shippingAddress = ''
+  remountWith(demo)
+  const id = store.state.winners.find((w) => w.childFullName === 'Bima Pratama')!.id
+  const before = store.state.winners.find((w) => w.id === id)!
+  assert.equal(before.shippingAddress, '', 'setup: alamat pemenang masih kosong')
+  try {
+    const htmlBefore = renderPublic('/admin/pengiriman', Pengiriman)
+    assert.ok(htmlBefore.includes('Alamat belum diisi'), 'setup: badge belum-diisi tidak tampil sebelum simpan')
+    act(() => store.updateWinner(id, {
+      recipientName: 'Ibu Uji', addressLine: 'Jl. Uji No. 1',
+      districtCity: 'Kecamatan Uji, Kota Uji', postalCode: '12345', recipientPhone: '081234567890',
+    }))
+    const winner = store.state.winners.find((w) => w.id === id)!
+    assert.ok(winner.shippingAddress.includes('Ibu Uji'), 'shippingAddress tidak terkomposisi dari field alamat')
+    assert.ok(winner.shippingAddress.includes('Jl. Uji No. 1'), 'shippingAddress tidak memuat alamat jalan')
+    assert.equal(winner.shippingSubmittedBy, 'ADMIN', 'provenans alamat bukan ADMIN')
+    assert.ok(winner.shippingSubmittedAt, 'shippingSubmittedAt tidak distempel')
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
+    const htmlAfter = renderPublic('/admin/pengiriman', Pengiriman)
+    assert.ok(htmlAfter.includes('Diisi Admin'), 'badge Pengiriman bukan "Diisi Admin" setelah simpan alamat')
+    assert.equal(htmlAfter.includes('Alamat belum diisi'), false, 'badge "Alamat belum diisi" masih tampil setelah simpan alamat')
+  } finally {
+    resetDemo()
+  }
+})
+
 console.log('\n=== 10. UI FOUNDATION (agen UI, 2026-12-03) ===')
 
 const UI_FILES = [
