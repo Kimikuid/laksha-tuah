@@ -22,6 +22,7 @@
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
 import type { AssetRow } from './assetGenerator'
 import { buildRowsDetailed, effectiveTemplate, generateType, loadRenderSetup, renderRowPng, templateHasMaster } from './assetGenerator'
+import { designForTemplate } from '../assets/masterPsd'
 import { clampPhotoFit, defaultPhotoFit } from './psdEngine'
 import { resolveRegistrationPhotos } from './gasPhoto'
 import { recordAssetEvent } from './assetAudit'
@@ -149,7 +150,12 @@ export const saveEditedDesign = async (
   }
   const row = buildEditRow(resolvedState, design, edit)
   if (!row) return { ok: false, message: 'Baris asli desain tidak ditemukan — foto mungkin sudah dihapus.' }
-  const templateForEdit: EventTemplate = edit.designId && edit.designId !== design.designId
+  // Bandingkan dengan desain AKTIF baris template (designForTemplate),
+  // bukan dengan designId desain yang diedit — lihat DesignEditor:
+  // simpan ulang desain Pink tersimpan tanpa override ini merender
+  // master Maroon dan diam-diam mengembalikan hasil edit ke Maroon.
+  const activeDesignId = designForTemplate(template)?.id
+  const templateForEdit: EventTemplate = edit.designId && edit.designId !== activeDesignId
     ? { ...template, layoutConfig: { ...template.layoutConfig, designId: edit.designId } }
     : template
   const normalizedEdit: DesignEdit = {

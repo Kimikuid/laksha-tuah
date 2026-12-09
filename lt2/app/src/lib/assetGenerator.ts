@@ -358,7 +358,13 @@ export const loadRenderSetup = async (template: EventTemplate): Promise<RenderSe
   const activeDesignId = design?.id
   const activeDesignLabel = design ? designLabelFor(design, template.layoutConfig) : undefined
   if (!masterKey) throw new Error('Master PSD belum tersedia.')
-  const masterBytes = await loadMasterBytes(masterKey, template.photopea?.fileName ?? bundledFile)
+  // Fallback berkas: BILA master kustom (customKey), pakai nama berkas
+  // kustomnya (bila ada berkas bawaan bernama sama). BILA master bawaan
+  // yang diminta, fallback HARUS berkas varian itu sendiri (bundledFile) —
+  // memakai photopea.fileName (berkas master TERPASANG, mis. Maroon) akan
+  // memuat byte Maroon lalu menyimpannya di cache dengan kunci Pink,
+  // sehingga pratinjau/generate varian Pink merender Maroon di sesi ini.
+  const masterBytes = await loadMasterBytes(masterKey, customKey ? (template.photopea?.fileName ?? bundledFile) : bundledFile)
   // Master di-parse SEKALI (composite + layer teks); semua baris memakai hasil parse ini.
   const master = loadMasterPsd(masterBytes)
   // Pemetaan: pakai yang tersimpan bila ada; bila tidak ada (template tanpa

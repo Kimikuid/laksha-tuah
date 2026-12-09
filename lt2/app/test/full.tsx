@@ -27,7 +27,7 @@ import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBas
 import { fetchTestimonialMediaDataUrl } from '../src/lib/gasPhoto'
 import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasTestimonialToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId, testimonialToGasRow } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
-import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx } from '../src/lib/canvasEngine'
+import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx, clearBundledMasterBytesCache } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
 import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
 import { buildFinance, costItemTotal } from '../src/lib/finance'
@@ -1056,6 +1056,179 @@ test('live-edit: editor menampilkan pratinjau dan Simpan mengganti desain lama',
       assert.ok(after[0].edit, 'desain pengganti harus menyimpan state edit')
     } finally {
       if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
+test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan Maroon aktif)', async () => {
+  await withMasterFetch(async () => {
+    resetDemoWithMasters()
+    const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+    act(() => { store.markPosted(cinta.id) })
+    const job = await waitForAutoGenerateJob(`frame:${cinta.id}`, ['ready'])
+    assert.equal(job.status, 'ready')
+    const design = (store.state.generatedDesigns ?? []).find((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)!
+    await waitForDesignPsd(design.id)
+    // Rekam gambar foto (drawImage 5 argumen) tiap pratinjau: kotak foto
+    // master Pink berbeda dari Maroon, jadi geometri gambar yang digambar
+    // membuktikan master mana yang dipakai pratinjau — bukan sekadar
+    // label varian yang terpilih.
+    const photoDraws: number[][] = []
+    const prevDraw = ctxStub.drawImage
+    ctxStub.drawImage = (...args: unknown[]) => {
+      if (args.length === 5) photoDraws.push((args.slice(1) as number[]).map((n) => Math.round(n * 100) / 100))
+      graphics.push('drawImage')
+    }
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
+    let innerStore: ReturnType<typeof useStore> | undefined
+    const CaptureInner = () => { innerStore = useStore(); return null }
+    const waitPreview = async (r: any) => {
+      const deadline = Date.now() + 15000
+      for (;;) {
+        const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
+        if (found.length > 0) return found
+        if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil')
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
+    }
+    const drawsOf = () => photoDraws.map((c) => c.join(','))
+    let r: any
+    try {
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset']}>
+            <StoreProvider><CaptureInner /><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+      })
+      await waitPreview(r)
+      const maroonDraws = drawsOf()
+      assert.ok(maroonDraws.length > 0, 'pratinjau awal harus menggambar foto')
+      // Langkah uji live: ganti varian Maroon → Pink + zoom 200%.
+      photoDraws.length = 0
+      const pinkBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).trim() === 'Pink')
+      assert.ok(pinkBtn, 'tombol varian Pink harus ada')
+      await act(async () => {
+        pinkBtn.props.onClick()
+        await new Promise((resolve) => setTimeout(resolve, 800))
+      })
+      await waitPreview(r)
+      const pinkDraws = drawsOf()
+      assert.ok(pinkDraws.length > 0, 'pratinjau Pink harus menggambar foto')
+      assert.notDeepEqual(pinkDraws, maroonDraws, 'ganti varian harus mengubah gambar pratinjau (master berbeda)')
+      photoDraws.length = 0
+      const zoomInput = r.root.findAllByType('input').find((i: any) => i.props.type === 'range' && i.props.min === 100 && i.props.max === 300)
+      assert.ok(zoomInput, 'slider zoom harus ada')
+      await act(async () => {
+        zoomInput.props.onChange({ target: { value: '200' } })
+        await new Promise((resolve) => setTimeout(resolve, 800))
+      })
+      await waitPreview(r)
+      const pinkZoomDraws = drawsOf()
+      assert.ok(pinkZoomDraws.length > 0, 'pratinjau Pink + zoom harus menggambar foto')
+      // Simpan → desain pengganti harus Pink.
+      const saveBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan'))
+      assert.ok(saveBtn, 'tombol Simpan harus ada')
+      await act(async () => {
+        await saveBtn.props.onClick()
+        await new Promise((resolve) => setTimeout(resolve, 800))
+      })
+      const saved = (innerStore!.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id && d.variant === design.variant)
+      assert.equal(saved.length, 1, 'varian yang sama harus tinggal satu desain')
+      assert.equal(saved[0].designId, 'pink', 'hasil simpan pertama harus Pink')
+      assert.equal(saved[0].edit?.photoFit?.zoom, 2, 'zoom 200% harus tersimpan')
+      // Tunggu PSD pengganti selesai supaya Simpan tidak dimatikan saat dibuka ulang.
+      const savedId = saved[0].id
+      const deadline = Date.now() + 60000
+      for (;;) {
+        const d = (innerStore!.state.generatedDesigns ?? []).find((x) => x.id === savedId)
+        if (d?.psdKey) break
+        if (Date.now() > deadline) throw new Error('PSD desain pengganti tidak kunjung siap')
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
+      // Buka ULANG editor pada desain Pink tersimpan.
+      memory.set('laksha-tuah-studio-v1', JSON.stringify(innerStore!.state))
+      const reopened = (innerStore!.state.generatedDesigns ?? []).find((d) => d.id === savedId)!
+      photoDraws.length = 0
+      act(() => { r.unmount() })
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset']}>
+            <StoreProvider><CaptureInner /><ToastProvider><DesignEditor design={reopened} onClose={() => {}} /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+      })
+      await waitPreview(r)
+      const reopenDraws = drawsOf()
+      assert.ok(reopenDraws.length > 0, 'pratinjau dibuka ulang harus menggambar foto')
+      assert.deepEqual(reopenDraws, pinkZoomDraws, 'pratinjau dibuka ulang harus memakai master Pink + zoom tersimpan (bukan Maroon aktif)')
+      assert.notDeepEqual(reopenDraws, maroonDraws, 'pratinjau dibuka ulang tidak boleh kembali ke gambar Maroon')
+      // Simpan ulang tanpa perubahan TIDAK boleh mengembalikan ke Maroon.
+      const saveBtn2 = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan'))
+      assert.ok(saveBtn2, 'tombol Simpan harus ada saat dibuka ulang')
+      await act(async () => {
+        await saveBtn2.props.onClick()
+        await new Promise((resolve) => setTimeout(resolve, 800))
+      })
+      const afterResave = (innerStore!.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id && d.variant === design.variant)
+      assert.equal(afterResave.length, 1, 'varian yang sama harus tinggal satu desain setelah simpan ulang')
+      assert.equal(afterResave[0].designId, 'pink', 'simpan ulang tanpa perubahan harus tetap Pink (bukan kembali ke Maroon)')
+      // Tunggu PSD simpan ulang selesai — pekerjaan latar yang tertinggal
+      // membuat kanvas stub bersama dan merusak tes render sesudahnya.
+      const resaveId = afterResave[0].id
+      const deadline2 = Date.now() + 60000
+      for (;;) {
+        const d = (innerStore!.state.generatedDesigns ?? []).find((x) => x.id === resaveId)
+        if (d?.psdKey) break
+        if (Date.now() > deadline2) throw new Error('PSD simpan ulang tidak kunjung siap')
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
+    } finally {
+      if (r) act(() => { r.unmount() })
+      ctxStub.drawImage = prevDraw
+      resetDemo()
+    }
+  })
+})
+
+test('live-edit: download frame per foto menampilkan toast sukses dan status terlihat saat membuat', async () => {
+  await withMasterFetch(async () => {
+    resetDemoWithMasters()
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
+    let r: any
+    try {
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset']}>
+            <StoreProvider><ToastProvider><AsetPeserta /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+      })
+      const frameBtn = r.root.findAllByType('button').find((b: any) => b.props.title === 'Download frame ini')
+      assert.ok(frameBtn, 'tombol Download frame ini harus ada')
+      // Status saat membuat: overlay foto harus terlihat (bukan hanya saat
+      // hover) — di HP tidak ada hover, jadi spinner tidak boleh tersembunyi
+      // selama render berjalan.
+      await act(async () => {
+        const p = frameBtn.props.onClick()
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        const overlay = r.root.findAllByType('div').find((d: any) => typeof d.props.className === 'string' && d.props.className.includes('absolute inset-0'))
+        assert.ok(overlay, 'overlay foto harus ada')
+        assert.ok(overlay.props.className.includes('opacity-100'), 'overlay harus terlihat (opacity-100) saat frame sedang dibuat')
+        await p
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      const text = flatText(r.toJSON())
+      assert.ok(text.includes('Frame berhasil diunduh'), 'download frame per foto harus menampilkan toast sukses yang jelas')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      // Render ini menghangatkan cache master jalur canvas — dinginkan lagi
+      // supaya tes Route A sesudahnya tetap bisa menegaskan master diunduh.
+      clearBundledMasterBytesCache()
       resetDemo()
     }
   })

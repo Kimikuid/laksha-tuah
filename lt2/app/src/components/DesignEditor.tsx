@@ -8,7 +8,7 @@ import {
   registrationOfDesign, resolveEditDefaults, saveEditedDesign,
 } from '../lib/designEdit'
 import { effectiveTemplate, loadRenderSetup, renderRowPng, templateHasMaster, type RenderSetup } from '../lib/assetGenerator'
-import { designLabelFor, visibleDesignsForType } from '../assets/masterPsd'
+import { designLabelFor, designForTemplate, visibleDesignsForType } from '../assets/masterPsd'
 import { getEvent } from '../lib/utils'
 import { resolveRegistrationPhotos } from '../lib/gasPhoto'
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
@@ -71,9 +71,14 @@ export function DesignEditor({ design, onClose, onSaved }: DesignEditorProps) {
     [event, design?.templateType],
   )
   // Template dengan varian pilihan editor (tanpa mengubah desain aktif event).
+  // Bandingkan dengan desain AKTIF baris template (designForTemplate),
+  // bukan dengan designId desain yang diedit: desain Pink tersimpan punya
+  // designId 'pink' sementara desain aktif event tetap Maroon — memakai
+  // design.designId sebagai pembanding membuat override tidak diterapkan
+  // saat editor dibuka ulang, dan pratinjau merender master Maroon.
   const templateForEdit: EventTemplate | undefined = useMemo(() => {
     if (!template || !design) return template
-    if (!edit.designId || edit.designId === design.designId) return template
+    if (!edit.designId || edit.designId === designForTemplate(template)?.id) return template
     return { ...template, layoutConfig: { ...template.layoutConfig, designId: edit.designId } }
   }, [template, edit.designId, design?.designId])
 

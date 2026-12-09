@@ -93,10 +93,19 @@ export function AsetPeserta() {
       const url = await resolvePhotoUrl(photo)
       if (!url) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
       // A8: renderTemplateDetailed melaporkan foto gagal + fallback generik.
+      // Render pertama memuat master PSD + foto lewat proksi — bisa puluhan
+      // detik; sukses WAJIB diberi toast (unduhan di HP masuk folder
+      // Unduhan tanpa umpan balik lain) dan overlay WAJIB tetap terlihat
+      // selama membuat (di HP tidak ada hover).
       const r = await renderOne(reg, url)
       if (r.photoFailed) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
       downloadDataUrl(r.dataUrl, `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + index)}.png`)
-      if (r.usedGenericFallback) toast(GENERIC_FALLBACK_LABEL, 'info')
+      toast(
+        r.usedGenericFallback
+          ? `${GENERIC_FALLBACK_LABEL} — frame tetap diunduh.`
+          : 'Frame berhasil diunduh — cek folder Unduhan di perangkat.',
+        r.usedGenericFallback ? 'info' : 'success',
+      )
     } catch { toast('Gagal merender frame.', 'error') }
     finally { setBusy(null) }
   }
@@ -219,9 +228,12 @@ export function AsetPeserta() {
                     <div key={p.id} className="group relative">
                       {/* C3: thumbnail lewat proksi getPhoto. */}
                       <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-24 w-20 rounded-lg border border-slate-200 object-cover" />
-                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 rounded-lg bg-slate-900/60 text-white opacity-0 transition group-hover:opacity-100">
-                        <button title="Download frame ini" onClick={() => downloadOne(reg, p, i)} className="flex items-center gap-1 rounded-md bg-white/20 px-2 py-1 text-[11px] font-semibold hover:bg-white/30">
-                          {busy === `${reg.id}-${i}` ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />} Frame
+                      {/* Overlay tampil saat hover DI DESKTOP, tapi WAJIB tetap
+                          terlihat selama frame sedang dibuat — di HP tidak ada
+                          hover sehingga spinner + status tidak boleh hilang. */}
+                      <div className={`absolute inset-0 flex flex-col items-center justify-center gap-1 rounded-lg bg-slate-900/60 text-white transition ${busy === `${reg.id}-${i}` ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
+                        <button title="Download frame ini" disabled={busy === `${reg.id}-${i}`} onClick={() => downloadOne(reg, p, i)} className="flex items-center gap-1 rounded-md bg-white/20 px-2 py-1 text-[11px] font-semibold hover:bg-white/30 disabled:opacity-70">
+                          {busy === `${reg.id}-${i}` ? <><Loader2 size={13} className="animate-spin" /> Membuat…</> : <><Download size={13} /> Frame</>}
                         </button>
                       </div>
                     </div>

@@ -24,6 +24,10 @@ const loadBundledMasterBytesCached = (fileName: string): Promise<ArrayBuffer> =>
   return pending
 }
 
+/** Dipakai tes: kembalikan cache master ke dingin supaya tes yang
+ *  menegaskan master diunduh lewat fetch tidak tertular unduhan tes lain. */
+export const clearBundledMasterBytesCache = (): void => { bundledMasterBytesCache.clear() }
+
 /** Render PNG dari master PSD bawaan untuk satu template (Route A).
  *  Pemetaan token→layer mengikuti generateType: pemetaan default dari
  *  layer master yang terbaca, ditimpa pemetaan tersimpan template bila
