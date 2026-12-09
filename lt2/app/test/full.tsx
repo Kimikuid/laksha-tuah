@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactElement } from 'react'
 import TestRenderer, { act } from 'react-test-renderer'
-import { StoreProvider, useStore } from '../src/store/store'
+import { StoreProvider, useStore, type StatusLookupResult } from '../src/store/store'
 import { GasHydrationGate, RequireStaff } from '../src/App'
 import { Accordion, AnimatedNumber, Button, Modal, Select, ToastProvider } from '../src/components/ui'
 import { RoleSwitcher } from '../src/components/RoleSwitcher'
@@ -41,7 +41,7 @@ import type { AppState, ContestEvent, Coupon, EventTemplate, Registration, Regis
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
 import { Daftar, STEPS, PAYMENT_METHODS, wizardEventFor, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
-import { Status } from '../src/features/public/Status'
+import { Status, testimonialFormState, testimonialTokenFromSearch, WinnerTestimonialForm } from '../src/features/public/Status'
 import { Galeri } from '../src/features/public/Galeri'
 import { Pemenang } from '../src/features/public/Pemenang'
 import { Testimoni } from '../src/features/public/Testimoni'
@@ -52,7 +52,7 @@ import { AsetPeserta } from '../src/features/admin/AsetPeserta'
 import { AsetPemenang } from '../src/features/admin/AsetPemenang'
 import { AsetSemua } from '../src/features/admin/AsetSemua'
 import { Publikasi } from '../src/features/admin/Publikasi'
-import { Pengiriman } from '../src/features/admin/Pengiriman'
+import { Pengiriman, waTestimonialRequest } from '../src/features/admin/Pengiriman'
 import { Dashboard as OwnerDashboard, dashboardTotals } from '../src/features/owner/Dashboard'
 import { Event } from '../src/features/owner/Event'
 import { Template, testOneBlocker, buildPreviewData } from '../src/features/owner/Template'
@@ -2835,6 +2835,192 @@ test('Lightbox: fullscreen dengan counter dan navigasi', () => {
   assert.ok(html.includes('Foto sebelumnya'), 'tombol sebelumnya tidak ada')
   assert.ok(html.includes('Foto berikutnya'), 'tombol berikutnya tidak ada')
   assert.ok(html.includes('Tutup'), 'tombol tutup tidak ada')
+})
+
+console.log('\n=== 9c. MAGIC LINK WA TESTIMONI (2026-12-09) ===')
+
+test('magic link: token dibaca dari query ?t=, kosong bila tidak ada', () => {
+  assert.equal(testimonialTokenFromSearch('?t=abc123'), 'abc123')
+  assert.equal(testimonialTokenFromSearch('t=abc123'), 'abc123')
+  assert.equal(testimonialTokenFromSearch(''), '')
+  assert.equal(testimonialTokenFromSearch('?foo=bar'), '')
+  assert.equal(testimonialTokenFromSearch('?t=%20'), '')
+})
+
+test('magic link: form testimoni hanya dengan token; tanpa token jadi pesan link WA', () => {
+  assert.equal(testimonialFormState('', 'TOK123'), 'form')
+  assert.equal(testimonialFormState('', undefined), 'needs-link')
+  assert.equal(testimonialFormState('', ''), 'needs-link')
+  assert.equal(testimonialFormState('PENDING', 'TOK123'), 'waiting')
+  assert.equal(testimonialFormState('APPROVED', 'TOK123'), 'shown')
+  assert.equal(testimonialFormState('PENDING'), 'waiting')
+})
+
+test('magic link: template WA testimoni membawa predikat + link', () => {
+  const winner = demoState().winners.find((w) => w.fulfillmentStatus === 'COMPLETED')!
+  const msg = waTestimonialRequest(2, winner, 'Alya Putri', 'https://Kimikuid.github.io/laksha-tuah/#/public/status?t=abc123')
+  assert.ok(msg.includes('Alya Putri'), 'nama pemenang tidak ada di template WA')
+  assert.ok(msg.includes('Best of the Best'), 'predikat tidak ada di template WA')
+  assert.ok(msg.includes('https://Kimikuid.github.io/laksha-tuah/#/public/status?t=abc123'), 'link magic tidak ada di template WA')
+})
+
+// Butir lookup pemenang COMPLETED (bentuk respons resolveTestimonialToken server).
+const MAGIC_RESOLVE_ITEM = {
+  id: 'reg-alya', eventId: 2, participantNumber: 7, childFullName: 'Alya Putri',
+  isTwin: false, twinName: '', ageDisplay: '2 tahun', category: 'BABY', status: 'FULFILLED',
+  domicile: 'Bandung', instagramHandle: '@alya.putri',
+  packageName: 'Reguler 3 Foto', amount: 30000, photos: [],
+  winnerInfo: {
+    awardTitle: 'Best of the Best', fulfillmentStatus: 'COMPLETED',
+    trackingNumber: 'JNE1234567890', selectedPhotoId: null,
+    addressSubmitted: true, testimonialStatus: '',
+  },
+}
+
+test('magic link: resolveTestimonialToken mengembalikan pemenang COMPLETED + token (GAS)', async () => {
+  resetDemo()
+  const { restore } = withMockGasFetchByAction({
+    resolveTestimonialToken: () => ({ ok: true, registration: MAGIC_RESOLVE_ITEM }),
+  }, false)
+  try {
+    let result: Awaited<ReturnType<typeof store.resolveTestimonialToken>> | undefined
+    await act(async () => { result = await store.resolveTestimonialToken('TOK123') })
+    assert.equal(result!.registration.childFullName, 'Alya Putri')
+    assert.equal(result!.winnerInfo?.fulfillmentStatus, 'COMPLETED')
+    assert.equal(result!.winnerInfo?.awardTitle, 'Best of the Best')
+    assert.equal(result!.testimonialToken, 'TOK123')
+    assert.equal(result!.eventNumber, 2)
+  } finally {
+    restore()
+  }
+})
+
+test('magic link: resolveTestimonialToken menolak token tidak valid (GAS)', async () => {
+  resetDemo()
+  const { restore } = withMockGasFetchByAction({
+    resolveTestimonialToken: () => ({ ok: false, error: 'Link testimoni tidak valid.' }),
+  }, false)
+  try {
+    await assert.rejects(() => store.resolveTestimonialToken('TOKEN-SALAH'), /Link testimoni tidak valid/)
+  } finally {
+    restore()
+  }
+})
+
+test('magic link: submitWinnerTestimonial mengirim token ke server (GAS)', async () => {
+  resetDemo()
+  let captured: Record<string, unknown> | undefined
+  const { restore } = withMockGasFetchByAction({
+    submitTestimonial: (body) => { captured = body; return { ok: true, testimonialId: 'tst_x', message: 'Testimoni terkirim dan menunggu moderasi Owner.' } },
+  }, false)
+  try {
+    const winner = store.state.winners.find((w) => w.fulfillmentStatus === 'COMPLETED')!
+    let res: { ok: boolean; message?: string } | undefined
+    await act(async () => {
+      res = await store.submitWinnerTestimonial({
+        registrationId: winner.registrationId, eventId: winner.eventId,
+        name: 'Ibu Sari', body: 'Anak saya senang sekali ikut lomba foto ini',
+        postUrl: '', testimonialToken: 'TOK123',
+      })
+    })
+    assert.equal(res!.ok, true)
+    assert.equal(captured?.action, 'submitTestimonial')
+    assert.equal(captured?.testimonialToken, 'TOK123')
+  } finally {
+    restore()
+  }
+})
+
+test('magic link: getTestimonialLink mengembalikan link server (GAS, staf)', async () => {
+  resetDemo()
+  const { restore } = withMockGasFetchByAction({
+    getTestimonialLink: () => ({ ok: true, link: 'https://Kimikuid.github.io/laksha-tuah/#/public/status?t=abc123', winnerId: 'win-1' }),
+  }, true)
+  try {
+    const winner = store.state.winners.find((w) => w.fulfillmentStatus === 'COMPLETED')!
+    const res = await store.getTestimonialLink(winner.id)
+    assert.equal(res.ok, true)
+    assert.equal(res.link, 'https://Kimikuid.github.io/laksha-tuah/#/public/status?t=abc123')
+  } finally {
+    restore()
+  }
+})
+
+/** Hasil Cek Status pemenang COMPLETED (untuk render WinnerTestimonialForm). */
+const magicLookupResult = (testimonialStatus: string): StatusLookupResult => {
+  const demo = demoState()
+  const winner = demo.winners.find((w) => w.fulfillmentStatus === 'COMPLETED')!
+  const reg = demo.registrations.find((r) => r.id === winner.registrationId)!
+  return {
+    registration: reg, eventTitle: 'Event Ke-2', eventNumber: 2, eventStatus: 'ANNOUNCED',
+    awardTitles: [winner.awardTitle],
+    winnerInfo: {
+      awardTitle: winner.awardTitle, selectedPhotoId: null, fulfillmentStatus: 'COMPLETED',
+      trackingNumber: 'JNE1234567890', testimonialStatus,
+      addressSubmitted: true, addressLocked: true, addressSubmittedAt: null, address: null,
+    },
+    notifications: [],
+  }
+}
+
+test('Status: tanpa token, pemenang COMPLETED melihat pesan link WA bukan form', () => {
+  const html = renderToString(
+    <MemoryRouter initialEntries={['/public/status']}>
+      <StoreProvider><ToastProvider><WinnerTestimonialForm res={magicLookupResult('')} onRefresh={async () => {}} /></ToastProvider></StoreProvider>
+    </MemoryRouter>,
+  )
+  assert.ok(html.includes('Link testimoni dikirim via WA'), 'pesan link WA tidak tampil')
+  assert.equal(html.includes('Nama Anda'), false, 'form testimoni muncul tanpa token')
+})
+
+test('Status: dengan token, pemenang COMPLETED melihat form testimoni', () => {
+  const html = renderToString(
+    <MemoryRouter initialEntries={['/public/status?t=TOK123']}>
+      <StoreProvider><ToastProvider><WinnerTestimonialForm res={magicLookupResult('')} testimonialToken="TOK123" onRefresh={async () => {}} /></ToastProvider></StoreProvider>
+    </MemoryRouter>,
+  )
+  assert.ok(html.includes('Nama Anda'), 'form testimoni tidak tampil dengan token')
+  assert.equal(html.includes('Link testimoni dikirim via WA'), false, 'pesan link WA muncul padahal ada token')
+})
+
+test('Status: magic link ?t= membuka kartu pemenang + form testimoni (GAS)', async () => {
+  resetDemo()
+  const { restore } = withMockGasFetchByAction({
+    resolveTestimonialToken: () => ({ ok: true, registration: MAGIC_RESOLVE_ITEM }),
+  }, false)
+  try {
+    let renderer: any
+    await act(async () => {
+      renderer = TR.create(
+        <MemoryRouter initialEntries={['/public/status?t=TOK123']}>
+          <StoreProvider><ToastProvider><Status /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    // Rantai resolve (fetch mock → res.json() → setState) butuh beberapa
+    // tick microtask di luar act() pertama — flush eksplisit.
+    await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve() })
+    await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve() })
+    const text = JSON.stringify(renderer.toJSON())
+    assert.ok(text.includes('Alya Putri'), 'kartu pemenang tidak muncul dari magic link')
+    assert.ok(text.includes('Kirim Testimoni'), 'form testimoni tidak muncul dari magic link')
+    assert.equal(text.includes('Link testimoni dikirim via WA'), false, 'pesan link WA muncul padahal ada token')
+    await act(async () => { renderer.unmount() })
+  } finally {
+    restore()
+  }
+})
+
+test('Pengiriman: pemenang COMPLETED menampilkan tombol Salin link testimoni', () => {
+  const demo = demoState()
+  demo.activeEventId = 2
+  remountWith(demo)
+  try {
+    const html = renderPublic('/admin/pengiriman', Pengiriman)
+    assert.ok(html.includes('Salin link testimoni'), 'tombol Salin link testimoni tidak ada')
+  } finally {
+    resetDemo()
+  }
 })
 
 console.log('\n=== 10. UI FOUNDATION (agen UI, 2026-12-03) ===')

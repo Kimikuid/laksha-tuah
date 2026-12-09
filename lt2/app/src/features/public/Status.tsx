@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, Lightbox, Textarea, useToast, type LightboxImage } from '../../components/ui'
@@ -193,10 +193,33 @@ function WinnerSection({ res, query: _query, onRefresh }: { res: StatusLookupRes
         </div>
       )}
       {info.fulfillmentStatus === 'COMPLETED' && (
-        <WinnerTestimonialForm res={res} onRefresh={onRefresh} />
+        <WinnerTestimonialForm res={res} testimonialToken={res.testimonialToken} onRefresh={onRefresh} />
       )}
     </div>
   )
+}
+
+/** Ambil token magic link testimoni dari query URL (?t=...). Murni. */
+export const testimonialTokenFromSearch = (search: string): string => {
+  try {
+    return (new URLSearchParams(search).get('t') ?? '').trim()
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Keadaan form testimoni pemenang — form hanya terbuka lewat magic link
+ * (token). Dari pencarian biasa form tidak pernah muncul, diganti pesan
+ * link WA. Murni (untuk unit test).
+ */
+export const testimonialFormState = (
+  testimonialStatus: string,
+  testimonialToken?: string,
+): 'form' | 'waiting' | 'shown' | 'needs-link' => {
+  if (testimonialStatus === 'PENDING') return 'waiting'
+  if (testimonialStatus === 'APPROVED') return 'shown'
+  return testimonialToken ? 'form' : 'needs-link'
 }
 
 /**
@@ -204,11 +227,11 @@ function WinnerSection({ res, query: _query, onRefresh }: { res: StatusLookupRes
  * COMPLETED. Teks boleh kosong bila ada media; media (foto/video, maks.
  * 10 MB) diunggah dulu lewat uploadTestimonialMedia lalu diserahkan
  * referensinya ke submitWinnerTestimonial (server memvalidasi ulang:
- * Winner COMPLETED, satu testimoni PENDING/APPROVED per pendaftaran,
- * postUrl harus postingan/reel Instagram). Status testimoni dibaca dari
- * lookup — PENDING/APPROVED menggantikan formulir dengan catatan.
+ * Winner COMPLETED, token magic link cocok, satu testimoni PENDING/APPROVED
+ * per pendaftaran, postUrl harus postingan/reel Instagram). Status testimoni
+ * dibaca dari lookup — PENDING/APPROVED menggantikan formulir dengan catatan.
  */
-function WinnerTestimonialForm({ res, onRefresh }: { res: StatusLookupResult; onRefresh: () => Promise<void> }) {
+export function WinnerTestimonialForm({ res, testimonialToken, onRefresh }: { res: StatusLookupResult; testimonialToken?: string; onRefresh: () => Promise<void> }) {
   const { submitWinnerTestimonial } = useStore()
   const toast = useToast()
   const info = res.winnerInfo
@@ -220,8 +243,8 @@ function WinnerTestimonialForm({ res, onRefresh }: { res: StatusLookupResult; on
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   if (!info) return null
-  const status = info.testimonialStatus
-  if (status === 'PENDING') {
+  const formState = testimonialFormState(info.testimonialStatus, testimonialToken)
+  if (formState === 'waiting') {
     return (
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 sm:px-4">
         <p className="flex items-center gap-1.5 text-[13px] font-bold text-amber-800 sm:text-sm"><Clock3 size={15} /> Testimoni menunggu persetujuan</p>
@@ -229,12 +252,20 @@ function WinnerTestimonialForm({ res, onRefresh }: { res: StatusLookupResult; on
       </div>
     )
   }
-  if (status === 'APPROVED') {
+  if (formState === 'shown') {
     return (
       <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 sm:px-4">
         <p className="flex items-center gap-1.5 text-[13px] font-bold text-emerald-800 sm:text-sm"><CheckCircle2 size={15} /> Testimoni Anda sudah tampil</p>
         <p className="mt-1 text-[12px] leading-relaxed text-emerald-800/80 sm:text-[13px]">Terima kasih sudah berbagi! Testimoni Anda bisa dilihat di halaman Testimoni.</p>
         <Link to="/public/testimoni" className="mt-2 inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-800 underline sm:text-[13px]">Lihat halaman Testimoni</Link>
+      </div>
+    )
+  }
+  if (formState === 'needs-link') {
+    return (
+      <div className="rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-3 py-3 sm:px-4">
+        <p className="flex items-center gap-1.5 text-[13px] font-bold text-slate-700 sm:text-sm"><MessageCircle size={15} /> Kirim Testimoni</p>
+        <p className="mt-1 text-[12px] leading-relaxed text-slate-500 sm:text-[13px]">Link testimoni dikirim via WA oleh panitia setelah hadiah diterima. Buka link itu untuk mengirim testimoni Anda — demi keamanan, form testimoni hanya bisa dibuka lewat link tersebut.</p>
       </div>
     )
   }
@@ -277,6 +308,7 @@ function WinnerTestimonialForm({ res, onRefresh }: { res: StatusLookupResult; on
         mediaMessageId: mediaRef?.mediaMessageId,
         mediaChatId: mediaRef?.mediaChatId,
         postUrl: normalizedUrl,
+        testimonialToken,
       })
       setSending(false)
       if (!result.ok) { setError(result.message); return }
@@ -331,8 +363,9 @@ function WinnerTestimonialForm({ res, onRefresh }: { res: StatusLookupResult; on
 }
 
 export function Status() {
-  const { state, lookupStatus } = useStore()
+  const { state, lookupStatus, resolveTestimonialToken } = useStore()
   const toast = useToast()
+  const [searchParams] = useSearchParams()
   const [query, setQuery] = useState('')
   const [submitted, setSubmitted] = useState('')
   const [results, setResults] = useState<StatusLookupResult[]>([])
@@ -340,6 +373,32 @@ export function Status() {
   const [downloadingId, setDownloadingId] = useState('')
   const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null)
   const [copiedId, setCopiedId] = useState('')
+  // Magic link testimoni (?t=...): hasil resolve menggantikan pencarian
+  // biasa — form testimoni hanya muncul dari jalur ini.
+  const [tokenMode, setTokenMode] = useState(false)
+  const [tokenState, setTokenState] = useState<{ token: string; status: 'idle' | 'loading' | 'error'; message: string }>({ token: '', status: 'idle', message: '' })
+
+  // Resolve sekali saat halaman dibuka lewat magic link.
+  useEffect(() => {
+    const t = testimonialTokenFromSearch(searchParams.toString())
+    if (!t) return
+    let cancelled = false
+    setTokenState({ token: t, status: 'loading', message: '' })
+    resolveTestimonialToken(t)
+      .then((result) => {
+        if (cancelled) return
+        setResults([result])
+        setTokenMode(true)
+        setTokenState({ token: t, status: 'idle', message: '' })
+      })
+      .catch((e) => {
+        if (cancelled) return
+        setResults([])
+        setTokenState({ token: t, status: 'error', message: e instanceof Error ? e.message : 'Link testimoni tidak valid.' })
+      })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const copyNumber = async (r: Registration) => {
     const text = padNumber(r.participantNumber ?? 0)
@@ -360,6 +419,7 @@ export function Status() {
   const onSearch = async () => {
     const q = query.trim()
     setSubmitted(q)
+    setTokenMode(false)
     if (!q) { setResults([]); return }
     setSearching(true)
     try {
@@ -373,8 +433,17 @@ export function Status() {
   }
 
   // Muat ulang hasil lookup yang sama (dipakai setelah alamat pemenang
-  // disimpan, agar status alamat & formulir langsung terbarui).
+  // disimpan, agar status alamat & formulir langsung terbarui). Dalam
+  // mode magic link, resolve ulang tokennya (bukan lookup pencarian).
   const refreshResults = async () => {
+    if (tokenMode && tokenState.token) {
+      try {
+        setResults([await resolveTestimonialToken(tokenState.token)])
+      } catch {
+        /* hasil lama tetap tampil */
+      }
+      return
+    }
     if (!submitted) return
     try {
       setResults(await lookupStatus(submitted))
@@ -432,6 +501,18 @@ export function Status() {
         </div>
         <p className="mt-2 text-[11px] leading-snug text-slate-400">Tekan Enter atau tombol Cari. Gunakan nomor WhatsApp persis seperti saat mendaftar, atau nomor peserta (contoh: #001) — pencarian nama anak tidak tersedia demi privasi peserta.</p>
       </Card>
+
+      {tokenState.status === 'loading' && (
+        <p className="flex items-center gap-2 px-1 text-xs text-slate-500"><Loader2 size={14} className="animate-spin" /> Membuka link testimoni…</p>
+      )}
+
+      {tokenState.status === 'error' && (
+        <EmptyState
+          icon={<XCircle size={28} />}
+          title="Link testimoni tidak valid"
+          description={tokenState.message || 'Link ini tidak bisa dipakai. Minta link baru ke panitia lewat WhatsApp.'}
+        />
+      )}
 
       {submitted && results.length > 0 && (
         <p className="px-1 text-xs text-slate-500">Ditemukan <strong className="text-brand-600">{results.length}</strong> pendaftaran untuk “{submitted}”.</p>

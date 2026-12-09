@@ -8,7 +8,7 @@ import type {
 import { createSeedState, makeCatalogPackages, makePackages, makeTemplates } from '../data/seed'
 import { buildBackupJson, buildSectionCsv, type ExportSection } from '../lib/exportData'
 import { hashPassword, hashRecoveryCode, randomPassword, randomRecoveryCode, randomSalt, verifyPassword } from '../lib/hash'
-import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, getGasSession, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession } from '../lib/gas'
+import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, getGasSession, getTestimonialLink as getTestimonialLinkOnGas, isGasEnabled, isInstagramPostUrl, normalizePostUrl, regenerateTestimonialToken as regenerateTestimonialTokenOnGas, resolveTestimonialToken as resolveTestimonialTokenOnGas, setGasSession } from '../lib/gas'
 import {
   announcementToGasRow, applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap,
   catalogPackageCode, catalogPackageToGasRow, costItemToGasRow, createGasRow, eventCouponToGasRow, eventToGasRow,
@@ -212,7 +212,10 @@ export interface WinnerInfo {
   } | null
 }
 
-/** Satu hasil Cek Status publik dari lookupRegistration server-side. */
+/** Satu hasil Cek Status publik dari lookupRegistration server-side.
+ *  `testimonialToken` hanya terisi bila hasil berasal dari resolve magic
+ *  link — token inilah yang membuka form testimoni (tanpanya form tidak
+ *  pernah muncul). */
 export interface StatusLookupResult {
   registration: Registration
   eventTitle: string
@@ -221,6 +224,7 @@ export interface StatusLookupResult {
   awardTitles: string[]
   winnerInfo: WinnerInfo | null
   notifications: { id: string; kind: string; title: string; message: string; createdAt: string }[]
+  testimonialToken?: string
 }
 
 interface StoreValue {
@@ -288,6 +292,15 @@ interface StoreValue {
   /** Cek Status publik (live): mode GAS → gasLookupRegistration, mode
    *  lokal → lookup cocok-persis WA dari state. */
   lookupStatus: (query: string) => Promise<StatusLookupResult[]>
+  /** Resolve magic link testimoni (publik, GAS): token → satu hasil Cek
+   *  Status pemenang COMPLETED + tokennya (untuk submit). Lempar bila
+   *  token tidak valid / testimoni sudah tampil / mode lokal. */
+  resolveTestimonialToken: (token: string) => Promise<StatusLookupResult>
+  /** Ambil link magic testimoni pemenang (staf ADMIN/OWNER, GAS). */
+  getTestimonialLink: (winnerId: string) => Promise<{ ok: boolean; link?: string; message: string }>
+  /** Buat ulang token testimoni pemenang (staf ADMIN/OWNER, GAS) —
+   *  link lama langsung tidak berlaku. */
+  regenerateTestimonialToken: (winnerId: string) => Promise<{ ok: boolean; link?: string; message: string }>
   addUser: (user: AppUser) => void
   /** Hapus akun (live): akun staf (jalur deleteStaffUser + guard Owner)
    *  atau akun AppUser biasa (jalur addUser/removeUser lama). */
@@ -360,8 +373,9 @@ interface StoreValue {
    *  PENDING) + mirror GAS Testimonials. */
   submitTestimonial: (input: { name: string; role: string; eventLabel: string; quote: string }) => Promise<ActionResult>
   /** Kirim testimoni pemenang (foto/video + link IG) dari Cek Status —
-   *  hanya Winner COMPLETED; server memvalidasi semuanya. */
-  submitWinnerTestimonial: (input: { registrationId: string; eventId: number; name: string; body: string; mediaType?: 'photo' | 'video'; mediaFileId?: string; mediaMessageId?: number; mediaChatId?: number | string; postUrl?: string }) => Promise<ActionResult>
+   *  hanya Winner COMPLETED; server memvalidasi semuanya. `testimonialToken`
+   *  wajib (dari magic link) — tanpa token server menolak. */
+  submitWinnerTestimonial: (input: { registrationId: string; eventId: number; name: string; body: string; mediaType?: 'photo' | 'video'; mediaFileId?: string; mediaMessageId?: number; mediaChatId?: number | string; postUrl?: string; testimonialToken?: string }) => Promise<ActionResult>
   /** Hapus testimoni (live) — hapus lokal + aksi GAS deleteTestimonial
    *  (Owner saja; ikut menghapus pesan media di Telegram). */
   deleteTestimonial: (id: string) => Promise<ActionResult>
@@ -610,6 +624,74 @@ const base64ToBytes = (base64: string): Uint8Array => {
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
   return bytes
+}
+
+/**
+ * Satu hasil Cek Status dari satu Registration + winnerInfo server
+ * (dipakai lookupStatus + resolveTestimonialToken — satu-satunya tempat
+ * pemetaan ini, supaya keduanya selalu membawa data yang sama).
+ */
+const toStatusLookupResult = (
+  r: Registration,
+  serverInfo: Record<string, unknown> | undefined,
+  s: AppState,
+): StatusLookupResult => {
+  const event = s.events.find((e) => e.id === r.eventId)
+  const regWinners = s.winners.filter((w) => w.registrationId === r.id)
+  const primary = regWinners[0]
+  // Nama paket: utamakan yang dikirim server (lookup GAS); bila tidak
+  // ada (mode lokal / respons lama), cari dari paket event di state.
+  const packageName = r.packageName
+    || event?.packages.find((p) => p.id === r.packageId)?.packageName
+    || ''
+  // M2: bila server mengirim winnerInfo, pakai itu; addressLocked
+  // diturunkan dari fulfillmentStatus === 'COMPLETED' (server tidak
+  // mengirim addressLocked/addressSubmittedAt/alamat).
+  const winnerInfo: WinnerInfo | null = serverInfo
+    ? {
+        awardTitle: String(serverInfo.awardTitle ?? ''),
+        selectedPhotoId: (serverInfo.selectedPhotoId as string | null) ?? null,
+        fulfillmentStatus: String(serverInfo.fulfillmentStatus ?? 'PENDING'),
+        trackingNumber: (serverInfo.trackingNumber as string | null) ?? null,
+        testimonialStatus: String(serverInfo.testimonialStatus ?? ''),
+        addressSubmitted: !!serverInfo.addressSubmitted,
+        addressLocked: serverInfo.fulfillmentStatus === 'COMPLETED',
+        addressSubmittedAt: null,
+        address: null,
+      }
+    : primary ? {
+        awardTitle: primary.awardTitle,
+        selectedPhotoId: primary.selectedPhotoId ?? null,
+        fulfillmentStatus: primary.fulfillmentStatus,
+        trackingNumber: primary.trackingNumber || null,
+        testimonialStatus: ((s.testimonials ?? []).find((t) => t.registrationId === r.id && t.status === 'PENDING')
+          ?? (s.testimonials ?? []).find((t) => t.registrationId === r.id && t.status === 'APPROVED'))?.status ?? '',
+        addressSubmitted: primary.shippingSubmittedBy != null,
+        addressLocked: primary.fulfillmentStatus === 'COMPLETED',
+        addressSubmittedAt: primary.shippingSubmittedAt ?? null,
+        address: primary.recipientName ? {
+          recipientName: primary.recipientName,
+          streetAddress: primary.addressLine ?? '',
+          districtCity: primary.districtCity ?? '',
+          postalCode: primary.postalCode ?? '',
+          recipientPhone: primary.recipientPhone ?? '',
+        } : null,
+      } : null
+  return {
+    registration: { ...r, packageName },
+    eventTitle: event?.title ?? '',
+    eventNumber: event?.eventNumber ?? 0,
+    eventStatus: event?.status ?? '',
+    awardTitles: regWinners.length > 0
+      ? regWinners.map((w) => w.awardTitle)
+      : serverInfo ? [String(serverInfo.awardTitle ?? '')] : [],
+    winnerInfo,
+    // lt2 ParticipantNotification tidak punya kind/title — diisi
+    // nilai tetap 'status' agar bentuk live terpenuhi.
+    notifications: (s.notifications ?? [])
+      .filter((n) => n.registrationId === r.id)
+      .map((n) => ({ id: n.id, kind: 'status', title: 'Status pendaftaran', message: n.message, createdAt: n.createdAt })),
+  }
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -2297,65 +2379,46 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           regs = state.registrations.filter((r) => normalizeWa(r.whatsappNumber) === norm)
         }
       }
-      return regs.map((r) => {
-        const event = state.events.find((e) => e.id === r.eventId)
-        const regWinners = state.winners.filter((w) => w.registrationId === r.id)
-        const primary = regWinners[0]
-        // Nama paket: utamakan yang dikirim server (lookup GAS); bila tidak
-        // ada (mode lokal / respons lama), cari dari paket event di state.
-        const packageName = r.packageName
-          || event?.packages.find((p) => p.id === r.packageId)?.packageName
-          || ''
-        const serverInfo = serverWinnerInfo.get(r.id)
-        // M2: bila server mengirim winnerInfo, pakai itu; addressLocked
-        // diturunkan dari fulfillmentStatus === 'COMPLETED' (server tidak
-        // mengirim addressLocked/addressSubmittedAt/alamat).
-        const winnerInfo: WinnerInfo | null = serverInfo
-          ? {
-              awardTitle: String(serverInfo.awardTitle ?? ''),
-              selectedPhotoId: (serverInfo.selectedPhotoId as string | null) ?? null,
-              fulfillmentStatus: String(serverInfo.fulfillmentStatus ?? 'PENDING'),
-              trackingNumber: (serverInfo.trackingNumber as string | null) ?? null,
-              testimonialStatus: String(serverInfo.testimonialStatus ?? ''),
-              addressSubmitted: !!serverInfo.addressSubmitted,
-              addressLocked: serverInfo.fulfillmentStatus === 'COMPLETED',
-              addressSubmittedAt: null,
-              address: null,
-            }
-          : primary ? {
-              awardTitle: primary.awardTitle,
-              selectedPhotoId: primary.selectedPhotoId ?? null,
-              fulfillmentStatus: primary.fulfillmentStatus,
-              trackingNumber: primary.trackingNumber || null,
-              testimonialStatus: ((state.testimonials ?? []).find((t) => t.registrationId === r.id && t.status === 'PENDING')
-                ?? (state.testimonials ?? []).find((t) => t.registrationId === r.id && t.status === 'APPROVED'))?.status ?? '',
-              addressSubmitted: primary.shippingSubmittedBy != null,
-              addressLocked: primary.fulfillmentStatus === 'COMPLETED',
-              addressSubmittedAt: primary.shippingSubmittedAt ?? null,
-              address: primary.recipientName ? {
-                recipientName: primary.recipientName,
-                streetAddress: primary.addressLine ?? '',
-                districtCity: primary.districtCity ?? '',
-                postalCode: primary.postalCode ?? '',
-                recipientPhone: primary.recipientPhone ?? '',
-              } : null,
-            } : null
-        return {
-          registration: { ...r, packageName },
-          eventTitle: event?.title ?? '',
-          eventNumber: event?.eventNumber ?? 0,
-          eventStatus: event?.status ?? '',
-          awardTitles: regWinners.length > 0
-            ? regWinners.map((w) => w.awardTitle)
-            : serverInfo ? [String(serverInfo.awardTitle ?? '')] : [],
-          winnerInfo,
-          // lt2 ParticipantNotification tidak punya kind/title — diisi
-          // nilai tetap 'status' agar bentuk live terpenuhi.
-          notifications: (state.notifications ?? [])
-            .filter((n) => n.registrationId === r.id)
-            .map((n) => ({ id: n.id, kind: 'status', title: 'Status pendaftaran', message: n.message, createdAt: n.createdAt })),
-        }
-      })
+      return regs.map((r) => toStatusLookupResult(r, serverWinnerInfo.get(r.id), state))
+    },
+
+    /** Resolve magic link testimoni (publik, GAS): token → satu hasil Cek
+     *  Status pemenang COMPLETED + tokennya (untuk submit). Lempar bila
+     *  token tidak valid / testimoni sudah tampil / mode lokal. */
+    resolveTestimonialToken: async (token) => {
+      const t = token.trim()
+      if (!t) throw new Error('Link testimoni tidak valid.')
+      if (!isGasEnabled()) throw new Error('Link testimoni hanya bisa dibuka saat terhubung ke server.')
+      const res = await resolveTestimonialTokenOnGas(t)
+      const raw = res.registration
+      if (!raw) throw new Error('Link testimoni tidak valid.')
+      const pkgIdMap = buildPackageIdMap(state.events, state.eventPackages ?? [])
+      const reg = mapGasRegistrationToLocal(raw, (raw.photos as Record<string, unknown>[] | undefined) ?? [], pkgIdMap)
+      const serverInfo = raw.winnerInfo as Record<string, unknown> | undefined
+      return { ...toStatusLookupResult(reg, serverInfo, state), testimonialToken: t }
+    },
+
+    /** Ambil link magic testimoni pemenang (staf ADMIN/OWNER, GAS). */
+    getTestimonialLink: async (winnerId) => {
+      if (!isGasEnabled()) return { ok: false, message: 'Link testimoni hanya tersedia saat terhubung ke server.' }
+      try {
+        const res = await getTestimonialLinkOnGas(winnerId)
+        return { ok: true, link: res.link, message: 'Link testimoni siap disalin.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal mengambil link testimoni.' }
+      }
+    },
+
+    /** Buat ulang token testimoni pemenang (staf ADMIN/OWNER, GAS) —
+     *  link lama langsung tidak berlaku. */
+    regenerateTestimonialToken: async (winnerId) => {
+      if (!isGasEnabled()) return { ok: false, message: 'Link testimoni hanya tersedia saat terhubung ke server.' }
+      try {
+        const res = await regenerateTestimonialTokenOnGas(winnerId)
+        return { ok: true, link: res.link, message: 'Link testimoni baru dibuat. Link lama tidak berlaku.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal membuat link testimoni baru.' }
+      }
     },
 
     addUser: (user) => setState((s) => ({
@@ -3801,6 +3864,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             mediaMessageId: input.mediaMessageId ?? '',
             mediaChatId: input.mediaChatId ?? '',
             postUrl,
+            testimonialToken: input.testimonialToken ?? '',
           })
         } catch (e) {
           const message = e instanceof Error ? e.message : 'Gagal mengirim testimoni.'

@@ -335,6 +335,37 @@ export const uploadTestimonialMediaToGas = async (
   })
 }
 
+/**
+ * Resolve magic link testimoni (publik): token → satu pendaftaran pemenang
+ * COMPLETED beserta winnerInfo-nya (bentuk satu butir lookupRegistration).
+ * Lempar GasError bila token tidak valid / testimoni sudah tampil.
+ */
+export const resolveTestimonialToken = async (
+  token: string,
+): Promise<{ registration: Record<string, unknown> }> => {
+  return gas<{ registration: Record<string, unknown> }>('resolveTestimonialToken', { token })
+}
+
+/**
+ * Ambil link magic testimoni pemenang (staf ADMIN/OWNER — butuh sesi).
+ * Server memastikan token ada (dibuat bila belum ada).
+ */
+export const getTestimonialLink = async (
+  winnerId: string,
+): Promise<{ link: string; winnerId: string }> => {
+  return gas<{ link: string; winnerId: string }>('getTestimonialLink', { winnerId }, { withSession: true })
+}
+
+/**
+ * Buat ulang token testimoni pemenang (staf ADMIN/OWNER — butuh sesi).
+ * Link lama langsung tidak berlaku.
+ */
+export const regenerateTestimonialToken = async (
+  winnerId: string,
+): Promise<{ link: string; winnerId: string }> => {
+  return gas<{ link: string; winnerId: string }>('regenerateTestimonialToken', { winnerId }, { withSession: true })
+}
+
 // --- Akun staf (Owner saja, butuh sesi) ---
 
 /** Buat akun staf baru di GAS (createStaffUser — Owner saja). */

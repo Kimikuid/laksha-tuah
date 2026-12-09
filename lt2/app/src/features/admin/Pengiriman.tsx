@@ -1,8 +1,9 @@
-import { useState } from 'react'
-import { RefreshCw, Send, Trash2, Truck } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link2, RefreshCw, Send, Trash2, Truck } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
+import { isGasEnabled } from '../../lib/gas'
 import { formatDate, getEvent, participantWaLink, validateWinnerAddress, winnerTrophyLabel } from '../../lib/utils'
 import type { FulfillmentStatus, Winner } from '../../types'
 
@@ -30,12 +31,23 @@ function waAddressRequest(eventNumber: number, w: Winner, childName: string): st
   return `Halo, selamat dari Laksha Tuah Photo Contest! ${childName} terpilih sebagai pemenang "${w.awardTitle}" pada Event Ke-${eventNumber}. Agar hadiahnya bisa kami kirim, mohon lengkapi alamat pengiriman berikut: nama penerima, alamat lengkap (jalan, nomor rumah, RT/RW, kelurahan), kecamatan & kota/kabupaten, kode pos, dan nomor HP penerima. Alamat juga bisa diisi langsung lewat menu Cek Status di aplikasi Laksha Tuah Photo Contest memakai nomor WhatsApp ini. Terima kasih!`
 }
 
+/** Template pesan WA berisi link magic testimoni — hanya membuka chat
+ *  (sekali ketuk), tidak mengirim otomatis. Linknya rahasia per pemenang. */
+export function waTestimonialRequest(eventNumber: number, w: Winner, childName: string, link: string): string {
+  return `Halo, selamat dari Laksha Tuah Photo Contest! ${childName} terpilih sebagai pemenang "${w.awardTitle}" pada Event Ke-${eventNumber}, dan hadiahnya sudah kami kirim. Bila berkenan, kirim testimoni Anda (foto/video + cerita + link postingan Instagram) lewat link khusus ini: ${link} Link ini hanya untuk pemenang, jangan dibagikan. Terima kasih!`
+}
+
 export function Pengiriman() {
-  const { state, gasError, gasRefresh, updateWinner, deleteWinner } = useStore()
+  const { state, gasError, gasRefresh, updateWinner, deleteWinner, getTestimonialLink, regenerateTestimonialToken } = useStore()
   const toast = useToast()
   const isOwner = state.currentRole === 'OWNER'
   const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0)
   const [edit, setEdit] = useState<Winner | null>(null)
+  // Magic link testimoni: peta winnerId → link (di-prefetch untuk pemenang
+  // COMPLETED agar tombol Salin + Kirim WA siap sebelum diketuk).
+  const [testimonialLinks, setTestimonialLinks] = useState<Record<string, string>>({})
+  const [linkBusy, setLinkBusy] = useState('')
+  const [copiedLinkId, setCopiedLinkId] = useState('')
   // MA-6: alamat terstruktur (bukan satu textarea) — sama seperti yang
   // diisi pemenang lewat Cek Status.
   const [form, setForm] = useState({
@@ -66,6 +78,88 @@ export function Pengiriman() {
   const allowedStatuses: FulfillmentStatus[] = edit
     ? [edit.fulfillmentStatus, nextStatus[edit.fulfillmentStatus]].filter((s): s is FulfillmentStatus => !!s)
     : statuses
+
+  // Prefetch link magic testimoni untuk pemenang COMPLETED di event ini —
+  // tombol Salin + Kirim WA butuh linknya siap sebelum diketuk (tautan WA
+  // yang dibuka setelah await bisa diblokir popup blocker). Mode lokal:
+  // tidak ada server, lewati.
+  const completedKey = winners.filter((w) => w.fulfillmentStatus === 'COMPLETED').map((w) => w.id).join(',')
+  useEffect(() => {
+    if (!isGasEnabled() || !completedKey) return
+    let cancelled = false
+    const ids = completedKey.split(',').filter(Boolean)
+    void Promise.all(ids.map(async (id) => {
+      if (testimonialLinks[id]) return null
+      const res = await getTestimonialLink(id)
+      return res.ok && res.link ? { id, link: res.link } : null
+    })).then((rows) => {
+      if (cancelled) return
+      const next: Record<string, string> = {}
+      for (const row of rows) if (row) next[row.id] = row.link
+      if (Object.keys(next).length > 0) setTestimonialLinks((prev) => ({ ...prev, ...next }))
+    })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventId, completedKey])
+
+  /** Ambil link testimoni (pakai prefetch bila ada, bila tidak panggil server). */
+  const fetchTestimonialLink = async (w: Winner): Promise<string | null> => {
+    const cached = testimonialLinks[w.id]
+    if (cached) return cached
+    const res = await getTestimonialLink(w.id)
+    if (!res.ok || !res.link) { toast(res.message || 'Gagal mengambil link testimoni.', 'error'); return null }
+    setTestimonialLinks((prev) => ({ ...prev, [w.id]: res.link as string }))
+    return res.link
+  }
+
+  const copyTestimonialLink = async (w: Winner) => {
+    if (linkBusy) return
+    setLinkBusy(w.id)
+    try {
+      const link = await fetchTestimonialLink(w)
+      if (!link) return
+      try {
+        await navigator.clipboard.writeText(link)
+        setCopiedLinkId(w.id)
+        setTimeout(() => setCopiedLinkId(''), 2000)
+        toast('Link testimoni tersalin. Kirim ke pemenang lewat WA.')
+      } catch {
+        toast('Tidak bisa menyalin otomatis di perangkat ini.', 'error')
+      }
+    } finally {
+      setLinkBusy('')
+    }
+  }
+
+  const sendTestimonialWa = async (w: Winner, whatsappNumber: string, childName: string) => {
+    if (linkBusy) return
+    setLinkBusy(w.id)
+    try {
+      const link = await fetchTestimonialLink(w)
+      if (!link) return
+      window.open(participantWaLink(whatsappNumber, waTestimonialRequest(event?.eventNumber ?? 0, w, childName, link)), '_blank', 'noopener')
+    } finally {
+      setLinkBusy('')
+    }
+  }
+
+  const regenerateTestimonialLink = async (w: Winner) => {
+    if (linkBusy) return
+    setLinkBusy(w.id)
+    try {
+      const res = await regenerateTestimonialToken(w.id)
+      if (!res.ok || !res.link) { toast(res.message || 'Gagal membuat link baru.', 'error'); return }
+      setTestimonialLinks((prev) => ({ ...prev, [w.id]: res.link as string }))
+      try {
+        await navigator.clipboard.writeText(res.link)
+        toast('Link testimoni baru dibuat dan tersalin. Link lama tidak berlaku.')
+      } catch {
+        toast('Link testimoni baru dibuat. Link lama tidak berlaku.')
+      }
+    } finally {
+      setLinkBusy('')
+    }
+  }
 
   const open = (w: Winner) => {
     setEdit(w)
@@ -195,7 +289,7 @@ export function Pengiriman() {
                       )}
                       <span className="text-[11px] text-slate-400">Resi: {w.trackingNumber || '-'}</span>
                     </div>
-                    <div className="mt-2 flex items-center justify-end gap-1.5 border-t border-[var(--line)] pt-2">
+                    <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--line)] pt-2">
                       {/* mA-14: tombol WA minta alamat disembunyikan bila
                           pengiriman sudah COMPLETED. */}
                       {reg?.whatsappNumber && w.fulfillmentStatus !== 'COMPLETED' && (
@@ -208,6 +302,19 @@ export function Pengiriman() {
                         >
                           <Send size={13} /> Kirim WA
                         </a>
+                      )}
+                      {/* Magic link testimoni: hanya untuk pemenang COMPLETED. */}
+                      {w.fulfillmentStatus === 'COMPLETED' && (
+                        <>
+                          <Button size="sm" variant="ghost" onClick={() => void copyTestimonialLink(w)} disabled={linkBusy === w.id} aria-label={`Salin link testimoni ${reg?.childFullName ?? w.childFullName ?? ''}`}>
+                            <Link2 size={13} /> {copiedLinkId === w.id ? 'Tersalin' : 'Salin link testimoni'}
+                          </Button>
+                          {reg?.whatsappNumber && (
+                            <Button size="sm" variant="ghost" onClick={() => void sendTestimonialWa(w, reg.whatsappNumber, reg.childFullName)} disabled={linkBusy === w.id} aria-label={`Kirim WA link testimoni ke ${reg.childFullName}`}>
+                              <Send size={13} /> Kirim WA
+                            </Button>
+                          )}
+                        </>
                       )}
                       <Button size="sm" variant="ghost" onClick={() => open(w)}>Kelola</Button>
                     </div>
@@ -240,7 +347,7 @@ export function Pengiriman() {
                       <td className="text-xs text-slate-500">{w.trackingNumber || '-'}</td>
                       <td><Badge tone={tone[w.fulfillmentStatus]}>{w.fulfillmentStatus}</Badge></td>
                       <td className="text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
                           {/* mA-14: tombol WA minta alamat disembunyikan bila
                               pengiriman sudah COMPLETED. */}
                           {reg?.whatsappNumber && w.fulfillmentStatus !== 'COMPLETED' && (
@@ -253,6 +360,19 @@ export function Pengiriman() {
                             >
                               <Send size={13} /> Kirim WA
                             </a>
+                          )}
+                          {/* Magic link testimoni: hanya untuk pemenang COMPLETED. */}
+                          {w.fulfillmentStatus === 'COMPLETED' && (
+                            <>
+                              <Button size="sm" variant="ghost" onClick={() => void copyTestimonialLink(w)} disabled={linkBusy === w.id} aria-label={`Salin link testimoni ${reg?.childFullName ?? w.childFullName ?? ''}`}>
+                                <Link2 size={13} /> {copiedLinkId === w.id ? 'Tersalin' : 'Salin link testimoni'}
+                              </Button>
+                              {reg?.whatsappNumber && (
+                                <Button size="sm" variant="ghost" onClick={() => void sendTestimonialWa(w, reg.whatsappNumber, reg.childFullName)} disabled={linkBusy === w.id} aria-label={`Kirim WA link testimoni ke ${reg.childFullName}`}>
+                                  <Send size={13} /> Kirim WA
+                                </Button>
+                              )}
+                            </>
                           )}
                           <Button size="sm" variant="ghost" onClick={() => open(w)}>Kelola</Button>
                         </div>
@@ -289,6 +409,16 @@ export function Pengiriman() {
             <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs leading-relaxed text-emerald-800">
               Hadiah sudah selesai dikirim (COMPLETED) — alamat pengiriman terkunci dan tidak bisa diubah lagi, termasuk oleh staf.
             </p>
+          )}
+          {edit && edit.fulfillmentStatus === 'COMPLETED' && (
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-3 py-2.5">
+              <p className="label">Link Testimoni</p>
+              <p className="text-xs leading-relaxed text-slate-500">Link rahasia untuk pemenang mengirim testimoni — form hanya bisa dibuka lewat link ini. Buat link baru bila link lama bocor atau hilang.</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" variant="ghost" onClick={() => void copyTestimonialLink(edit)} disabled={linkBusy === edit.id}><Link2 size={13} /> {copiedLinkId === edit.id ? 'Tersalin' : 'Salin link testimoni'}</Button>
+                <Button size="sm" variant="ghost" onClick={() => void regenerateTestimonialLink(edit)} disabled={linkBusy === edit.id} title="Buat link baru — link lama tidak berlaku"><RefreshCw size={13} /> Buat link baru</Button>
+              </div>
+            </div>
           )}
           <div className="space-y-2.5">
             <p className="label">Alamat Pengiriman</p>
