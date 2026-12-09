@@ -10,7 +10,7 @@ import { resolveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { PhotoImg } from '../../components/PhotoImg'
 import { GeneratedThumb } from '../../components/GeneratedThumb'
-import { DesignEditor } from '../../components/DesignEditor'
+import { FabricDesignEditor } from '../../components/FabricDesignEditor'
 import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
 import { designBadgeLabel } from '../../assets/masterPsd'
 import type { EventTemplate, GeneratedDesign, Registration } from '../../types'
@@ -269,7 +269,7 @@ export function AsetPeserta() {
           </div>
         )}
       </Card>
-      <DesignEditor design={editingDesign} onClose={() => setEditingDesign(null)} />
+      <FabricDesignEditor design={editingDesign} onClose={() => setEditingDesign(null)} />
     </div>
   )
 }

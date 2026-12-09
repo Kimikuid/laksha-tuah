@@ -18,17 +18,83 @@
  * - Editor hanya untuk PARTICIPANT_FRAME dan WINNER_SINGLE_FRAME.
  * - Simpan dimatikan sementara PSD desain masih 'pending' (fase PSD
  *   latar belakang bisa menimpa hasil edit varian yang sama).
+ *
+ * Fusi Fabric (v2, 2026-12-09): pratinjau yang sama kini dilapisi kanvas
+ * Fabric transparan — satu rect seleksi = kotak foto terpasang; geser/
+ * skala rect dipetakan kembali ke PhotoFit (fitToPhotoRect /
+ * photoRectToFit). Fabric HANYA lapisan interaksi: output tetap lewat
+ * mesin Laksha (generateType/generatePsd dari master PSD), bukan writer
+ * PSD baru. Zoom boleh di bawah 100% sampai foto terlihat utuh — lantai
+ * dari minZoomForFit, ditegakkan clampPhotoFit/pinchZoom lewat param
+ * minZoom dan diteruskan ke buildEditRow/saveEditedDesign.
  */
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
 import type { AssetRow } from './assetGenerator'
 import { buildRowsDetailed, effectiveTemplate, generateType, loadRenderSetup, renderRowPng, templateHasMaster } from './assetGenerator'
 import { designForTemplate } from '../assets/masterPsd'
-import { clampPhotoFit, defaultPhotoFit } from './psdEngine'
+import { clampPhotoFit, defaultPhotoFit, fittedPhotoRect, minZoomForFit } from './psdEngine'
 import { resolveRegistrationPhotos } from './gasPhoto'
 import { recordAssetEvent } from './assetAudit'
 import { getEvent, padNumber } from './utils'
 
-export { clampPhotoFit, defaultPhotoFit }
+export { clampPhotoFit, defaultPhotoFit, minZoomForFit }
+
+/** Ukuran handle sudut Fabric (dari prototipe): 40px layar, 88px area sentuh. */
+export const FABRIC_HANDLE_SIZE = 40
+export const FABRIC_TOUCH_SIZE = 88
+
+/** Rect dalam piksel layar (CSS) — posisi foto di pratinjau untuk Fabric. */
+export type DisplayRect = { left: number; top: number; width: number; height: number }
+
+/**
+ * PhotoFit → rect foto di layar pratinjau, untuk kotak seleksi Fabric.
+ * `scale` = lebar tampil : lebar kanvas desain; `offset` = posisi
+ * kiri-atas gambar pratinjau di dalam wadahnya.
+ */
+export const fitToPhotoRect = (
+  fit: PhotoFit,
+  imgWidth: number,
+  imgHeight: number,
+  box: { x: number; y: number; width: number; height: number },
+  scale: number,
+  offset: { x: number; y: number },
+): DisplayRect => {
+  const r = fittedPhotoRect(imgWidth, imgHeight, box, fit)
+  return {
+    left: offset.x + (box.x + r.x) * scale,
+    top: offset.y + (box.y + r.y) * scale,
+    width: r.width * scale,
+    height: r.height * scale,
+  }
+}
+
+/**
+ * Rect foto di layar pratinjau (dari gestur Fabric: geser/skala) → PhotoFit.
+ * Zoom dihitung dari lebar rect terhadap lebar cover-fit; dx/dy dari
+ * pergeseran titik tengah rect terhadap titik tengah kotak foto.
+ */
+export const photoRectToFit = (
+  rect: DisplayRect,
+  imgWidth: number,
+  imgHeight: number,
+  box: { x: number; y: number; width: number; height: number },
+  scale: number,
+  offset: { x: number; y: number },
+  minZoom = 1,
+): PhotoFit => {
+  if (!scale || !imgWidth || !imgHeight || !box.width || !box.height) return defaultPhotoFit()
+  const cover = Math.max(box.width / imgWidth, box.height / imgHeight)
+  const zoom = rect.width / (imgWidth * cover * scale)
+  const rectCx = rect.left + rect.width / 2
+  const rectCy = rect.top + rect.height / 2
+  const boxCx = offset.x + (box.x + box.width / 2) * scale
+  const boxCy = offset.y + (box.y + box.height / 2) * scale
+  return clampPhotoFit({
+    dx: (rectCx - boxCx) / (box.width * scale),
+    dy: (rectCy - boxCy) / (box.height * scale),
+    zoom,
+  }, minZoom)
+}
 
 /**
  * Geser (drag) pada pratinjau → penyesuaian foto baru. `dxPx`/`dyPx`
@@ -56,14 +122,14 @@ export const dragFitDelta = (
 
 /**
  * Zoom dari gestur pinch dua jari: skala jarak antar jari terhadap jarak
- * awal. Dibatasi 100–300% seperti slider (clampPhotoFit). Jarak tidak
- * valid → zoom awal (tanpa perubahan).
+ * awal. Dibatasi `minZoom`–300% (default 100–300% seperti slider).
+ * Jarak tidak valid → zoom awal (tanpa perubahan).
  */
-export const pinchZoom = (startZoom: number, startDistance: number, distance: number): number => {
+export const pinchZoom = (startZoom: number, startDistance: number, distance: number, minZoom = 1): number => {
   if (!Number.isFinite(startZoom) || !Number.isFinite(startDistance) || !Number.isFinite(distance) || startDistance <= 0 || distance <= 0) {
-    return clampPhotoFit({ ...defaultPhotoFit(), zoom: startZoom }).zoom
+    return clampPhotoFit({ ...defaultPhotoFit(), zoom: startZoom }, minZoom).zoom
   }
-  return clampPhotoFit({ ...defaultPhotoFit(), zoom: (startZoom * distance) / startDistance }).zoom
+  return clampPhotoFit({ ...defaultPhotoFit(), zoom: (startZoom * distance) / startDistance }, minZoom).zoom
 }
 
 /** Pendaftaran pemilik satu desain (null bila tidak ditemukan). */
@@ -100,7 +166,7 @@ export const resolveEditDefaults = (state: AppState, design: GeneratedDesign): D
  * Pemanggil wajib me-resolve foto dulu (resolveRegistrationPhotos) bila
  * mode GAS — rawPhotoUrl kosong tidak bisa di-render.
  */
-export const buildEditRow = (state: AppState, design: GeneratedDesign, edit: DesignEdit): AssetRow | null => {
+export const buildEditRow = (state: AppState, design: GeneratedDesign, edit: DesignEdit, minZoom = 1): AssetRow | null => {
   const reg = registrationOfDesign(state, design)
   if (!reg) return null
   const { rows } = buildRowsDetailed(state, design.eventId, design.templateType)
@@ -119,7 +185,7 @@ export const buildEditRow = (state: AppState, design: GeneratedDesign, edit: Des
   return {
     ...base,
     photos: [chosen.rawPhotoUrl],
-    ...(edit.photoFit ? { photoFit: clampPhotoFit(edit.photoFit) } : {}),
+    ...(edit.photoFit ? { photoFit: clampPhotoFit(edit.photoFit, minZoom) } : {}),
     values,
   }
 }
@@ -148,6 +214,7 @@ export const saveEditedDesign = async (
   design: GeneratedDesign,
   edit: DesignEdit,
   deps: SaveEditedDesignDeps,
+  minZoom = 1,
 ): Promise<{ ok: boolean; message: string }> => {
   const reg = registrationOfDesign(state, design)
   if (!reg) return { ok: false, message: 'Pendaftaran pemilik desain tidak ditemukan.' }
@@ -160,10 +227,10 @@ export const saveEditedDesign = async (
     ...state,
     registrations: state.registrations.map((r) => (r.id === reg.id ? resolved : r)),
   }
-  const row = buildEditRow(resolvedState, design, edit)
+  const row = buildEditRow(resolvedState, design, edit, minZoom)
   if (!row) return { ok: false, message: 'Baris asli desain tidak ditemukan — foto mungkin sudah dihapus.' }
   // Bandingkan dengan desain AKTIF baris template (designForTemplate),
-  // bukan dengan designId desain yang diedit — lihat DesignEditor:
+  // bukan dengan designId desain yang diedit — lihat FabricDesignEditor:
   // simpan ulang desain Pink tersimpan tanpa override ini merender
   // master Maroon dan diam-diam mengembalikan hasil edit ke Maroon.
   const activeDesignId = designForTemplate(template)?.id
@@ -172,7 +239,7 @@ export const saveEditedDesign = async (
     : template
   const normalizedEdit: DesignEdit = {
     ...(edit.photoId ? { photoId: edit.photoId } : {}),
-    ...(edit.photoFit ? { photoFit: clampPhotoFit(edit.photoFit) } : {}),
+    ...(edit.photoFit ? { photoFit: clampPhotoFit(edit.photoFit, minZoom) } : {}),
     ...(edit.designId ? { designId: edit.designId } : {}),
     ...(edit.textOverrides ? { textOverrides: edit.textOverrides } : {}),
   }

@@ -5,7 +5,7 @@ import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../com
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { GeneratedThumb } from '../../components/GeneratedThumb'
-import { DesignEditor } from '../../components/DesignEditor'
+import { FabricDesignEditor } from '../../components/FabricDesignEditor'
 import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../lib/utils'
 import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderGrid20Detailed, renderTemplateDetailed } from '../../lib/canvasEngine'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
@@ -275,7 +275,7 @@ export function AsetPemenang() {
           </>
         )}
       </Card>
-      <DesignEditor design={editingDesign} onClose={() => setEditingDesign(null)} />
+      <FabricDesignEditor design={editingDesign} onClose={() => setEditingDesign(null)} />
     </div>
   )
 }

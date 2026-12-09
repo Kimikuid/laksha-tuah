@@ -36,7 +36,8 @@ import { buildRows, buildRowsDetailed, effectiveTemplate, generateType, template
 import { clampPhotoFit, defaultPhotoFit, buildEditRow, saveEditedDesign, resolveEditDefaults, dragFitDelta, renderDesignPreview } from '../src/lib/designEdit'
 import * as designEditLib from '../src/lib/designEdit'
 import { GeneratedThumb } from '../src/components/GeneratedThumb'
-import { DesignEditor } from '../src/components/DesignEditor'
+import { FabricDesignEditor } from '../src/components/FabricDesignEditor'
+import * as fabricModule from 'fabric'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
@@ -859,6 +860,102 @@ test('live-edit: pinchZoom mengikuti rasio jarak jari dan dibatasi 100–300%', 
   assert.equal(pinchZoom(2, 100, 0), 2, 'jarak akhir tidak valid → zoom awal')
 })
 
+// --- Fusi editor Fabric + mesin PSD Laksha ---------------------------------
+test('fabric-fusion: minZoomForFit memberi lantai zoom saat foto terlihat utuh', () => {
+  // Diakses lewat namespace supaya fail-before tidak memecahkan bundle
+  // (named import fungsi yang belum ada akan gagal saat build tes).
+  const minZoomForFit = (designEditLib as unknown as { minZoomForFit?: (imgW: number, imgH: number, box: { x: number; y: number; width: number; height: number }) => number }).minZoomForFit
+  assert.ok(typeof minZoomForFit === 'function', 'minZoomForFit harus diekspor dari designEdit')
+  const box = { x: 48, y: 196, width: 554, height: 620 }
+  // Foto potret 459x582 di kotak 554x620: cover 1.207, contain 1.065 → lantai ≈0.88.
+  const floor = minZoomForFit(459, 582, box)
+  assert.ok(Math.abs(floor - 0.88) < 0.01, `lantai foto potret harus ≈0.88, dapat ${floor}`)
+  assert.equal(minZoomForFit(500, 500, { x: 0, y: 0, width: 500, height: 500 }), 1, 'foto persegi di kotak persegi → lantai 1')
+  // Foto lanskap 1000x500 di kotak potret 500x1000: cover 2, contain 0.5 → lantai 0.25.
+  assert.equal(minZoomForFit(1000, 500, { x: 0, y: 0, width: 500, height: 1000 }), 0.25, 'foto lanskap di kotak potret → lantai 0.25')
+  assert.equal(minZoomForFit(0, 0, box), 1, 'dimensi tidak valid → lantai 1')
+})
+
+test('fabric-fusion: clampPhotoFit dan pinchZoom memakai lantai zoom kustom', () => {
+  const clampWithFloor = (designEditLib as unknown as { clampPhotoFit?: (fit: { dx: number; dy: number; zoom: number }, minZoom?: number) => { dx: number; dy: number; zoom: number } }).clampPhotoFit
+  assert.ok(typeof clampWithFloor === 'function', 'clampPhotoFit harus diekspor dari designEdit')
+  assert.deepEqual(clampWithFloor({ dx: 0, dy: 0, zoom: 0.5 }, 0.68), { dx: 0, dy: 0, zoom: 0.68 }, 'zoom di bawah lantai harus naik ke lantai')
+  assert.deepEqual(clampWithFloor({ dx: 0, dy: 0, zoom: 0.9 }, 0.68), { dx: 0, dy: 0, zoom: 0.9 }, 'zoom di atas lantai tidak berubah')
+  assert.deepEqual(clampWithFloor({ dx: 0, dy: 0, zoom: 0.5 }), { dx: 0, dy: 0, zoom: 1 }, 'tanpa lantai kustom, batas bawah tetap 100%')
+  const pinchZoom = (designEditLib as unknown as { pinchZoom?: (startZoom: number, startDistance: number, distance: number, minZoom?: number) => number }).pinchZoom
+  assert.ok(typeof pinchZoom === 'function', 'pinchZoom harus diekspor dari designEdit')
+  assert.equal(pinchZoom(1, 100, 50, 0.68), 0.68, 'pinch masuk di bawah lantai harus berhenti di lantai')
+  assert.equal(pinchZoom(1, 100, 50), 1, 'tanpa lantai kustom, pinch tidak boleh di bawah 100%')
+})
+
+test('fabric-fusion: fitToPhotoRect dan photoRectToFit saling berbalikan', () => {
+  const fitToPhotoRect = (designEditLib as unknown as { fitToPhotoRect?: (fit: { dx: number; dy: number; zoom: number }, imgW: number, imgH: number, box: { x: number; y: number; width: number; height: number }, scale: number, offset: { x: number; y: number }) => { left: number; top: number; width: number; height: number } }).fitToPhotoRect
+  const photoRectToFit = (designEditLib as unknown as { photoRectToFit?: (rect: { left: number; top: number; width: number; height: number }, imgW: number, imgH: number, box: { x: number; y: number; width: number; height: number }, scale: number, offset: { x: number; y: number }, minZoom?: number) => { dx: number; dy: number; zoom: number } }).photoRectToFit
+  assert.ok(typeof fitToPhotoRect === 'function', 'fitToPhotoRect harus diekspor dari designEdit')
+  assert.ok(typeof photoRectToFit === 'function', 'photoRectToFit harus diekspor dari designEdit')
+  const box = { x: 48, y: 196, width: 554, height: 620 }
+  const scale = 0.5
+  const offset = { x: 10, y: 20 }
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.01
+  for (const fit of [
+    { dx: 0, dy: 0, zoom: 1 },
+    { dx: 0.1, dy: -0.05, zoom: 0.88 },
+    { dx: -0.2, dy: 0.15, zoom: 2 },
+  ]) {
+    const rect = fitToPhotoRect(fit, 459, 582, box, scale, offset)
+    const back = photoRectToFit(rect, 459, 582, box, scale, offset, 0.68)
+    assert.ok(
+      near(back.dx, fit.dx) && near(back.dy, fit.dy) && near(back.zoom, fit.zoom),
+      `bolak-balik fit ${JSON.stringify(fit)} harus kembali, dapat ${JSON.stringify(back)}`,
+    )
+  }
+  // Zoom 1 (cover): lebar rect = lebar kotak * skala (foto potret menutupi lebar kotak).
+  const coverRect = fitToPhotoRect({ dx: 0, dy: 0, zoom: 1 }, 459, 582, box, scale, offset)
+  assert.ok(near(coverRect.width, box.width * scale), `lebar rect cover harus ${box.width * scale}, dapat ${coverRect.width}`)
+})
+
+test('fabric-fusion: render zoom di bawah 100% menggambar foto lebih kecil dan menghapus kotak foto contoh', async () => {
+  const psd = loadMasterPsd(masterV2Bytes)
+  const values: Record<string, string> = {}
+  for (const [token, layer] of Object.entries(MASTER_PSD_DEFAULT_LAYERS)) {
+    if (token === 'foto') continue
+    values[layer] = token === 'nomor_peserta' ? '#001' : token
+  }
+  const photo = svgPhoto('#7c1d3e', 'Cinta')
+  const calls: number[][] = []
+  const prevDraw = ctxStub.drawImage
+  ctxStub.drawImage = (...args: unknown[]) => {
+    if (args.length === 5) calls.push((args.slice(1) as number[]).map((n) => Math.round(n * 100) / 100))
+    graphics.push('drawImage')
+  }
+  const countFillRect = (from: number) => graphics.slice(from).filter((g) => g === 'fillRect').length
+  try {
+    // Baseline: zoom 1 (cover) — foto menutupi kotak, tidak perlu erase.
+    calls.length = 0
+    let mark = graphics.length
+    await renderPsdPngFromParsedDetailed(psd, values, [{ layerName: 'foto', dataUrl: photo }])
+    assert.ok(calls.length > 0, 'render default harus menggambar foto')
+    const fillCover = countFillRect(mark)
+    // Foto 600x750 di kotak 554x620: cover → lebar gambar = lebar kotak (554).
+    const coverWidth = Math.max(...calls.map((c) => c[2]))
+    assert.ok(Math.abs(coverWidth - 554) < 1, `lebar gambar cover harus ≈554, dapat ${coverWidth}`)
+    // Zoom 0.7 — foto lebih kecil dari kotak: harus digambar mengecil DAN
+    // kotak foto contoh dihapus dulu (satu fillRect tambahan sebelum gambar).
+    calls.length = 0
+    mark = graphics.length
+    await renderPsdPngFromParsedDetailed(psd, values, [
+      { layerName: 'foto', dataUrl: photo, fit: { dx: 0, dy: 0, zoom: 0.7 } } as Parameters<typeof renderPsdPngFromParsedDetailed>[2][number],
+    ])
+    assert.ok(calls.length > 0, 'render zoom 0.7 harus menggambar foto')
+    const smallWidth = Math.max(...calls.map((c) => c[2]))
+    assert.ok(smallWidth < 554, `lebar gambar zoom 0.7 harus < 554, dapat ${smallWidth}`)
+    const fillSmall = countFillRect(mark)
+    assert.ok(fillSmall > fillCover, `zoom 0.7 harus menghapus kotak foto contoh (fillRect ${fillCover} → ${fillSmall})`)
+  } finally {
+    ctxStub.drawImage = prevDraw
+  }
+})
+
 test('live-edit: render dengan photoFit menggeser dan memperbesar foto di kanvas', async () => {
   const psd = loadMasterPsd(masterV2Bytes)
   const values: Record<string, string> = {}
@@ -1039,7 +1136,7 @@ test('live-edit: editor menampilkan pratinjau dan Simpan mengganti desain lama',
       await act(async () => {
         r = TR.create(
           <MemoryRouter initialEntries={['/admin/aset']}>
-            <StoreProvider><CaptureInner /><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+            <StoreProvider><CaptureInner /><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
           </MemoryRouter>,
           { createNodeMock: testNodeMock },
         )
@@ -1112,7 +1209,7 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
       await act(async () => {
         r = TR.create(
           <MemoryRouter initialEntries={['/admin/aset']}>
-            <StoreProvider><CaptureInner /><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+            <StoreProvider><CaptureInner /><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
           </MemoryRouter>,
           { createNodeMock: testNodeMock },
         )
@@ -1173,7 +1270,7 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
       await act(async () => {
         r = TR.create(
           <MemoryRouter initialEntries={['/admin/aset']}>
-            <StoreProvider><CaptureInner /><ToastProvider><DesignEditor design={reopened} onClose={() => {}} /></ToastProvider></StoreProvider>
+            <StoreProvider><CaptureInner /><ToastProvider><FabricDesignEditor design={reopened} onClose={() => {}} /></ToastProvider></StoreProvider>
           </MemoryRouter>,
           { createNodeMock: testNodeMock },
         )
@@ -1206,6 +1303,222 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
     } finally {
       if (r) act(() => { r.unmount() })
       ctxStub.drawImage = prevDraw
+      resetDemo()
+    }
+  })
+})
+
+// --- Fusi editor Fabric + mesin PSD Laksha (komponen) ----------------------
+/** Mount FabricDesignEditor untuk satu desain frame Cinta Aulia (auto-generate). */
+const mountFabricEditorForCinta = async () => {
+  resetDemoWithMasters()
+  const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  act(() => { store.markPosted(cinta.id) })
+  const job = await waitForAutoGenerateJob(`frame:${cinta.id}`, ['ready'])
+  assert.equal(job.status, 'ready')
+  const design = (store.state.generatedDesigns ?? []).find((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)!
+  await waitForDesignPsd(design.id)
+  memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
+  let innerStore: ReturnType<typeof useStore> | undefined
+  const CaptureInner = () => { innerStore = useStore(); return null }
+  const fabricStub = (fabricModule as unknown as { __lastCanvas?: () => any; __resetLastCanvas?: () => void })
+  fabricStub.__resetLastCanvas?.()
+  let r: any
+  await act(async () => {
+    r = TR.create(
+      <MemoryRouter initialEntries={['/admin/aset']}>
+        <StoreProvider><CaptureInner /><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+      { createNodeMock: testNodeMock },
+    )
+  })
+  const waitPreview = async () => {
+    const deadline = Date.now() + 15000
+    for (;;) {
+      const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
+      if (found.length > 0) return found
+      if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil')
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+    }
+  }
+  const waitFabricCanvas = async () => {
+    const deadline = Date.now() + 15000
+    for (;;) {
+      const c = fabricStub.__lastCanvas?.()
+      if (c) return c
+      if (Date.now() > deadline) throw new Error('Kanvas Fabric tidak kunjung dibuat')
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+    }
+  }
+  const zoomSlider = () => r.root.findAllByType('input').find((i: any) => i.props.type === 'range' && i.props.max === 300)
+  return {
+    r, design, cinta,
+    get innerStore() { return innerStore },
+    waitPreview, waitFabricCanvas, zoomSlider,
+  }
+}
+
+test('fabric-fusion: editor menampilkan kanvas Fabric dan slider zoom memakai lantai foto', async () => {
+  await withMasterFetch(async () => {
+    const { r, waitPreview, waitFabricCanvas, zoomSlider } = await mountFabricEditorForCinta()
+    try {
+      await waitPreview()
+      const canvas = await waitFabricCanvas()
+      assert.ok(canvas, 'kanvas Fabric harus dibuat saat pratinjau tampil')
+      assert.equal(r.root.findAllByType('canvas').length, 1, 'editor harus merender tepat satu elemen kanvas (Fabric)')
+      assert.equal(canvas.getObjects().length, 1, 'kanvas Fabric harus punya satu rect seleksi foto')
+      // Foto stub 600x750 di kotak 554x620 → lantai ≈0.90 (bukan 1.00).
+      const deadline = Date.now() + 15000
+      for (;;) {
+        const z = zoomSlider()
+        if (z && z.props.min === 90) break
+        if (Date.now() > deadline) throw new Error(`slider zoom tidak kunjung memakai lantai 90 (min=${z?.props.min})`)
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
+      const minusBtn = () => r.root.findAllByType('button').find((b: any) => b.props['aria-label'] === 'Perkecil foto')
+      assert.ok(minusBtn(), 'tombol Perkecil foto harus ada')
+      assert.equal(minusBtn().props.disabled, false, 'minus harus aktif di zoom 100% (lantai 90%)')
+      const clickMinus = async () => {
+        await act(async () => { minusBtn().props.onClick(); await new Promise((resolve) => setTimeout(resolve, 100)) })
+      }
+      await clickMinus()
+      assert.equal(zoomSlider().props.value, 90, 'sekali minus dari 100% harus ke 90% (lantai)')
+      assert.equal(minusBtn().props.disabled, false, 'minus masih aktif di 90% (nilai 90 > lantai 89.5%)')
+      await clickMinus()
+      assert.equal(zoomSlider().props.value, 90, 'minus kedua tidak boleh di bawah lantai')
+      assert.ok(rootText(r.root).includes('Sudah paling kecil'), 'catatan "Sudah paling kecil" harus tampil di lantai')
+      assert.equal(minusBtn().props.disabled, true, 'minus harus nonaktif di lantai')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
+test('fabric-fusion: gestur scaling Fabric mengubah zoom editor', async () => {
+  await withMasterFetch(async () => {
+    const { r, waitPreview, waitFabricCanvas, zoomSlider } = await mountFabricEditorForCinta()
+    try {
+      await waitPreview()
+      const canvas = await waitFabricCanvas()
+      const rect = canvas.getObjects()[0]
+      assert.ok(rect, 'rect seleksi foto harus ada')
+      // Rect harus sudah tersinkron dari fit (bukan ukuran awal 10x10).
+      const deadline = Date.now() + 15000
+      for (;;) {
+        if (rect.width > 10) break
+        if (Date.now() > deadline) throw new Error('rect Fabric tidak kunjung tersinkron dari fit')
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
+      assert.equal(zoomSlider().props.value, 100, 'zoom awal harus 100%')
+      await act(async () => {
+        rect.set({ scaleX: 1.5, scaleY: 1.5 })
+        canvas.__fire('object:scaling', { target: rect })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      assert.equal(zoomSlider().props.value, 150, 'scaling Fabric 1.5x harus mengubah zoom ke 150%')
+      await act(async () => {
+        canvas.__fire('object:modified', { target: rect })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      assert.equal(rect.scaleX, 1, 'rect harus dinormalisasi ke scaleX 1 setelah gestur')
+      assert.equal(zoomSlider().props.value, 150, 'zoom harus tetap 150% setelah modified')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
+test('fabric-fusion: Simpan dari editor Fabric menghasilkan PSD yang sama dengan generatePsd edit yang sama', async () => {
+  await withMasterFetch(async () => {
+    const mounted = await mountFabricEditorForCinta()
+    const { r, design, cinta, waitPreview, waitFabricCanvas, zoomSlider } = mounted
+    try {
+      await waitPreview()
+      const canvas = await waitFabricCanvas()
+      // Override nama di panel Teks.
+      await clickEditorTab(r, 'Teks')
+      const nameInput = r.root.findAllByType('input').find((i: any) => i.props.id === 'field-nama-anak')
+      assert.ok(nameInput, 'input Nama anak harus ada')
+      await act(async () => {
+        nameInput.props.onChange({ target: { value: 'Cinta (edit)' } })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      // Zoom via gestur scaling Fabric 1.5x.
+      await clickEditorTab(r, 'Posisi')
+      const rect = canvas.getObjects()[0]
+      const deadline = Date.now() + 15000
+      for (;;) {
+        if (rect.width > 10) break
+        if (Date.now() > deadline) throw new Error('rect Fabric tidak kunjung tersinkron dari fit')
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
+      await act(async () => {
+        rect.set({ scaleX: 1.5, scaleY: 1.5 })
+        canvas.__fire('object:scaling', { target: rect })
+        canvas.__fire('object:modified', { target: rect })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      assert.equal(zoomSlider().props.value, 150, 'zoom harus 150% sebelum Simpan')
+      const saveBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan'))
+      assert.ok(saveBtn, 'tombol Simpan harus ada')
+      await act(async () => {
+        await saveBtn.props.onClick()
+        await new Promise((resolve) => setTimeout(resolve, 800))
+      })
+      // innerStore dibaca segar tiap kali (CaptureInner mengganti objek
+      // konteks tiap render — destructure sekali di awal memberi state basi).
+      const freshDesigns = () => (mounted.innerStore!.state.generatedDesigns ?? [])
+      const replaced = freshDesigns().filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id && d.variant === design.variant)
+      assert.equal(replaced.length, 1, 'varian yang sama harus tinggal satu desain')
+      assert.notEqual(replaced[0].id, design.id, 'desain pengganti harus id baru')
+      assert.equal(replaced[0].edit?.photoFit?.zoom, 1.5, 'edit tersimpan harus membawa zoom 1.5 dari gestur Fabric')
+      assert.equal(replaced[0].edit?.textOverrides?.nama_anak, 'Cinta (edit)', 'edit tersimpan harus membawa override nama')
+      // Tunggu PSD pengganti selesai (fase latar generateType).
+      const newId = replaced[0].id
+      const deadline2 = Date.now() + 60000
+      let saved: GeneratedDesign | undefined
+      for (;;) {
+        saved = freshDesigns().find((x) => x.id === newId)
+        if (saved?.psdKey) break
+        if (Date.now() > deadline2) throw new Error('PSD desain pengganti tidak kunjung siap')
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
+      const psdDataUrl = await resolveArtwork(saved!.psdKey!)
+      assert.ok(psdDataUrl?.startsWith('data:image/vnd.adobe.photoshop;base64,'), 'PSD pengganti harus tersimpan sebagai blob')
+      const psdBuf = Buffer.from(dataUrlToBase64(psdDataUrl!), 'base64')
+      const savedBytes = psdBuf.buffer.slice(psdBuf.byteOffset, psdBuf.byteOffset + psdBuf.byteLength) as ArrayBuffer
+      const savedLayers = readPsdLayers(savedBytes)
+      // Referensi: generatePsd langsung dari edit yang sama (baris + nilai
+      // + foto + fit yang sama dengan yang dipakai Simpan).
+      const row = buildEditRow(mounted.innerStore!.state, saved!, saved!.edit!)
+      assert.ok(row, 'baris edit pengganti harus bisa dibangun')
+      const values: Record<string, string> = {}
+      for (const [token, layer] of Object.entries(MASTER_PSD_DEFAULT_LAYERS)) {
+        if (token === 'foto') continue
+        if (row!.values[token] !== undefined) values[layer] = row!.values[token]
+      }
+      const template = effectiveTemplate(getEvent(mounted.innerStore!.state.events, saved!.eventId), 'PARTICIPANT_FRAME')
+      const refBytes = await generatePsd(
+        masterV2Bytes, values,
+        [{ layerName: 'foto', dataUrl: row!.photos[0], fit: row!.photoFit }],
+        { fontOverrides: template?.layoutConfig?.layerFonts },
+      )
+      const refLayers = readPsdLayers(refBytes)
+      assert.deepEqual(
+        savedLayers.layers.map((l) => l.name),
+        refLayers.layers.map((l) => l.name),
+        'nama + urutan layer PSD editor harus sama dengan generatePsd',
+      )
+      const savedNama = savedLayers.layers.find((l) => l.name === 'nama_anak')
+      const refNama = refLayers.layers.find((l) => l.name === 'nama_anak')
+      assert.ok(savedNama, 'layer nama_anak harus ada di PSD editor')
+      assert.equal(savedNama!.text, 'Cinta (edit)', 'teks nama_anak di PSD editor harus override')
+      assert.equal(savedNama!.text, refNama!.text, 'teks nama_anak harus sama dengan referensi')
+      assert.equal(savedNama!.font, refNama!.font, 'font nama_anak harus sama dengan referensi (layer teks hidup)')
+    } finally {
+      if (r) act(() => { r.unmount() })
       resetDemo()
     }
   })
@@ -1307,7 +1620,7 @@ const withPhotoFetch = async (
 }
 
 /** Teks seluruh pohon render termasuk isi portal Modal (toJSON tidak
- *  mencakup portal — DesignEditor dirender lewat createPortal ke body). */
+ *  mencakup portal — FabricDesignEditor dirender lewat createPortal ke body). */
 const rootText = (node: any): string => {
   if (typeof node === 'string') return node
   if (Array.isArray(node)) return node.map(rootText).join('')
@@ -1346,7 +1659,7 @@ const waitEditorPreview = async (r: any, timeoutMs = 10000) => {
   }
 }
 
-/** Ketuk tab editor (Foto/Posisi/Varian/Teks) pada DesignEditor yang sudah ter-mount. */
+/** Ketuk tab editor (Foto/Posisi/Varian/Teks) pada FabricDesignEditor yang sudah ter-mount. */
 const clickEditorTab = async (r: any, label: string) => {
   const btn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).trim() === label)
   assert.ok(btn, `tab ${label} harus ada`)
@@ -1396,7 +1709,7 @@ test('editor progresif: pratinjau tampil begitu foto utama siap meski foto lain 
       await act(async () => {
         r = TR.create(
           <MemoryRouter initialEntries={['/admin/aset']}>
-            <StoreProvider><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+            <StoreProvider><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
           </MemoryRouter>,
           { createNodeMock: testNodeMock },
         )
@@ -1446,7 +1759,7 @@ test('editor progresif: foto utama gagal menampilkan tombol coba-lagi, dan retry
       await act(async () => {
         r = TR.create(
           <MemoryRouter initialEntries={['/admin/aset']}>
-            <StoreProvider><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+            <StoreProvider><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
           </MemoryRouter>,
           { createNodeMock: testNodeMock },
         )
@@ -1486,7 +1799,7 @@ test('live-edit: editor baru hanya menampilkan satu panel per tab', async () => 
       await act(async () => {
         r = TR.create(
           <MemoryRouter initialEntries={['/admin/aset']}>
-            <StoreProvider><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+            <StoreProvider><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
           </MemoryRouter>,
           { createNodeMock: testNodeMock },
         )
@@ -1534,7 +1847,7 @@ test('live-edit: tombol Simpan nonaktif saat PSD desain masih pending', async ()
       await act(async () => {
         r = TR.create(
           <MemoryRouter initialEntries={['/admin/aset']}>
-            <StoreProvider><ToastProvider><DesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+            <StoreProvider><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
           </MemoryRouter>,
           { createNodeMock: testNodeMock },
         )

@@ -5,7 +5,7 @@ import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select } from 
 import { useToast } from '../../components/ui'
 import { cleanupOrphanArtwork, resolveArtwork } from '../../lib/assetStore'
 import { GeneratedThumb } from '../../components/GeneratedThumb'
-import { DesignEditor } from '../../components/DesignEditor'
+import { FabricDesignEditor } from '../../components/FabricDesignEditor'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { buildRows, buildRowsDetailed, downloadAllZip, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
 import { designBadgeLabel, designLabelForTemplate, designsForType, isBundledAssetKey } from '../../assets/masterPsd'
@@ -246,7 +246,7 @@ export function AsetSemua() {
         danger
         onConfirm={() => void cleanupOrphans()}
       />
-      <DesignEditor design={editingDesign} onClose={() => setEditingDesign(null)} />
+      <FabricDesignEditor design={editingDesign} onClose={() => setEditingDesign(null)} />
     </div>
   )
 }

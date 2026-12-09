@@ -34,24 +34,56 @@ export interface PsdPhoto {
 /**
  * Penyesuaian foto default (seperti generate biasa: terpusat, tanpa zoom).
  * `dx`/`dy` = geser sebagai fraksi lebar/tinggi kotak foto (-0.5..0.5);
- * `zoom` = pengali skala cover-fit (>= 1).
+ * `zoom` = pengali skala cover-fit. Batas bawah default 1 (foto selalu
+ * menutupi kotak), tapi editor boleh melonggarkan sampai lantai
+ * `minZoomForFit` — zoom di mana seluruh foto terlihat utuh di dalam kotak.
  */
 export const defaultPhotoFit = (): PhotoFit => ({ dx: 0, dy: 0, zoom: 1 })
 
-/** Batas aman penyesuaian foto: geser maks setengah kotak, zoom 1..3x. */
-export const clampPhotoFit = (fit: PhotoFit): PhotoFit => {
+/**
+ * Batas aman penyesuaian foto: geser maks setengah kotak, zoom `minZoom`..3x.
+ * `minZoom` default 1 (perilaku lama: foto selalu menutupi kotak). Editor
+ * Fabric meneruskan lantai dari `minZoomForFit` supaya foto boleh mengecil
+ * sampai terlihat utuh — render aman karena `drawPsdPhoto` menghapus kotak
+ * foto contoh bila foto tidak menutupi kotak.
+ */
+export const clampPhotoFit = (fit: PhotoFit, minZoom = 1): PhotoFit => {
   const num = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback)
+  const floor = Number.isFinite(minZoom) ? Math.max(0.05, Math.min(1, minZoom)) : 1
   return {
     dx: Math.max(-0.5, Math.min(0.5, num(fit.dx, 0))),
     dy: Math.max(-0.5, Math.min(0.5, num(fit.dy, 0))),
-    zoom: Math.max(1, Math.min(3, num(fit.zoom, 1))),
+    zoom: Math.max(floor, Math.min(3, num(fit.zoom, 1))),
   }
+}
+
+/**
+ * Lantai zoom terendah sebuah foto di dalam kotak: zoom di mana seluruh foto
+ * terlihat utuh (contain-fit) relatif terhadap cover-fit. Selalu <= 1.
+ * Foto persegi di kotak persegi → 1; foto lanskap di kotak potret → kecil.
+ */
+export const minZoomForFit = (
+  imgWidth: number,
+  imgHeight: number,
+  box: { width: number; height: number },
+): number => {
+  if (!imgWidth || !imgHeight || !box.width || !box.height) return 1
+  const cover = Math.max(box.width / imgWidth, box.height / imgHeight)
+  const contain = Math.min(box.width / imgWidth, box.height / imgHeight)
+  if (!cover || !contain) return 1
+  return Math.min(1, contain / cover)
 }
 
 /**
  * Posisi + ukuran gambar hasil cover-fit di dalam kotak foto, dengan
  * penyesuaian live-edit. Dipakai drawPsdPhoto, photoCanvas, dan
  * photoCanvasClipped supaya PNG dan PSD memakai matematika yang sama.
+ *
+ * Catatan: clamp di sini hanya penjaga degenerat (zoom >= 0.05) — BUKAN
+ * lantai 1. Lantai sebenarnya ditegakkan editor lewat `clampPhotoFit` saat
+ * fit dibuat/disimpan; jalur render tidak tahu ukuran asli foto, jadi ia
+ * harus menghormati zoom < 1 yang sudah divalidasi editor (dengan erase
+ * kotak foto contoh di `drawPsdPhoto`).
  */
 export const fittedPhotoRect = (
   imgWidth: number,
@@ -59,7 +91,7 @@ export const fittedPhotoRect = (
   box: PsdLayer['bounds'],
   fit?: PhotoFit,
 ): { x: number; y: number; width: number; height: number } => {
-  const f = clampPhotoFit(fit ?? defaultPhotoFit())
+  const f = clampPhotoFit(fit ?? defaultPhotoFit(), 0.05)
   const w = Math.max(1, Math.round(box.width))
   const h = Math.max(1, Math.round(box.height))
   const scale = Math.max(w / imgWidth, h / imgHeight) * f.zoom
@@ -1366,13 +1398,18 @@ const drawPsdText = (ctx: CanvasRenderingContext2D, layer: Layer, value: string,
  * master): foto di-cover-fit ke box lalu di-mask bentuk itu di kanvas
  * sementara — destination-in di kanvas UTAMA dilarang (akan menghapus
  * seluruh desain di luar bentuk). Tanpa clip: perilaku lama (clip
- * rounded-rect + rim marun + pita emas). */
+ * rounded-rect + rim marun + pita emas).
+ *
+ * `erase` (opsional, dari paintDesign): dipanggil SEBELUM foto digambar
+ * bila foto tidak menutupi kotak (zoom < 1 atau geser ekstrem) — tanpa ini
+ * foto contoh master mengintip di sekeliling foto peserta. */
 const drawPsdPhoto = async (
   ctx: CanvasRenderingContext2D,
   box: PsdLayer['bounds'],
   dataUrl: string,
   clipCanvas?: HTMLCanvasElement | null,
   fit?: PhotoFit,
+  erase?: (box: PsdLayer['bounds'], clipCanvas?: HTMLCanvasElement | null) => void,
 ) => {
   const w = Math.max(1, Math.round(box.width))
   const h = Math.max(1, Math.round(box.height))
@@ -1382,6 +1419,11 @@ const drawPsdPhoto = async (
   const r = fittedPhotoRect(iw0, ih0, box, fit)
   const iw = r.width
   const ih = r.height
+  // Foto menutupi kotak? Bila tidak, hapus dulu foto contoh master di area
+  // itu (toleransi 0.5px untuk pembulatan) sebelum menggambar foto peserta.
+  const covers =
+    r.x <= 0.5 && r.y <= 0.5 && r.x + iw >= w - 0.5 && r.y + ih >= h - 0.5
+  if (!covers && erase) erase(box, clipCanvas ?? null)
   if (clipCanvas) {
     // Bentuk clip dari master (mis. arch): foto terpotong bentuk itu,
     // tanpa rim — bingkai sudah ada di composite master.
@@ -1548,6 +1590,40 @@ const paintDesign = async (
     ctx.restore()
   }
 
+  // Hapus foto contoh master di dalam kotak foto sebelum foto peserta
+  // digambar — hanya bila foto peserta tidak menutupi kotak (zoom < 1 atau
+  // geser ekstrem). Isi dengan warna cincin (latar di sekitar kotak), sama
+  // seperti fallback eraseBox untuk teks: di latar solid hasilnya bersih;
+  // di latar non-solid warnanya perkiraan — verifikasi visual tetap perlu.
+  // Bila ada clip bentuk (arch), isi hanya bentuknya, bukan kotak penuh.
+  const erasePhotoArea = (box: PsdLayer['bounds'], clipCanvas?: HTMLCanvasElement | null) => {
+    const ring = sampleRingColor(ctx, box, psd.width, psd.height)
+    if (!ring.solid) unsolidLayers.push('foto')
+    const [r, g, b] = ring.color
+    const w = Math.max(1, Math.round(box.width))
+    const h = Math.max(1, Math.round(box.height))
+    ctx.save()
+    if (clipCanvas) {
+      const tmp = document.createElement('canvas')
+      tmp.width = w
+      tmp.height = h
+      const tctx = tmp.getContext('2d')
+      if (tctx) {
+        tctx.fillStyle = `rgb(${r}, ${g}, ${b})`
+        tctx.fillRect(0, 0, w, h)
+        tctx.save()
+        tctx.globalCompositeOperation = 'destination-in'
+        tctx.drawImage(clipCanvas, 0, 0, w, h)
+        tctx.restore()
+        ctx.drawImage(tmp, box.x, box.y)
+      }
+    } else {
+      ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
+      ctx.fillRect(box.x, box.y, box.width, box.height)
+    }
+    ctx.restore()
+  }
+
   for (const layer of flat) {
     if (!layer.text || layer.hidden) continue
     const name = layer.name ?? ''
@@ -1632,7 +1708,7 @@ const paintDesign = async (
     const clip = findClipLayer(psd.children, photo.layerName)
     const box = clip ? boundsOf(clip) : boundsOf(target)
     const clipCanvas = clip?.canvas as HTMLCanvasElement | undefined
-    await drawPsdPhoto(ctx, box, photo.dataUrl, clipCanvas ?? null, photo.fit)
+    await drawPsdPhoto(ctx, box, photo.dataUrl, clipCanvas ?? null, photo.fit, erasePhotoArea)
     if (clip) photoClipped.push(photo.layerName)
     // v4: foto harus berada di posisi tumpukannya, bukan di atas segalanya.
     // Layer raster DI ATAS foto (mis. frame_arch: pita marun + garis emas
