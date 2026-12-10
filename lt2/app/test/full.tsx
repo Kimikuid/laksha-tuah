@@ -38,6 +38,13 @@ import * as designEditLib from '../src/lib/designEdit'
 import { GeneratedThumb } from '../src/components/GeneratedThumb'
 import { FabricDesignEditor } from '../src/components/FabricDesignEditor'
 import * as fabricModule from 'fabric'
+import { buildProtoFrame, applyFrameVariant, setFramePhoto, fitFramePhoto, minZoomPctFor, setPhotoZoomPct, photoZoomPct } from '../src/lib/protoEngine/frameDesign'
+import { buildProtoPsd } from '../src/lib/protoEngine/psdWriter'
+import { loadPhotoImage, createProtoFrame, minZoomForPhoto } from '../src/lib/protoEngine/render'
+import { importPsdToFrame } from '../src/lib/protoEngine/importPsd'
+import { formatPrizeLines, infoDisplayValue, makeFrameInfo } from '../src/lib/protoEngine/frameInfo'
+import { frameInputFromRow } from '../src/lib/protoEngine/generateFrame'
+import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderStack, unitObjs } from '../src/lib/protoEngine/layerModel'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
@@ -383,6 +390,8 @@ test('seed live: 1 event Ke-1 OPEN dengan 15 template dan 5 paket', () => {
 test('dimensi template live (PARTICIPANT_FRAME 1254x1254, sertifikat, stiker, poster)', () => {
   const templates = createSeedState().events[0].templates
   const dim = (t: string) => templates.find((x) => x.templateType === t)!
+  // Frame Peserta: 1254×1254 sejak ukuran disamakan dengan template Pink
+  // (keputusan user 2026-12-10 08:59) — dulu 800×1000 (Fase 1).
   assert.equal(dim('PARTICIPANT_FRAME').canvasWidth, 1254)
   assert.equal(dim('PARTICIPANT_FRAME').canvasHeight, 1254)
   assert.equal(dim('E_CERTIFICATE').canvasWidth, 2480)
@@ -1118,7 +1127,7 @@ test('live-edit: thumbnail blob hilang menampilkan placeholder, bukan baris koso
   }
 })
 
-test('live-edit: editor menampilkan pratinjau dan Simpan mengganti desain lama', async () => {
+test('live-edit: editor menampilkan kanvas prototipe dan Simpan mengganti desain lama', async () => {
   await withMasterFetch(async () => {
     resetDemoWithMasters()
     const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
@@ -1127,6 +1136,7 @@ test('live-edit: editor menampilkan pratinjau dan Simpan mengganti desain lama',
     assert.equal(job.status, 'ready')
     const design = (store.state.generatedDesigns ?? []).find((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)!
     await waitForDesignPsd(design.id)
+    clearAssetAuditLog()
     // State segar untuk provider di dalam mount (baca localStorage stub).
     memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
     let innerStore: ReturnType<typeof useStore> | undefined
@@ -1141,20 +1151,12 @@ test('live-edit: editor menampilkan pratinjau dan Simpan mengganti desain lama',
           { createNodeMock: testNodeMock },
         )
       })
-      // Polling (bukan satu sleep panjang): efek pasif yang dipicu update
-      // promise (resolve foto → setReg → pratinjau) baru di-flush test
-      // renderer pada tiap act kecil — pola yang sama dengan
-      // waitForAutoGenerateJob / waitForDesignPsd.
-      const preview = await (async () => {
-        const deadline = Date.now() + 15000
-        for (;;) {
-          const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
-          if (found.length > 0) return found
-          if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil')
-          await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
-        }
-      })()
-      assert.ok(preview.length > 0, 'pratinjau editor harus tampil')
+      const canvas = await waitEditorPreview(r, 15000)
+      assert.ok(canvas, 'kanvas editor harus dibuat')
+      // Kanvas prototipe: latar + dekor + foto + teks (bukan 1 rect lama).
+      assert.ok(canvas.getObjects().length >= 16, 'kanvas harus berisi objek frame prototipe')
+      const photo = canvas.getObjects().find((o: any) => o.__kind === 'photo')
+      assert.ok(photo, 'foto harus ada di kanvas')
       const saveBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan'))
       assert.ok(saveBtn, 'tombol Simpan harus ada')
       await act(async () => {
@@ -1164,15 +1166,23 @@ test('live-edit: editor menampilkan pratinjau dan Simpan mengganti desain lama',
       const after = (innerStore!.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id && d.variant === design.variant)
       assert.equal(after.length, 1, 'varian yang sama harus tinggal satu desain')
       assert.notEqual(after[0].id, design.id, 'desain pengganti harus id baru')
-      assert.ok(after[0].edit, 'desain pengganti harus menyimpan state edit')
+      assert.ok(after[0].edit?.protoDoc, 'desain pengganti harus menyimpan dokumen layer prototipe')
+      assert.ok(readAssetAuditLog().some((e) => e.action === 'EDIT_DESAIN'), 'jejak audit EDIT_DESAIN harus tercatat')
+      // Kuras PSD latar desain pengganti agar tidak merusak tes sesudahnya.
+      const deadline = Date.now() + 60000
+      for (;;) {
+        const d = (innerStore!.state.generatedDesigns ?? []).find((x) => x.id === after[0].id)
+        if (d?.psdKey) break
+        if (Date.now() > deadline) throw new Error('PSD desain pengganti tidak kunjung siap')
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      }
     } finally {
       if (r) act(() => { r.unmount() })
       resetDemo()
     }
   })
 })
-
-test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan Maroon aktif)', async () => {
+test('live-edit: editor dibuka ulang pada desain Pink memakai varian Pink (bukan Maroon aktif)', async () => {
   await withMasterFetch(async () => {
     resetDemoWithMasters()
     const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
@@ -1181,29 +1191,23 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
     assert.equal(job.status, 'ready')
     const design = (store.state.generatedDesigns ?? []).find((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id)!
     await waitForDesignPsd(design.id)
-    // Rekam gambar foto (drawImage 5 argumen) tiap pratinjau: kotak foto
-    // master Pink berbeda dari Maroon, jadi geometri gambar yang digambar
-    // membuktikan master mana yang dipakai pratinjau — bukan sekadar
-    // label varian yang terpilih.
-    const photoDraws: number[][] = []
-    const prevDraw = ctxStub.drawImage
-    ctxStub.drawImage = (...args: unknown[]) => {
-      if (args.length === 5) photoDraws.push((args.slice(1) as number[]).map((n) => Math.round(n * 100) / 100))
-      graphics.push('drawImage')
-    }
     memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
     let innerStore: ReturnType<typeof useStore> | undefined
     const CaptureInner = () => { innerStore = useStore(); return null }
-    const waitPreview = async (r: any) => {
-      const deadline = Date.now() + 15000
+    const bandFillOf = (canvas: any) => canvas.getObjects().find((o: any) => o.__kind === 'band')?.fill
+    const zoomOf = (rr: any) => {
+      const input = rr.root.findAllByType('input').find((i: any) => i.props['aria-label'] === 'Zoom foto')
+      return input?.props.value
+    }
+    const waitSavedPsd = async (id: string) => {
+      const deadline = Date.now() + 60000
       for (;;) {
-        const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
-        if (found.length > 0) return found
-        if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil')
+        const d = (innerStore!.state.generatedDesigns ?? []).find((x) => x.id === id)
+        if (d?.psdKey) return d
+        if (Date.now() > deadline) throw new Error('PSD desain pengganti tidak kunjung siap')
         await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
       }
     }
-    const drawsOf = () => photoDraws.map((c) => c.join(','))
     let r: any
     try {
       await act(async () => {
@@ -1214,34 +1218,26 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
           { createNodeMock: testNodeMock },
         )
       })
-      await waitPreview(r)
-      const maroonDraws = drawsOf()
-      assert.ok(maroonDraws.length > 0, 'pratinjau awal harus menggambar foto')
-      // Langkah uji live: ganti varian Maroon → Pink + zoom 200%.
-      // Panel varian/posisi kini di balik tab — buka tabnya dulu.
-      await clickEditorTab(r, 'Varian')
-      photoDraws.length = 0
+      const canvas = await waitEditorPreview(r, 15000)
+      assert.equal(bandFillOf(canvas), '#6d1220', 'pita awal harus Maroon')
+      // Ganti varian Maroon → Pink di tab Frame.
+      await clickEditorTab(r, 'Frame')
       const pinkBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).trim() === 'Pink')
       assert.ok(pinkBtn, 'tombol varian Pink harus ada')
       await act(async () => {
         pinkBtn.props.onClick()
-        await new Promise((resolve) => setTimeout(resolve, 800))
+        await new Promise((resolve) => setTimeout(resolve, 300))
       })
-      await waitPreview(r)
-      const pinkDraws = drawsOf()
-      assert.ok(pinkDraws.length > 0, 'pratinjau Pink harus menggambar foto')
-      assert.notDeepEqual(pinkDraws, maroonDraws, 'ganti varian harus mengubah gambar pratinjau (master berbeda)')
-      photoDraws.length = 0
-      await clickEditorTab(r, 'Posisi')
-      const zoomInput = r.root.findAllByType('input').find((i: any) => i.props.type === 'range' && i.props.min === 100 && i.props.max === 300)
+      assert.equal(bandFillOf(canvas), '#d96b8f', 'pita harus jadi Pink setelah ganti varian')
+      // Zoom 200% di tab Foto.
+      await clickEditorTab(r, 'Foto')
+      const zoomInput = r.root.findAllByType('input').find((i: any) => i.props['aria-label'] === 'Zoom foto')
       assert.ok(zoomInput, 'slider zoom harus ada')
       await act(async () => {
         zoomInput.props.onChange({ target: { value: '200' } })
-        await new Promise((resolve) => setTimeout(resolve, 800))
+        await new Promise((resolve) => setTimeout(resolve, 300))
       })
-      await waitPreview(r)
-      const pinkZoomDraws = drawsOf()
-      assert.ok(pinkZoomDraws.length > 0, 'pratinjau Pink + zoom harus menggambar foto')
+      assert.equal(zoomOf(r), 200, 'zoom harus 200% setelah slider digeser')
       // Simpan → desain pengganti harus Pink.
       const saveBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan'))
       assert.ok(saveBtn, 'tombol Simpan harus ada')
@@ -1253,19 +1249,11 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
       assert.equal(saved.length, 1, 'varian yang sama harus tinggal satu desain')
       assert.equal(saved[0].designId, 'pink', 'hasil simpan pertama harus Pink')
       assert.equal(saved[0].edit?.photoFit?.zoom, 2, 'zoom 200% harus tersimpan')
-      // Tunggu PSD pengganti selesai supaya Simpan tidak dimatikan saat dibuka ulang.
-      const savedId = saved[0].id
-      const deadline = Date.now() + 60000
-      for (;;) {
-        const d = (innerStore!.state.generatedDesigns ?? []).find((x) => x.id === savedId)
-        if (d?.psdKey) break
-        if (Date.now() > deadline) throw new Error('PSD desain pengganti tidak kunjung siap')
-        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
-      }
+      assert.ok(saved[0].edit?.protoDoc, 'dokumen layer harus tersimpan')
+      await waitSavedPsd(saved[0].id)
       // Buka ULANG editor pada desain Pink tersimpan.
       memory.set('laksha-tuah-studio-v1', JSON.stringify(innerStore!.state))
-      const reopened = (innerStore!.state.generatedDesigns ?? []).find((d) => d.id === savedId)!
-      photoDraws.length = 0
+      const reopened = (innerStore!.state.generatedDesigns ?? []).find((d) => d.id === saved[0].id)!
       act(() => { r.unmount() })
       await act(async () => {
         r = TR.create(
@@ -1275,11 +1263,9 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
           { createNodeMock: testNodeMock },
         )
       })
-      await waitPreview(r)
-      const reopenDraws = drawsOf()
-      assert.ok(reopenDraws.length > 0, 'pratinjau dibuka ulang harus menggambar foto')
-      assert.deepEqual(reopenDraws, pinkZoomDraws, 'pratinjau dibuka ulang harus memakai master Pink + zoom tersimpan (bukan Maroon aktif)')
-      assert.notDeepEqual(reopenDraws, maroonDraws, 'pratinjau dibuka ulang tidak boleh kembali ke gambar Maroon')
+      const canvas2 = await waitEditorPreview(r, 15000)
+      assert.equal(bandFillOf(canvas2), '#d96b8f', 'dibuka ulang: pita harus tetap Pink (bukan Maroon aktif)')
+      assert.equal(zoomOf(r), 200, 'dibuka ulang: zoom harus tetap 200%')
       // Simpan ulang tanpa perubahan TIDAK boleh mengembalikan ke Maroon.
       const saveBtn2 = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan'))
       assert.ok(saveBtn2, 'tombol Simpan harus ada saat dibuka ulang')
@@ -1290,26 +1276,15 @@ test('live-edit: editor dibuka ulang pada desain Pink memakai master Pink (bukan
       const afterResave = (innerStore!.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id && d.variant === design.variant)
       assert.equal(afterResave.length, 1, 'varian yang sama harus tinggal satu desain setelah simpan ulang')
       assert.equal(afterResave[0].designId, 'pink', 'simpan ulang tanpa perubahan harus tetap Pink (bukan kembali ke Maroon)')
-      // Tunggu PSD simpan ulang selesai — pekerjaan latar yang tertinggal
-      // membuat kanvas stub bersama dan merusak tes render sesudahnya.
-      const resaveId = afterResave[0].id
-      const deadline2 = Date.now() + 60000
-      for (;;) {
-        const d = (innerStore!.state.generatedDesigns ?? []).find((x) => x.id === resaveId)
-        if (d?.psdKey) break
-        if (Date.now() > deadline2) throw new Error('PSD simpan ulang tidak kunjung siap')
-        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
-      }
+      await waitSavedPsd(afterResave[0].id)
     } finally {
       if (r) act(() => { r.unmount() })
-      ctxStub.drawImage = prevDraw
       resetDemo()
     }
   })
 })
-
-// --- Fusi editor Fabric + mesin PSD Laksha (komponen) ----------------------
-/** Mount FabricDesignEditor untuk satu desain frame Cinta Aulia (auto-generate). */
+// Mount editor untuk Cinta (desain frame hasil auto-generate). Kembalikan
+// kanvas Fabric prototipe (bukan pratinjau <img> lama) lewat waitPreview.
 const mountFabricEditorForCinta = async () => {
   resetDemoWithMasters()
   const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
@@ -1321,8 +1296,7 @@ const mountFabricEditorForCinta = async () => {
   memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
   let innerStore: ReturnType<typeof useStore> | undefined
   const CaptureInner = () => { innerStore = useStore(); return null }
-  const fabricStub = (fabricModule as unknown as { __lastCanvas?: () => any; __resetLastCanvas?: () => void })
-  fabricStub.__resetLastCanvas?.()
+  const fabricStub = (fabricModule as unknown as { __lastCanvas?: () => any })
   let r: any
   await act(async () => {
     r = TR.create(
@@ -1335,8 +1309,8 @@ const mountFabricEditorForCinta = async () => {
   const waitPreview = async () => {
     const deadline = Date.now() + 15000
     for (;;) {
-      const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
-      if (found.length > 0) return found
+      const c = fabricStub.__lastCanvas?.()
+      if (c && c.getObjects().length >= 16) return c
       if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil')
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
     }
@@ -1350,44 +1324,40 @@ const mountFabricEditorForCinta = async () => {
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
     }
   }
-  const zoomSlider = () => r.root.findAllByType('input').find((i: any) => i.props.type === 'range' && i.props.max === 300)
-  return {
-    r, design, cinta,
-    get innerStore() { return innerStore },
-    waitPreview, waitFabricCanvas, zoomSlider,
-  }
+  // Slider zoom foto (max 350 sejak mesin prototipe).
+  const zoomSlider = () => r.root.findAllByType('input').find((i: any) => i.props.type === 'range' && i.props.max === 350)
+  // innerStore sebagai getter: objek store dibuat ulang tiap state berubah
+  // (useMemo [state, ...]) — salinan saat mount akan basi setelah Simpan.
+  return { r, design, cinta, waitPreview, waitFabricCanvas, zoomSlider, get innerStore() { return innerStore } }
 }
 
-test('fabric-fusion: editor menampilkan kanvas Fabric dan slider zoom memakai lantai foto', async () => {
+
+test('fabric-fusion: editor menampilkan kanvas prototipe dan slider zoom memakai lantai foto', async () => {
   await withMasterFetch(async () => {
     const { r, waitPreview, waitFabricCanvas, zoomSlider } = await mountFabricEditorForCinta()
     try {
-      await waitPreview()
-      const canvas = await waitFabricCanvas()
-      assert.ok(canvas, 'kanvas Fabric harus dibuat saat pratinjau tampil')
+      const canvas = await waitPreview()
+      assert.ok(canvas, 'kanvas Fabric harus dibuat saat editor dibuka')
       assert.equal(r.root.findAllByType('canvas').length, 1, 'editor harus merender tepat satu elemen kanvas (Fabric)')
-      assert.equal(canvas.getObjects().length, 1, 'kanvas Fabric harus punya satu rect seleksi foto')
-      // Foto stub 600x750 di kotak 554x620 → lantai ≈0.90 (bukan 1.00).
+      // Kanvas prototipe: latar + dekor + foto + teks (bukan 1 rect lama).
+      assert.ok(canvas.getObjects().length >= 16, 'kanvas harus berisi objek frame prototipe')
+      const photo = canvas.getObjects().find((o: any) => o.__kind === 'photo')
+      assert.ok(photo, 'foto harus ada di kanvas')
+      // Foto stub 600x750 di kotak Pink 525x657 (kanvas 1254×1254) → lantai
+      // 100%: aspek foto (0,8) praktis sama dengan aspek kotak (525/657 =
+      // 0,799), jadi foto sudah terlihat utuh tepat saat menutupi kotak.
       const deadline = Date.now() + 15000
       for (;;) {
         const z = zoomSlider()
-        if (z && z.props.min === 90) break
-        if (Date.now() > deadline) throw new Error(`slider zoom tidak kunjung memakai lantai 90 (min=${z?.props.min})`)
+        if (z && z.props.min === 100) break
+        if (Date.now() > deadline) throw new Error(`slider zoom tidak kunjung memakai lantai 100 (min=${z?.props.min})`)
         await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
       }
       const minusBtn = () => r.root.findAllByType('button').find((b: any) => b.props['aria-label'] === 'Perkecil foto')
       assert.ok(minusBtn(), 'tombol Perkecil foto harus ada')
-      assert.equal(minusBtn().props.disabled, false, 'minus harus aktif di zoom 100% (lantai 90%)')
-      const clickMinus = async () => {
-        await act(async () => { minusBtn().props.onClick(); await new Promise((resolve) => setTimeout(resolve, 100)) })
-      }
-      await clickMinus()
-      assert.equal(zoomSlider().props.value, 90, 'sekali minus dari 100% harus ke 90% (lantai)')
-      assert.equal(minusBtn().props.disabled, false, 'minus masih aktif di 90% (nilai 90 > lantai 89.5%)')
-      await clickMinus()
-      assert.equal(zoomSlider().props.value, 90, 'minus kedua tidak boleh di bawah lantai')
+      assert.equal(zoomSlider().props.value, 100, 'zoom awal harus 100% (lantai)')
+      assert.equal(minusBtn().props.disabled, true, 'minus harus nonaktif di lantai 100%')
       assert.ok(rootText(r.root).includes('Sudah paling kecil'), 'catatan "Sudah paling kecil" harus tampil di lantai')
-      assert.equal(minusBtn().props.disabled, true, 'minus harus nonaktif di lantai')
     } finally {
       if (r) act(() => { r.unmount() })
       resetDemo()
@@ -1395,48 +1365,64 @@ test('fabric-fusion: editor menampilkan kanvas Fabric dan slider zoom memakai la
   })
 })
 
-test('fabric-fusion: gestur scaling Fabric mengubah zoom editor', async () => {
+test('proto-engine: lantai zoom foto di kotak Pink 525x657 — foto lanskap bisa mengecil sampai utuh', async () => {
+  // Kotak Pink 525×657 (kanvas 1254×1254): foto lanskap 1200×750,
+  // contain/cover = 0,4375/0,876 ≈ 0,499 → lantai ±50%.
+  const svg = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="750"><rect width="1200" height="750" fill="#7C1D3E"/></svg>')}`
+  const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
+  const h = buildProtoFrame(canvas, { name: 'Yaya Putri', sub: '#001 • BABY', variant: 'maroon' })
+  const img = await loadPhotoImage(svg)
+  assert.equal(img.width, 1200, 'stub harus membaca lebar SVG lanskap')
+  assert.equal(img.height, 750, 'stub harus membaca tinggi SVG lanskap')
+  setFramePhoto(h, img, 'photo-lanskap')
+  fitFramePhoto(h)
+  assert.equal(Math.round(minZoomForPhoto(1200, 750) * 100), 50, 'lantai slider foto lanskap harus 50%')
+  assert.equal(minZoomPctFor(h), 49, 'lantai clamp foto lanskap harus 49% (floor)')
+  assert.equal(photoZoomPct(h), 100, 'zoom awal cover-fit harus 100%')
+  setPhotoZoomPct(h, 30)
+  // Lantai efektif = skala contain persis (49,94%) — photoZoomPct
+  // membulatkannya ke 50, sedangkan minZoomPctFor memakai floor (49).
+  assert.equal(photoZoomPct(h), 50, 'zoom di bawah lantai harus mentok di lantai (±50%)')
+  setPhotoZoomPct(h, 150)
+  assert.equal(photoZoomPct(h), 150, 'zoom 150% harus jalan')
+  h.dispose()
+})
+test('fabric-fusion: gestur scaling foto mengubah zoom editor', async () => {
   await withMasterFetch(async () => {
     const { r, waitPreview, waitFabricCanvas, zoomSlider } = await mountFabricEditorForCinta()
     try {
-      await waitPreview()
-      const canvas = await waitFabricCanvas()
-      const rect = canvas.getObjects()[0]
-      assert.ok(rect, 'rect seleksi foto harus ada')
-      // Rect harus sudah tersinkron dari fit (bukan ukuran awal 10x10).
-      const deadline = Date.now() + 15000
-      for (;;) {
-        if (rect.width > 10) break
-        if (Date.now() > deadline) throw new Error('rect Fabric tidak kunjung tersinkron dari fit')
-        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
-      }
+      const canvas = await waitPreview()
+      await waitFabricCanvas()
+      const photo = canvas.getObjects().find((o: any) => o.__kind === 'photo')
+      assert.ok(photo, 'foto harus ada di kanvas')
       assert.equal(zoomSlider().props.value, 100, 'zoom awal harus 100%')
+      const startScale = photo.scaleX
       await act(async () => {
-        rect.set({ scaleX: 1.5, scaleY: 1.5 })
-        canvas.__fire('object:scaling', { target: rect })
+        photo.set({ scaleX: startScale * 1.5, scaleY: startScale * 1.5 })
+        canvas.__fire('object:modified', { target: photo })
         await new Promise((resolve) => setTimeout(resolve, 100))
       })
-      assert.equal(zoomSlider().props.value, 150, 'scaling Fabric 1.5x harus mengubah zoom ke 150%')
+      assert.equal(zoomSlider().props.value, 150, 'scaling foto 1.5x harus mengubah zoom ke 150%')
+      // Geser foto tidak mengubah zoom.
       await act(async () => {
-        canvas.__fire('object:modified', { target: rect })
+        photo.set({ left: (photo.left ?? 0) + 20 })
+        canvas.__fire('object:modified', { target: photo })
         await new Promise((resolve) => setTimeout(resolve, 100))
       })
-      assert.equal(rect.scaleX, 1, 'rect harus dinormalisasi ke scaleX 1 setelah gestur')
-      assert.equal(zoomSlider().props.value, 150, 'zoom harus tetap 150% setelah modified')
+      assert.equal(zoomSlider().props.value, 150, 'geser foto tidak boleh mengubah zoom')
     } finally {
       if (r) act(() => { r.unmount() })
       resetDemo()
     }
   })
 })
-
-test('fabric-fusion: Simpan dari editor Fabric menghasilkan PSD yang sama dengan generatePsd edit yang sama', async () => {
+test('fabric-fusion: Simpan dari editor prototipe menghasilkan PSD mesin baru (Txt2 + urutan layer)', async () => {
   await withMasterFetch(async () => {
     const mounted = await mountFabricEditorForCinta()
     const { r, design, cinta, waitPreview, waitFabricCanvas, zoomSlider } = mounted
     try {
-      await waitPreview()
-      const canvas = await waitFabricCanvas()
+      const canvas = await waitPreview()
+      await waitFabricCanvas()
       // Override nama di panel Teks.
       await clickEditorTab(r, 'Teks')
       const nameInput = r.root.findAllByType('input').find((i: any) => i.props.id === 'field-nama-anak')
@@ -1445,19 +1431,14 @@ test('fabric-fusion: Simpan dari editor Fabric menghasilkan PSD yang sama dengan
         nameInput.props.onChange({ target: { value: 'Cinta (edit)' } })
         await new Promise((resolve) => setTimeout(resolve, 100))
       })
-      // Zoom via gestur scaling Fabric 1.5x.
-      await clickEditorTab(r, 'Posisi')
-      const rect = canvas.getObjects()[0]
-      const deadline = Date.now() + 15000
-      for (;;) {
-        if (rect.width > 10) break
-        if (Date.now() > deadline) throw new Error('rect Fabric tidak kunjung tersinkron dari fit')
-        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
-      }
+      // Zoom via gestur scaling foto 1.5x.
+      await clickEditorTab(r, 'Foto')
+      const photo = canvas.getObjects().find((o: any) => o.__kind === 'photo')
+      assert.ok(photo, 'foto harus ada di kanvas')
+      const startScale = photo.scaleX
       await act(async () => {
-        rect.set({ scaleX: 1.5, scaleY: 1.5 })
-        canvas.__fire('object:scaling', { target: rect })
-        canvas.__fire('object:modified', { target: rect })
+        photo.set({ scaleX: startScale * 1.5, scaleY: startScale * 1.5 })
+        canvas.__fire('object:modified', { target: photo })
         await new Promise((resolve) => setTimeout(resolve, 100))
       })
       assert.equal(zoomSlider().props.value, 150, 'zoom harus 150% sebelum Simpan')
@@ -1467,15 +1448,14 @@ test('fabric-fusion: Simpan dari editor Fabric menghasilkan PSD yang sama dengan
         await saveBtn.props.onClick()
         await new Promise((resolve) => setTimeout(resolve, 800))
       })
-      // innerStore dibaca segar tiap kali (CaptureInner mengganti objek
-      // konteks tiap render — destructure sekali di awal memberi state basi).
       const freshDesigns = () => (mounted.innerStore!.state.generatedDesigns ?? [])
       const replaced = freshDesigns().filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id && d.variant === design.variant)
       assert.equal(replaced.length, 1, 'varian yang sama harus tinggal satu desain')
       assert.notEqual(replaced[0].id, design.id, 'desain pengganti harus id baru')
-      assert.equal(replaced[0].edit?.photoFit?.zoom, 1.5, 'edit tersimpan harus membawa zoom 1.5 dari gestur Fabric')
+      assert.equal(replaced[0].edit?.photoFit?.zoom, 1.5, 'edit tersimpan harus membawa zoom 1.5 dari gestur')
       assert.equal(replaced[0].edit?.textOverrides?.nama_anak, 'Cinta (edit)', 'edit tersimpan harus membawa override nama')
-      // Tunggu PSD pengganti selesai (fase latar generateType).
+      assert.ok(replaced[0].edit?.protoDoc, 'edit tersimpan harus membawa dokumen layer prototipe')
+      // Tunggu PSD pengganti selesai (fase latar generateFrameRows).
       const newId = replaced[0].id
       const deadline2 = Date.now() + 60000
       let saved: GeneratedDesign | undefined
@@ -1489,41 +1469,26 @@ test('fabric-fusion: Simpan dari editor Fabric menghasilkan PSD yang sama dengan
       assert.ok(psdDataUrl?.startsWith('data:image/vnd.adobe.photoshop;base64,'), 'PSD pengganti harus tersimpan sebagai blob')
       const psdBuf = Buffer.from(dataUrlToBase64(psdDataUrl!), 'base64')
       const savedBytes = psdBuf.buffer.slice(psdBuf.byteOffset, psdBuf.byteOffset + psdBuf.byteLength) as ArrayBuffer
-      const savedLayers = readPsdLayers(savedBytes)
-      // Referensi: generatePsd langsung dari edit yang sama (baris + nilai
-      // + foto + fit yang sama dengan yang dipakai Simpan).
-      const row = buildEditRow(mounted.innerStore!.state, saved!, saved!.edit!)
-      assert.ok(row, 'baris edit pengganti harus bisa dibangun')
-      const values: Record<string, string> = {}
-      for (const [token, layer] of Object.entries(MASTER_PSD_DEFAULT_LAYERS)) {
-        if (token === 'foto') continue
-        if (row!.values[token] !== undefined) values[layer] = row!.values[token]
-      }
-      const template = effectiveTemplate(getEvent(mounted.innerStore!.state.events, saved!.eventId), 'PARTICIPANT_FRAME')
-      const refBytes = await generatePsd(
-        masterV2Bytes, values,
-        [{ layerName: 'foto', dataUrl: row!.photos[0], fit: row!.photoFit }],
-        { fontOverrides: template?.layoutConfig?.layerFonts },
-      )
-      const refLayers = readPsdLayers(refBytes)
+      const psd = readPsd(savedBytes, { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
+      // Mesin baru: 23 layer bawah→atas, Foto_clip tepat di bawah Foto.
       assert.deepEqual(
-        savedLayers.layers.map((l) => l.name),
-        refLayers.layers.map((l) => l.name),
-        'nama + urutan layer PSD editor harus sama dengan generatePsd',
+        psd.children.map((l: any) => l.name),
+        ['Latar', 'Frame & dekorasi', 'Foto_clip', 'Foto', 'Tema lomba', 'Tema lomba (judul)', 'Hadiah pemenang', 'Hadiah pemenang (judul)', 'Biaya daftar', 'Biaya daftar (judul)', 'Info IG', 'Info IG (judul)', 'Nama peserta', 'Label nama', 'Usia', 'Domisili', 'Judul data peserta', 'Nomor peserta', 'Judul nomor peserta', 'Judul', 'Subjudul', 'Pita bawah', 'Teks pita'],
+        'urutan layer PSD editor harus urutan mesin prototipe',
       )
-      const savedNama = savedLayers.layers.find((l) => l.name === 'nama_anak')
-      const refNama = refLayers.layers.find((l) => l.name === 'nama_anak')
-      assert.ok(savedNama, 'layer nama_anak harus ada di PSD editor')
-      assert.equal(savedNama!.text, 'Cinta (edit)', 'teks nama_anak di PSD editor harus override')
-      assert.equal(savedNama!.text, refNama!.text, 'teks nama_anak harus sama dengan referensi')
-      assert.equal(savedNama!.font, refNama!.font, 'font nama_anak harus sama dengan referensi (layer teks hidup)')
+      const nama = psd.children.find((l: any) => l.name === 'Nama peserta')
+      assert.ok(nama?.text, 'layer Nama peserta harus layer teks')
+      assert.equal(nama.text.text, 'Cinta (edit)', 'teks nama di PSD harus override')
+      assert.equal(nama.text.style.font.name, 'Montserrat-Bold', 'font nama harus Montserrat Bold (mesin baru, baris data Pink)')
+      assert.ok(nama.engineData, 'layer teks harus punya Txt2 (editable)')
+      const foto = psd.children.find((l: any) => l.name === 'Foto')
+      assert.equal(foto?.clipping, true, 'Foto harus clipping ke Foto_clip')
     } finally {
       if (r) act(() => { r.unmount() })
       resetDemo()
     }
   })
 })
-
 test('fabric-fusion: editor yang di-mount dengan design=null lalu dibuka tidak crash (React #310)', async () => {
   await withMasterFetch(async () => {
     resetDemoWithMasters()
@@ -1536,9 +1501,6 @@ test('fabric-fusion: editor yang di-mount dengan design=null lalu dibuka tidak c
     memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
     const fabricStub = (fabricModule as unknown as { __lastCanvas?: () => any; __resetLastCanvas?: () => void })
     fabricStub.__resetLastCanvas?.()
-    // Elemen editor dengan design yang bisa diganti — meniru parent
-    // (AsetPeserta) yang selalu me-render editor dengan design=null saat
-    // tertutup, lalu design terisi saat user klik Edit.
     const renderEditor = (d: typeof design | null) => (
       <MemoryRouter initialEntries={['/admin/aset']}>
         <StoreProvider><ToastProvider><FabricDesignEditor design={d} onClose={() => {}} /></ToastProvider></StoreProvider>
@@ -1549,45 +1511,387 @@ test('fabric-fusion: editor yang di-mount dengan design=null lalu dibuka tidak c
       await act(async () => {
         r = TR.create(renderEditor(null), { createNodeMock: testNodeMock })
       })
-      // Saat tertutup editor tidak merender apa pun — tapi semua hook harus
-      // sudah jalan, supaya update ke desain tidak mengubah jumlah hook.
       assert.equal(r.root.findAllByType('canvas').length, 0, 'editor tertutup (design=null) tidak boleh merender kanvas')
       await act(async () => {
         r.update(renderEditor(design))
         await new Promise((resolve) => setTimeout(resolve, 100))
       })
-      // Bila hook di bawah early return tidak jalan saat null, React
-      // melempar #310 ("Rendered more hooks than during the previous
-      // render") pada update di atas dan test ini gagal di situ.
-      const waitPreview = async () => {
-        const deadline = Date.now() + 15000
-        for (;;) {
-          const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
-          if (found.length > 0) return found
-          if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil setelah dibuka')
-          await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
-        }
-      }
-      const waitFabricCanvas = async () => {
-        const deadline = Date.now() + 15000
-        for (;;) {
-          const c = fabricStub.__lastCanvas?.()
-          if (c) return c
-          if (Date.now() > deadline) throw new Error('Kanvas Fabric tidak kunjung dibuat setelah editor dibuka')
-          await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
-        }
-      }
-      await waitPreview()
-      const canvas = await waitFabricCanvas()
+      const canvas = await waitEditorPreview(r, 15000)
       assert.ok(canvas, 'kanvas Fabric harus dibuat setelah editor dibuka dari null')
       assert.equal(r.root.findAllByType('canvas').length, 1, 'editor harus merender tepat satu elemen kanvas (Fabric)')
-      assert.equal(canvas.getObjects().length, 1, 'kanvas Fabric harus punya satu rect seleksi foto')
+      assert.ok(canvas.getObjects().length >= 16, 'kanvas harus berisi objek frame prototipe')
     } finally {
       if (r) act(() => { r.unmount() })
       resetDemo()
     }
   })
 })
+test('proto-engine: writer PSD — Txt2 semua teks, urutan = layerOrder, Foto clipping+mask, foto utuh, Pink', async () => {
+  // Foto LANSEKAP (1200×750): cover-fit ke kotak Pink 525×657 meluber
+  // ke kiri/kanan — layer foto harus jauh LEBIH LEBAR dari kotak (bukti
+  // foto ditulis utuh, bukan dipotong kotak). Foto stub 600×750 tidak
+  // lagi membedakan keduanya (aspeknya ≈ aspek kotak 0,799).
+  const photoUrl = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="750"><rect width="1200" height="750" fill="#7C1D3E"/><text x="600" y="400" font-family="Arial" font-size="48" fill="#fff" text-anchor="middle">Yaya</text></svg>')}`
+  const build = async (variant: 'maroon' | 'pink') => {
+    const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
+    const h = buildProtoFrame(canvas, { name: 'Yaya Putri', sub: '#001 • BABY', variant })
+    const img = await loadPhotoImage(photoUrl)
+    setFramePhoto(h, img, 'photo-1')
+    fitFramePhoto(h)
+    reorderStack(h)
+    const bytes = await buildProtoPsd(h)
+    const psd = readPsd(bytes, { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
+    return { psd, bytes }
+  }
+  const { psd } = await build('maroon')
+  assert.equal(psd.width, 1254, 'PSD harus 1254 lebar (sama dengan template Pink)')
+  assert.equal(psd.height, 1254, 'PSD harus 1254 tinggi (persegi)')
+  assert.deepEqual(
+    psd.children.map((l: any) => l.name),
+    ['Latar', 'Frame & dekorasi', 'Foto_clip', 'Foto', 'Tema lomba', 'Tema lomba (judul)', 'Hadiah pemenang', 'Hadiah pemenang (judul)', 'Biaya daftar', 'Biaya daftar (judul)', 'Info IG', 'Info IG (judul)', 'Nama peserta', 'Label nama', 'Usia', 'Domisili', 'Judul data peserta', 'Nomor peserta', 'Judul nomor peserta', 'Judul', 'Subjudul', 'Pita bawah', 'Teks pita'],
+    'children bawah→atas harus urutan layerOrder mesin prototipe',
+  )
+  // Semua teks: Txt2 + index = posisi di children (5 teks lama + 13 teks panel info/kartu Pink).
+  const texts = psd.children.filter((l: any) => l.text)
+  assert.equal(texts.length, 18, 'harus ada 18 layer teks')
+  for (const [i, l] of psd.children.entries()) {
+    if (!l.text) continue
+    assert.ok(l.engineData, `layer ${l.name} harus punya Txt2 (engineData)`)
+    assert.equal(l.text.index, i, `text.index ${l.name} harus = posisi children`)
+    assert.equal(l.text.shapeType, 'box', `layer ${l.name} harus box text`)
+  }
+  const nama = psd.children.find((l: any) => l.name === 'Nama peserta')
+  assert.equal(nama.text.text, 'Yaya Putri')
+  assert.equal(nama.text.style.font.name, 'Montserrat-Bold')
+  const nomor = psd.children.find((l: any) => l.name === 'Nomor peserta')
+  assert.equal(nomor.text.text, '#001 • BABY', 'nomor kartu Pink "#001 • BABY"')
+  const usia = psd.children.find((l: any) => l.name === 'Usia')
+  assert.equal(usia.text.text, 'Usia : -', 'tanpa info: usia "-" (bukan karangan)')
+  const fotoIdx = psd.children.findIndex((l: any) => l.name === 'Foto')
+  const clipIdx = psd.children.findIndex((l: any) => l.name === 'Foto_clip')
+  assert.equal(clipIdx, fotoIdx - 1, 'Foto_clip harus tepat di bawah Foto')
+  const foto = psd.children[fotoIdx]
+  assert.equal(foto.clipping, true, 'Foto harus clipping ke Foto_clip')
+  assert.ok(foto.mask, 'Foto harus punya mask')
+  // Foto UTUH: dimensi layer foto ≈1051×657, bukan kotak frame 525×657.
+  const { bytes } = await build('maroon')
+  const psdFull = readPsd(bytes, { skipCompositeImageData: true, skipThumbnail: true })
+  const fotoFull = psdFull.children.find((l: any) => l.name === 'Foto')
+  // Cover-fit foto lanskap 1200x750 ke kotak Pink 525x657 → skala
+  // max(525/1200, 657/750) = 0,876 → 1051x657 unit (@1x).
+  const coverScale = Math.max(525 / 1200, 657 / 750)
+  assert.ok(Math.abs(fotoFull.canvas.width - Math.round(1200 * coverScale)) <= 2, `lebar layer foto harus ≈1051 (foto utuh, toleransi 2): dapat ${fotoFull.canvas.width}`)
+  assert.ok(Math.abs(fotoFull.canvas.height - Math.round(750 * coverScale)) <= 2, `tinggi layer foto harus ≈657 (foto utuh, bukan kotak 525x657): dapat ${fotoFull.canvas.height}`)
+  // Varian Pink: nama + pita berwarna pink.
+  const pink = await build('pink')
+  const namaPink = pink.psd.children.find((l: any) => l.name === 'Nama peserta')
+  const rounded = (c: { r: number; g: number; b: number }) => ({ r: Math.round(c.r), g: Math.round(c.g), b: Math.round(c.b) })
+  assert.deepEqual(rounded(namaPink.text.style.fillColor), { r: 168, g: 58, b: 94 }, 'nama varian Pink harus #a83a5e')
+  const bandPink = pink.psd.children.find((l: any) => l.name === 'Pita bawah')
+  assert.ok(bandPink, 'layer Pita bawah harus ada di varian Pink')
+})
+
+test('proto-engine: fresh-build (createProtoFrame) — nama/nomor di atas kartu info, pita tema di bawah subjudul (regresi Pink)', async () => {
+  // Regresi 2026-12-10: jalur fresh-build tidak pernah reorderStack, jadi
+  // kartu info (ditambah SETELAH name/sub di buildProtoFrame) menutupi
+  // "Yaya Putri" + "#001 • BABY" di PNG, dan pita TEMA LOMBA (y 216)
+  // menabrak subjudul (berakhir y ~225). Keduanya terlihat di render PNG.
+  const photoUrl = svgPhoto('#7C1D3E', 'Yaya')
+  const el = document.createElement('canvas')
+  const h = await createProtoFrame(el as any, {
+    photoDataUrl: photoUrl, photoId: 'foto-contoh', name: 'Yaya Putri',
+    sub: '#001 • BABY', variant: 'maroon',
+    info: makeFrameInfo('Bebas', makePrizes(1), '20rbu', null, '2 th', 'Jakarta'),
+  })
+  const objs = h.canvas.getObjects()
+  const z = (o: any) => objs.indexOf(o)
+  assert.ok(z(h.nameText) > z(h.dataCard), 'nama peserta harus di ATAS kartu data (kalau tidak, tertutup di PNG)')
+  assert.ok(z(h.subText) > z(h.nomorCard), 'nomor peserta harus di ATAS kartu nomor (kalau tidak, tertutup di PNG)')
+  assert.ok(z(h.temaValue) > z(h.hadiahCard), 'tema harus di atas kartu hadiah')
+  assert.equal(h.temaRibbon.top, 240, 'pita TEMA LOMBA turun ke y 240 agar tidak menabrak subjudul')
+  assert.ok(h.titleSub.top + h.titleSub.height <= h.temaRibbon.top, 'subjudul harus selesai sebelum pita tema dimulai')
+  assert.equal(h.temaValue.top, 278, 'nilai tema mengikuti pita ke y 278')
+  h.dispose()
+})
+
+test('proto-engine: kerapian §B9 — kartu hadiah memuat isi, ritme kolom kanan seragam, baris data satu pola', () => {
+  const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
+  const info = makeFrameInfo('Bebas', makePrizes(1), '20rbu', null, '2 th', 'Jakarta')
+  const h = buildProtoFrame(canvas, {
+    name: 'Yaya Putri', sub: '#001 • BABY', variant: 'maroon', info,
+  })
+  // Cacat 1: "+1 hadiah lainnya" dulu jatuh di luar kartu (kartu 389
+  // tetap, isi 11 baris). Tinggi kartu kini dihitung dari isi + padding
+  // seragam 18 atas/bawah (rumus baris Fabric: fontSize × lineHeight ×
+  // 1.13, baris terakhir tanpa pengali lineHeight).
+  const lineH = 22 * 1.65 * 1.13
+  const textH = (11 - 1) * lineH + lineH / 1.65
+  assert.equal(h.hadiahCard.height, 18 + Math.ceil(textH) + 18, 'tinggi kartu hadiah = isi + padding seragam')
+  assert.equal(h.hadiahList.top - h.hadiahCard.top, 18, 'padding atas kartu hadiah 18')
+  assert.equal(h.hadiahList.fontSize, 22, 'font hadiah 22 supaya blok teks mengisi lebar kartu')
+  // Cacat 3: celah tema→hadiah dulu ~130px; kini pita/kartu mengalir
+  // dengan celah antar-blok seragam 35px (sama dengan celah
+  // antar-kartu lama).
+  assert.equal(h.hadiahRibbon.top, 386, 'pita hadiah y 386 (celah 35 dari glif tema)')
+  assert.equal(h.nomorRibbon.top - (h.hadiahCard.top + h.hadiahCard.height), 35, 'celah kartu hadiah → pita nomor 35')
+  assert.equal(h.dataRibbon.top - (h.nomorCard.top + h.nomorCard.height), 35, 'celah kartu nomor → pita data 35')
+  // Cacat 2: baris data SATU pola — semua "Label : Nilai" rata kiri,
+  // indent sama; nilai Nama 13px setelah label (dulu 33px).
+  assert.equal(h.dataUsia.textAlign, 'left', 'Usia rata kiri seperti Nama')
+  assert.equal(h.dataDomisili.textAlign, 'left', 'Domisili rata kiri seperti Nama')
+  assert.equal(h.dataUsia.left, h.dataNameLabel.left, 'indent Usia = indent Nama')
+  assert.equal(h.dataDomisili.left, h.dataNameLabel.left, 'indent Domisili = indent Nama')
+  assert.equal(h.nameText.left - h.dataNameLabel.left, 87, 'nilai Nama mulai 87px setelah awal label')
+  // Baris pertama kartu data berjarak sama dari pita seperti kartu
+  // hadiah (dulu pita DATA hampir menyentuh "Nama :" — celah 2px).
+  assert.equal(h.dataNameLabel.top - h.dataCard.top, h.hadiahList.top - h.hadiahCard.top, 'jarak atas dalam kartu data = kartu hadiah')
+  // Cacat 4: pita simetris di tengah kartunya (toleransi 1px: pusat pita
+  // x 928 vs pusat kartu x 928,5).
+  const cx = (o: any) => o.left + o.width / 2
+  for (const [ribbon, card] of [[h.hadiahRibbon, h.hadiahCard], [h.nomorRibbon, h.nomorCard], [h.dataRibbon, h.dataCard]] as const) {
+    assert.ok(Math.abs(cx(ribbon) - cx(card)) <= 1, 'pita di tengah kartu')
+  }
+  // Cacat 6: nomor di tengah kartu nomor (dulu glif 3px terlalu bawah).
+  assert.ok(Math.abs((h.subText.top + h.subText.height / 2) - (h.nomorCard.top + h.nomorCard.height / 2)) <= 3, 'nomor di tengah kartu nomor')
+  h.dispose()
+})
+
+test('proto-engine: panel info — formatPrizeLines dari hadiah asli event', () => {
+  const prizes = makePrizes(1)
+  assert.equal(prizes.length, 6, 'seed harus punya 6 hadiah SOP per event')
+  const lines = formatPrizeLines(prizes)
+  assert.equal(lines.length, 11, '6 hadiah → 5×2 baris + 1 baris sisa')
+  assert.equal(lines[0], 'BEST OF THE BEST', 'baris judul kapital per hadiah (ala kartu Pink)')
+  assert.equal(lines[1], '200.000 + Piala 4 Kaki + Piagam', 'baris detail: nominal + piala + sertifikat')
+  assert.equal(lines[2], 'JUARA UMUM')
+  assert.equal(lines[3], '100.000 + Piala 2 Kaki + E-Piagam')
+  assert.equal(lines[4], 'JUARA HARAPAN')
+  assert.equal(lines[5], '75.000 + E-Piagam')
+  assert.equal(lines[6], 'JUARA FAVORITE')
+  assert.equal(lines[7], '50.000 + E-Piagam')
+  assert.equal(lines[8], 'BEST POPULAR')
+  assert.equal(lines[9], 'Piala 1 Kaki + E-Piagam', 'tanpa uang tunai: piala + sertifikat')
+  assert.equal(lines[10], '+1 hadiah lainnya', 'hadiah ke-6 diringkas, bukan dihilangkan diam-diam')
+  assert.deepEqual(formatPrizeLines([]), ['-'], 'tanpa hadiah: satu baris "-" (bukan angka karangan)')
+  assert.deepEqual(formatPrizeLines(prizes.slice(0, 2)).length, 4, '2 hadiah → 4 baris, tanpa baris sisa')
+  // makeFrameInfo: IG event bila ada, OFFICIAL_IG bila tidak ada.
+  const event1 = createSeedState().events.find((e) => e.id === 1)!
+  const info = makeFrameInfo('Bebas', prizes, '20rbu', event1, '2 th', 'Jakarta')
+  assert.equal(info.theme, 'Bebas')
+  assert.equal(info.fee, '20rbu')
+  assert.equal(info.ig, '@lakshaphotocontest', 'event tanpa igHandle → IG resmi')
+  assert.equal(info.usia, '2 th', 'usia mentah untuk kartu data')
+  assert.equal(info.domisili, 'Jakarta', 'domisili mentah untuk kartu data')
+  assert.equal(infoDisplayValue(''), '-', 'nilai kosong tampil "-"')
+  assert.equal(infoDisplayValue('Bebas'), 'Bebas')
+  const withIg = makeFrameInfo('', [], '', { ...event1, igHandle: 'laksha.official' }, 'Usia : 2 th', 'Domisili : Jakarta')
+  assert.equal(withIg.ig, '@laksha.official', 'igHandle event dipakai apa adanya')
+  assert.equal(withIg.theme, '')
+  assert.deepEqual(withIg.prizeLines, ['-'])
+  assert.equal(withIg.usia, '2 th', 'awalan "Usia : " dinormalisasi')
+  assert.equal(withIg.domisili, 'Jakarta', 'awalan "Domisili : " dinormalisasi')
+})
+
+test('proto-engine: panel info — frameInputFromRow memakai data asli (tema/hadiah/biaya/kategori)', () => {
+  const state = createSeedState()
+  const event1 = state.events.find((e) => e.id === 1)!
+  const template = effectiveTemplate(event1, 'PARTICIPANT_FRAME')!
+  const row = {
+    title: 'Yaya Putri', registrationId: 'reg-yaya', variant: 'foto-1',
+    values: {
+      nama_anak: 'Yaya Putri', nomor_peserta: '#001', kategori: 'BABY',
+      tema_event: 'Bebas', biaya_daftar: '20rbu',
+      usia: 'Usia : 2 th', domisili: 'Domisili : Jakarta',
+    },
+    photos: ['data:image/png;base64,iVBORw0KGgo='],
+  } as unknown as Parameters<typeof frameInputFromRow>[1]
+  const input = frameInputFromRow(template, row, {
+    eventLabel: 'Event Ke-1', prizes: makePrizes(1), event: event1,
+  })
+  assert.equal(input.name, 'Yaya Putri')
+  assert.equal(input.sub, '#001 • BABY', 'nomor kartu Pink: nomor + kategori, tanpa awalan/event')
+  assert.equal(input.info?.theme, 'Bebas', 'tema dari baris (data event asli)')
+  assert.equal(input.info?.fee, '20rbu', 'biaya dari baris (harga paket asli)')
+  assert.equal(input.info?.ig, '@lakshaphotocontest')
+  assert.equal(input.info?.usia, '2 th', 'usia dari baris (dinormalisasi dari "Usia : …")')
+  assert.equal(input.info?.domisili, 'Jakarta', 'domisili dari baris')
+  assert.equal(input.info?.prizeLines[0], 'BEST OF THE BEST')
+  assert.equal(input.info?.prizeLines[1], '200.000 + Piala 4 Kaki + Piagam')
+  assert.equal(input.info?.prizeLines.length, 11, '5 hadiah × 2 baris + baris sisa')
+})
+
+test('proto-engine: panel info — buildProtoFrame menaruh teks info + kartu data/nomor Pink + label layer + varian', () => {
+  const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
+  const info = makeFrameInfo('Bebas', makePrizes(1), '20rbu', null, '2 th', 'Jakarta')
+  const h = buildProtoFrame(canvas, {
+    name: 'Yaya Putri', sub: '#001 • BABY', variant: 'maroon', info,
+  })
+  assert.equal(h.temaValue.text, 'Bebas', 'nilai tema dari info')
+  assert.equal(h.temaHeader.text, 'TEMA LOMBA')
+  assert.equal(h.hadiahList.text.split('\n').length, 11, 'daftar hadiah 5×2 baris + baris sisa')
+  assert.ok(h.hadiahList.text.startsWith('BEST OF THE BEST\n200.000 + Piala 4 Kaki + Piagam'), 'baris hadiah pertama benar (judul + detail)')
+  assert.equal(h.biayaValue.text, '20rbu')
+  assert.equal(h.igValue.text, 'DM INSTAGRAM\n@lakshaphotocontest', 'IG 2 baris ala Pink')
+  assert.equal(h.temaValue.textAlign, 'center', 'tema script tengah (ala Pink)')
+  assert.equal(h.hadiahList.textAlign, 'left', 'daftar hadiah rata kiri')
+  assert.equal(h.biayaValue.textAlign, 'center', 'biaya tengah')
+  assert.equal(h.igValue.textAlign, 'center', 'IG tengah')
+  // Kartu nomor + data (§B7).
+  assert.equal(h.subText.text, '#001 • BABY', 'nomor kartu Pink')
+  assert.equal(h.nomorHeader.text, 'NOMOR PESERTA')
+  assert.equal(h.dataHeader.text, 'DATA PESERTA')
+  assert.equal(h.dataNameLabel.text, 'Nama :')
+  assert.equal(h.dataUsia.text, 'Usia : 2 th', 'usia dari info')
+  assert.equal(h.dataDomisili.text, 'Domisili : Jakarta', 'domisili dari info')
+  assert.ok(String(h.nameText.fontFamily).includes('Montserrat'), 'nama baris data memakai Montserrat (bukan Playfair)')
+  // Urutan + unit + label menu.
+  assert.deepEqual(
+    h.layerOrder,
+    ['bg', 'frame', 'tema', 'hadiah', 'biaya', 'infoIg', 'name', 'sub', 'title', 'titleSub', 'band', 'bandText'],
+    'panel info duduk di antara frame dan nama',
+  )
+  assert.deepEqual(unitObjs(h, 'tema'), [h.temaValue, h.temaHeader], 'unit tema = nilai + judul')
+  assert.deepEqual(unitObjs(h, 'hadiah'), [h.hadiahList, h.hadiahHeader])
+  assert.deepEqual(unitObjs(h, 'name'), [h.nameText, h.dataNameLabel, h.dataUsia, h.dataDomisili, h.dataHeader], 'unit nama = nilai + baris kartu data')
+  assert.deepEqual(unitObjs(h, 'sub'), [h.subText, h.nomorHeader], 'unit nomor = nilai + pita')
+  assert.equal(layerLabel(h, h.temaValue), 'Tema lomba')
+  assert.equal(layerLabel(h, h.temaHeader), 'Tema lomba (judul)')
+  assert.equal(layerLabel(h, h.hadiahList), 'Hadiah pemenang')
+  assert.equal(layerLabel(h, h.biayaValue), 'Biaya daftar')
+  assert.equal(layerLabel(h, h.igValue), 'Info IG')
+  assert.equal(layerLabel(h, h.subText), 'Nomor peserta')
+  assert.equal(layerLabel(h, h.dataUsia), 'Usia')
+  assert.equal(layerLabel(h, h.dataDomisili), 'Domisili')
+  assert.equal(layerLabel(h, h.nomorHeader), 'Judul nomor peserta')
+  // Varian Pink mewarnai ulang nilai info + pita (teks pita putih tetap).
+  applyFrameVariant(h, 'pink')
+  assert.equal(h.temaValue.fill, '#be0061', 'nilai tema ikut warna script Pink')
+  assert.equal(h.biayaValue.fill, '#be0061', 'biaya ikut warna script Pink')
+  assert.equal(h.hadiahList.fill, '#a83a5e', 'daftar hadiah ikut warna nama Pink')
+  assert.equal(h.temaHeader.fill, '#ffffff', 'teks pita tetap putih')
+  assert.equal(h.hadiahRibbon.fill, '#d96b8f', 'pita ikut warna main Pink')
+  applyFrameVariant(h, 'maroon')
+  assert.equal(h.temaValue.fill, '#6d1220', 'kembali ke Maroon')
+  assert.equal(h.hadiahRibbon.fill, '#6d1220', 'pita kembali ke Maroon')
+  // Tanpa info: nilai kosong tampil "-", IG tetap resmi.
+  const canvas2 = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
+  const h2 = buildProtoFrame(canvas2, { name: 'Yaya Putri', sub: '#001 • BABY', variant: 'maroon' })
+  assert.equal(h2.temaValue.text, '-', 'tanpa info: tema "-"')
+  assert.equal(h2.hadiahList.text, '-', 'tanpa info: hadiah "-"')
+  assert.equal(h2.biayaValue.text, '-', 'tanpa info: biaya "-"')
+  assert.equal(h2.igValue.text, 'DM INSTAGRAM\n@lakshaphotocontest', 'tanpa info: IG resmi tetap tampil')
+  assert.equal(h2.dataUsia.text, 'Usia : -', 'tanpa info: usia "-"')
+  assert.equal(h2.dataDomisili.text, 'Domisili : -', 'tanpa info: domisili "-"')
+})
+
+test('proto-engine: panel info — PSD: teks info Txt2 + round-trip impor', async () => {
+  const photoUrl = svgPhoto('#7C1D3E', 'Yaya')
+  const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
+  const info = makeFrameInfo('Bebas', makePrizes(1), '20rbu', null, '2 th', 'Jakarta')
+  const h = buildProtoFrame(canvas, {
+    name: 'Yaya Putri', sub: '#001 • BABY', variant: 'maroon', info,
+  })
+  const img = await loadPhotoImage(photoUrl)
+  setFramePhoto(h, img, 'photo-1')
+  fitFramePhoto(h)
+  reorderStack(h)
+  const bytes = await buildProtoPsd(h)
+  const psd = readPsd(bytes, { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
+  const texts = psd.children.filter((l: any) => l.text)
+  assert.equal(texts.length, 18, '18 layer teks (5 lama + 13 info/kartu Pink)')
+  for (const l of texts) {
+    assert.ok(l.engineData, `layer ${l.name} harus punya Txt2`)
+  }
+  const tema = psd.children.find((l: any) => l.name === 'Tema lomba')
+  assert.equal(tema?.text.text, 'Bebas', 'teks tema di PSD harus nilai asli')
+  assert.equal(tema?.text.paragraphStyle.justification, 'center', 'tema script tengah di PSD')
+  const hadiah = psd.children.find((l: any) => l.name === 'Hadiah pemenang')
+  assert.ok(hadiah?.text.text.includes('BEST OF THE BEST'), 'daftar hadiah di PSD harus data asli')
+  assert.ok(hadiah?.text.text.includes('+1 hadiah lainnya'), 'baris sisa hadiah ikut ke PSD')
+  const biaya = psd.children.find((l: any) => l.name === 'Biaya daftar')
+  assert.equal(biaya?.text.text, '20rbu')
+  const ig = psd.children.find((l: any) => l.name === 'Info IG')
+  assert.equal(ig?.text.text, 'DM INSTAGRAM\n@lakshaphotocontest')
+  const usia = psd.children.find((l: any) => l.name === 'Usia')
+  assert.equal(usia?.text.text, 'Usia : 2 th', 'usia kartu data di PSD harus data asli')
+  const nomor = psd.children.find((l: any) => l.name === 'Nomor peserta')
+  assert.equal(nomor?.text.text, '#001 • BABY')
+  // Round-trip impor: layer info dikenali kembali sebagai unit info.
+  const canvas2 = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
+  const h2 = buildProtoFrame(canvas2, { name: 'X', sub: '', variant: 'maroon' })
+  const res = await importPsdToFrame(h2, bytes)
+  assert.ok(res.layers >= 23, 'impor harus membaca semua layer PSD info')
+  assert.equal(h2.temaValue.text, 'Bebas', 'tema kembali setelah impor')
+  assert.equal(h2.temaValue.visible, true)
+  assert.ok(h2.hadiahList.text.includes('BEST OF THE BEST'), 'hadiah kembali setelah impor')
+  assert.equal(h2.biayaValue.text, '20rbu', 'biaya kembali setelah impor')
+  assert.equal(h2.igValue.text, 'DM INSTAGRAM\n@lakshaphotocontest', 'IG kembali setelah impor')
+  assert.equal(h2.nameText.text, 'Yaya Putri', 'nama tetap kembali setelah impor')
+  assert.equal(h2.subText.text, '#001 • BABY', 'nomor kembali setelah impor')
+  assert.equal(h2.dataUsia.text, 'Usia : 2 th', 'usia kembali setelah impor')
+  assert.equal(h2.dataDomisili.text, 'Domisili : Jakarta', 'domisili kembali setelah impor')
+})
+
+test('proto-engine: generateType frame — GeneratedDesign + dedupe, PSD menyusul', async () => {
+  await withMasterFetch(async () => {
+    resetDemo()
+    const cinta = store.state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+    const template = effectiveTemplate(store.state.events.find((e) => e.id === 3), 'PARTICIPANT_FRAME')!
+    assert.equal(template.canvasWidth, 1254, 'template frame mesin baru harus 1254×1254')
+    const rows = buildRowsDetailed(store.state, 3, 'PARTICIPANT_FRAME').rows
+    const row = rows.find((r) => r.registrationId === cinta.id)!
+    const saved: GeneratedDesign[] = []
+    const res = await generateType(template, [row], (d) => { saved.push(d); store.saveGeneratedDesign(d) }, () => {}, { actor: 'penguji' })
+    assert.deepEqual(res.failed, [], 'generate frame tidak boleh gagal')
+    assert.equal(saved.length, 1, 'harus ada 1 desain tersimpan')
+    assert.equal(saved[0].templateType, 'PARTICIPANT_FRAME')
+    assert.equal(saved[0].psdStatus, 'pending', 'PSD harus pending dulu (fase latar)')
+    assert.ok(saved[0].pngKey, 'PNG harus tersimpan')
+    // Generate biasa (bukan simpan edit) tidak membawa protoDoc — dokumen
+    // layer hanya ada pada desain hasil live-edit (lihat test editor).
+    await waitForDesignPsd(saved[0].id)
+    const ready = (store.state.generatedDesigns ?? []).find((d) => d.id === saved[0].id)!
+    assert.equal(ready.psdStatus, 'ready', 'PSD harus ready setelah fase latar')
+    assert.ok(ready.psdKey, 'psdKey harus terisi')
+    // Panggilan kedua identik → dedupe: tetap 1 desain untuk varian itu.
+    const res2 = await generateType(template, [row], (d) => { saved.push(d); store.saveGeneratedDesign(d) }, () => {}, { actor: 'penguji' })
+    assert.deepEqual(res2.failed, [], 'generate kedua tidak boleh gagal')
+    const sameVariant = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'PARTICIPANT_FRAME' && d.registrationId === cinta.id && d.variant === saved[0].variant)
+    assert.equal(sameVariant.length, 1, 'dedupe: varian yang sama harus tinggal satu desain')
+    // Kuras PSD latar panggilan kedua sebelum tes berakhir.
+    await waitForDesignPsd(sameVariant[0].id)
+  })
+})
+
+test('proto-engine: layerModel — layerOrder, canMoveUnit, moveUnit, sanitizeOrder, mergeOrder', async () => {
+  const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
+  const h = buildProtoFrame(canvas, { name: 'Yaya Putri', sub: '#001 • BABY', variant: 'maroon' })
+  assert.deepEqual(h.layerOrder, ['bg', 'frame', 'tema', 'hadiah', 'biaya', 'infoIg', 'name', 'sub', 'title', 'titleSub', 'band', 'bandText'], 'layerOrder awal harus urutan default')
+  assert.equal(canMoveUnit(h, 'bg', -1), false, 'bg tidak bisa naik (sudah paling bawah)')
+  assert.equal(canMoveUnit(h, 'bandText', 1), false, 'bandText tidak bisa turun (sudah paling atas)')
+  assert.equal(canMoveUnit(h, 'name', 1), true, 'name bisa turun satu')
+  assert.equal(moveUnit(h, 'name', 1), true, 'moveUnit name +1 harus berhasil')
+  assert.ok(h.layerOrder.indexOf('name') > h.layerOrder.indexOf('sub'), 'setelah pindah, name harus di atas sub')
+  // sanitizeOrder: mutasi in-place — buang kunci tanpa objek; photo hanya
+  // bila ada foto.
+  h.layerOrder = ['bg', 'tidak-ada', 'name']
+  sanitizeOrder(h)
+  assert.deepEqual(h.layerOrder, ['bg', 'name'], 'sanitizeOrder harus membuang kunci tanpa objek')
+  const img = await loadPhotoImage(svgPhoto('#7C1D3E', 'Yaya'))
+  setFramePhoto(h, img, 'photo-1')
+  assert.ok(h.layerOrder.includes('photo'), 'setFramePhoto harus menyisipkan photo ke layerOrder')
+  h.layerOrder = [...h.layerOrder, 'tidak-ada']
+  sanitizeOrder(h)
+  assert.ok(h.layerOrder.includes('photo'), 'sanitizeOrder harus mempertahankan photo bila foto ada')
+  assert.ok(!h.layerOrder.includes('tidak-ada'), 'sanitizeOrder harus membuang kunci tanpa objek')
+  // mergeOrder: kunci default yang hilang disisipkan di posisi relatif default.
+  assert.deepEqual(
+    mergeOrder(['name', 'sub']),
+    ['bg', 'frame', 'photo', 'tema', 'hadiah', 'biaya', 'infoIg', 'name', 'sub', 'title', 'titleSub', 'band', 'bandText'],
+    'mergeOrder harus melengkapi urutan default',
+  )
+})
+
 
 test('live-edit: download frame per foto menampilkan toast sukses dan status terlihat saat membuat', async () => {
   await withMasterFetch(async () => {
@@ -1713,12 +2017,16 @@ const editorDesignFor = (cinta: Registration): GeneratedDesign => ({
   createdAt: '2026-03-02T00:00:00.000Z',
 })
 
-/** Tunggu pratinjau editor tampil (img stub data:image/png;base64,AAAA). */
+/** Tunggu kanvas editor prototipe siap: kanvas Fabric dibuat + objek frame
+ *  (latar, dekor, foto, nama, keterangan ≈ 17 objek) sudah ada. Kanvas
+ *  Fabric ADALAH pratinjau di mesin baru (tidak ada lagi <img> PNG). */
 const waitEditorPreview = async (r: any, timeoutMs = 10000) => {
   const deadline = Date.now() + timeoutMs
+  const fabricStub = (fabricModule as unknown as { __lastCanvas?: () => any })
   for (;;) {
-    const found = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
-    if (found.length > 0) return found
+    const hasCanvas = r.root.findAllByType('canvas').length >= 1
+    const c = fabricStub.__lastCanvas?.()
+    if (hasCanvas && c && c.getObjects().length >= 16) return c
     if (Date.now() > deadline) throw new Error('Pratinjau editor tidak kunjung tampil')
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
   }
@@ -1870,27 +2178,33 @@ test('live-edit: editor baru hanya menampilkan satu panel per tab', async () => 
         )
       })
       await waitEditorPreview(r, 15000)
-      // Default: panel Posisi saja — panel lain tidak tampil.
+      // Default: panel Foto saja — 5 tab mesin baru (Foto, Frame, Teks, Stiker, Layer).
       let text = rootText(r.root)
-      assert.ok(text.includes('Posisi foto'), 'panel Posisi harus tampil saat editor dibuka')
-      assert.ok(!text.includes('Varian desain'), 'panel Varian tidak boleh tampil bersama Posisi')
-      assert.ok(!text.includes('Nama anak'), 'panel Teks tidak boleh tampil bersama Posisi')
-      assert.ok(!text.includes('Foto peserta'), 'panel Foto tidak boleh tampil bersama Posisi')
-      // Tab Varian → hanya panel Varian.
-      await clickEditorTab(r, 'Varian')
+      assert.ok(text.includes('Foto peserta'), 'panel Foto harus tampil saat editor dibuka')
+      assert.ok(!text.includes('Varian desain'), 'panel Frame tidak boleh tampil bersama Foto')
+      assert.ok(!text.includes('Nama anak'), 'panel Teks tidak boleh tampil bersama Foto')
+      assert.ok(!text.includes('Tambah ke kanvas'), 'panel Stiker tidak boleh tampil bersama Foto')
+      assert.ok(!text.includes('Layer (atas → bawah)'), 'panel Layer tidak boleh tampil bersama Foto')
+      // Tab Frame → hanya panel Frame.
+      await clickEditorTab(r, 'Frame')
       text = rootText(r.root)
-      assert.ok(text.includes('Varian desain'), 'panel Varian harus tampil setelah tab Varian diketuk')
-      assert.ok(!text.includes('Posisi foto'), 'panel Posisi harus hilang setelah pindah tab')
+      assert.ok(text.includes('Varian desain'), 'panel Frame harus tampil setelah tab Frame diketuk')
+      assert.ok(!text.includes('Foto peserta'), 'panel Foto harus hilang setelah pindah tab')
       // Tab Teks → hanya panel Teks.
       await clickEditorTab(r, 'Teks')
       text = rootText(r.root)
       assert.ok(text.includes('Nama anak'), 'panel Teks harus tampil setelah tab Teks diketuk')
-      assert.ok(!text.includes('Varian desain'), 'panel Varian harus hilang setelah pindah tab')
-      // Tab Foto → hanya panel Foto (pemilih foto peserta).
-      await clickEditorTab(r, 'Foto')
+      assert.ok(!text.includes('Varian desain'), 'panel Frame harus hilang setelah pindah tab')
+      // Tab Stiker → hanya panel Stiker.
+      await clickEditorTab(r, 'Stiker')
       text = rootText(r.root)
-      assert.ok(text.includes('Foto peserta'), 'panel Foto harus tampil setelah tab Foto diketuk')
+      assert.ok(text.includes('Tambah ke kanvas'), 'panel Stiker harus tampil setelah tab Stiker diketuk')
       assert.ok(!text.includes('Nama anak'), 'panel Teks harus hilang setelah pindah tab')
+      // Tab Layer → hanya panel Layer.
+      await clickEditorTab(r, 'Layer')
+      text = rootText(r.root)
+      assert.ok(text.includes('Layer (atas → bawah)'), 'panel Layer harus tampil setelah tab Layer diketuk')
+      assert.ok(!text.includes('Tambah ke kanvas'), 'panel Stiker harus hilang setelah pindah tab')
       // Target sentuh tab: min 44px (min-h-11).
       const fotoTab = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).trim() === 'Foto')
       assert.ok(String(fotoTab.props.className).includes('min-h-11'), 'tombol tab harus setinggi min 44px')
@@ -1900,7 +2214,6 @@ test('live-edit: editor baru hanya menampilkan satu panel per tab', async () => 
     }
   })
 })
-
 test('live-edit: tombol Simpan nonaktif saat PSD desain masih pending', async () => {
   const { state, cinta } = gasModeEditorState()
   const design: GeneratedDesign = { ...editorDesignFor(cinta), psdStatus: 'pending' }
@@ -2310,6 +2623,7 @@ test('renderTemplate menghasilkan PNG dengan ukuran canvas sesuai template', asy
     previewScale: 0.5,
   })
   assert.equal(out, 'data:image/png;base64,AAAA')
+  // Kanvas frame kini 1254×1254 (mesin prototipe) — dulu 800×1000.
   assert.equal((ctxStub.canvas as any).width, 627)
   assert.equal((ctxStub.canvas as any).height, 627)
   assert.ok(graphics.includes('drawImage'))
@@ -5289,10 +5603,10 @@ test('designBadgeLabel: Maroon biasa tidak tampil; Pink / rename tampil di hasil
   assert.equal(designBadgeLabel('PARTICIPANT_FRAME', undefined, undefined), undefined)
 })
 
-test('defaultLayout: Frame Peserta varian Pink memakai slot foto pink; default Maroon', () => {
-  assert.deepEqual(defaultLayout('PARTICIPANT_FRAME', 'pink').photoBox, { x: 10.45, y: 22.41, width: 41.95, height: 52.39, shape: 'RECT' })
-  assert.deepEqual(defaultLayout('PARTICIPANT_FRAME').photoBox, { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' })
-  assert.deepEqual(defaultLayout('PARTICIPANT_FRAME', 'maroon').photoBox, { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' })
+test('defaultLayout: Frame Peserta mesin prototipe (kotak foto 1254×1254)', () => {
+  // Varian Maroon/Pink kini definisi warna di kode (bukan slot master):
+  // satu photoBox untuk semua varian — 130,281,525×657 dalam %.
+  assert.deepEqual(defaultLayout('PARTICIPANT_FRAME').photoBox, { x: 10.4, y: 22.4, width: 41.9, height: 52.4, shape: 'RECT' })
 })
 
 // --- effectiveTemplate: event lama tanpa baris frame (Route A) ---
@@ -5340,9 +5654,9 @@ test('effectiveTemplate: event lama tanpa baris frame → baris sintetis Route A
   assert.equal(tpl!.canvasHeight, 1254)
   assert.equal(tpl!.id, 'bundled-PARTICIPANT_FRAME')
   assert.equal(tpl!.photopea, undefined)
-  // Desain default = Maroon: photoBox persen dari seed (slot foto maroon).
+  // Desain default = Maroon: photoBox persen dari seed (mesin prototipe).
   assert.equal(designForTemplate(tpl!)?.id, 'maroon')
-  assert.deepEqual(tpl!.layoutConfig.photoBox, { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' })
+  assert.deepEqual(tpl!.layoutConfig.photoBox, { x: 10.4, y: 22.4, width: 41.9, height: 52.4, shape: 'RECT' })
   assert.equal(templateHasMaster(tpl), true)
   // Baris generate tetap ada (19 foto approved event 3) meski tanpa baris tersimpan.
   assert.equal(buildRows(s, 3, 'PARTICIPANT_FRAME').length, 19)
@@ -6086,56 +6400,89 @@ const assertLayersShown = (r: any, bytes: ArrayBuffer) => {
   assert.ok(nama && selectOptionValues(nama).includes('nama_anak'), 'select Nama Anak harus punya opsi layer nama_anak')
 }
 
-test('Template Designer: select token menampilkan pemetaan tersimpan saat halaman dimuat (tanpa Baca Layer)', async () => {
-  const prevFetch = stubMasterFetch()
+// Event yang ditampilkan Template Designer (logika yang sama dengan
+// useState eventId di Template.tsx): activeEventId ?? event OPEN ?? pertama.
+const designerEventOf = (st: any) => st.events.find((e: any) => e.id === (st.activeEventId ?? st.events.find((x: any) => x.status === 'OPEN')?.id ?? st.events[0]?.id)) ?? st.events[0]
+
+test('Template Designer frame: tanpa Baca Layer, font per unit tampil, pratinjau mesin baru', async () => {
   const prevWindow = stubWindow()
   let r: any
   try {
-    remountWith(demoStateWithInstalledFrame())
+    const s = demoStateWithInstalledFrame()
+    const frame = designerEventOf(s).templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
+    frame.layoutConfig.layerFonts = { name: 'Playfair Display', sub: 'Montserrat' }
+    remountWith(s)
     r = await mountDesigner()
     await flushLayerHydration()
-    assertLayersShown(r, masterV2Bytes)
+    // Pratinjau mesin baru (renderFramePng, debounce 400ms) — tunggu img stub.
+    const deadline = Date.now() + 10000
+    for (;;) {
+      const imgs = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
+      if (imgs.length > 0) break
+      if (Date.now() > deadline) throw new Error('Pratinjau frame mesin baru tidak kunjung tampil')
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+    }
+    const text = flatText(r.toJSON())
+    assert.ok(!text.includes('Baca Layer'), 'Designer frame tidak boleh menampilkan Baca Layer')
+    assert.ok(!text.includes('Petakan Token'), 'Designer frame tidak boleh menampilkan pemetaan token')
+    assert.ok(text.includes('Font per Unit Teks'), 'Designer frame harus menampilkan Font per Unit Teks')
+    assert.ok(text.includes('Dari mesin prototipe'), 'Designer frame harus menandai pratinjau mesin prototipe')
+    const nameFont = r.root.findAllByType(Select).find((sel: any) => sel.props.value === 'Playfair Display')
+    assert.ok(nameFont, 'select font nama harus menampilkan nilai tersimpan (Playfair Display)')
+    const subFont = r.root.findAllByType(Select).find((sel: any) => sel.props.value === 'Montserrat')
+    assert.ok(subFont, 'select font keterangan harus menampilkan nilai tersimpan (Montserrat)')
   } finally {
     if (r) act(() => { r.unmount() })
-    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
     restoreWindow(prevWindow)
     resetDemo()
   }
 })
 
-test('Template Designer: select token tetap menampilkan layer setelah Simpan Template', async () => {
-  const prevFetch = stubMasterFetch()
+
+test('Template Designer frame: font per unit tetap tersimpan setelah Simpan Template', async () => {
   const prevWindow = stubWindow()
   let r: any
   try {
-    remountWith(demoStateWithInstalledFrame())
+    const s = demoStateWithInstalledFrame()
+    const frame = designerEventOf(s).templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
+    frame.layoutConfig.layerFonts = { name: 'Playfair Display', sub: 'Montserrat' }
+    remountWith(s)
     r = await mountDesigner()
     await flushLayerHydration()
-    assertLayersShown(r, masterV2Bytes)
-    // Simpan → state.events berubah identitas → efek pemuat draft jalan
-    // lagi (inilah yang dulu mengosongkan select setelah testOne).
+    const nameFont = () => r.root.findAllByType(Select).find((sel: any) => sel.props.value === 'Playfair Display' || sel.props.value === 'Poppins')
+    assert.ok(nameFont(), 'select font nama harus ada')
+    await act(async () => {
+      nameFont().props.onChange({ target: { value: 'Poppins' } })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    })
+    assert.equal(nameFont().props.value, 'Poppins', 'font nama harus berubah ke Poppins')
     const btn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan Template'))
     assert.ok(btn, 'tombol Simpan Template tidak ditemukan')
     await act(async () => { await btn.props.onClick() })
     await flushLayerHydration()
-    assertLayersShown(r, masterV2Bytes)
+    assert.equal(nameFont().props.value, 'Poppins', 'font nama harus tetap Poppins setelah Simpan Template')
+    // Simpan memicu muat-ulang draft + pratinjau (debounce 400ms) — tunggu.
+    const deadline = Date.now() + 10000
+    for (;;) {
+      const imgs = r.root.findAllByType('img').filter((im: any) => im.props.src === 'data:image/png;base64,AAAA')
+      if (imgs.length > 0) break
+      if (Date.now() > deadline) throw new Error('pratinjau harus tetap tampil setelah Simpan Template')
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+    }
   } finally {
     if (r) act(() => { r.unmount() })
-    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
     restoreWindow(prevWindow)
     resetDemo()
   }
 })
 
-test('Template Designer: select token ikut berganti layer saat ganti desain Pink ↔ Maroon', async () => {
-  const prevFetch = stubMasterFetch()
+test('Template Designer frame: ganti desain Pink ↔ Maroon tidak memasang master', async () => {
   const prevWindow = stubWindow()
   let r: any
   try {
     remountWith(demoStateWithInstalledFrame())
     r = await mountDesigner()
     await flushLayerHydration()
-    assertLayersShown(r, masterV2Bytes)
     const designSelect = () => r.root.findAllByType(Select).find((sel: any) => sel.props.value === 'maroon' || sel.props.value === 'pink')
     assert.ok(designSelect(), 'pemilih desain tidak ditemukan')
     await act(async () => {
@@ -6143,21 +6490,25 @@ test('Template Designer: select token ikut berganti layer saat ganti desain Pink
       await new Promise((resolve) => setTimeout(resolve, 800))
     })
     await flushLayerHydration()
-    assertLayersShown(r, pinkBytes)
+    const savedState = JSON.parse(memory.get('laksha-tuah-studio-v1') ?? '{}')
+    const frame = designerEventOf(savedState)?.templates?.find((t: any) => t.templateType === 'PARTICIPANT_FRAME')
+    assert.equal(frame?.layoutConfig?.designId, 'pink', 'designId harus tersimpan pink')
+    assert.equal(frame?.photopea?.fileName, 'master-sadar-kamera-v2.psd', 'ganti desain frame tidak boleh memasang master baru')
     await act(async () => {
       designSelect().props.onChange({ target: { value: 'maroon' } })
       await new Promise((resolve) => setTimeout(resolve, 800))
     })
     await flushLayerHydration()
-    assertLayersShown(r, masterV2Bytes)
+    const savedState2 = JSON.parse(memory.get('laksha-tuah-studio-v1') ?? '{}')
+    const frame2 = designerEventOf(savedState2)?.templates?.find((t: any) => t.templateType === 'PARTICIPANT_FRAME')
+    assert.equal(frame2?.layoutConfig?.designId, 'maroon', 'designId harus kembali maroon')
+    assert.equal(frame2?.photopea?.fileName, 'master-sadar-kamera-v2.psd', 'kembali ke maroon juga tidak boleh memasang master')
   } finally {
     if (r) act(() => { r.unmount() })
-    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
     restoreWindow(prevWindow)
     resetDemo()
   }
 })
-
 test('Dashboard Admin menautkan halaman kerja admin', () => {
   // Live (Dashboard.tsx): dashboard Admin TIDAK menautkan Pengiriman —
   // tautannya Verifikasi, Manual, Publikasi, Generate, Aset, Pemenang.

@@ -197,6 +197,8 @@ export interface PhotoFit {
 }
 
 /** Penyesuaian live-edit satu hasil generate (disimpan di desain). */
+import type { ProtoFrameDoc } from './lib/protoEngine/layerModel'
+
 export interface DesignEdit {
   /** Id foto peserta yang dipakai render (bila beda dari default varian). */
   photoId?: string
@@ -209,6 +211,12 @@ export interface DesignEdit {
     nama_anak?: string
     nomor_peserta?: string
   }
+  /**
+   * Dokumen layer mesin prototipe (Frame Peserta): urutan layer, teks,
+   * dekor, filter, dan ekstra — JSON-serializable, bertahan lewat meta
+   * hasil generate. Hanya untuk PARTICIPANT_FRAME (Fase 1).
+   */
+  protoDoc?: ProtoFrameDoc
 }
 
 /** Status pekerjaan auto-generate aset (latar belakang, per pendaftaran /

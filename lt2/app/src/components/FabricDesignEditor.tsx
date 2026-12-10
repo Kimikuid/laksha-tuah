@@ -14,6 +14,7 @@ import { designLabelFor, designForTemplate, visibleDesignsForType } from '../ass
 import { getEvent, padNumber } from '../lib/utils'
 import { fetchPhotoDataUrlTimed, PHOTO_LOAD_TIMEOUT_MS } from '../lib/gasPhoto'
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
+import { ProtoFrameEditor } from './ProtoFrameEditor'
 
 interface FabricDesignEditorProps {
   /** Desain yang diedit; null = editor tertutup. */
@@ -25,6 +26,18 @@ interface FabricDesignEditorProps {
 
 /** Satu panel kontrol yang terbuka dalam satu waktu (tab bawah editor). */
 type EditorTab = 'foto' | 'posisi' | 'varian' | 'teks'
+
+/**
+ * Router editor (Fase 1, 2026-12-10): Frame Peserta → mesin prototipe
+ * (ProtoFrameEditor); Poster Pemenang → implementasi fusi lama di bawah.
+ * Props/perilaku luar tidak berubah.
+ */
+export function FabricDesignEditor(props: FabricDesignEditorProps) {
+  if (props.design?.templateType === 'PARTICIPANT_FRAME') {
+    return <ProtoFrameEditor {...props} />
+  }
+  return <FabricDesignEditorLegacy {...props} />
+}
 
 /**
  * Live-edit hasil generate — fusi Fabric + mesin PSD Laksha (v2).
@@ -46,7 +59,7 @@ type EditorTab = 'foto' | 'posisi' | 'varian' | 'teks'
  * Zoom boleh di bawah 100% sampai foto terlihat utuh (lantai
  * minZoomForFit dari ukuran asli foto + kotak foto).
  */
-export function FabricDesignEditor({ design, onClose, onSaved }: FabricDesignEditorProps) {
+function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEditorProps) {
   const { state, saveGeneratedDesign } = useStore()
   const toast = useToast()
   const [edit, setEdit] = useState<DesignEdit>(() => (design ? resolveEditDefaults(state, design) : {}))

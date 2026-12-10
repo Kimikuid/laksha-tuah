@@ -1,8 +1,9 @@
-import type { AppState, ContestEvent, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration, TemplateType, TextKey, Winner } from '../types'
+import type { AppState, ContestEvent, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Prize, Registration, TemplateType, TextKey, Winner } from '../types'
 import { resolveArtwork, saveArtwork, saveGeneratedDesignMeta } from './assetStore'
 import { recordAssetEvent } from './assetAudit'
 import { downloadZip, withDpi } from './canvasEngine'
 import { generatePsd, loadMasterPsd, photoBoxOf, readPsdLayers, renderPsdPngFromParsedDetailed, type PsdRenderDetail } from './psdEngine'
+import { generateFrameRows } from './protoEngine/generateFrame'
 import { BUNDLED_MASTER_FILES, bundledAssetKeyForFile, defaultMappingForLayers, designForTemplate, designLabelFor, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { defaultLayout, dims } from '../data/seed'
 import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
@@ -300,6 +301,10 @@ export interface GenerateTypeOptions {
   actor?: string
   /** Penyesuaian live-edit (v1) — dicatat di desain + meta hasil generate. */
   edit?: DesignEdit
+  /** Hadiah asli event — dipakai panel info Frame Peserta (mesin prototipe). */
+  prizes?: Prize[]
+  /** Event — dipakai panel info Frame Peserta (igHandle) + label event. */
+  event?: ContestEvent | null
 }
 
 const buildPsdValues = (row: AssetRow, mapping: Record<string, string>): { values: Record<string, string>; missingTokens: string[] } => {
@@ -407,6 +412,15 @@ export const generateType = async (
   onProgress: (done: number, total: number, title: string) => void,
   opts: GenerateTypeOptions = {},
 ): Promise<GenerateTypeResult> => {
+  // Fase 1 (2026-12-10): Frame Peserta memakai mesin prototipe
+  // (generateFrameRows) — tanpa master PSD, tanpa loadRenderSetup.
+  // 14 jenis lain tetap jalur lama di bawah.
+  if (template.templateType === 'PARTICIPANT_FRAME') {
+    return generateFrameRows(template, rows, onSave, onProgress, {
+      ...opts,
+      eventLabel: `Event Ke-${template.eventId}`,
+    })
+  }
   const actor = opts.actor ?? 'staf'
   const setup = await loadRenderSetup(template)
   const { masterBytes, mapping, slots } = setup

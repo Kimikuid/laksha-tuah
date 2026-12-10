@@ -11,6 +11,10 @@ import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { generateDesign, readPsdLayers, renderPsdPng, type PsdLayer } from '../../lib/psdEngine'
 import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKeyForFile, bundledMasterFile, bundledMasterFileForTemplate, defaultDesignForType, designById, designForTemplate, designLabelFor, designsForType, isBundledAssetKey, loadBundledMasterBytes, visibleDesignsForType } from '../../assets/masterPsd'
 import { loadFontRegistry } from '../../lib/fonts'
+import { renderFramePng, createProtoFrame, exportProtoPng } from '../../lib/protoEngine/render'
+import { buildProtoPsd } from '../../lib/protoEngine/psdWriter'
+import { makeFrameInfo } from '../../lib/protoEngine/frameInfo'
+import { defaultLayout } from '../../data/seed'
 import type { EventPackage, EventTemplate, Registration, TextKey } from '../../types'
 
 const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
@@ -46,8 +50,9 @@ const TOKENS: { key: TextKey | 'foto'; label: string }[] = [
 const SAMPLE_PHOTO = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500"><rect width="400" height="500" fill="#652d3f"/><circle cx="200" cy="200" r="80" fill="#ddb45f"/><text x="200" y="400" font-family="Arial" font-size="28" fill="white" text-anchor="middle">SAMPLE</text></svg>')}`
 
 const dims: Partial<Record<EventTemplate['templateType'], [number, number]>> = {
-  // Frame Peserta (varian Maroon + Pink) mengikuti master PSD: kanvas
-  // persegi 1254×1254. Tujuh jenis SOP (teaser/banner/slide/poster)
+  // Frame Peserta (mesin prototipe): kanvas persegi 1254×1254, sama
+  // dengan template Pink (keputusan user 2026-12-10 08:59) — dulu potret
+  // 800×1000 (Fase 1). Tujuh jenis SOP (teaser/banner/slide/poster)
   // memakai ukuran baku 1080×1350.
   PARTICIPANT_FRAME: [1254, 1254], WINNER_SINGLE_FRAME: [1080, 1350],
   GRID_20_GOLDEN_TICKET: [1080, 1350], GRID_20_VOUCHER: [1080, 1350],
@@ -60,11 +65,15 @@ const newDraft = (eventId: number, type: EventTemplate['templateType']): EventTe
   // Semua 15 kategori punya master bawaan (Route A); dims memuat 8 tipe
   // utama — 7 tipe SOP memakai ukuran baku 1080×1350. Kanvas disesuaikan
   // lagi dari PSD saat master bawaan dipasang.
+  // Frame Peserta (mesin prototipe): kotak foto dari defaultLayout
+  // (10.4, 22.4, 41.9×52.4 % — kotak Pink 130,281,525×657 di kanvas 1254×1254).
   canvasWidth: (dims[type] ?? [1080, 1350])[0], canvasHeight: (dims[type] ?? [1080, 1350])[1],
-  layoutConfig: {
-    photoBox: { x: 14, y: 12, width: 72, height: 66, shape: 'RECT' },
-    texts: [],
-  },
+  layoutConfig: type === 'PARTICIPANT_FRAME'
+    ? defaultLayout('PARTICIPANT_FRAME')
+    : {
+      photoBox: { x: 14, y: 12, width: 72, height: 66, shape: 'RECT' },
+      texts: [],
+    },
   updatedAt: new Date().toISOString(),
 })
 
@@ -254,6 +263,13 @@ export function Template() {
   useEffect(() => {
     const existing = state.events.find((e) => e.id === eventId)?.templates.find((t) => t.templateType === type)
     const next = existing ? JSON.parse(JSON.stringify(existing)) as EventTemplate : newDraft(eventId, type)
+    // Frame Peserta (mesin prototipe): kanvas tetap 1254×1254 — draft lama
+    // dari kanvas 800×1000 (Fase 1) dinormalisasi saat dimuat (tanpa menyimpan).
+    if (type === 'PARTICIPANT_FRAME' && (next.canvasWidth !== 1254 || next.canvasHeight !== 1254)) {
+      next.canvasWidth = 1254
+      next.canvasHeight = 1254
+      next.layoutConfig = { ...next.layoutConfig, photoBox: defaultLayout('PARTICIPANT_FRAME').photoBox }
+    }
     loadedDraftRef.current = next
     setDraft(next)
     setMapping(next.photopea?.layers ?? {})
@@ -309,8 +325,29 @@ export function Template() {
       const photoUrl = samplePhotos[0] ?? SAMPLE_PHOTO
       try {
         let url: string
-        const masterKey = draft.photopea?.assetKey
-        if (masterKey) {
+        // Frame Peserta (mesin prototipe, Fase 1): preview dari mesin baru
+        // — tanpa master PSD, tanpa pemetaan token.
+        if (draft.templateType === 'PARTICIPANT_FRAME') {
+          const variant = designForTemplate(draft)?.id === 'pink' ? 'pink' : 'maroon'
+          const nomor = previewRegId ? data.nomor_peserta : ''
+          const kategori = data.kategori?.trim() ? ` • ${data.kategori.trim()}` : ''
+          url = await renderFramePng({
+            photoDataUrl: photoUrl,
+            name: data.nama_anak,
+            sub: nomor ? `#${nomor.replace(/^#/, '')}${kategori}` : `Event Ke-${eventId}`,
+            variant,
+            layerFonts: draft.layoutConfig?.layerFonts,
+            // Panel info: data preview asli (tema/biaya) + hadiah event.
+            info: makeFrameInfo(
+              data.tema_event ?? '',
+              state.prizes.filter((p) => p.eventId === eventId),
+              data.biaya_daftar ?? '',
+              state.events.find((e) => e.id === eventId) ?? null,
+              data.usia ?? '',
+              data.domisili ?? '',
+            ),
+          })
+        } else if (masterKey) {
           const values: Record<string, string> = {}
           for (const [token, layer] of Object.entries(mapping)) {
             if (token !== 'foto' && layer && data[token]) values[layer] = data[token]
@@ -447,10 +484,21 @@ export function Template() {
 
   // Pilih desain (pemilih "Pilih desain"): pasang master varian itu dan
   // SIMPAN sebagai desain aktif kategori ini untuk event ini.
+  // Frame Peserta (mesin prototipe): varian hanya definisi warna di kode —
+  // TANPA memasang master; cukup catat designId + simpan.
   const selectDesign = async (designId: string) => {
     const design = designById(type, designId)
     if (!design) return
     if (draft.layoutConfig?.hiddenDesigns?.includes(designId)) { toast('Desain ini sedang disembunyikan — pulihkan dulu di Kelola Desain.', 'error'); return }
+    if (type === 'PARTICIPANT_FRAME') {
+      const next: EventTemplate = {
+        ...draft,
+        layoutConfig: { ...draft.layoutConfig, designId },
+        updatedAt: new Date().toISOString(),
+      }
+      await persistDesignSettings(next, `Desain ${designLabelFor(design, draft.layoutConfig)} dipilih untuk event ini.`)
+      return
+    }
     await installDesign(design, draft, false)
   }
 
@@ -499,7 +547,10 @@ export function Template() {
     }
     // Bila desain yang disembunyikan sedang aktif → pasang master desain
     // fallback (default) supaya generate tetap jalan dengan desain itu.
-    if (wasActive) {
+    // Frame Peserta: tanpa master — cukup alihkan designId ke fallback.
+    if (wasActive && type === 'PARTICIPANT_FRAME') {
+      await persistDesignSettings(base, `Desain "${designLabelFor(designById(type, designId)!, draft.layoutConfig)}" disembunyikan — desain aktif beralih ke "${designLabelFor(fallback, base.layoutConfig)}".`)
+    } else if (wasActive) {
       await installDesign(fallback, base, false)
       setStatus(`Desain "${designLabelFor(designById(type, designId)!, draft.layoutConfig)}" disembunyikan — desain aktif beralih ke "${designLabelFor(fallback, base.layoutConfig)}".`)
     } else {
@@ -527,6 +578,8 @@ export function Template() {
   const bundledTriedRef = useRef<Set<string>>(new Set())
   useEffect(() => {
     if (!eventId || busy) return
+    // Frame Peserta (mesin prototipe): tanpa master — jangan pasang apa pun.
+    if (type === 'PARTICIPANT_FRAME') return
     if (draft !== loadedDraftRef.current) return
     if (draft.eventId !== eventId || draft.templateType !== type) return
     const key = `${eventId}:${type}`
@@ -574,7 +627,17 @@ export function Template() {
   // A2: simpan template menunggu konfirmasi server sebelum toast sukses —
   // klaim "dipublikasikan ke ruang Admin" hanya tampil bila server
   // mengonfirmasi (mode GAS) atau penyimpanan lokal berhasil.
+  // Frame Peserta (mesin prototipe): simpan draft apa adanya — tanpa
+  // photopea/mapping (tidak ada master; layoutConfig membawa designId,
+  // layerFonts per unit, dan photoBox 1254×1254).
   const save = async () => {
+    if (type === 'PARTICIPANT_FRAME') {
+      const next: EventTemplate = { ...draft, updatedAt: new Date().toISOString() }
+      setDraft(next)
+      const res = await saveTemplate(next)
+      toast(res.message, res.ok ? 'success' : 'error')
+      return
+    }
     const photoLayer = mapping.foto
     const photoBox = layers.find((l) => l.name === photoLayer)?.bounds
     // Persen, bukan piksel mentah (lihat installBundled di atas).
@@ -606,6 +669,61 @@ export function Template() {
     // master sudah ada dan peserta approved pun ada, hanya saja tidak ada
     // yang berfoto (data uji tanpa foto). Pesan kini menyebut syarat yang
     // sebenarnya kurang (lihat testOneBlocker).
+    // Frame Peserta (mesin prototipe): tanpa master — cukup 1 peserta
+    // approved berfoto; render PNG + PSD lewat mesin baru, lalu unduh.
+    if (type === 'PARTICIPANT_FRAME') {
+      const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
+      const withPhoto = approved.filter((r) => r.photos.length).length
+      const blocker = testOneBlocker(true, approved.length, withPhoto)
+      if (blocker) { toast(blocker, 'error'); return }
+      const registration = approved.find((r) => r.photos.length)!
+      await save()
+      setBusy(true); setStatus('Menguji generate 1 peserta (mesin prototipe)...')
+      try {
+        const [resolvedReg] = await resolveRegistrationPhotos([registration])
+        const reg = resolvedReg ?? registration
+        const firstPhoto = reg.photos[0]
+        if (!firstPhoto?.rawPhotoUrl) throw new Error('Foto peserta tidak bisa dimuat.')
+        const variant = designForTemplate(draft)?.id === 'pink' ? 'pink' : 'maroon'
+        const testEvent = state.events.find((e) => e.id === eventId) ?? null
+        const testPkg = testEvent?.packages.find((p) => p.id === reg.packageId)
+        const testFee = testPkg?.price ?? reg.finalAmount ?? reg.originalAmount ?? 0
+        const handle = await createProtoFrame(document.createElement('canvas'), {
+          photoDataUrl: firstPhoto.rawPhotoUrl,
+          name: reg.childFullName,
+          sub: `#${padNumber(reg.participantNumber ?? 0)}${reg.category ? ` • ${reg.category}` : ''}`,
+          variant,
+          layerFonts: draft.layoutConfig?.layerFonts,
+          // Panel info dari data asli (tema/hadiah/biaya/IG event).
+          info: makeFrameInfo(
+            testEvent?.theme ?? '',
+            state.prizes.filter((p) => p.eventId === eventId),
+            formatBiayaRibu(testFee),
+            testEvent,
+            reg.ageDisplay ?? '',
+            reg.domicile ?? '',
+          ),
+        })
+        let pngDataUrl: string
+        let psdBytes: ArrayBuffer
+        try {
+          pngDataUrl = exportProtoPng(handle)
+          psdBytes = buildProtoPsd(handle)
+        } finally {
+          handle.dispose()
+        }
+        const safeName = registration.childFullName.replace(/[^a-z0-9]+/gi, '-')
+        setPreview(pngDataUrl)
+        downloadDataUrl(pngDataUrl, `uji-${safeName}.png`)
+        downloadDataUrl(bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop'), `uji-${safeName}.psd`)
+        setStatus(`Uji selesai — unduhan PNG & PSD untuk ${registration.childFullName} sudah dimulai. Cek folder unduhan perangkat ini.`)
+        toast('Uji generate selesai — unduhan PNG & PSD dimulai.')
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : 'Gagal menguji generate.')
+        toast('Gagal menguji generate.', 'error')
+      } finally { setBusy(false) }
+      return
+    }
     const key = draft.photopea?.assetKey ?? draft.artworkKey
     const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
     const withPhoto = approved.filter((r) => r.photos.length).length
@@ -687,11 +805,13 @@ export function Template() {
           <Card dense>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-semibold text-slate-700">Master Desain</p>
-              <div className="flex flex-wrap gap-1.5">
-                <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()}><FileUp size={14} /> Upload PSD</Button>
-                <Button size="sm" variant="ghost" onClick={useSample} disabled={busy}><FileUp size={14} /> Master Bawaan</Button>
-                <Button size="sm" onClick={readLayers} disabled={busy || !draft.photopea?.assetKey}>{busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpFromLine size={14} />} Baca Layer</Button>
-              </div>
+              {type !== 'PARTICIPANT_FRAME' && (
+                <div className="flex flex-wrap gap-1.5">
+                  <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()}><FileUp size={14} /> Upload PSD</Button>
+                  <Button size="sm" variant="ghost" onClick={useSample} disabled={busy}><FileUp size={14} /> Master Bawaan</Button>
+                  <Button size="sm" onClick={readLayers} disabled={busy || !draft.photopea?.assetKey}>{busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpFromLine size={14} />} Baca Layer</Button>
+                </div>
+              )}
             </div>
             <input ref={masterRef} type="file" accept=".psd" hidden onChange={onMaster} />
             {allDesigns.length > 1 && (
@@ -705,22 +825,30 @@ export function Template() {
                 <span className="mt-1 block text-[10px] leading-relaxed text-slate-400">Dipilih sekali per event — preview, uji & generate memakai desain ini.</span>
               </label>
             )}
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
-              {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang Master Bawaan.'}
-              <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
-              {/* A2: label jujur — master bawaan tersimpan di situs dan bisa
-                  dipakai generate di perangkat mana pun; master kustom yang
-                  di-upload hanya ada di browser ini (file PSD-nya belum
-                  tersimpan bersama; yang tersimpan ke server hanya pemetaan
-                  layer + layout template). */}
-              {draft.photopea?.assetKey && isBundledAssetKey(draft.photopea.assetKey) ? (
-                <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">Master bawaan tersimpan di situs — Admin di perangkat lain bisa langsung generate tanpa upload.</p>
-              ) : (
-                <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">File master PSD hanya tersimpan di browser ini — pemetaan layer &amp; layout tersimpan ke server, tetapi file PSD-nya belum tersimpan bersama.</p>
-              )}
-            </div>
+            {type === 'PARTICIPANT_FRAME' ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
+                <p className="text-[11px] leading-relaxed text-slate-500">Mesin prototipe — frame dibuat dari kode (kanvas 1254×1254, persegi, sama dengan template Pink), tanpa master PSD dan tanpa pemetaan token. Varian Maroon/Pink adalah definisi warna; font diatur per unit teks di bawah.</p>
+                <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · mesin baru</p>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
+                {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang Master Bawaan.'}
+                <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
+                {/* A2: label jujur — master bawaan tersimpan di situs dan bisa
+                    dipakai generate di perangkat mana pun; master kustom yang
+                    di-upload hanya ada di browser ini (file PSD-nya belum
+                    tersimpan bersama; yang tersimpan ke server hanya pemetaan
+                    layer + layout template). */}
+                {draft.photopea?.assetKey && isBundledAssetKey(draft.photopea.assetKey) ? (
+                  <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">Master bawaan tersimpan di situs — Admin di perangkat lain bisa langsung generate tanpa upload.</p>
+                ) : (
+                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">File master PSD hanya tersimpan di browser ini — pemetaan layer &amp; layout tersimpan ke server, tetapi file PSD-nya belum tersimpan bersama.</p>
+                )}
+              </div>
+            )}
             {status && <p className="mt-2 rounded-lg bg-brand-50 px-3 py-2 text-[11px] text-brand-800">{status}</p>}
-            <details className="group mt-2">
+            {type !== 'PARTICIPANT_FRAME' && (
+              <details className="group mt-2">
               <summary className="flex cursor-pointer list-none select-none items-center justify-between gap-2 text-[11px] font-semibold text-brand-600 [&::-webkit-details-marker]:hidden">
                 <span>Detail master & ukuran kanvas</span>
                 <ChevronDown size={14} className="shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
@@ -738,12 +866,13 @@ export function Template() {
                 </div>
                 <Button variant="ghost" size="sm" className="w-full" onClick={() => { setDraft(newDraft(eventId, type)); setMapping({}); setLayers([]) }}><Trash2 size={14} /> Kosongkan</Button>
               </div>
-            </details>
+              </details>
+            )}
           </Card>
 
           <Card dense>
             <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Live Preview</p>
-            <p className="mb-2 text-[10px] text-slate-400">{draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
+            <p className="mb-2 text-[10px] text-slate-400">{type === 'PARTICIPANT_FRAME' ? 'Dari mesin prototipe (tanpa master PSD)' : draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
             <label className="mb-2 block">
               <span className="text-[11px] font-semibold text-slate-600">Data preview</span>
               <Select className="mt-1 w-full" value={previewRegId} onChange={(e) => setPreviewRegId(e.target.value)}>
@@ -766,6 +895,8 @@ export function Template() {
         </div>
 
         <div className="min-w-0 space-y-2">
+          {type !== 'PARTICIPANT_FRAME' && (
+            <>
           <Fold title="Petakan Token → Layer" summary={`${mappedCount}/${tokenEntries.length} terpetakan`}>
             <div className="flex items-center justify-end">
               <button className="text-[11px] font-semibold text-brand-600 underline" onClick={() => setMapping(autoMap(layers))}>petakan otomatis</button>
@@ -808,6 +939,31 @@ export function Template() {
               </div>
             )}
           </Fold>
+            </>
+          )}
+
+          {type === 'PARTICIPANT_FRAME' && (
+            <Fold title="Font per Unit Teks" summary="5 unit teks">
+              <p className="text-[10px] leading-relaxed text-slate-400">Pilih font untuk tiap unit teks frame — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (judul/pita: Playfair Display; nama/nomor/keterangan: Montserrat).</p>
+              <div className="mt-3 space-y-2">
+                {([
+                  ['name', 'Nama peserta'],
+                  ['sub', 'Nomor peserta'],
+                  ['title', 'Judul'],
+                  ['titleSub', 'Subjudul'],
+                  ['bandText', 'Teks pita'],
+                ] as const).map(([unit, label]) => (
+                  <label key={unit} className="block">
+                    <span className="text-[11px] font-semibold text-slate-600">{label}</span>
+                    <Select className="mt-1 w-full" value={draft.layoutConfig?.layerFonts?.[unit] ?? ''} onChange={(e) => setLayerFont(unit, e.target.value)}>
+                      <option value="">Font default mesin</option>
+                      {fontFamilies.map((f) => <option key={f} value={f}>{f}</option>)}
+                    </Select>
+                  </label>
+                ))}
+              </div>
+            </Fold>
+          )}
 
           <Fold title="Kelola Desain" summary={`Aktif: ${activeDesignLabel}`}>
             <p className="text-[10px] leading-relaxed text-slate-400">Ganti nama tampilan atau sembunyikan varian desain kategori ini. Desain yang disembunyikan tidak muncul di pemilih desain, tapi file master-nya tetap tersimpan di situs dan bisa dipulihkan. Bila desain yang sedang aktif disembunyikan, desain aktif beralih otomatis ke desain default.</p>
@@ -854,8 +1010,10 @@ export function Template() {
           terlihat semua. */}
       <div data-testid="template-actionbar" className="sticky bottom-0 z-10 -mx-2.5 border-t border-[var(--line)] bg-white/95 px-2.5 py-2 shadow-[0_-4px_16px_rgba(94,20,46,0.08)] backdrop-blur md:-mx-6 md:px-6">
         <div className="flex gap-2">
-          <Button variant="ghost" onClick={save} disabled={!draft.photopea?.assetKey}><Save size={16} /> Simpan Template</Button>
-          <Button className="min-w-0 flex-1" onClick={testOne} disabled={busy || !draft.photopea?.assetKey}><Eye size={14} /> Simpan, Uji & Unduh 1 Peserta</Button>
+          {/* Frame Peserta (mesin prototipe): tanpa master — tombol aktif
+              selalu; 14 jenis lain tetap butuh master terpasang. */}
+          <Button variant="ghost" onClick={save} disabled={type !== 'PARTICIPANT_FRAME' && !draft.photopea?.assetKey}><Save size={16} /> Simpan Template</Button>
+          <Button className="min-w-0 flex-1" onClick={testOne} disabled={busy || (type !== 'PARTICIPANT_FRAME' && !draft.photopea?.assetKey)}><Eye size={14} /> Simpan, Uji & Unduh 1 Peserta</Button>
         </div>
       </div>
     </div>

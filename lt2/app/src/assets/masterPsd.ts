@@ -87,9 +87,11 @@ export function loadMasterPsdBytes(): Promise<ArrayBuffer> {
  *  — dipakai gerbang "punya master bawaan" (templateHasMaster) dan fallback
  *  bila baris template belum memilih desain. */
 export const BUNDLED_MASTER_FILES: Record<TemplateType, string> = {
-  // Frame Peserta memakai master v2 "Sadar Kamera" yang sudah disetujui
-  // (ada test yang melarang desain FRESH dipakai sebagai bawaan); 14 jenis
-  // lain memakai master desain barunya masing-masing.
+  // Frame Peserta: entri dipertahankan sebagai GERBANG saja
+  // (templateHasMaster) — mesin prototipe (Fase 1) TIDAK membaca berkas
+  // master ini lagi; varian Maroon/Pink adalah definisi warna di kode.
+  // Berkas tetap di public/templates/ untuk arsip + test lama yang
+  // membaca layer master.
   PARTICIPANT_FRAME: 'master-sadar-kamera-v2.psd',
   WINNER_SINGLE_FRAME: 'master-winner-single-frame.psd',
   GRID_20_GOLDEN_TICKET: 'master-grid-20-golden-ticket.psd',
@@ -122,7 +124,10 @@ export interface TemplateDesign {
   file: string
 }
 
-/** Daftar varian desain per kategori — desain pertama = default. */
+/** Daftar varian desain per kategori — desain pertama = default.
+ * Frame Peserta: `file` TIDAK dibaca lagi oleh mesin prototipe (Fase 1)
+ * — id/label varian (maroon/pink) tetap dipakai designForTemplate,
+ * designBadgeLabel, dan Kelola Desain. */
 export const TEMPLATE_DESIGNS: Record<TemplateType, TemplateDesign[]> = {
   PARTICIPANT_FRAME: [
     { id: 'maroon', name: 'Maroon', file: 'master-sadar-kamera-v2.psd' },

@@ -27,10 +27,17 @@
  * PSD baru. Zoom boleh di bawah 100% sampai foto terlihat utuh — lantai
  * dari minZoomForFit, ditegakkan clampPhotoFit/pinchZoom lewat param
  * minZoom dan diteruskan ke buildEditRow/saveEditedDesign.
+ *
+ * Mesin prototipe (v3, Fase 1, 2026-12-10): Frame Peserta TIDAK lagi
+ * memakai jalur master di atas — ProtoFrameEditor mengedit dokumen
+ * layer (DesignEdit.protoDoc) dan saveEditedDesign merender lewat
+ * generateFrameRows (PNG + PSD dari writer prototipe, tanpa master).
+ * Poster Pemenang tetap jalur v2 (master PSD + generateType).
  */
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
 import type { AssetRow } from './assetGenerator'
 import { buildRowsDetailed, effectiveTemplate, generateType, loadRenderSetup, renderRowPng, templateHasMaster } from './assetGenerator'
+import { generateFrameRows } from './protoEngine/generateFrame'
 import { designForTemplate } from '../assets/masterPsd'
 import { clampPhotoFit, defaultPhotoFit, fittedPhotoRect, minZoomForFit } from './psdEngine'
 import { resolveRegistrationPhotos } from './gasPhoto'
@@ -156,6 +163,9 @@ export const resolveEditDefaults = (state: AppState, design: GeneratedDesign): D
     photoFit: design.edit?.photoFit ? { ...design.edit.photoFit } : defaultPhotoFit(),
     designId: design.edit?.designId ?? design.designId,
     textOverrides: design.edit?.textOverrides ? { ...design.edit.textOverrides } : {},
+    // Dokumen layer mesin prototipe (frame saja): salin dalam (JSON) supaya
+    // edit editor tidak memutasi desain tersimpan sebelum Simpan.
+    protoDoc: design.edit?.protoDoc ? JSON.parse(JSON.stringify(design.edit.protoDoc)) as DesignEdit['protoDoc'] : undefined,
   }
 }
 
@@ -220,7 +230,10 @@ export const saveEditedDesign = async (
   if (!reg) return { ok: false, message: 'Pendaftaran pemilik desain tidak ditemukan.' }
   const event = getEvent(state.events, design.eventId)
   const template = effectiveTemplate(event, design.templateType)
-  if (!template || !templateHasMaster(template)) return { ok: false, message: 'Master template belum tersedia.' }
+  // Frame Peserta (mesin prototipe, Fase 1) tidak butuh master PSD —
+  // gerbang master hanya untuk 14 jenis lain.
+  const isFrame = design.templateType === 'PARTICIPANT_FRAME'
+  if (!template || (!isFrame && !templateHasMaster(template))) return { ok: false, message: 'Master template belum tersedia.' }
   // A1: foto di-resolve dulu (mode GAS: rawPhotoUrl kosong).
   const [resolved] = await resolveRegistrationPhotos([reg])
   const resolvedState: AppState = {
@@ -242,6 +255,26 @@ export const saveEditedDesign = async (
     ...(edit.photoFit ? { photoFit: clampPhotoFit(edit.photoFit, minZoom) } : {}),
     ...(edit.designId ? { designId: edit.designId } : {}),
     ...(edit.textOverrides ? { textOverrides: edit.textOverrides } : {}),
+    ...(edit.protoDoc ? { protoDoc: edit.protoDoc } : {}),
+  }
+  // Frame Peserta: simpan lewat mesin prototipe (tanpa master PSD).
+  if (isFrame) {
+    const { files, failed } = await generateFrameRows(
+      templateForEdit, [row], deps.saveDesign, () => {},
+      {
+        actor: deps.actor, edit: normalizedEdit, eventLabel: event ? `Event Ke-${event.id}` : undefined,
+        // Panel info: hadiah + IG event asli (tema/biaya dari baris).
+        prizes: state.prizes.filter((p) => p.eventId === design.eventId),
+        event: event ?? null,
+      },
+    )
+    if (!files.length) return { ok: false, message: failed[0] ?? 'Render gagal — desain tidak berubah.' }
+    recordAssetEvent({
+      actor: deps.actor, action: 'EDIT_DESAIN', templateType: design.templateType,
+      registrationId: design.registrationId, title: design.title, result: 'sukses',
+      detail: `Edit disimpan (varian ${design.variant ?? '-'})${edit.designId && edit.designId !== design.designId ? `, desain ${edit.designId}` : ''}.`,
+    })
+    return { ok: true, message: 'Hasil edit tersimpan.' }
   }
   const { files, failed } = await generateType(
     templateForEdit, [row], deps.saveDesign, () => {}, { actor: deps.actor, edit: normalizedEdit },

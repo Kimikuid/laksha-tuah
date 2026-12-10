@@ -108,7 +108,12 @@ export const autoGenerateParticipantFrame = async (
       deps.setJob(failed)
       return failed
     }
-    const { files, failed } = await generateType(template, todo, deps.saveDesign, () => {}, { actor: deps.actor })
+    const { files, failed } = await generateType(template, todo, deps.saveDesign, () => {}, {
+      actor: deps.actor,
+      // Panel info frame: hadiah + IG event asli.
+      prizes: state.prizes.filter((p) => p.eventId === reg.eventId),
+      event: event ?? null,
+    })
     if (!files.length) {
       const failedJob = makeJob(key, 'PARTICIPANT_FRAME', 'failed', `${failed[0] ?? 'Frame gagal dibuat.'} Generate manual di Aset Peserta.`)
       deps.setJob(failedJob)

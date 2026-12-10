@@ -5,14 +5,16 @@ import { Badge, Button, Card, EmptyState, Input, SectionTitle, Select } from '..
 import { useToast } from '../../components/ui'
 import { downloadDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, totalEngagement } from '../../lib/utils'
 import { buildParticipantCaption } from '../../lib/publication'
-import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderTemplateDetailed } from '../../lib/canvasEngine'
+import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate } from '../../lib/canvasEngine'
+import { renderFramePng } from '../../lib/protoEngine/render'
+import { makeFrameInfo } from '../../lib/protoEngine/frameInfo'
 import { resolveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { PhotoImg } from '../../components/PhotoImg'
 import { GeneratedThumb } from '../../components/GeneratedThumb'
 import { FabricDesignEditor } from '../../components/FabricDesignEditor'
 import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
-import { designBadgeLabel } from '../../assets/masterPsd'
+import { designBadgeLabel, designForTemplate } from '../../assets/masterPsd'
 import type { EventTemplate, GeneratedDesign, Registration } from '../../types'
 
 export function AsetPeserta() {
@@ -43,24 +45,32 @@ export function AsetPeserta() {
     return fetchPhotoDataUrl(p.id)
   }
 
-  const renderOne = async (reg: Registration, photoUrl: string, tpl: EventTemplate = template!) => renderTemplateDetailed({
-    template: tpl, photoUrl,
-    data: {
-      nama_anak: reg.childFullName,
-      nomor_peserta: `#${padNumber(reg.participantNumber ?? 0)}`,
-      kategori: reg.category,
-      // Paritas dengan generateType (buildRows PARTICIPANT_FRAME memakai
-      // judul = nama anak): layer predikat master diisi nama anak, bukan
-      // dibiarkan menampilkan teks contoh master.
-      predikat_juara: reg.childFullName,
-      tema_event: event?.theme ?? '',
-      // Paritas dengan generateType (valuesOf): usia/domisi/biaya diisi
-      // data asli pendaftar, supaya layer-nya tidak dikosongkan (A9).
-      usia: reg.ageDisplay ? `Usia : ${reg.ageDisplay}` : '',
-      domisili: reg.domicile ? `Domisili : ${reg.domicile}` : '',
-      biaya_daftar: formatBiayaRibu(event?.packages.find((p) => p.id === reg.packageId)?.price ?? reg.finalAmount ?? reg.originalAmount ?? 0),
-    },
-  })
+  // Frame Peserta (mesin prototipe, Fase 1): render langsung dari
+  // FrameInput — tanpa master PSD / renderTemplateDetailed. Mengembalikan
+  // bentuk yang sama dengan render lama supaya downloadOne/downloadAll
+  // tidak berubah: foto gagal melempar (ditangkap pemanggil).
+  const renderOne = async (reg: Registration, photoUrl: string, tpl: EventTemplate = template!) => {
+    const variant = designForTemplate(tpl)?.id === 'pink' ? 'pink' : 'maroon'
+    // Panel info dari data asli (sama seperti valuesOf di assetGenerator).
+    const pkg = event?.packages.find((p) => p.id === reg.packageId)
+    const fee = pkg?.price ?? reg.finalAmount ?? reg.originalAmount ?? 0
+    const dataUrl = await renderFramePng({
+      photoDataUrl: photoUrl,
+      name: reg.childFullName,
+      sub: `#${padNumber(reg.participantNumber ?? 0)}${reg.category ? ` • ${reg.category}` : ''}`,
+      variant,
+      layerFonts: tpl.layoutConfig?.layerFonts,
+      info: makeFrameInfo(
+        event?.theme ?? '',
+        state.prizes.filter((p) => p.eventId === eventId),
+        formatBiayaRibu(fee),
+        event ?? null,
+        reg.ageDisplay ?? '',
+        reg.domicile ?? '',
+      ),
+    })
+    return { dataUrl, photoFailed: false, usedGenericFallback: false }
+  }
 
   const downloadAll = async (reg: Registration) => {
     setBusy(reg.id)
@@ -92,11 +102,11 @@ export function AsetPeserta() {
     try {
       const url = await resolvePhotoUrl(photo)
       if (!url) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
-      // A8: renderTemplateDetailed melaporkan foto gagal + fallback generik.
-      // Render pertama memuat master PSD + foto lewat proksi — bisa puluhan
-      // detik; sukses WAJIB diberi toast (unduhan di HP masuk folder
-      // Unduhan tanpa umpan balik lain) dan overlay WAJIB tetap terlihat
-      // selama membuat (di HP tidak ada hover).
+      // Mesin prototipe: foto gagal melempar (ditangkap di bawah).
+      // Render pertama memuat foto lewat proksi — bisa puluhan detik;
+      // sukses WAJIB diberi toast (unduhan di HP masuk folder Unduhan
+      // tanpa umpan balik lain) dan overlay WAJIB tetap terlihat selama
+      // membuat (di HP tidak ada hover).
       const r = await renderOne(reg, url)
       if (r.photoFailed) { toast('Foto gagal dimuat — frame tidak dibuat.', 'error'); return }
       downloadDataUrl(r.dataUrl, `${padNumber(reg.participantNumber ?? 0)}-${reg.childFullName.replace(/\s+/g, '-')}-${String.fromCharCode(65 + index)}.png`)
@@ -128,7 +138,12 @@ export function AsetPeserta() {
       // A11: actor diteruskan agar generatedBy berisi nama pelaku.
       const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
         setProgress(`${d}/${t} · ${title}`)
-      }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf' })
+      }, {
+        actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf',
+        // Panel info frame: hadiah + IG event asli.
+        prizes: state.prizes.filter((p) => p.eventId === eventId),
+        event: event ?? null,
+      })
       if (files.length) await downloadTypeZip('PARTICIPANT_FRAME', files)
       const parts = [
         `${files.length}/${rows.length} berhasil`,

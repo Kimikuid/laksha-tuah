@@ -22,7 +22,7 @@ const text = (
  * baris sintetis Route A untuk event lama yang belum punya baris jenis
  * itu — satu sumber kebenaran, jangan duplikasi di tempat lain.
  */
-export const defaultLayout = (type: TemplateType, designId?: string): LayoutConfig => {
+export const defaultLayout = (type: TemplateType): LayoutConfig => {
   if (type.startsWith('GRID_20')) {
     return {
       photoBox: { x: 5, y: 12, width: 90, height: 80, shape: 'RECT' },
@@ -31,29 +31,21 @@ export const defaultLayout = (type: TemplateType, designId?: string): LayoutConf
     }
   }
   if (type === 'PARTICIPANT_FRAME') {
-    if (designId === 'pink') {
-      // Varian Pink Frame Peserta: slot foto pink (master 1254×1254,
-      // layer "foto" x131..657 y281..938) + posisi teks sesuai PSD pink —
-      // hanya dipakai jalur fallback generik; jalur Route A membaca
-      // posisi dari layer PSD-nya sendiri.
-      return {
-        photoBox: { x: 10.45, y: 22.41, width: 41.95, height: 52.39, shape: 'RECT' },
-        texts: [
-          text('t_theme', 'tema_event', 59.3, 22.1, 30.8, 5, 'center', '#be0060'),
-          text('t_num', 'nomor_peserta', 69.1, 77.1, 4.9, 4, 'left', '#111111'),
-          text('t_cat', 'kategori', 75, 77.1, 5.9, 4, 'right', '#111111'),
-          text('t_name', 'nama_anak', 62.8, 85.5, 30.8, 3, 'left', '#111111'),
-        ],
-      }
-    }
+    // Mesin prototipe (Fase 1 + panel info + layout Pink §B7): kanvas
+    // 1254×1254 (persegi, sama dengan template Pink — dulu 800×1000
+    // potret), kotak foto 130,281,525×657 → % x:10.4, y:22.4, w:41.9,
+    // h:52.4.
+    // Posisi teks diatur mesin (bukan layoutConfig) — `texts` di sini
+    // hanya penanda unit yang bisa di-override font-nya lewat layerFonts;
+    // panel info (tema/hadiah/biaya/IG/nomor/data) posisinya di
+    // frameDesign.ts (lihat §B7 ENGINE-REPLACE.md).
+    // Cabang Pink lama (koordinat slot master 1254×1254) sudah usang:
+    // varian Maroon/Pink kini definisi warna di kode, bukan master.
     return {
-      photoBox: { x: 3.8, y: 15.6, width: 44.2, height: 49.4, shape: 'RECT' },
+      photoBox: { x: 10.4, y: 22.4, width: 41.9, height: 52.4, shape: 'RECT' },
       texts: [
-        text('t_theme', 'tema_event', 49.9, 19.5, 46.3, 5, 'center', '#8c3a56'),
-        text('t_award', 'predikat_juara', 3.8, 66.3, 44.2, 3, 'center', '#8c3a56'),
-        text('t_num', 'nomor_peserta', 49.9, 75.6, 23.1, 4, 'left', '#3d2530'),
-        text('t_cat', 'kategori', 73, 75.6, 23.1, 4, 'right', '#3d2530'),
-        text('t_name', 'nama_anak', 51.5, 85.8, 43.1, 3, 'left', '#3d2530'),
+        text('t_name', 'nama_anak', 53, 84.2, 33, 2, 'left', '#5c0f1c'),
+        text('t_num', 'nomor_peserta', 51, 75.6, 46, 3, 'center', '#5c0f1c'),
       ],
     }
   }
@@ -175,7 +167,10 @@ const TEMPLATE_TYPES: TemplateType[] = [
   'ANTI_ZONK_POSTER', 'GIVEAWAY_POSTER', 'CLOSE_BANNER',
 ]
 
-/** Ukuran kanvas per jenis template — dipakai makeTemplates + effectiveTemplate. */
+/** Ukuran kanvas per jenis template — dipakai makeTemplates + effectiveTemplate.
+ * Frame Peserta: 1254×1254 sejak ukuran disamakan dengan template Pink
+ * (keputusan user 2026-12-10 08:59) — dulu 800×1000 (Fase 1), sebelumnya
+ * 1254×1254 (master PSD lama). */
 export const dims: Record<TemplateType, [number, number]> = {
   PARTICIPANT_FRAME: [1254, 1254],
   WINNER_SINGLE_FRAME: [1080, 1350],
