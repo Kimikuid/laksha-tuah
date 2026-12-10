@@ -2214,6 +2214,65 @@ test('live-edit: editor baru hanya menampilkan satu panel per tab', async () => 
     }
   })
 })
+test('live-edit: hierarki kanvas dominan — toolbar satu baris, kanvas fit utuh, strip foto', async () => {
+  // Regresi 2026-12-10 (screenshot user): kanvas hanya ~200px dan frame
+  // terpotong bawahnya karena wadah flex-1 + aspect-ratio dilanggar flex,
+  // sementara kanvas diukur dari lebar saja. Kanvas harus jadi elemen
+  // paling dominan: wadah flex centering + fit sisi terkecil.
+  const { state, cinta } = gasModeEditorState()
+  const design = editorDesignFor(cinta)
+  await withPhotoFetch(() => ({ delayMs: 0, ok: true }), async () => {
+    remountWith(state)
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(state))
+    let r: any
+    try {
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset']}>
+            <StoreProvider><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+      })
+      await waitEditorPreview(r, 15000)
+      const text = rootText(r.root)
+      // Toolbar tetap punya semua aksi (label ada di DOM, disembunyikan
+      // secara visual di layar kecil — bukan dihapus).
+      assert.ok(text.includes('Impor PSD'), 'toolbar harus tetap punya Impor PSD')
+      assert.ok(text.includes('PNG'), 'toolbar harus tetap punya PNG')
+      assert.ok(text.includes('PSD'), 'toolbar harus tetap punya PSD')
+      const divs = r.root.findAllByType('div')
+      // Toolbar: satu baris (flex-nowrap), tombol tidak bisa wrap.
+      const toolbar = divs.find((d: any) => String(d.props.className || '').includes('flex-nowrap') && String(d.props.className || '').includes('border-b'))
+      assert.ok(toolbar, 'toolbar harus satu baris (flex-nowrap)')
+      // Label toolbar disembunyikan di layar kecil (hidden sm:inline).
+      // (flatText tidak menembus <span> di props, jadi cari span-nya
+      // langsung sebagai instance lalu naik ke tombol induknya.)
+      const labelSpan = r.root.findAllByType('span').find((s: any) => flatText(s.children).includes('Impor PSD'))
+      assert.ok(labelSpan, 'label Impor PSD harus ada')
+      assert.ok(String(labelSpan.props.className).includes('hidden sm:inline'), 'label toolbar harus hidden di HP, tampil di sm+')
+      const importBtn = labelSpan.parent
+      assert.ok(importBtn && importBtn.type === 'button', 'tombol Impor PSD harus ada')
+      // Wadah kanvas: flex centering (kanvas persegi menempel di tengah
+      // wadah) dan tanpa aspect-ratio inline (dulu dilanggar flex).
+      const canvasBox = divs.find((d: any) => String(d.props.className || '').includes('max-w-[420px]'))
+      assert.ok(canvasBox, 'wadah kanvas harus ada')
+      assert.ok(String(canvasBox.props.className).includes('items-center'), 'wadah kanvas harus menengahkan kanvas (items-center)')
+      assert.ok(String(canvasBox.props.className).includes('justify-center'), 'wadah kanvas harus menengahkan kanvas (justify-center)')
+      assert.ok(!canvasBox.props.style || !('aspectRatio' in (canvasBox.props.style || {})), 'wadah kanvas tidak boleh memaksa aspect-ratio inline')
+      // Panel ringkas (24dvh) + pemilih foto strip horizontal.
+      const panel = divs.find((d: any) => String(d.props.className || '').includes('max-h-[24dvh]'))
+      assert.ok(panel, 'panel tab harus dibatasi 24dvh')
+      const strip = divs.find((d: any) => String(d.props.className || '').includes('overflow-x-auto'))
+      assert.ok(strip, 'pemilih foto harus strip horizontal (overflow-x-auto)')
+      assert.ok(text.includes('Foto peserta'), 'panel Foto harus tetap tampil')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
 test('live-edit: tombol Simpan nonaktif saat PSD desain masih pending', async () => {
   const { state, cinta } = gasModeEditorState()
   const design: GeneratedDesign = { ...editorDesignFor(cinta), psdStatus: 'pending' }

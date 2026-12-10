@@ -424,10 +424,10 @@ const starPoints = (R: number, r: number): { x: number; y: number }[] => {
 const styleExtra = (o: fabric.Object): fabric.Object => {
   o.set({
     lockScalingFlip: true, borderColor: '#c39a3b', cornerColor: '#6d1220', cornerStrokeColor: '#f3d98b',
-    cornerSize: 34, borderScaleFactor: 2.5, cornerStyle: 'circle', transparentCorners: false,
+    cornerSize: 22, borderScaleFactor: 2.5, cornerStyle: 'circle', transparentCorners: false,
   })
   // touchCornerSize tidak ada di @types/fabric 5.3.11 — di-set langsung.
-  ;(o as unknown as { touchCornerSize: number }).touchCornerSize = 72
+  ;(o as unknown as { touchCornerSize: number }).touchCornerSize = 52
   o.setControlsVisibility({ mt: false, mb: false, ml: false, mr: false, mtr: true })
   return o
 }

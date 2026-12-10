@@ -310,14 +310,19 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
     void restoreDoc(doc)
   }, [restoreDoc])
 
-  /** Pas kanvas Fabric ke lebar wadah (skala = lebar tampil : 1254). */
+  /** Pas kanvas Fabric ke wadah: sisi persegi = sisi TERKECIL wadah, supaya
+   *  frame 1254×1254 selalu tampil UTUH (fit, bukan crop). Wadah flex-1 di
+   *  kolom bisa lebih lebar daripada tinggi di HP — dulu kanvas diukur dari
+   *  lebar saja, jadi bawah frame terpotong oleh overflow-hidden wadah
+   *  (terlihat di screenshot user 2026-12-10: hanya ~60% frame tampil).
+   *  Wadah memakai flex centering, jadi kanvas persegi menempel di tengah. */
   const fitCanvasToBox = useCallback(() => {
     const box = canvasBoxRef.current
     const h = handleRef.current
     if (!box || !h) return
     const r = box.getBoundingClientRect()
-    const w = r.width > 0 ? r.width : 360
-    const scale = w / FRAME_W
+    const size = Math.max(120, Math.min(r.width, r.height))
+    const scale = size / FRAME_W
     h.canvas.setDimensions({ width: Math.round(FRAME_W * scale), height: Math.round(FRAME_H * scale) })
     h.canvas.setZoom(scale)
     h.canvas.requestRenderAll()
@@ -707,24 +712,27 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
 
   return (
     <Modal open onClose={onClose} title={`Edit — ${design.title}`} fullScreen>
-      {/* Bar atas: undo/redo, impor PSD, unduh PNG/PSD. */}
-      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-100 pb-2">
-        <Button size="sm" variant="ghost" type="button" aria-label="Urungkan" disabled={undoRef.current.length === 0} onClick={undo} className="min-h-11 min-w-11 px-2">
+      {/* Bar atas: undo/redo, impor PSD, unduh PNG/PSD — SATU baris ringkas:
+          label disembunyikan di layar kecil (ikon saja, tetap 44px), label
+          tampil lagi di sm+; tanpa flex-wrap supaya tidak makan 2 baris dan
+          kanvas dapat ruang lebih. */}
+      <div className="flex shrink-0 flex-nowrap items-center gap-1 border-b border-slate-100 pb-2">
+        <Button size="sm" variant="ghost" type="button" aria-label="Urungkan" disabled={undoRef.current.length === 0} onClick={undo} className="min-h-11 min-w-11 shrink-0 px-2">
           <Undo2 size={16} />
         </Button>
-        <Button size="sm" variant="ghost" type="button" aria-label="Ulangi" disabled={redoRef.current.length === 0} onClick={redo} className="min-h-11 min-w-11 px-2">
+        <Button size="sm" variant="ghost" type="button" aria-label="Ulangi" disabled={redoRef.current.length === 0} onClick={redo} className="min-h-11 min-w-11 shrink-0 px-2">
           <Redo2 size={16} />
         </Button>
-        <span className="mx-1 h-6 w-px bg-slate-200" />
-        <Button size="sm" variant="ghost" type="button" onClick={() => importInputRef.current?.click()} disabled={!ready} className="min-h-11">
-          <Upload size={14} /> Impor PSD
+        <span className="mx-1 h-6 w-px shrink-0 bg-slate-200" />
+        <Button size="sm" variant="ghost" type="button" onClick={() => importInputRef.current?.click()} disabled={!ready} className="min-h-11 shrink-0">
+          <Upload size={14} /> <span className="hidden sm:inline">Impor PSD</span>
         </Button>
         <input ref={importInputRef} type="file" accept=".psd" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = '' }} />
-        <Button size="sm" variant="ghost" type="button" onClick={downloadPng} disabled={!ready} className="min-h-11">
-          <Download size={14} /> PNG
+        <Button size="sm" variant="ghost" type="button" onClick={downloadPng} disabled={!ready} className="min-h-11 shrink-0">
+          <Download size={14} /> <span className="hidden sm:inline">PNG</span>
         </Button>
-        <Button size="sm" variant="ghost" type="button" onClick={downloadPsd} disabled={!ready} className="min-h-11">
-          <FileDown size={14} /> PSD
+        <Button size="sm" variant="ghost" type="button" onClick={downloadPsd} disabled={!ready} className="min-h-11 shrink-0">
+          <FileDown size={14} /> <span className="hidden sm:inline">PSD</span>
         </Button>
       </div>
       {reg && reg.photos.length === 0 && (
@@ -740,11 +748,13 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
           )}
           {/* Kanvas Fabric — pratinjau SEKALIGUS permukaan edit: seret
               objek untuk memindah, tarik sudut untuk skala, putar lewat
-              handle. */}
+              handle. Wadah flex-1 + flex centering: kanvas persegi selalu
+              muat utuh (fitCanvasToBox memakai sisi terkecil wadah), jadi
+              kanvas adalah elemen paling dominan di layar, bukan panel. */}
           <div
             ref={canvasBoxRef}
-            className="relative mx-auto min-h-0 w-full max-w-[420px] flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:max-w-[520px]"
-            style={{ aspectRatio: '1 / 1', touchAction: 'none' }}
+            className="relative mx-auto flex min-h-0 w-full max-w-[420px] flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:max-w-[520px]"
+            style={{ touchAction: 'none' }}
           >
             <canvas ref={canvasElRef} aria-label="Kanvas edit frame" className="absolute inset-0 h-full w-full" />
             {!ready && (
@@ -784,13 +794,16 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
             ))}
           </div>
 
-          {/* Panel aktif saja yang dirender. */}
-          <div className="max-h-[30dvh] shrink-0 overflow-y-auto overscroll-contain">
+          {/* Panel aktif saja yang dirender — ringkas (maks 24dvh) dengan
+              scroll internal, supaya kanvas tetap dominan. */}
+          <div className="max-h-[24dvh] shrink-0 overflow-y-auto overscroll-contain">
             {activeTab === 'foto' && (
               <div className="space-y-3">
                 <div>
                   <p className="mb-2 text-xs font-semibold text-slate-600">Foto peserta</p>
-                  <div className="flex flex-wrap gap-2">
+                  {/* Strip horizontal (bukan grid 3 baris): semua foto
+                      terjangkau dengan satu geseran, tidak mendominasi layar. */}
+                  <div className="flex gap-2 overflow-x-auto pb-1">
                     {reg.photos.map((p) => {
                       const resolved = !!p.rawPhotoUrl
                       const failed = failedIds.has(p.id)
@@ -801,7 +814,7 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
                           type="button"
                           disabled={loading}
                           onClick={() => { if (resolved) choosePhoto(p.id); else retryPhoto(p.id) }}
-                          className={`overflow-hidden rounded-lg border-2 ${edit.photoId === p.id ? 'border-brand-500' : 'border-transparent'} ${resolved ? '' : 'opacity-80'}`}
+                          className={`shrink-0 overflow-hidden rounded-lg border-2 ${edit.photoId === p.id ? 'border-brand-500' : 'border-transparent'} ${resolved ? '' : 'opacity-80'}`}
                           title={resolved ? `Foto ${p.photoIndex}` : failed ? `Foto ${p.photoIndex} gagal dimuat — ketuk untuk coba lagi` : `Foto ${p.photoIndex} masih dimuat…`}
                         >
                           {resolved ? (

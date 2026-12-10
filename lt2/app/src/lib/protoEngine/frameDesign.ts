@@ -189,6 +189,9 @@ const deco = <T extends fabric.Object>(obj: T): T => {
   return obj
 }
 
+/** Handle seleksi Fabric (lingkaran marun + garis emas). Ukuran sengaja
+ *  kecil — dulu cornerSize 40 membuat lingkaran raksasa menutupi foto di
+ *  HP (screenshot user 2026-12-10); touchCornerSize tetap lega untuk jari. */
 const handleStyle = (cornerSize: number, touchSize: number) => ({
   borderColor: '#c39a3b', cornerColor: '#6d1220', cornerStrokeColor: '#f3d98b',
   cornerSize, touchCornerSize: touchSize, borderScaleFactor: 2.5,
@@ -216,7 +219,7 @@ const unitFont = (unit: FrameTextUnit, layerFonts?: Record<string, string>): str
 const makeInfoText = (text: string, opts: fabric.ITextboxOptions): fabric.Textbox => {
   const t = new fabric.Textbox(text, {
     originX: 'left', textAlign: 'left', padding: 0,
-    lockScalingFlip: true, lockRotation: true, ...handleStyle(30, 64), ...opts,
+    lockScalingFlip: true, lockRotation: true, ...handleStyle(20, 48), ...opts,
   })
   t.setControlsVisibility({ mt: false, mb: false, ml: false, mr: false, mtr: false })
   return t
@@ -515,7 +518,7 @@ export const styleFramePhoto = (img: fabric.Image): fabric.Image => {
       left: FRAME_PHOTO.x, top: FRAME_PHOTO.y, width: FRAME_PHOTO.w, height: FRAME_PHOTO.h,
       rx: FRAME_PHOTO.r, ry: FRAME_PHOTO.r, absolutePositioned: true,
     }),
-    ...handleStyle(40, 88),
+    ...handleStyle(24, 56),
   })
   img.setControlsVisibility({ mt: false, mb: false, ml: false, mr: false, mtr: false })
   ;(img as ProtoObject).__kind = 'photo'

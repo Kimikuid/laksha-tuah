@@ -346,7 +346,7 @@ export const importPsdToFrame = async (
       // posisi di userStack mengikuti urutan PSD, bukan disisipkan.
       rim.set({
         lockScalingFlip: true, borderColor: '#c39a3b', cornerColor: '#6d1220',
-        cornerStrokeColor: '#f3d98b', cornerSize: 34, borderScaleFactor: 2.5,
+        cornerStrokeColor: '#f3d98b', cornerSize: 22, borderScaleFactor: 2.5,
         cornerStyle: 'circle', transparentCorners: false,
       })
       h.canvas.add(rim)
