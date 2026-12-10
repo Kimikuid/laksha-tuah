@@ -133,6 +133,31 @@ export interface LayoutConfig {
    *  tetap di bundle. Desain aktif yang disembunyikan otomatis fallback
    *  ke desain default; minimal satu desain harus tetap terlihat. */
   hiddenDesigns?: string[]
+  /** Desain hasil upload master PSD (Template Designer → "Upload Master
+   *  PSD") untuk template ini. Didefinisikan di baris template event
+   *  (layoutConfig JSON) — tidak ada kolom Sheet baru. Tiap desain
+   *  mencatat id (`custom-<slug>`), nama tampilan, nama file master di
+   *  `lt2/app/public/templates/`, mapping layer, dan mesin yang
+   *  memakainya (`master` — selalu jalur mesin lama, karena mesin baru
+   *  dibangun dari kode dan tidak membaca master PSD).
+   *  Kelola Desain: rename/sembunyikan/pulihkan seperti desain bawaan,
+   *  plus HAPUS (file dihapus dari repo bila tidak dipakai template
+   *  lain; file master bawaan TIDAK pernah dihapus fisik). */
+  customDesigns?: CustomDesign[]
+}
+
+/** Satu desain hasil upload master PSD (lihat `LayoutConfig.customDesigns`). */
+export interface CustomDesign {
+  /** Id desain, unik per templateType: `custom-<slug>` dari nama desain. */
+  id: string
+  /** Nama tampilan di pemilih desain (boleh di-rename dari Kelola Desain). */
+  name: string
+  /** Nama file master PSD di `lt2/app/public/templates/` (mis. `frame-biru.psd`). */
+  file: string
+  /** Mapping layer master → token (mis. `nama_anak` → `Nama`). Dipakai
+   *  jalur mesin lama saat generate; diisi otomatis dari layer PSD saat
+   *  upload (auto-map + MASTER_PSD_DEFAULT_LAYERS). */
+  mapping?: Record<string, string>
 }
 
 export interface PhotopeaTemplate {

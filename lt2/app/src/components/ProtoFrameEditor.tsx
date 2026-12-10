@@ -706,7 +706,7 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
   if (!design) return null
 
   return (
-    <Modal open onClose={onClose} title={`Edit — ${design.title}`} width="max-w-2xl" fillHeight>
+    <Modal open onClose={onClose} title={`Edit — ${design.title}`} fullScreen>
       {/* Bar atas: undo/redo, impor PSD, unduh PNG/PSD. */}
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-slate-100 pb-2">
         <Button size="sm" variant="ghost" type="button" aria-label="Urungkan" disabled={undoRef.current.length === 0} onClick={undo} className="min-h-11 min-w-11 px-2">
@@ -743,7 +743,7 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
               handle. */}
           <div
             ref={canvasBoxRef}
-            className="relative mx-auto min-h-0 w-full max-w-[420px] flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-50"
+            className="relative mx-auto min-h-0 w-full max-w-[420px] flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:max-w-[520px]"
             style={{ aspectRatio: '1 / 1', touchAction: 'none' }}
           >
             <canvas ref={canvasElRef} aria-label="Kanvas edit frame" className="absolute inset-0 h-full w-full" />

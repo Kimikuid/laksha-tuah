@@ -13,7 +13,8 @@ import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto
 import { PhotoImg } from '../../components/PhotoImg'
 import { GeneratedThumb } from '../../components/GeneratedThumb'
 import { FabricDesignEditor } from '../../components/FabricDesignEditor'
-import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
+import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, loadRenderSetup, templateHasMaster, TEMPLATE_LABELS, valuesOf } from '../../lib/assetGenerator'
+import { renderPsdPngFromParsedDetailed } from '../../lib/psdEngine'
 import { designBadgeLabel, designForTemplate } from '../../assets/masterPsd'
 import type { EventTemplate, GeneratedDesign, Registration } from '../../types'
 
@@ -49,8 +50,22 @@ export function AsetPeserta() {
   // FrameInput — tanpa master PSD / renderTemplateDetailed. Mengembalikan
   // bentuk yang sama dengan render lama supaya downloadOne/downloadAll
   // tidak berubah: foto gagal melempar (ditangkap pemanggil).
+  // §B10: desain hasil upload dirender dari master-nya (jalur lama).
   const renderOne = async (reg: Registration, photoUrl: string, tpl: EventTemplate = template!) => {
-    const variant = designForTemplate(tpl)?.id === 'pink' ? 'pink' : 'maroon'
+    const activeDesign = designForTemplate(tpl)
+    if (activeDesign?.custom) {
+      const setup = await loadRenderSetup(tpl)
+      const tokenValues = valuesOf(reg, state, reg.childFullName)
+      const values: Record<string, string> = {}
+      for (const [token, layer] of Object.entries(setup.mapping)) {
+        if (token !== 'foto' && layer && tokenValues[token] !== undefined) values[layer] = tokenValues[token]
+      }
+      const photoSlot = setup.slots[0]
+      const photoList = photoSlot?.layer ? [{ layerName: photoSlot.layer, dataUrl: photoUrl }] : []
+      const dataUrl = (await renderPsdPngFromParsedDetailed(setup.master, values, photoList, { fontOverrides: tpl.layoutConfig?.layerFonts })).dataUrl
+      return { dataUrl, photoFailed: false, usedGenericFallback: false }
+    }
+    const variant = activeDesign?.id === 'pink' ? 'pink' : 'maroon'
     // Panel info dari data asli (sama seperti valuesOf di assetGenerator).
     const pkg = event?.packages.find((p) => p.id === reg.packageId)
     const fee = pkg?.price ?? reg.finalAmount ?? reg.originalAmount ?? 0

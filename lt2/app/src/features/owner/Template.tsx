@@ -1,21 +1,33 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ArrowUpFromLine, ChevronDown, Eye, FileUp, Loader2, Save, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, Input, SectionTitle, Select } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { saveArtwork } from '../../lib/assetStore'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
-import { loadMasterBytes } from '../../lib/assetGenerator'
-import { bytesToDataUrl, downloadDataUrl, formatBiayaRibu, isApprovedStatus, padNumber, readFileAsDataURL, uid } from '../../lib/utils'
+import { loadMasterBytes, loadRenderSetup } from '../../lib/assetGenerator'
+import { bytesToDataUrl, downloadDataUrl, formatBiayaRibu, isApprovedStatus, padNumber, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
-import { generateDesign, readPsdLayers, renderPsdPng, type PsdLayer } from '../../lib/psdEngine'
-import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKeyForFile, bundledMasterFile, bundledMasterFileForTemplate, defaultDesignForType, designById, designForTemplate, designLabelFor, designsForType, isBundledAssetKey, loadBundledMasterBytes, visibleDesignsForType } from '../../assets/masterPsd'
+import { generateDesign, readPsdLayers, renderPsdPng, renderPsdPngFromParsedDetailed, type PsdLayer } from '../../lib/psdEngine'
+import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKeyForFile, bundledMasterFile, bundledMasterFileForTemplate, customDesignIdFromName, defaultDesignForType, designById, designEngine, designForTemplate, designLabelFor, designsForType, isBundledAssetKey, loadBundledMasterBytes, visibleDesignsForType } from '../../assets/masterPsd'
+import { gasDeleteMaster, gasUploadMaster } from '../../lib/gas'
 import { loadFontRegistry } from '../../lib/fonts'
 import { renderFramePng, createProtoFrame, exportProtoPng } from '../../lib/protoEngine/render'
 import { buildProtoPsd } from '../../lib/protoEngine/psdWriter'
 import { makeFrameInfo } from '../../lib/protoEngine/frameInfo'
 import { defaultLayout } from '../../data/seed'
-import type { EventPackage, EventTemplate, Registration, TextKey } from '../../types'
+import type { CustomDesign, EventPackage, EventTemplate, Registration, TextKey } from '../../types'
+
+/** Batas upload master PSD (§B10) — sama dengan batas backend (MAX_MASTER_BYTES). */
+const MAX_MASTER_BYTES = 20 * 1024 * 1024
+
+/** ArrayBuffer → base64 (chunked btoa, pola sama seperti Font.tsx). */
+const bytesToBase64 = (bytes: Uint8Array): string => {
+  let s = ''
+  const CHUNK = 0x8000
+  for (let i = 0; i < bytes.length; i += CHUNK) s += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+  return btoa(s)
+}
 
 const TYPES: { id: EventTemplate['templateType']; label: string }[] = [
   { id: 'PARTICIPANT_FRAME', label: 'Frame Peserta' },
@@ -254,8 +266,9 @@ export function Template() {
   }
   // Varian desain kategori yang dipilih (lihat TEMPLATE_DESIGNS): desain
   // aktif = designForTemplate(draft) — sudah memperhitungkan hiddenDesigns
-  // (fallback ke default) dan override nama (designLabels).
-  const allDesigns = designsForType(type)
+  // (fallback ke default) dan override nama (designLabels). §B10: daftar
+  // desain menyertakan desain hasil upload (layoutConfig.customDesigns).
+  const allDesigns = designsForType(type, draft.layoutConfig)
   const visibleDesigns = visibleDesignsForType(type, draft.layoutConfig)
   const activeDesign = designForTemplate(draft)
   const activeDesignLabel = activeDesign ? designLabelFor(activeDesign, draft.layoutConfig) : ''
@@ -326,9 +339,11 @@ export function Template() {
       try {
         let url: string
         // Frame Peserta (mesin prototipe, Fase 1): preview dari mesin baru
-        // — tanpa master PSD, tanpa pemetaan token.
-        if (draft.templateType === 'PARTICIPANT_FRAME') {
-          const variant = designForTemplate(draft)?.id === 'pink' ? 'pink' : 'maroon'
+        // — tanpa master PSD, tanpa pemetaan token. Desain hasil upload
+        // (§B10) dirender dari master-nya (jalur lama) — cabang di bawah.
+        const frameDesign = designForTemplate(draft)
+        if (draft.templateType === 'PARTICIPANT_FRAME' && frameDesign && designEngine(frameDesign) === 'proto') {
+          const variant = frameDesign.id === 'pink' ? 'pink' : 'maroon'
           const nomor = previewRegId ? data.nomor_peserta : ''
           const kategori = data.kategori?.trim() ? ` • ${data.kategori.trim()}` : ''
           url = await renderFramePng({
@@ -347,6 +362,21 @@ export function Template() {
               data.domisili ?? '',
             ),
           })
+        } else if (draft.templateType === 'PARTICIPANT_FRAME' && frameDesign?.custom) {
+          // Preview desain Frame Peserta hasil upload (§B10): render dari
+          // master PSD-nya (jalur lama) — byte dari situs bila sudah
+          // ter-deploy, atau dari IndexedDB browser ini bila baru diunggah.
+          // Nilai token diambil dari data preview seperti cabang master
+          // di bawah (token tanpa data dilewati, bukan gagal).
+          const setup = await loadRenderSetup(draft)
+          const values: Record<string, string> = {}
+          for (const [token, layer] of Object.entries(setup.mapping)) {
+            if (token !== 'foto' && layer && data[token]) values[layer] = data[token]
+          }
+          const photoList = setup.slots.length
+            ? setup.slots.map((slot, i) => ({ layerName: slot.layer ?? slot.key, dataUrl: samplePhotos[i] ?? photoUrl }))
+            : []
+          url = (await renderPsdPngFromParsedDetailed(setup.master, values, photoList, { fontOverrides: draft.layoutConfig?.layerFonts })).dataUrl
         } else if (masterKey) {
           const values: Record<string, string> = {}
           for (const [token, layer] of Object.entries(mapping)) {
@@ -384,21 +414,77 @@ export function Template() {
     return () => { alive = false; clearTimeout(timer) }
   }, [draft, mapping, photoSlots, state.registrations, state.events, eventId, previewRegId])
 
-  const setMaster = async (file: Blob, name: string) => {
-    const dataUrl = await readFileAsDataURL(file as File)
-    const key = await saveArtwork(file, dataUrl)
-    setDraft((d) => ({ ...d, artworkKey: key, customBackground: true, photopea: { assetKey: key, layers: mapping, fileName: name } }))
-    setStatus(`${name} siap. Klik Baca Layer.`)
-  }
+  // --- Upload master PSD sebagai opsi desain (§B10) ---
+  // File divalidasi lokal (PSD asli `8BPS`, ≤20 MB, layer terbaca)
+  // SEBELUM dikirim; nama desain diminta dulu, lalu file di-commit ke
+  // repo lewat GAS (uploadMaster) dan dipasang aktif lewat installDesign
+  // dengan byte lokal — perangkat ini langsung bisa generate, perangkat
+  // lain setelah deploy Pages (~2 menit). Menggantikan alur lama
+  // (setMaster/onMaster) yang hanya menyimpan PSD di browser ini.
+  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [uploadName, setUploadName] = useState('')
+  const [uploadingMaster, setUploadingMaster] = useState(false)
+  const [deployPending, setDeployPending] = useState<{ file: string; url: string } | null>(null)
+  const [checkingDeploy, setCheckingDeploy] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
 
-  const onMaster = async (e: ChangeEvent<HTMLInputElement>) => {
+  const onUploadMasterFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    if (!/\.psd$/i.test(file.name)) { toast('Gunakan file PSD.'); return }
-    if (file.size > 40 * 1024 * 1024) { toast('Ukuran desain maksimal 40 MB.'); return }
-    try { await setMaster(file, file.name); toast('Master PSD tersimpan.') }
-    catch { toast('Gagal memuat PSD.', 'error') }
+    if (!/\.psd$/i.test(file.name)) { toast('Gunakan file PSD.', 'error'); return }
+    if (file.size > MAX_MASTER_BYTES) { toast('Ukuran master PSD maksimal 20 MB.', 'error'); return }
+    setBusy(true)
+    try {
+      const bytes = await file.arrayBuffer()
+      const head = new Uint8Array(bytes.slice(0, 4))
+      if (!(head[0] === 0x38 && head[1] === 0x42 && head[2] === 0x50 && head[3] === 0x53)) {
+        toast('File bukan PSD asli (magic 8BPS tidak ditemukan).', 'error'); return
+      }
+      const result = readPsdLayers(bytes)
+      if (!result.layers.length) { toast('PSD tidak berisi layer.', 'error'); return }
+      setUploadFile(file)
+      setUploadName(file.name.replace(/\.psd$/i, '').replace(/[-_]+/g, ' ').trim() || 'Desain Baru')
+    } catch {
+      toast('Gagal membaca file PSD.', 'error')
+    } finally { setBusy(false) }
+  }
+
+  const confirmUploadMaster = async () => {
+    if (!uploadFile) return
+    const designName = uploadName.trim()
+    if (!designName) { toast('Isi nama desain dulu.', 'error'); return }
+    const designId = customDesignIdFromName(designName)
+    const clash = (draft.layoutConfig?.customDesigns ?? []).find((c) => c.id === designId || c.file.toLowerCase() === uploadFile.name.toLowerCase())
+    if (clash) { toast(`Desain "${designName}" atau file "${uploadFile.name}" sudah ada di template ini — ganti nama desain atau nama file.`, 'error'); return }
+    setUploadingMaster(true)
+    try {
+      const bytes = await uploadFile.arrayBuffer()
+      const res = await gasUploadMaster(uploadFile.name, designName, type, bytesToBase64(new Uint8Array(bytes)))
+      const custom: CustomDesign = { id: res.design.id, name: res.design.name, file: res.design.file }
+      await installDesign({ ...custom, custom: true }, draft, false, bytes)
+      setDeployPending({ file: res.design.file, url: res.pagesUrl })
+      setUploadFile(null)
+      setUploadName('')
+      setStatus(`Desain "${res.design.name}" terpasang & tersimpan. File master sedang di-deploy ke situs (~2 menit) — di perangkat ini sudah bisa dipakai generate; perangkat lain menunggu deploy selesai.`)
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Gagal mengunggah master PSD.', 'error')
+    } finally { setUploadingMaster(false) }
+  }
+
+  const checkDeploy = async () => {
+    if (!deployPending) return
+    setCheckingDeploy(true)
+    try {
+      const res = await fetch(deployPending.url, { method: 'HEAD' })
+      if (res.ok) {
+        setDeployPending(null)
+        setStatus(`Master ${deployPending.file} sudah tersedia di situs — semua perangkat bisa generate.`)
+        toast('Master sudah tersedia di situs.')
+      } else toast('Deploy belum selesai — coba lagi sebentar lagi.', 'error')
+    } catch {
+      toast('Deploy belum selesai — coba lagi sebentar lagi.', 'error')
+    } finally { setCheckingDeploy(false) }
   }
 
   // Pasang master PSD bawaan (Route A) untuk satu VARIAN DESAIN dari jenis
@@ -410,14 +496,30 @@ export function Template() {
   // lintas browser; byte-nya selalu diambil dari situs saat generate).
   // Desain yang dipasang dicatat di layoutConfig.designId — itulah desain
   // aktif kategori ini untuk event tersebut.
-  const installDesign = async (design: { id: string; name: string; file: string }, base: EventTemplate, auto: boolean) => {
+  const installDesign = async (design: { id: string; name: string; file: string; custom?: boolean }, base: EventTemplate, auto: boolean, bytesOverride?: ArrayBuffer) => {
     setBusy(true)
     const fileName = design.file
     const label = TYPES.find((t) => t.id === type)?.label ?? type
     const designName = designLabelFor(design, base.layoutConfig)
     let step = 'mengunduh file master bawaan'
     try {
-      const buffer = await loadBundledMasterBytes(fileName)
+      let buffer: ArrayBuffer
+      let localKey: string | undefined
+      if (bytesOverride) {
+        // Byte dari file yang baru diunggah (belum ter-deploy): simpan
+        // lokal supaya perangkat ini langsung bisa generate (§B10).
+        step = 'menyimpan master ke browser ini'
+        buffer = bytesOverride
+        localKey = await saveArtwork(new Blob([buffer], { type: 'image/vnd.adobe.photoshop' }), bytesToDataUrl(buffer, 'image/vnd.adobe.photoshop'))
+      } else if (design.custom && base.photopea?.fileName === fileName && base.photopea.assetKey && !isBundledAssetKey(base.photopea.assetKey)) {
+        // Desain upload yang byte-nya masih ada di browser ini (belum
+        // tentu ter-deploy): pakai byte lokal.
+        step = 'memuat master dari browser ini'
+        buffer = await loadMasterBytes(base.photopea.assetKey, fileName)
+        localKey = base.photopea.assetKey
+      } else {
+        buffer = await loadBundledMasterBytes(fileName)
+      }
       step = 'membaca file PSD'
       const result = readPsdLayers(buffer)
       const layerNames = new Set(result.layers.map((l) => l.name))
@@ -445,15 +547,23 @@ export function Template() {
         ...base,
         canvasWidth: result.width,
         canvasHeight: result.height,
-        artworkKey: bundledAssetKeyForFile(fileName),
+        artworkKey: localKey ?? bundledAssetKeyForFile(fileName),
         customBackground: true,
         photopea: {
-          assetKey: bundledAssetKeyForFile(fileName),
+          assetKey: localKey ?? bundledAssetKeyForFile(fileName),
           layers: mapped,
           photoBounds: { x: box.x, y: box.y, width: box.width, height: box.height },
           fileName,
         },
-        layoutConfig: { ...base.layoutConfig, photoBox: box, designId: design.id },
+        // §B10: desain hasil upload dicatat di layoutConfig.customDesigns
+        // (beserta mapping-nya) — itulah yang membuat desain muncul di
+        // pemilih desain + generate di semua perangkat.
+        layoutConfig: {
+          ...base.layoutConfig, photoBox: box, designId: design.id,
+          ...(design.custom
+            ? { customDesigns: [...(base.layoutConfig.customDesigns ?? []).filter((c) => c.id !== design.id), { id: design.id, name: design.name, file: design.file, mapping: mapped }] }
+            : {}),
+        },
         updatedAt: new Date().toISOString(),
       }
       setLayers(result.layers)
@@ -465,7 +575,7 @@ export function Template() {
         toast(saveRes.message, 'error')
         return
       }
-      setStatus(`Desain ${designName} (${label}) terpasang — ${result.width}×${result.height}px, ${result.layers.length} layer terbaca, ${Object.keys(mapped).length} token terpetakan & template tersimpan. Master tersimpan di situs, jadi Admin di perangkat lain bisa langsung generate tanpa upload.`)
+      setStatus(`Desain ${designName} (${label}) terpasang — ${result.width}×${result.height}px, ${result.layers.length} layer terbaca, ${Object.keys(mapped).length} token terpetakan & template tersimpan. ${bytesOverride ? 'Master tersimpan di browser ini; deploy ke situs menyusul (~2 menit).' : 'Master tersimpan di situs, jadi Admin di perangkat lain bisa langsung generate tanpa upload.'}`)
       toast(auto ? `Desain ${designName} terpasang otomatis.` : `Desain ${designName} terpasang & tersimpan.`)
     } catch (error) {
       const detail = (error as { detail?: string } | null)?.detail
@@ -477,20 +587,22 @@ export function Template() {
   // Pasang master bawaan untuk desain AKTIF jenis ini (atau desain yang
   // dipilih lewat pemilih desain). Tanpa designId → desain aktif draft.
   const installBundled = async (auto: boolean, designId?: string) => {
-    const design = designById(type, designId) ?? designForTemplate(draft) ?? defaultDesignForType(type)
+    const design = designById(type, designId, draft.layoutConfig) ?? designForTemplate(draft) ?? defaultDesignForType(type, draft.layoutConfig)
     if (!design) { toast('Tidak ada desain untuk jenis ini.', 'error'); return }
     await installDesign(design, draft, auto)
   }
 
   // Pilih desain (pemilih "Pilih desain"): pasang master varian itu dan
   // SIMPAN sebagai desain aktif kategori ini untuk event ini.
-  // Frame Peserta (mesin prototipe): varian hanya definisi warna di kode —
-  // TANPA memasang master; cukup catat designId + simpan.
+  // Frame Peserta bawaan (mesin prototipe): varian hanya definisi warna
+  // di kode — TANPA memasang master; cukup catat designId + simpan.
+  // Frame Peserta HASIL UPLOAD (§B10): pasang master-nya seperti jenis
+  // lain (jalur mesin lama) — designId dicatat installDesign.
   const selectDesign = async (designId: string) => {
-    const design = designById(type, designId)
+    const design = designById(type, designId, draft.layoutConfig)
     if (!design) return
     if (draft.layoutConfig?.hiddenDesigns?.includes(designId)) { toast('Desain ini sedang disembunyikan — pulihkan dulu di Kelola Desain.', 'error'); return }
-    if (type === 'PARTICIPANT_FRAME') {
+    if (type === 'PARTICIPANT_FRAME' && !design.custom) {
       const next: EventTemplate = {
         ...draft,
         layoutConfig: { ...draft.layoutConfig, designId },
@@ -516,7 +628,7 @@ export function Template() {
   }
 
   const renameDesign = async (designId: string) => {
-    const design = designById(type, designId)
+    const design = designById(type, designId, draft.layoutConfig)
     if (!design) return
     const name = renameValue.trim()
     const labels = { ...(draft.layoutConfig?.designLabels ?? {}) }
@@ -547,19 +659,21 @@ export function Template() {
     }
     // Bila desain yang disembunyikan sedang aktif → pasang master desain
     // fallback (default) supaya generate tetap jalan dengan desain itu.
-    // Frame Peserta: tanpa master — cukup alihkan designId ke fallback.
-    if (wasActive && type === 'PARTICIPANT_FRAME') {
-      await persistDesignSettings(base, `Desain "${designLabelFor(designById(type, designId)!, draft.layoutConfig)}" disembunyikan — desain aktif beralih ke "${designLabelFor(fallback, base.layoutConfig)}".`)
-    } else if (wasActive) {
+    // Frame Peserta bawaan (Maroon/Pink): tanpa master — cukup alihkan
+    // designId ke fallback. Desain upload (apa pun jenisnya): pasang
+    // master fallback-nya (§B10).
+    if (wasActive && (type !== 'PARTICIPANT_FRAME' || fallback.custom)) {
       await installDesign(fallback, base, false)
-      setStatus(`Desain "${designLabelFor(designById(type, designId)!, draft.layoutConfig)}" disembunyikan — desain aktif beralih ke "${designLabelFor(fallback, base.layoutConfig)}".`)
+      setStatus(`Desain "${designLabelFor(designById(type, designId, draft.layoutConfig)!, draft.layoutConfig)}" disembunyikan — desain aktif beralih ke "${designLabelFor(fallback, base.layoutConfig)}".`)
+    } else if (wasActive) {
+      await persistDesignSettings(base, `Desain "${designLabelFor(designById(type, designId, draft.layoutConfig)!, draft.layoutConfig)}" disembunyikan — desain aktif beralih ke "${designLabelFor(fallback, base.layoutConfig)}".`)
     } else {
-      await persistDesignSettings(base, `Desain "${designLabelFor(designById(type, designId)!, draft.layoutConfig)}" disembunyikan dari pemilih desain.`)
+      await persistDesignSettings(base, `Desain "${designLabelFor(designById(type, designId, draft.layoutConfig)!, draft.layoutConfig)}" disembunyikan dari pemilih desain.`)
     }
   }
 
   const restoreDesign = async (designId: string) => {
-    const design = designById(type, designId)
+    const design = designById(type, designId, draft.layoutConfig)
     if (!design) return
     const next: EventTemplate = {
       ...draft,
@@ -567,6 +681,79 @@ export function Template() {
       updatedAt: new Date().toISOString(),
     }
     await persistDesignSettings(next, `Desain "${designLabelFor(design, draft.layoutConfig)}" dipulihkan ke pemilih desain.`)
+  }
+
+  // Hapus desain HASIL UPLOAD (§B10): hapus dari opsi template ini +
+  // hapus file master dari situs (backend menolak bila masih dipakai
+  // template lain — file tetap tersimpan untuk template lain, hanya opsi
+  // di template ini yang hilang). Desain bawaan TIDAK punya tombol hapus
+  // (hanya disembunyikan — file master bawaan tidak pernah dihapus fisik).
+  const deleteDesign = async (designId: string) => {
+    const design = designById(type, designId, draft.layoutConfig)
+    if (!design || !design.custom) return
+    setBusy(true)
+    try {
+      const customDesigns = (draft.layoutConfig?.customDesigns ?? []).filter((c) => c.id !== designId)
+      const wasActive = designForTemplate(draft)?.id === designId
+      let hiddenDesigns = [...(draft.layoutConfig?.hiddenDesigns ?? [])]
+      let designIdNext = draft.layoutConfig?.designId
+      let fallback: ReturnType<typeof designById> | undefined
+      if (wasActive) {
+        const remaining = visibleDesignsForType(type, { ...draft.layoutConfig, customDesigns }).filter((d) => d.id !== designId)
+        fallback = remaining[0]
+        if (fallback) designIdNext = fallback.id
+        else {
+          // Tidak ada desain terlihat tersisa — pulihkan desain bawaan
+          // pertama supaya pemilih desain tidak kosong.
+          const firstBuiltIn = designsForType(type)[0]
+          if (firstBuiltIn) {
+            hiddenDesigns = hiddenDesigns.filter((id) => id !== firstBuiltIn.id)
+            designIdNext = firstBuiltIn.id
+          }
+        }
+      }
+      const next: EventTemplate = {
+        ...draft,
+        // Bila desain aktif beralih ke desain upload lain, photopea ikut
+        // direset ke master fallback — kalau tidak, photopea basi (master
+        // desain yang dihapus) diam-diam merender artwork yang salah.
+        ...(wasActive && fallback?.custom
+          ? { photopea: { assetKey: bundledAssetKeyForFile(fallback.file), layers: fallback.mapping ?? {}, fileName: fallback.file } }
+          : {}),
+        layoutConfig: { ...draft.layoutConfig, customDesigns, hiddenDesigns, designId: designIdNext },
+        updatedAt: new Date().toISOString(),
+      }
+      if (wasActive && fallback && (type !== 'PARTICIPANT_FRAME' || fallback.custom)) {
+        // Desain aktif beralih dan fallback butuh master terpasang:
+        // pasang master fallback (bawaan untuk jenis lain, atau reset
+        // photopea untuk desain upload — sudah di `next` di atas) supaya
+        // photopea tidak basi menunjuk master desain yang dihapus.
+        if (fallback.custom) {
+          await persistDesignSettings(next, `Desain "${designLabelFor(design, draft.layoutConfig)}" dihapus — desain aktif beralih ke "${designLabelFor(fallback, next.layoutConfig)}".`)
+        } else {
+          await installDesign(fallback, next, false)
+          setStatus(`Desain "${designLabelFor(design, draft.layoutConfig)}" dihapus — desain aktif beralih ke "${designLabelFor(fallback, next.layoutConfig)}".`)
+        }
+      } else {
+        await persistDesignSettings(next, `Desain "${designLabelFor(design, draft.layoutConfig)}" dihapus dari template ini.`)
+      }
+      // Hapus file dari situs — backend menolak bila masih dipakai
+      // template lain; itu BUKAN kegagalan: opsi di template ini sudah
+      // hilang, file tetap ada untuk template lain.
+      try {
+        await gasDeleteMaster(design.file)
+        setStatus(`Desain "${designLabelFor(design, draft.layoutConfig)}" dihapus — file master ${design.file} juga dihapus dari situs.`)
+        toast('Desain dihapus.')
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : ''
+        if (msg.includes('masih dipakai')) {
+          setStatus(`Desain "${designLabelFor(design, draft.layoutConfig)}" dihapus dari template ini. File master tetap tersimpan di situs karena masih dipakai template lain.`)
+        } else {
+          setStatus(`Desain dihapus dari template ini, tetapi file master ${design.file} gagal dihapus dari situs: ${msg || 'kesalahan tidak dikenal'}.`)
+          toast('File master gagal dihapus dari situs.', 'error')
+        }
+      }
+    } finally { setBusy(false) }
   }
 
   const useSample = () => { void installBundled(false) }
@@ -671,7 +858,9 @@ export function Template() {
     // sebenarnya kurang (lihat testOneBlocker).
     // Frame Peserta (mesin prototipe): tanpa master — cukup 1 peserta
     // approved berfoto; render PNG + PSD lewat mesin baru, lalu unduh.
-    if (type === 'PARTICIPANT_FRAME') {
+    // Desain hasil upload (§B10) memakai jalur lama di bawah (master PSD).
+    const frameDesign = designForTemplate(draft)
+    if (type === 'PARTICIPANT_FRAME' && (!frameDesign || designEngine(frameDesign) === 'proto')) {
       const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
       const withPhoto = approved.filter((r) => r.photos.length).length
       const blocker = testOneBlocker(true, approved.length, withPhoto)
@@ -684,7 +873,7 @@ export function Template() {
         const reg = resolvedReg ?? registration
         const firstPhoto = reg.photos[0]
         if (!firstPhoto?.rawPhotoUrl) throw new Error('Foto peserta tidak bisa dimuat.')
-        const variant = designForTemplate(draft)?.id === 'pink' ? 'pink' : 'maroon'
+        const variant = frameDesign?.id === 'pink' ? 'pink' : 'maroon'
         const testEvent = state.events.find((e) => e.id === eventId) ?? null
         const testPkg = testEvent?.packages.find((p) => p.id === reg.packageId)
         const testFee = testPkg?.price ?? reg.finalAmount ?? reg.originalAmount ?? 0
@@ -763,7 +952,8 @@ export function Template() {
           : []
       // Satu parse master menghasilkan PNG (dirender lokal) + PSD editable;
       // keduanya langsung diunduh sebagai bukti uji berhasil sampai download.
-      const { psdBytes, pngBytes } = await generateDesign(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFileForTemplate(draft)), values, photoList, { fontOverrides: draft.layoutConfig?.layerFonts })
+      // §B10: PSD desain upload disintesis Txt2-nya (seperti mesin prototipe).
+      const { psdBytes, pngBytes } = await generateDesign(await loadMasterBytes(key, draft.photopea?.fileName ?? bundledMasterFileForTemplate(draft)), values, photoList, { fontOverrides: draft.layoutConfig?.layerFonts, ...(designForTemplate(draft)?.custom ? { synthesizeTxt2: true } : {}) })
       const safeName = registration.childFullName.replace(/[^a-z0-9]+/gi, '-')
       setPreview(bytesToDataUrl(pngBytes, 'image/png'))
       downloadDataUrl(bytesToDataUrl(pngBytes, 'image/png'), `uji-${safeName}.png`)
@@ -805,15 +995,38 @@ export function Template() {
           <Card dense>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-semibold text-slate-700">Master Desain</p>
-              {type !== 'PARTICIPANT_FRAME' && (
-                <div className="flex flex-wrap gap-1.5">
-                  <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()}><FileUp size={14} /> Upload PSD</Button>
-                  <Button size="sm" variant="ghost" onClick={useSample} disabled={busy}><FileUp size={14} /> Master Bawaan</Button>
-                  <Button size="sm" onClick={readLayers} disabled={busy || !draft.photopea?.assetKey}>{busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpFromLine size={14} />} Baca Layer</Button>
-                </div>
-              )}
+              <div className="flex flex-wrap gap-1.5">
+                <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()} disabled={busy || uploadingMaster}><FileUp size={14} /> Upload Master PSD</Button>
+                {type !== 'PARTICIPANT_FRAME' && (
+                  <>
+                    <Button size="sm" variant="ghost" onClick={useSample} disabled={busy}><FileUp size={14} /> Master Bawaan</Button>
+                    <Button size="sm" onClick={readLayers} disabled={busy || !draft.photopea?.assetKey}>{busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpFromLine size={14} />} Baca Layer</Button>
+                  </>
+                )}
+              </div>
             </div>
-            <input ref={masterRef} type="file" accept=".psd" hidden onChange={onMaster} />
+            <input ref={masterRef} type="file" accept=".psd" hidden onChange={onUploadMasterFile} />
+            {uploadFile && (
+              <div className="mb-2 rounded-xl border border-brand-200 bg-brand-50/50 p-3">
+                <p className="text-xs font-semibold text-slate-700">Upload master PSD baru</p>
+                <p className="mt-0.5 text-[11px] text-slate-500">{uploadFile.name} · {(uploadFile.size / 1024 / 1024).toFixed(1)} MB · layer sudah terbaca, siap diunggah ke situs.</p>
+                <label className="mt-2 block">
+                  <span className="text-[11px] font-semibold text-slate-600">Nama desain</span>
+                  <Input className="mt-1 w-full" value={uploadName} onChange={(e) => setUploadName(e.target.value)} placeholder="mis. Biru Langit" />
+                </label>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => void confirmUploadMaster()} disabled={uploadingMaster || !uploadName.trim()}>{uploadingMaster ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />} Unggah &amp; Pasang</Button>
+                  <Button size="sm" variant="ghost" onClick={() => { setUploadFile(null); setUploadName('') }} disabled={uploadingMaster}>Batal</Button>
+                </div>
+                <p className="mt-2 text-[10px] leading-relaxed text-slate-400">File PSD di-commit ke situs (lt2/app/public/templates/) dan tercatat sebagai opsi desain baru di template ini. Desain hasil upload di-generate lewat jalur mesin lama (master PSD + pemetaan layer).</p>
+              </div>
+            )}
+            {deployPending && (
+              <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-amber-800">Master {deployPending.file} sedang di-deploy ke situs (~2 menit). Di perangkat ini sudah bisa dipakai; perangkat lain menunggu deploy selesai.</p>
+                <Button size="sm" variant="ghost" onClick={() => void checkDeploy()} disabled={checkingDeploy}>{checkingDeploy ? <Loader2 size={14} className="animate-spin" /> : null} Periksa deploy</Button>
+              </div>
+            )}
             {allDesigns.length > 1 && (
               <label className="mb-2 block">
                 <span className="text-[11px] font-semibold text-slate-600">Pilih desain</span>
@@ -827,23 +1040,32 @@ export function Template() {
             )}
             {type === 'PARTICIPANT_FRAME' ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
-                <p className="text-[11px] leading-relaxed text-slate-500">Mesin prototipe — frame dibuat dari kode (kanvas 1254×1254, persegi, sama dengan template Pink), tanpa master PSD dan tanpa pemetaan token. Varian Maroon/Pink adalah definisi warna; font diatur per unit teks di bawah.</p>
-                <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · mesin baru</p>
+                {activeDesign?.custom ? (
+                  <>
+                    Master: <strong>{activeDesign.file}</strong> <span className="text-xs text-slate-400">(desain upload — jalur mesin lama)</span>
+                    <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
+                    <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">Master hasil upload sudah di-commit ke situs (deploy Pages ~2 menit); di browser ini langsung bisa dipakai generate.</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[11px] leading-relaxed text-slate-500">Mesin prototipe — frame dibuat dari kode (kanvas 1254×1254, persegi, sama dengan template Pink), tanpa master PSD dan tanpa pemetaan token. Varian Maroon/Pink adalah definisi warna; font diatur per unit teks di bawah.</p>
+                    <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · mesin baru</p>
+                  </>
+                )}
               </div>
             ) : (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
                 {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang Master Bawaan.'}
                 <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
-                {/* A2: label jujur — master bawaan tersimpan di situs dan bisa
-                    dipakai generate di perangkat mana pun; master kustom yang
-                    di-upload hanya ada di browser ini (file PSD-nya belum
-                    tersimpan bersama; yang tersimpan ke server hanya pemetaan
-                    layer + layout template). */}
+                {/* A2 (§B10): label jujur — master bawaan tersimpan di situs
+                    dan bisa dipakai generate di perangkat mana pun; master
+                    hasil upload (§B10) juga sudah di-commit ke situs
+                    (deploy Pages ~2 menit), bukan hanya di browser ini. */}
                 {draft.photopea?.assetKey && isBundledAssetKey(draft.photopea.assetKey) ? (
                   <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">Master bawaan tersimpan di situs — Admin di perangkat lain bisa langsung generate tanpa upload.</p>
-                ) : (
-                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">File master PSD hanya tersimpan di browser ini — pemetaan layer &amp; layout tersimpan ke server, tetapi file PSD-nya belum tersimpan bersama.</p>
-                )}
+                ) : draft.photopea?.assetKey ? (
+                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">Master hasil upload sudah di-commit ke situs (deploy Pages ~2 menit); di browser ini langsung bisa dipakai generate.</p>
+                ) : null}
               </div>
             )}
             {status && <p className="mt-2 rounded-lg bg-brand-50 px-3 py-2 text-[11px] text-brand-800">{status}</p>}
@@ -966,7 +1188,7 @@ export function Template() {
           )}
 
           <Fold title="Kelola Desain" summary={`Aktif: ${activeDesignLabel}`}>
-            <p className="text-[10px] leading-relaxed text-slate-400">Ganti nama tampilan atau sembunyikan varian desain kategori ini. Desain yang disembunyikan tidak muncul di pemilih desain, tapi file master-nya tetap tersimpan di situs dan bisa dipulihkan. Bila desain yang sedang aktif disembunyikan, desain aktif beralih otomatis ke desain default.</p>
+            <p className="text-[10px] leading-relaxed text-slate-400">Ganti nama tampilan atau sembunyikan varian desain kategori ini. Desain yang disembunyikan tidak muncul di pemilih desain, tapi file master-nya tetap tersimpan di situs dan bisa dipulihkan. Bila desain yang sedang aktif disembunyikan, desain aktif beralih otomatis ke desain default. Desain hasil upload bisa dihapus (file master-nya ikut dihapus dari situs bila tidak dipakai template lain); desain bawaan hanya bisa disembunyikan.</p>
             <div className="mt-3 space-y-2">
               {allDesigns.map((d) => {
                 const hidden = draft.layoutConfig?.hiddenDesigns?.includes(d.id)
@@ -977,6 +1199,7 @@ export function Template() {
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-700">{label}</p>
                       {isActive && <Badge tone="green">Aktif</Badge>}
+                      {d.custom && <Badge tone="amber">Upload</Badge>}
                       {hidden && <Badge tone="slate">Tersembunyi</Badge>}
                     </div>
                     {renameTarget === d.id ? (
@@ -991,6 +1214,7 @@ export function Template() {
                         {hidden
                           ? <Button size="sm" variant="ghost" onClick={() => void restoreDesign(d.id)} disabled={busy}>Pulihkan</Button>
                           : <Button size="sm" variant="ghost" onClick={() => void hideDesign(d.id)} disabled={busy || visibleDesigns.length <= 1}>Sembunyikan</Button>}
+                        {d.custom && <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(d.id)} disabled={busy}><Trash2 size={14} /> Hapus</Button>}
                       </div>
                     )}
                   </div>
@@ -998,6 +1222,15 @@ export function Template() {
               })}
             </div>
             {allDesigns.length <= 1 && <p className="mt-2 text-[11px] text-slate-400">Kategori ini baru punya satu desain — varian baru nantinya muncul di sini.</p>}
+            <ConfirmDialog
+              open={deleteTarget !== null}
+              title="Hapus desain?"
+              message={deleteTarget ? `Desain "${designLabelFor(designById(type, deleteTarget, draft.layoutConfig) ?? { id: deleteTarget, name: deleteTarget, file: '' }, draft.layoutConfig)}" dihapus dari opsi template ini. File master-nya juga dihapus dari situs bila tidak dipakai template lain.` : ''}
+              confirmLabel="Ya, hapus desain"
+              danger
+              onConfirm={() => { const id = deleteTarget; setDeleteTarget(null); if (id) void deleteDesign(id) }}
+              onClose={() => setDeleteTarget(null)}
+            />
           </Fold>
 
         </div>

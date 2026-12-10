@@ -10,7 +10,7 @@ import {
   saveEditedDesign, FABRIC_HANDLE_SIZE, FABRIC_TOUCH_SIZE,
 } from '../lib/designEdit'
 import { effectiveTemplate, loadRenderSetup, renderRowPng, templateHasMaster } from '../lib/assetGenerator'
-import { designLabelFor, designForTemplate, visibleDesignsForType } from '../assets/masterPsd'
+import { designById, designEngine, designLabelFor, designForTemplate, visibleDesignsForType } from '../assets/masterPsd'
 import { getEvent, padNumber } from '../lib/utils'
 import { fetchPhotoDataUrlTimed, PHOTO_LOAD_TIMEOUT_MS } from '../lib/gasPhoto'
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
@@ -30,11 +30,25 @@ type EditorTab = 'foto' | 'posisi' | 'varian' | 'teks'
 /**
  * Router editor (Fase 1, 2026-12-10): Frame Peserta → mesin prototipe
  * (ProtoFrameEditor); Poster Pemenang → implementasi fusi lama di bawah.
- * Props/perilaku luar tidak berubah.
+ * §B10/D5: Frame Peserta memakai ProtoFrameEditor HANYA bila desain yang
+ * diedit adalah desain bawaan (Maroon/Pink). Desain hasil upload master
+ * PSD dibuka di editor lama — mesin prototipe tidak membaca master, jadi
+ * membuka desain master di sana akan me-render ulang sebagai frame
+ * prototipe saat disimpan. Props/perilaku luar tidak berubah.
  */
 export function FabricDesignEditor(props: FabricDesignEditorProps) {
+  const { state } = useStore()
   if (props.design?.templateType === 'PARTICIPANT_FRAME') {
-    return <ProtoFrameEditor {...props} />
+    const event = getEvent(state.events, props.design.eventId)
+    const template = effectiveTemplate(event, 'PARTICIPANT_FRAME')
+    const editDefaults = resolveEditDefaults(state, props.design)
+    const designId = editDefaults.designId ?? props.design.designId
+    const design = designById('PARTICIPANT_FRAME', designId, template?.layoutConfig)
+      ?? (template ? designForTemplate(template) : undefined)
+    if (!design || designEngine(design) === 'proto') {
+      return <ProtoFrameEditor {...props} />
+    }
+    return <FabricDesignEditorLegacy {...props} />
   }
   return <FabricDesignEditorLegacy {...props} />
 }
@@ -547,7 +561,7 @@ function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEdit
   if (!design) return null
 
   return (
-    <Modal open onClose={onClose} title={`Edit — ${design.title}`} width="max-w-2xl" fillHeight>
+    <Modal open onClose={onClose} title={`Edit — ${design.title}`} fullScreen>
       {!editableType && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Jenis aset ini belum bisa diedit — live-edit v1 hanya untuk Frame Peserta dan Poster Pemenang.</p>
       )}

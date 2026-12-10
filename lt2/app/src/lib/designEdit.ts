@@ -38,7 +38,7 @@ import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Re
 import type { AssetRow } from './assetGenerator'
 import { buildRowsDetailed, effectiveTemplate, generateType, loadRenderSetup, renderRowPng, templateHasMaster } from './assetGenerator'
 import { generateFrameRows } from './protoEngine/generateFrame'
-import { designForTemplate } from '../assets/masterPsd'
+import { designEngine, designForTemplate } from '../assets/masterPsd'
 import { clampPhotoFit, defaultPhotoFit, fittedPhotoRect, minZoomForFit } from './psdEngine'
 import { resolveRegistrationPhotos } from './gasPhoto'
 import { recordAssetEvent } from './assetAudit'
@@ -257,8 +257,13 @@ export const saveEditedDesign = async (
     ...(edit.textOverrides ? { textOverrides: edit.textOverrides } : {}),
     ...(edit.protoDoc ? { protoDoc: edit.protoDoc } : {}),
   }
-  // Frame Peserta: simpan lewat mesin prototipe (tanpa master PSD).
-  if (isFrame) {
+  // Frame Peserta: simpan lewat mesin prototipe BILA desain efektifnya
+  // bawaan (Maroon/Pink). Desain hasil upload master PSD disimpan lewat
+  // generateType (jalur mesin lama) — mesin prototipe tidak membaca master,
+  // jadi menyimpan desain master lewat generateFrameRows akan diam-diam
+  // me-render ulang sebagai frame prototipe (§B10/D5).
+  const editDesign = designForTemplate(templateForEdit)
+  if (isFrame && (!editDesign || designEngine(editDesign) === 'proto')) {
     const { files, failed } = await generateFrameRows(
       templateForEdit, [row], deps.saveDesign, () => {},
       {

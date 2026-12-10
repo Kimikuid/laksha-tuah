@@ -16,7 +16,7 @@
 // memasangnya otomatis saat Frame Peserta dibuka dan belum memakai master
 // kustom lain, lengkap dengan pemetaan layer di bawah ini.
 
-import type { TemplateType } from '../types'
+import type { CustomDesign, TemplateType } from '../types'
 
 export const MASTER_PSD_FILE_NAME = "master-sadar-kamera-v2.psd";
 export const MASTER_PSD_WIDTH = 1254;
@@ -122,6 +122,43 @@ export interface TemplateDesign {
   name: string
   /** Berkas master PSD bawaan di public/templates/. */
   file: string
+  /** true bila desain hasil upload master PSD (layoutConfig.customDesigns),
+   *  bukan desain bawaan dari registry. */
+  custom?: boolean
+  /** Mesin yang memakai desain ini saat generate: 'proto' = mesin prototipe
+   *  baru (Frame Peserta bawaan Maroon/Pink), 'master' = jalur mesin lama
+   *  (generatePsd + master PSD ini). Desain bawaan tanpa engine = 'master'
+   *  (14 tipe lain masih mesin lama); Frame Peserta bawaan = 'proto'. */
+  engine?: 'proto' | 'master'
+  /** Mapping layer master → token untuk desain kustom (dari layoutConfig
+   *  customDesigns.mapping). Kosong = defaultMappingForLayers saat generate. */
+  mapping?: Record<string, string>
+}
+
+/** Desain kustom (hasil upload) sebuah kategori sebagai TemplateDesign.
+ *  Diurutkan setelah desain bawaan — picker menampilkan bawaan dulu. */
+export const customDesignsForType = (layoutConfig?: { customDesigns?: CustomDesign[] }): TemplateDesign[] =>
+  (layoutConfig?.customDesigns ?? []).map((c) => ({
+    id: c.id, name: c.name, file: c.file, custom: true, engine: 'master' as const, mapping: c.mapping,
+  }))
+
+/** true bila desain hasil upload master PSD (bukan bawaan registry). */
+export const isCustomDesign = (design?: TemplateDesign): boolean => !!design?.custom
+
+/** Mesin yang harus dipakai desain ini saat generate. Frame Peserta bawaan
+ *  (Maroon/Pink) memakai mesin prototipe; semua desain lain — termasuk
+ *  desain hasil upload — memakai jalur mesin lama (generatePsd + master). */
+export const designEngine = (design: TemplateDesign): 'proto' | 'master' => {
+  if (design.custom) return 'master'
+  if (design.engine) return design.engine
+  return design.id === 'maroon' || design.id === 'pink' ? 'proto' : 'master'
+}
+
+/** Slug id desain kustom dari nama tampilan: `custom-<slug>`. Aturan yang
+ *  sama dipakai backend `uploadMaster` — bila diubah, ubah di sana juga. */
+export const customDesignIdFromName = (name: string): string => {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'desain'
+  return `custom-${slug}`
 }
 
 /** Daftar varian desain per kategori — desain pertama = default.
@@ -130,8 +167,8 @@ export interface TemplateDesign {
  * designBadgeLabel, dan Kelola Desain. */
 export const TEMPLATE_DESIGNS: Record<TemplateType, TemplateDesign[]> = {
   PARTICIPANT_FRAME: [
-    { id: 'maroon', name: 'Maroon', file: 'master-sadar-kamera-v2.psd' },
-    { id: 'pink', name: 'Pink', file: 'master-frame-peserta-pink.psd' },
+    { id: 'maroon', name: 'Maroon', file: 'master-sadar-kamera-v2.psd', engine: 'proto' },
+    { id: 'pink', name: 'Pink', file: 'master-frame-peserta-pink.psd', engine: 'proto' },
   ],
   WINNER_SINGLE_FRAME: [{ id: 'pemenang', name: 'Pemenang', file: 'master-winner-single-frame.psd' }],
   GRID_20_GOLDEN_TICKET: [{ id: 'golden-ticket', name: 'Golden Ticket', file: 'master-grid-20-golden-ticket.psd' }],
@@ -149,20 +186,24 @@ export const TEMPLATE_DESIGNS: Record<TemplateType, TemplateDesign[]> = {
   CLOSE_BANNER: [{ id: 'penutup', name: 'Penutup', file: 'master-close-banner.psd' }],
 }
 
-/** Semua varian sebuah kategori (termasuk yang disembunyikan). */
-export const designsForType = (type: TemplateType): TemplateDesign[] => TEMPLATE_DESIGNS[type] ?? []
+/** Semua varian sebuah kategori (termasuk yang disembunyikan): desain bawaan
+ *  registry + desain hasil upload dari layoutConfig.customDesigns. */
+export const designsForType = (type: TemplateType, layoutConfig?: { customDesigns?: CustomDesign[] }): TemplateDesign[] => [
+  ...(TEMPLATE_DESIGNS[type] ?? []),
+  ...customDesignsForType(layoutConfig),
+]
 
 /** Desain default sebuah kategori (varian pertama). */
-export const defaultDesignForType = (type: TemplateType): TemplateDesign | undefined => designsForType(type)[0]
+export const defaultDesignForType = (type: TemplateType, layoutConfig?: { customDesigns?: CustomDesign[] }): TemplateDesign | undefined => designsForType(type, layoutConfig)[0]
 
 /** Varian berdasarkan id (undefined bila id tidak dikenal di kategori itu). */
-export const designById = (type: TemplateType, id?: string): TemplateDesign | undefined =>
-  id ? designsForType(type).find((d) => d.id === id) : undefined
+export const designById = (type: TemplateType, id?: string, layoutConfig?: { customDesigns?: CustomDesign[] }): TemplateDesign | undefined =>
+  id ? designsForType(type, layoutConfig).find((d) => d.id === id) : undefined
 
 /** Varian yang masih TERLIHAT di pemilih desain (di luar hiddenDesigns). */
-export const visibleDesignsForType = (type: TemplateType, layoutConfig?: { hiddenDesigns?: string[] }): TemplateDesign[] => {
+export const visibleDesignsForType = (type: TemplateType, layoutConfig?: { hiddenDesigns?: string[]; customDesigns?: CustomDesign[] }): TemplateDesign[] => {
   const hidden = new Set(layoutConfig?.hiddenDesigns ?? [])
-  return designsForType(type).filter((d) => !hidden.has(d.id))
+  return designsForType(type, layoutConfig).filter((d) => !hidden.has(d.id))
 }
 
 /** Nama tampilan varian — override rename Kelola Desain menang atas nama bawaan. */
@@ -175,14 +216,14 @@ export const designLabelFor = (design: TemplateDesign, layoutConfig?: { designLa
  * disembunyikan), fallback ke desain default yang terlihat — generate
  * TIDAK PERNAH gagal karena desain aktif hilang.
  */
-export const designForTemplate = (template: { templateType: TemplateType; layoutConfig?: { designId?: string; hiddenDesigns?: string[] } }): TemplateDesign | undefined => {
+export const designForTemplate = (template: { templateType: TemplateType; layoutConfig?: { designId?: string; hiddenDesigns?: string[]; customDesigns?: CustomDesign[] } }): TemplateDesign | undefined => {
   const visible = visibleDesignsForType(template.templateType, template.layoutConfig)
-  if (!visible.length) return defaultDesignForType(template.templateType)
+  if (!visible.length) return defaultDesignForType(template.templateType, template.layoutConfig)
   return visible.find((d) => d.id === template.layoutConfig?.designId) ?? visible[0]
 }
 
 /** Berkas master PSD untuk varian aktif sebuah baris template (Route A). */
-export const bundledMasterFileForTemplate = (template: { templateType: TemplateType; layoutConfig?: { designId?: string; hiddenDesigns?: string[] } }): string | undefined =>
+export const bundledMasterFileForTemplate = (template: { templateType: TemplateType; layoutConfig?: { designId?: string; hiddenDesigns?: string[]; customDesigns?: CustomDesign[] } }): string | undefined =>
   designForTemplate(template)?.file ?? BUNDLED_MASTER_FILES[template.templateType]
 
 /** Label desain untuk badge hasil generate — tampil hanya bila bukan desain
@@ -197,7 +238,7 @@ export const designBadgeLabel = (type: TemplateType, designId?: string, designLa
 }
 
 /** Nama tampilan varian aktif sebuah baris template (dengan override rename). */
-export const designLabelForTemplate = (template: { templateType: TemplateType; layoutConfig?: { designId?: string; designLabels?: Record<string, string>; hiddenDesigns?: string[] } }): string | undefined => {
+export const designLabelForTemplate = (template: { templateType: TemplateType; layoutConfig?: { designId?: string; designLabels?: Record<string, string>; hiddenDesigns?: string[]; customDesigns?: CustomDesign[] } }): string | undefined => {
   const design = designForTemplate(template)
   return design ? designLabelFor(design, template.layoutConfig) : undefined
 }

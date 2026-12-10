@@ -192,7 +192,7 @@ export function AsetSemua() {
             <div key={item.type} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-slate-800">{TEMPLATE_LABELS[item.type]}</p>
-                <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template ? (item.template.photopea?.assetKey ? (isBundledAssetKey(item.template.photopea.assetKey) ? 'master bawaan' : 'master siap') : 'master bawaan') : 'master belum di-upload'}{designsForType(item.type).length > 1 && item.template ? ` · Desain: ${designLabelForTemplate(item.template)}` : ''}</p>
+                <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template ? (item.template.photopea?.assetKey ? (isBundledAssetKey(item.template.photopea.assetKey) ? 'master bawaan' : 'master siap') : 'master bawaan') : 'master belum di-upload'}{designsForType(item.type, item.template?.layoutConfig).length > 1 && item.template ? ` · Desain: ${designLabelForTemplate(item.template)}` : ''}</p>
               </div>
               <Button size="sm" variant="ghost" onClick={() => runType(item.type)} disabled={!!busy || !item.template || !templateHasMaster(item.template) || !item.rows}><Loader2 size={13} className={busy === item.type ? 'animate-spin' : 'hidden'} /> Generate</Button>
               {zips[item.type]?.length ? <Button size="sm" onClick={async () => downloadTypeZip(item.type, await toZipFiles(zips[item.type]!))}><Package size={13} /> ZIP</Button> : null}

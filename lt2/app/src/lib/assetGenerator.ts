@@ -4,7 +4,7 @@ import { recordAssetEvent } from './assetAudit'
 import { downloadZip, withDpi } from './canvasEngine'
 import { generatePsd, loadMasterPsd, photoBoxOf, readPsdLayers, renderPsdPngFromParsedDetailed, type PsdRenderDetail } from './psdEngine'
 import { generateFrameRows } from './protoEngine/generateFrame'
-import { BUNDLED_MASTER_FILES, bundledAssetKeyForFile, defaultMappingForLayers, designForTemplate, designLabelFor, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
+import { BUNDLED_MASTER_FILES, bundledAssetKeyForFile, defaultMappingForLayers, designEngine, designForTemplate, designLabelFor, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { defaultLayout, dims } from '../data/seed'
 import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
 
@@ -90,7 +90,7 @@ export const TEMPLATE_LABELS: Record<TemplateType, string> = {
   CLOSE_BANNER: 'Banner Penutup',
 }
 
-const valuesOf = (reg: Registration, state: AppState, title: string): Record<string, string> => {
+export const valuesOf = (reg: Registration, state: AppState, title: string): Record<string, string> => {
   // Biaya daftar = harga paket yang dibeli (format master: "20rbu");
   // bila paket tidak ditemukan, pakai jumlah yang dibayar peserta.
   const pkg = getEvent(state.events, reg.eventId)?.packages.find((p) => p.id === reg.packageId)
@@ -354,7 +354,15 @@ export const loadRenderSetup = async (template: EventTemplate): Promise<RenderSe
   // Master kustom (assetKey bukan 'bundled:') tetap menang atas varian.
   const design = designForTemplate(template)
   const bundledFile = design?.file ?? BUNDLED_MASTER_FILES[template.templateType]
-  const customKey = template.photopea?.assetKey && !isBundledAssetKey(template.photopea.assetKey)
+  // §B10: photopea lokal hanya boleh menang bila memang master desain
+  // AKTIF (nama file-nya sama) — ATAU bila desain aktif bukan desain
+  // kustom (perilaku lama: master lokal hasil upload manual menang atas
+  // varian bawaan). Tanpa guard ini, photopea basi (master desain kustom
+  // yang sudah dihapus/disembunyikan) diam-diam merender artwork yang
+  // salah untuk desain aktif lain.
+  const photopeaMatchesDesign = !template.photopea?.fileName || template.photopea.fileName === design?.file
+  const photopeaUsable = photopeaMatchesDesign || !design?.custom
+  const customKey = photopeaUsable && template.photopea?.assetKey && !isBundledAssetKey(template.photopea.assetKey)
     ? template.photopea.assetKey
     : undefined
   const masterKey = customKey ?? (bundledFile ? bundledAssetKeyForFile(bundledFile) : undefined)
@@ -378,8 +386,13 @@ export const loadRenderSetup = async (template: EventTemplate): Promise<RenderSe
   // (dibuat sebelum token usia/domisili/biaya_daftar ada) tidak membuat
   // layer data pribadi itu dikosongkan — yang tersimpan tetap menang bila
   // memetakan token yang sama ke layer lain (master kustom).
+  // §B10: mapping desain kustom aktif (layoutConfig.customDesigns) duduk
+  // di antara default dan photopea — photopea tetap paling menang karena
+  // itu mapping hasil instalasi manual Owner di Designer. Pemetaan
+  // photopea BASI (master desain lain) diabaikan bila desain aktif
+  // adalah desain kustom yang file-nya berbeda.
   const defaultMapping = defaultMappingForLayers(readPsdLayers(masterBytes).layers.map((l) => l.name))
-  const mapping = { ...defaultMapping, ...(template.photopea?.layers ?? {}) }
+  const mapping = { ...defaultMapping, ...(design?.mapping ?? {}), ...(photopeaUsable ? (template.photopea?.layers ?? {}) : {}) }
   const slots = photoSlots({ ...template, photopea: { assetKey: masterKey, layers: mapping } })
   const firstLayer = slots.find((s) => s.layer)?.layer
   return {
@@ -415,11 +428,20 @@ export const generateType = async (
   // Fase 1 (2026-12-10): Frame Peserta memakai mesin prototipe
   // (generateFrameRows) — tanpa master PSD, tanpa loadRenderSetup.
   // 14 jenis lain tetap jalur lama di bawah.
+  // §B10 (sinkron, 2026-12-10): mesin prototipe HANYA untuk desain bawaan
+  // Maroon/Pink. Desain hasil upload master PSD dirutekan ke jalur mesin
+  // lama di bawah — mesin baru dibangun dari kode dan tidak membaca master
+  // PSD, jadi generate dari master upload hanya bisa lewat generatePsd +
+  // master itu + mapping-nya. loadRenderSetup menurunkan master dari
+  // desain aktif (designForTemplate), bukan dari photopea saja.
   if (template.templateType === 'PARTICIPANT_FRAME') {
-    return generateFrameRows(template, rows, onSave, onProgress, {
-      ...opts,
-      eventLabel: `Event Ke-${template.eventId}`,
-    })
+    const activeDesign = designForTemplate(template)
+    if (activeDesign && designEngine(activeDesign) === 'proto') {
+      return generateFrameRows(template, rows, onSave, onProgress, {
+        ...opts,
+        eventLabel: `Event Ke-${template.eventId}`,
+      })
+    }
   }
   const actor = opts.actor ?? 'staf'
   const setup = await loadRenderSetup(template)
@@ -497,6 +519,10 @@ export const generateType = async (
   // berhasil; begitu jadi, desain yang sama disimpan ulang dengan psdKey.
   // A11: tidak lagi fire-and-forget tanpa jejak — tiap hasil PSD dicatat,
   // dan statusnya ditulis kembali ke desain (pending → ready/failed).
+  // §B10: PSD jalur frame kustom disintesis Txt2-nya supaya teksnya bisa
+  // diedit di Procraft/Photopea seperti PSD mesin prototipe; jalur lama
+  // lain tidak berubah (tetap invalidateTextLayers:true).
+  const synthesizeTxt2 = template.templateType === 'PARTICIPANT_FRAME' && !!designForTemplate(template)?.custom
   const psdPending = designByRow.some((d) => !!d)
   if (psdPending) {
     void (async () => {
@@ -507,7 +533,7 @@ export const generateType = async (
         try {
           const { values } = buildPsdValues(row, mapping)
           const photos = buildPsdPhotos(row, slots)
-          const psdBytes = await generatePsd(masterBytes, values, photos, { fontOverrides: template.layoutConfig?.layerFonts })
+          const psdBytes = await generatePsd(masterBytes, values, photos, { fontOverrides: template.layoutConfig?.layerFonts, synthesizeTxt2 })
           const psdDataUrl = bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop')
           const psdKey = await saveArtwork(new Blob([psdBytes], { type: 'image/vnd.adobe.photoshop' }), psdDataUrl)
           saveGeneratedDesignMeta({

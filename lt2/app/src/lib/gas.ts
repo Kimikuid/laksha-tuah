@@ -421,3 +421,43 @@ export const gasDeleteFont = async (family: string): Promise<{ message: string }
     { family },
     { withSession: true },
   )
+
+// --- Master PSD (desain hasil upload, §B10) ---
+
+/** Desain master hasil upload seperti yang dikembalikan backend. */
+export interface UploadedMasterDesign {
+  id: string
+  name: string
+  file: string
+}
+
+/**
+ * Unggah master PSD (uploadMaster — Owner saja, butuh sesi). Backend
+ * memvalidasi (PSD asli `8BPS`, maks 20 MB) lalu men-commit file ke
+ * `lt2/app/public/templates/` dan mengembalikan id desain (`custom-<slug>`)
+ * + URL Pages-nya. File baru tersedia di semua perangkat setelah deploy
+ * Pages (~2 menit) — status 'pending' sampai saat itu; frontend mencatat
+ * varian di layoutConfig.customDesigns dan menyimpan byte-nya lokal
+ * supaya perangkat pengunggah bisa langsung memakai.
+ */
+export const gasUploadMaster = async (
+  fileName: string,
+  designName: string,
+  templateType: string,
+  base64: string,
+): Promise<{ design: UploadedMasterDesign; pagesUrl: string; status: string }> =>
+  gas<{ design: UploadedMasterDesign; pagesUrl: string; status: string }>(
+    'uploadMaster',
+    { fileName, designName, templateType, base64 },
+    { withSession: true },
+  )
+
+/** Hapus master PSD hasil upload (deleteMaster — Owner saja, butuh sesi).
+ *  Backend menolak bila file masih dipakai template mana pun; file master
+ *  bawaan tidak bisa dihapus lewat jalur ini. */
+export const gasDeleteMaster = async (fileName: string): Promise<{ message: string }> =>
+  gas<{ message: string }>(
+    'deleteMaster',
+    { fileName },
+    { withSession: true },
+  )

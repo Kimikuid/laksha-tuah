@@ -1813,14 +1813,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     saveTemplate: (template) => {
       // A2: template ikut dicerminkan ke server (tabel Templates,
       // layoutConfig sebagai JSON) — bukan hanya lokal.
+      // §B10/D4: pencocokan lokal berdasarkan `id` dulu (bukan
+      // templateType) — Event Ke-1 punya DUA baris PARTICIPANT_FRAME
+      // (baris asli + baris warisan PARTICIPANT_FRAME_PINK); cocok per
+      // tipe menimpa keduanya secara lokal sementara server hanya
+      // memperbarui baris ber-id cocok, sehingga hidrasi berikutnya
+      // mengembalikan baris warisan. Bila id tidak ditemukan (baris
+      // sintetis/bundled), baru cocok per tipe, lalu append.
       const applyLocal = () => {
         setState((s) => ({
           ...s,
           events: s.events.map((e) => e.id !== template.eventId ? e : {
             ...e,
-            templates: e.templates.some((t) => t.templateType === template.templateType)
-              ? e.templates.map((t) => (t.templateType === template.templateType ? template : t))
-              : [...e.templates, template],
+            templates: e.templates.some((t) => t.id === template.id)
+              ? e.templates.map((t) => (t.id === template.id ? template : t))
+              : e.templates.some((t) => t.templateType === template.templateType)
+                ? e.templates.map((t) => (t.templateType === template.templateType ? template : t))
+                : [...e.templates, template],
           }),
         }))
       }

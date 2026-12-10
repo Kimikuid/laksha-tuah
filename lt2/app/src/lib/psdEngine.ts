@@ -1,5 +1,6 @@
 import { readPsd, writePsd, type Layer, type Psd } from 'ag-psd'
 import type { PhotoFit } from '../types'
+import { synthesizeTxt2 } from './protoEngine/txt2'
 import {
   BUILTIN_FONT_FILES,
   ensureFontLoaded,
@@ -663,7 +664,18 @@ export const generatePsd = async (
   bytes: ArrayBuffer,
   values: PsdValues,
   photos: PsdPhoto[] = [],
-  opts: { fontOverrides?: Record<string, string> } = {},
+  opts: {
+    fontOverrides?: Record<string, string>
+    /** §B10: true → sintesis blok Txt2 per layer teks (seperti mesin
+     *  prototipe) dan tulis TANPA invalidateTextLayers, supaya teks PSD
+     *  hasil generate bisa diedit di Procraft/Photopea. Hanya dipakai
+     *  jalur frame kustom (desain hasil upload master PSD). Jalur lama
+     *  lain tetap invalidateTextLayers:true (perilaku lama, aman).
+     *  AMAN untuk master frame: engine lt2 tidak memakai warp Txt2
+     *  (teks melengkung dikerjakan per huruf, psdEngine.ts:135) — flag
+     *  lama hanya membuang Txt2 yang tidak ada di master. */
+    synthesizeTxt2?: boolean
+  } = {},
 ): Promise<ArrayBuffer> => {
   // v4: font master harus terdaftar SEBELUM huruf arc digambar ke kanvas
   // (arcLetterCanvas) — kalau tidak, huruf render dengan font pengganti.
@@ -778,6 +790,19 @@ export const generatePsd = async (
     parent.splice(index + 1, 0, replacement)
   }
 
+  if (opts.synthesizeTxt2) {
+    // §B10: sintesis Txt2 SETELAH semua mutasi teks selesai (seperti
+    // mesin prototipe) — tulis tanpa invalidateTextLayers supaya blok
+    // Txt2 yang baru dibuat tidak dibuang lagi.
+    const synth = (layers: Layer[] | undefined) => {
+      for (const layer of layers ?? []) {
+        if (layer.children) synth(layer.children)
+        else if (layer.text) layer.engineData = synthesizeTxt2(layer.text)
+      }
+    }
+    synth(psd.children)
+    return writePsd(psd, {})
+  }
   return writePsd(psd, { invalidateTextLayers: true })
 }
 
@@ -1820,8 +1845,8 @@ export const generateDesign = async (
   bytes: ArrayBuffer,
   values: PsdValues,
   photos: PsdPhoto[] = [],
-  opts: { fontOverrides?: Record<string, string> } = {},
+  opts: { fontOverrides?: Record<string, string>; synthesizeTxt2?: boolean } = {},
 ): Promise<{ psdBytes: ArrayBuffer; pngBytes: ArrayBuffer }> => ({
   psdBytes: await generatePsd(bytes, values, photos, opts),
-  pngBytes: dataUrlToBytes(await renderPsdPng(bytes, values, photos, opts)),
+  pngBytes: dataUrlToBytes(await renderPsdPng(bytes, values, photos, { fontOverrides: opts.fontOverrides })),
 })

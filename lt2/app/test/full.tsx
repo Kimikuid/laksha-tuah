@@ -32,7 +32,7 @@ import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesi
 import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
 import { buildFinance, costItemTotal } from '../src/lib/finance'
 import { buildSectionCsv } from '../src/lib/exportData'
-import { buildRows, buildRowsDetailed, effectiveTemplate, generateType, templateHasMaster } from '../src/lib/assetGenerator'
+import { buildRows, buildRowsDetailed, effectiveTemplate, generateType, loadRenderSetup, templateHasMaster } from '../src/lib/assetGenerator'
 import { clampPhotoFit, defaultPhotoFit, buildEditRow, saveEditedDesign, resolveEditDefaults, dragFitDelta, renderDesignPreview } from '../src/lib/designEdit'
 import * as designEditLib from '../src/lib/designEdit'
 import { GeneratedThumb } from '../src/components/GeneratedThumb'
@@ -47,7 +47,7 @@ import { frameInputFromRow } from '../src/lib/protoEngine/generateFrame'
 import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderStack, unitObjs } from '../src/lib/protoEngine/layerModel'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
-import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledFileFromKey, defaultMappingForLayers, isBundledAssetKey, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
+import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledFileFromKey, customDesignIdFromName, defaultMappingForLayers, designEngine, isBundledAssetKey, isCustomDesign, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, EventTemplate, GeneratedDesign, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
@@ -5607,6 +5607,188 @@ test('defaultLayout: Frame Peserta mesin prototipe (kotak foto 1254×1254)', () 
   // Varian Maroon/Pink kini definisi warna di kode (bukan slot master):
   // satu photoBox untuk semua varian — 130,281,525×657 dalam %.
   assert.deepEqual(defaultLayout('PARTICIPANT_FRAME').photoBox, { x: 10.4, y: 22.4, width: 41.9, height: 52.4, shape: 'RECT' })
+})
+
+// --- Sinkronisasi Template ↔ Generate ↔ Editor (§B10, 2026-12-10) ---
+// Regresi laporan user "Gak singkron": (1) editor harus full-screen,
+// (2) generate harus mengikuti desain aktif Template Designer,
+// (3) master PSD hasil upload harus menjadi opsi desain bersama,
+// (4) desain upload harus bisa dihapus (bawaan hanya disembunyikan).
+
+const customFrameLayout = () => ({
+  photoBox: { x: 10.4, y: 22.4, width: 41.9, height: 52.4, shape: 'RECT' as const },
+  texts: [],
+  designId: 'custom-biru',
+  customDesigns: [{ id: 'custom-biru', name: 'Biru Langit', file: 'master-frame-peserta-pink.psd', mapping: defaultMappingForLayers(readPsdLayers(pinkBytes).layers.map((l) => l.name)) }],
+})
+
+test('sinkron §B10: desain kustom muncul di registry + aktif + fallback bila disembunyikan', () => {
+  const lc = customFrameLayout()
+  assert.deepEqual(designsForType('PARTICIPANT_FRAME', lc).map((d) => d.id), ['maroon', 'pink', 'custom-biru'])
+  const custom = designById('PARTICIPANT_FRAME', 'custom-biru', lc)!
+  assert.equal(isCustomDesign(custom), true)
+  assert.equal(custom.file, 'master-frame-peserta-pink.psd')
+  assert.equal(designById('PARTICIPANT_FRAME', 'custom-biru'), undefined, 'tanpa layoutConfig, desain kustom tidak dikenal')
+  const base = { templateType: 'PARTICIPANT_FRAME' as const, layoutConfig: lc }
+  assert.equal(designForTemplate(base)?.id, 'custom-biru')
+  assert.equal(designLabelFor(custom, lc), 'Biru Langit')
+  // Disembunyikan → fallback Maroon; dipulihkan → aktif lagi.
+  assert.equal(designForTemplate({ ...base, layoutConfig: { ...lc, hiddenDesigns: ['custom-biru'] } })?.id, 'maroon')
+  assert.deepEqual(visibleDesignsForType('PARTICIPANT_FRAME', { ...lc, hiddenDesigns: ['custom-biru'] }).map((d) => d.id), ['maroon', 'pink'])
+})
+
+test('sinkron §B10: designEngine — Maroon/Pink mesin prototipe, desain upload + jenis lain mesin lama', () => {
+  assert.equal(designEngine(designById('PARTICIPANT_FRAME', 'maroon')!), 'proto')
+  assert.equal(designEngine(designById('PARTICIPANT_FRAME', 'pink')!), 'proto')
+  assert.equal(designEngine(designById('PARTICIPANT_FRAME', 'custom-biru', customFrameLayout())!), 'master')
+  assert.equal(designEngine(designById('WINNER_SINGLE_FRAME', 'pemenang')!), 'master')
+  assert.equal(customDesignIdFromName('Biru Langit'), 'custom-biru-langit')
+  assert.equal(customDesignIdFromName('A & B!'), 'custom-a-b')
+  assert.equal(customDesignIdFromName('!!!'), 'custom-desain')
+})
+
+test('sinkron §B10: generateType Pink memakai mesin prototipe — tanpa fetch master', async () => {
+  // Bukti routing: fetch apa pun harus gagal bila dipanggil — jalur lama
+  // (loadRenderSetup) pasti fetch master; jalur prototipe tidak.
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => { throw new Error('fetch tidak boleh dipanggil jalur prototipe') }
+  try {
+    resetDemo()
+    const s = store.state
+    const cinta = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+    const stored = effectiveTemplate(s.events.find((e) => e.id === 3), 'PARTICIPANT_FRAME')!
+    const template = { ...stored, layoutConfig: { ...stored.layoutConfig, designId: 'pink' } }
+    const rows = buildRowsDetailed(s, 3, 'PARTICIPANT_FRAME').rows
+    const row = rows.find((r) => r.registrationId === cinta.id)!
+    const saved: GeneratedDesign[] = []
+    const res = await generateType(template, [row], (d) => { saved.push(d); act(() => store.saveGeneratedDesign(d)) }, () => {}, { actor: 'penguji' })
+    assert.deepEqual(res.failed, [], 'generate Pink tidak boleh gagal tanpa fetch master')
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].designId, 'pink')
+    assert.equal(saved[0].designLabel, 'Pink')
+    await waitForDesignPsd(saved[0].id)
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
+test('sinkron §B10: generateType Maroon memakai mesin prototipe — tanpa fetch master', async () => {
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => { throw new Error('fetch tidak boleh dipanggil jalur prototipe') }
+  try {
+    resetDemo()
+    const s = store.state
+    const cinta = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+    const stored = effectiveTemplate(s.events.find((e) => e.id === 3), 'PARTICIPANT_FRAME')!
+    const template = { ...stored, layoutConfig: { ...stored.layoutConfig, designId: 'maroon' } }
+    const rows = buildRowsDetailed(s, 3, 'PARTICIPANT_FRAME').rows
+    const row = rows.find((r) => r.registrationId === cinta.id)!
+    const saved: GeneratedDesign[] = []
+    const res = await generateType(template, [row], (d) => { saved.push(d); act(() => store.saveGeneratedDesign(d)) }, () => {}, { actor: 'penguji' })
+    assert.deepEqual(res.failed, [], 'generate Maroon tidak boleh gagal tanpa fetch master')
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].designId, 'maroon')
+    await waitForDesignPsd(saved[0].id)
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+  }
+})
+
+test('sinkron §B10: generateType desain kustom memakai master upload (jalur lama) + PSD ber-Txt2', async () => {
+  await withMasterFetch(async () => {
+    resetDemo()
+    const s = store.state
+    const cinta = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+    const stored = effectiveTemplate(s.events.find((e) => e.id === 3), 'PARTICIPANT_FRAME')!
+    // Desain aktif = hasil upload (file master Pink sebagai pengganti
+    // file upload), TANPA photopea — master harus turun dari desain.
+    const template: EventTemplate = {
+      ...stored,
+      photopea: undefined,
+      layoutConfig: { ...stored.layoutConfig, ...customFrameLayout() },
+    }
+    const rows = buildRowsDetailed(s, 3, 'PARTICIPANT_FRAME').rows
+    const row = rows.find((r) => r.registrationId === cinta.id)!
+    const saved: GeneratedDesign[] = []
+    const res = await generateType(template, [row], (d) => { saved.push(d); act(() => store.saveGeneratedDesign(d)) }, () => {}, { actor: 'penguji' })
+    assert.deepEqual(res.failed, [], 'generate desain kustom tidak boleh gagal')
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].designId, 'custom-biru')
+    assert.equal(saved[0].designLabel, 'Biru Langit')
+    const ready = await waitForDesignPsd(saved[0].id)
+    assert.equal(ready.psdStatus, 'ready')
+    assert.ok(ready.psdKey, 'psdKey harus terisi')
+    // PSD hasil jalur master-upload harus punya Txt2 (teks bisa diedit
+    // di Procraft/Photopea seperti PSD mesin prototipe).
+    const psdDataUrl = await resolveArtwork(ready.psdKey)
+    assert.ok(psdDataUrl?.startsWith('data:image/vnd.adobe.photoshop;base64,'), 'PSD harus tersimpan sebagai data URL')
+    const psdBytes = Buffer.from(psdDataUrl!.split(',')[1], 'base64')
+    const psdBuffer = psdBytes.buffer.slice(psdBytes.byteOffset, psdBytes.byteOffset + psdBytes.byteLength) as ArrayBuffer
+    const psd = readPsd(psdBuffer)
+    const nameLayer = (psd.children ?? []).find((l) => l.name === 'nama_anak')
+    assert.ok(nameLayer?.text, 'layer nama_anak harus ada sebagai teks')
+    assert.equal(nameLayer!.text!.text, 'Cinta Aulia', 'nilai teks harus data asli pendaftar')
+    assert.ok((nameLayer as unknown as { engineData?: string }).engineData, 'layer teks harus punya Txt2 (engineData)')
+  })
+})
+
+test('sinkron §B10: loadRenderSetup mengabaikan photopea basi untuk desain kustom lain', async () => {
+  await withMasterFetch(async () => {
+    const s = demoState()
+    const stored = effectiveTemplate(s.events.find((e) => e.id === 3), 'PARTICIPANT_FRAME')!
+    // photopea menunjuk master desain LAIN (lokal, file berbeda) sementara
+    // desain aktif adalah custom-biru — master yang dipakai harus file
+    // desain aktif, bukan photopea basi.
+    const template: EventTemplate = {
+      ...stored,
+      photopea: { assetKey: 'kunci-lokal-desain-lain', layers: { nama_anak: 'layer_salah' }, fileName: 'master-lain.psd' },
+      layoutConfig: { ...stored.layoutConfig, ...customFrameLayout() },
+    }
+    const setup = await loadRenderSetup(template)
+    assert.equal(setup.designId, 'custom-biru')
+    assert.equal(setup.mapping.nama_anak, 'nama_anak', 'pemetaan photopea basi tidak boleh menang atas mapping desain')
+    assert.ok(setup.masterBytes.byteLength > 0, 'master desain aktif harus termuat')
+  })
+})
+
+test('sinkron §B10: saveTemplate mencocokkan baris per id (bukan per tipe)', () => {
+  const s = demoState()
+  const event = s.events.find((e) => e.id === 3)!
+  const frame = event.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
+  // Replika live Event Ke-1: baris warisan PARTICIPANT_FRAME_PINK
+  // (id berbeda, tipe sama setelah hidrasi).
+  const legacy: EventTemplate = { ...frame, id: 'tpl_legacy_pink', layoutConfig: { ...frame.layoutConfig, designId: 'maroon' } }
+  const withLegacy: AppState = { ...s, events: s.events.map((e) => (e.id === event.id ? { ...e, templates: [...e.templates, legacy] } : e)) }
+  remountWith(withLegacy)
+  const updated: EventTemplate = { ...frame, layoutConfig: { ...frame.layoutConfig, designId: 'pink' } }
+  let res: { ok: boolean } | undefined
+  act(() => { res = store.saveTemplate(updated) as { ok: boolean } })
+  assert.equal(res!.ok, true)
+  const after = store.state.events.find((e) => e.id === event.id)!.templates.filter((t) => t.templateType === 'PARTICIPANT_FRAME')
+  assert.equal(after.length, 2, 'baris warisan harus tetap ada (tidak tertimpa)')
+  assert.equal(after.find((t) => t.id === frame.id)?.layoutConfig.designId, 'pink')
+  assert.equal(after.find((t) => t.id === 'tpl_legacy_pink')?.layoutConfig.designId, 'maroon', 'baris warisan tidak boleh ikut berubah')
+})
+
+test('sinkron §B10: Modal fullScreen menutupi seluruh layar (h-[100dvh], tanpa radius)', () => {
+  let renderer: any
+  act(() => {
+    renderer = TR.create(<Modal open onClose={() => {}} title="Edit — X" fullScreen>Isi editor</Modal>, { createNodeMock: testNodeMock })
+  })
+  const dialog = renderer.root.findByProps({ role: 'dialog' })
+  const cls = String(dialog.props.className ?? '')
+  assert.ok(cls.includes('h-[100dvh]'), `panel full-screen harus h-[100dvh], dapat: ${cls}`)
+  assert.ok(cls.includes('max-w-none'), 'panel full-screen tidak boleh dibatasi lebar')
+  assert.ok(cls.includes('rounded-none'), 'panel full-screen tanpa radius')
+  act(() => renderer.unmount())
+  // Modal biasa tidak berubah: tetap max-w + radius.
+  let plain: any
+  act(() => {
+    plain = TR.create(<Modal open onClose={() => {}} title="Hapus?">Isi</Modal>, { createNodeMock: testNodeMock })
+  })
+  const plainCls = String(plain.root.findByProps({ role: 'dialog' }).props.className ?? '')
+  assert.ok(plainCls.includes('rounded-t-[1.75rem]'), 'modal biasa tetap ber-radius')
+  act(() => plain.unmount())
 })
 
 // --- effectiveTemplate: event lama tanpa baris frame (Route A) ---
