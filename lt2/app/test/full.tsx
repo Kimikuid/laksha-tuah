@@ -38,7 +38,7 @@ import * as designEditLib from '../src/lib/designEdit'
 import { GeneratedThumb } from '../src/components/GeneratedThumb'
 import { FabricDesignEditor } from '../src/components/FabricDesignEditor'
 import * as fabricModule from 'fabric'
-import { buildProtoFrame, applyFrameVariant, setFramePhoto, fitFramePhoto, minZoomPctFor, setPhotoZoomPct, photoZoomPct } from '../src/lib/protoEngine/frameDesign'
+import { buildProtoFrame, applyFrameVariant, setFramePhoto, fitFramePhoto, minZoomPctFor, setPhotoZoomPct, photoZoomPct, fitTextToOneLine } from '../src/lib/protoEngine/frameDesign'
 import { buildProtoPsd } from '../src/lib/protoEngine/psdWriter'
 import { loadPhotoImage, createProtoFrame, minZoomForPhoto } from '../src/lib/protoEngine/render'
 import { importPsdToFrame } from '../src/lib/protoEngine/importPsd'
@@ -1782,6 +1782,53 @@ test('proto-engine: panel info — buildProtoFrame menaruh teks info + kartu dat
   assert.equal(h2.igValue.text, 'DM INSTAGRAM\n@lakshaphotocontest', 'tanpa info: IG resmi tetap tampil')
   assert.equal(h2.dataUsia.text, 'Usia : -', 'tanpa info: usia "-"')
   assert.equal(h2.dataDomisili.text, 'Domisili : -', 'tanpa info: domisili "-"')
+})
+
+test('proto-engine: nilai biaya panjang dikecilkan sampai satu baris (regresi: "Biaya Daftar" menabrak strip footer di preview Designer)', () => {
+  // Fake Textbox minimal yang meniru perilaku wrap Fabric: lebar dihitung
+  // dari jumlah karakter × fontSize × 0,6 (faktor yang sama dipakai stub
+  // fabric test untuk estimasi lebar). Stub sungguhan tidak mensimulasikan
+  // wrap (hanya split '\n'), jadi perilaku wrap diuji di sini lewat fake;
+  // bukti piksel dengan font Baloo 2 asli ada di harness
+  // tools/fix-biaya-preview (Node + @napi-rs/canvas: "Biaya Daftar"
+  // 120px → 2 baris, bawah 1247,2 menabrak strip y 1174; sesudah
+  // perbaikan 88px → 1 baris, bawah 1075,4).
+  const makeBox = (text: string, fontSize: number, width: number): any => ({
+    text, fontSize, width, height: 0, textLines: [''],
+    set(k: string, v: unknown) { (this as any)[k] = v; return this },
+    initDimensions() {
+      // Bungkus per kata seperti Fabric Textbox (breakWords false).
+      const charW = (this.fontSize as number) * 0.6
+      const lines: string[] = []
+      let cur = ''
+      for (const word of String(this.text).split(' ')) {
+        const next = cur ? `${cur} ${word}` : word
+        if (next.length * charW > (this.width as number) && cur) { lines.push(cur); cur = word } else { cur = next }
+      }
+      if (cur) lines.push(cur)
+      this.textLines = lines
+      this.height = (this.fontSize as number) * 1.13 * lines.length
+      return this
+    },
+  })
+  const box = makeBox('Biaya Daftar', 120, 525)
+  box.initDimensions()
+  assert.equal(box.textLines.length, 2, 'pra-kondisi: "Biaya Daftar" 120px meluber 2 baris di kotak 525px')
+  fitTextToOneLine(box)
+  assert.equal(box.textLines.length, 1, 'biaya harus satu baris')
+  assert.ok(box.fontSize < 120 && box.fontSize >= 56, `font mengecil tapi di atas lantai 56 (dapat ${box.fontSize})`)
+  assert.ok(976 + box.height < 1174, 'bawah nilai biaya harus di atas strip footer (y 1174)')
+  // Nilai pendek tidak berubah.
+  const short = makeBox('185rbu', 120, 525)
+  short.initDimensions()
+  fitTextToOneLine(short)
+  assert.equal(short.fontSize, 120, 'biaya asli pendek tetap 120px')
+  assert.equal(short.textLines.length, 1)
+  // Lantai: teks yang mustahil muat tidak membuat loop selamanya.
+  const impossible = makeBox('Biaya Daftar Pendaftaran Peserta Anak', 120, 525)
+  impossible.initDimensions()
+  fitTextToOneLine(impossible)
+  assert.equal(impossible.fontSize, 56, 'berhenti di lantai 56px')
 })
 
 test('proto-engine: panel info — PSD: teks info Txt2 + round-trip impor', async () => {

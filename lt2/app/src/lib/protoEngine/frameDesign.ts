@@ -238,6 +238,28 @@ const infoFont = (unit: FrameTextUnit, kind: 'header' | 'value', layerFonts?: Re
  * ENGINE-REPLACE.md; koordinat ditulis inline di buildProtoFrame. */
 
 /**
+ * Kecilkan fontSize sebuah Textbox sampai teksnya muat SATU baris dalam
+ * lebar kotaknya (dipakai nilai biaya — lihat komentar di biayaValue).
+ * initDimensions() dipanggil eksplisit sesudah tiap set() supaya
+ * textLines terhitung ulang (Fabric sungguhan maupun stub test).
+ * Berhenti di lantai minSize dan dibatasi iterasinya — tidak pernah
+ * throw dan tidak pernah loop selamanya bila textLines tidak berubah.
+ */
+export const fitTextToOneLine = (
+  box: fabric.Textbox,
+  minSize = 56,
+  step = 8,
+): void => {
+  const lines = () => (box.textLines?.length ?? 1)
+  let guard = 0
+  while (lines() > 1 && (box.fontSize ?? 0) > minSize && guard < 16) {
+    box.set('fontSize', Math.max(minSize, (box.fontSize ?? minSize) - step))
+    box.initDimensions()
+    guard++
+  }
+}
+
+/**
  * Bangun objek-objek frame di kanvas yang diberikan (foto belum dimuat —
  * pakai setFramePhoto setelah gambar siap). Kanvas dibuat pemanggil
  * (browser: elemen <canvas> nyata; Node/test: stub fabric).
@@ -407,6 +429,16 @@ export const buildProtoFrame = (canvas: fabric.Canvas, input: FrameInput): Proto
     fontFamily: infoFont('biaya', 'value', layerFonts), fontWeight: 800, fontSize: 120, fill: variant.script,
     lineHeight: 1.0,
   })
+  // Nilai biaya HARUS satu baris: label generik preview Designer
+  // ("Biaya Daftar", 12 karakter) pada 120px meluber jadi 2 baris di
+  // kotak 525px — baris ke-2 (y ~1111–1247) menabrak blok IG (1093–1164)
+  // dan strip footer (1174–1254, z-order di atas biaya), sehingga tampak
+  // "terpotong setengah huruf" di Live Preview. Data asli ("185rbu")
+  // satu baris (bawah 1111,6 — 62px di atas strip), jadi kanvas editor
+  // tampak utuh. Kecilkan font sampai muat satu baris (lihat
+  // fitTextToOneLine); lantai 56px masih muat string terpanjang yang
+  // realistis ("Rp 1.500.000" muat satu baris di ~91px).
+  fitTextToOneLine(biayaValue)
   const igHeader = makeInfoText('INFO & PENDAFTARAN', {
     left: COL_LEFT.x, top: 1093, width: COL_LEFT.w, textAlign: 'center',
     fontFamily: infoFont('infoIg', 'header', layerFonts), fontWeight: 700,
