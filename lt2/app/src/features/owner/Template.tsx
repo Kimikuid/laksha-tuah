@@ -9,7 +9,7 @@ import { loadMasterBytes, loadRenderSetup } from '../../lib/assetGenerator'
 import { bytesToDataUrl, downloadDataUrl, formatBiayaRibu, isApprovedStatus, padNumber, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { generateDesign, readPsdLayers, renderPsdPng, renderPsdPngFromParsedDetailed, type PsdLayer } from '../../lib/psdEngine'
-import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKeyForFile, bundledMasterFile, bundledMasterFileForTemplate, customDesignIdFromName, defaultDesignForType, designById, designEngine, designForTemplate, designLabelFor, designsForType, isBundledAssetKey, loadBundledMasterBytes, visibleDesignsForType } from '../../assets/masterPsd'
+import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKeyForFile, bundledDesignByFile, bundledMasterFile, bundledMasterFileForTemplate, customDesignIdFromName, defaultDesignForType, designById, designEngine, designForTemplate, designLabelFor, designsForType, isBundledAssetKey, loadBundledMasterBytes, visibleDesignsForType } from '../../assets/masterPsd'
 import { gasDeleteMaster, gasUploadMaster } from '../../lib/gas'
 import { loadFontRegistry } from '../../lib/fonts'
 import { renderFramePng, createProtoFrame, exportProtoPng } from '../../lib/protoEngine/render'
@@ -428,6 +428,16 @@ export function Template() {
   const [checkingDeploy, setCheckingDeploy] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
 
+  /** Pesan bila nama file sudah dipakai desain bawaan (server menolaknya)
+   *  — dicek lokal supaya gagal cepat dengan pesan jelas, bukan dikirim
+   *  lalu gagal di server tanpa jejak yang menetap. */
+  const bundledFileClashMessage = (fileName: string): string | null => {
+    const bundled = bundledDesignByFile(fileName)
+    if (!bundled) return null
+    const typeLabel = TYPES.find((t) => t.id === bundled.type)?.label ?? bundled.type
+    return `File "${fileName}" sudah ada di situs sebagai desain bawaan "${bundled.design.name}" (${typeLabel}). Ganti nama file lalu coba lagi.`
+  }
+
   const onUploadMasterFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -443,6 +453,8 @@ export function Template() {
       }
       const result = readPsdLayers(bytes)
       if (!result.layers.length) { toast('PSD tidak berisi layer.', 'error'); return }
+      const bundledMsg = bundledFileClashMessage(file.name)
+      if (bundledMsg) { toast(bundledMsg, 'error'); setStatus(bundledMsg); return }
       setUploadFile(file)
       setUploadName(file.name.replace(/\.psd$/i, '').replace(/[-_]+/g, ' ').trim() || 'Desain Baru')
     } catch {
@@ -457,6 +469,8 @@ export function Template() {
     const designId = customDesignIdFromName(designName)
     const clash = (draft.layoutConfig?.customDesigns ?? []).find((c) => c.id === designId || c.file.toLowerCase() === uploadFile.name.toLowerCase())
     if (clash) { toast(`Desain "${designName}" atau file "${uploadFile.name}" sudah ada di template ini — ganti nama desain atau nama file.`, 'error'); return }
+    const bundledMsg = bundledFileClashMessage(uploadFile.name)
+    if (bundledMsg) { toast(bundledMsg, 'error'); setStatus(bundledMsg); return }
     setUploadingMaster(true)
     try {
       const bytes = await uploadFile.arrayBuffer()
@@ -468,7 +482,12 @@ export function Template() {
       setUploadName('')
       setStatus(`Desain "${res.design.name}" terpasang & tersimpan. File master sedang di-deploy ke situs (~2 menit) — di perangkat ini sudah bisa dipakai generate; perangkat lain menunggu deploy selesai.`)
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Gagal mengunggah master PSD.', 'error')
+      const message = error instanceof Error ? error.message : 'Gagal mengunggah master PSD.'
+      toast(message, 'error')
+      // Toast hanya tampil 3,5 detik — kegagalan upload juga dicatat di
+      // status halaman supaya tidak terlihat "gagal diam-diam" (uji live
+      // 2026-12-10: tombol kembali idle tanpa pesan apa pun).
+      setStatus(`Gagal mengunggah master: ${message}`)
     } finally { setUploadingMaster(false) }
   }
 

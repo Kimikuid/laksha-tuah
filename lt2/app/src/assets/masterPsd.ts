@@ -161,6 +161,24 @@ export const customDesignIdFromName = (name: string): string => {
   return `custom-${slug}`
 }
 
+/** Desain BAWAN yang memakai nama file master ini (bila ada) — dipakai
+ *  pra-cek upload: server menolak nama file yang sudah ada di repo, jadi
+ *  unggah file master bawaan (mis. master-frame-peserta-pink.psd) harus
+ *  ditolak lokal dengan pesan jelas, bukan dikirim lalu gagal diam-diam.
+ *  Pencocokan tanpa peduli huruf besar-kecil; mencakup semua varian
+ *  registry + file gerbang BUNDLED_MASTER_FILES. */
+export const bundledDesignByFile = (fileName: string): { type: TemplateType; design: TemplateDesign } | undefined => {
+  const norm = fileName.toLowerCase()
+  for (const [type, designs] of Object.entries(TEMPLATE_DESIGNS) as [TemplateType, TemplateDesign[]][]) {
+    const design = designs.find((d) => d.file.toLowerCase() === norm)
+    if (design) return { type, design }
+  }
+  for (const [type, file] of Object.entries(BUNDLED_MASTER_FILES) as [TemplateType, string][]) {
+    if (file.toLowerCase() === norm) return { type, design: { id: 'bawaan', name: file, file } }
+  }
+  return undefined
+}
+
 /** Daftar varian desain per kategori — desain pertama = default.
  * Frame Peserta: `file` TIDAK dibaca lagi oleh mesin prototipe (Fase 1)
  * — id/label varian (maroon/pink) tetap dipakai designForTemplate,

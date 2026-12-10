@@ -33,6 +33,11 @@ export const TESTIMONIAL_MEDIA_MAX_BYTES = 10 * 1024 * 1024
 
 /** Batas waktu satu panggilan GAS (M10): tanpa ini layar loading bisa menggantung selamanya bila koneksi menggantung. */
 export const GAS_REQUEST_TIMEOUT_MS = 30_000
+/** Batas waktu khusus upload/hapus master PSD: commit file multi-MB ke
+ *  GitHub lewat UrlFetchApp + cold start GAS bisa melewati 30 detik —
+ *  panggilan ini digugurkan di 30 detik pada uji live 2026-12-10 padahal
+ *  server masih bekerja. Masih jauh di bawah batas eksekusi GAS (6 menit). */
+export const GAS_UPLOAD_TIMEOUT_MS = 120_000
 
 const readEnv = (key: string): string => {
   try {
@@ -139,11 +144,13 @@ export const clearGasSession = (): void => setGasSession(null)
  * Panggil satu aksi GAS. `withSession: true` untuk aksi staf (wajib login
  * dulu lewat `staffLogin`); aksi publik cukup membawa token API.
  * `Content-Type: text/plain` dipakai supaya tidak ada preflight CORS.
+ * `timeoutMs` menimpa batas default — dipakai upload master PSD yang
+ * men-commit file multi-MB ke GitHub (lihat GAS_UPLOAD_TIMEOUT_MS).
  */
 export async function gas<T>(
   action: string,
   params: Record<string, unknown> = {},
-  opts: { withSession?: boolean } = {},
+  opts: { withSession?: boolean; timeoutMs?: number } = {},
 ): Promise<T> {
   const cfg = getGasConfig()
   if (!cfg.url) {
@@ -158,7 +165,8 @@ export async function gas<T>(
   }
   let res: Response
   const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), GAS_REQUEST_TIMEOUT_MS)
+  const timeoutMs = opts.timeoutMs ?? GAS_REQUEST_TIMEOUT_MS
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
   try {
     res = await fetch(cfg.url, {
       method: 'POST',
@@ -168,7 +176,7 @@ export async function gas<T>(
     })
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
-      throw new GasError('Backend tidak merespons dalam 30 detik. Periksa koneksi internet Anda lalu coba lagi.')
+      throw new GasError(`Backend tidak merespons dalam ${Math.round(timeoutMs / 1000)} detik. Periksa koneksi internet Anda lalu coba lagi.`)
     }
     throw new GasError('Tidak bisa menghubungi backend Google Apps Script. Periksa koneksi internet Anda.')
   } finally {
@@ -449,7 +457,7 @@ export const gasUploadMaster = async (
   gas<{ design: UploadedMasterDesign; pagesUrl: string; status: string }>(
     'uploadMaster',
     { fileName, designName, templateType, base64 },
-    { withSession: true },
+    { withSession: true, timeoutMs: GAS_UPLOAD_TIMEOUT_MS },
   )
 
 /** Hapus master PSD hasil upload (deleteMaster — Owner saja, butuh sesi).
@@ -459,5 +467,5 @@ export const gasDeleteMaster = async (fileName: string): Promise<{ message: stri
   gas<{ message: string }>(
     'deleteMaster',
     { fileName },
-    { withSession: true },
+    { withSession: true, timeoutMs: GAS_UPLOAD_TIMEOUT_MS },
   )

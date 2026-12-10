@@ -23,7 +23,7 @@ import {
   totalPrizeCash, prizeCashBreakdown, parseStatusQuery,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
-import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile } from '../src/lib/gas'
+import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, gasUploadMaster, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile, GAS_REQUEST_TIMEOUT_MS, GAS_UPLOAD_TIMEOUT_MS } from '../src/lib/gas'
 import { clearPhotoCache, fetchPhotoDataUrlTimed, fetchTestimonialMediaDataUrl, PHOTO_LOAD_TIMEOUT_MS } from '../src/lib/gasPhoto'
 import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasTestimonialToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId, testimonialToGasRow } from '../src/lib/gasMap'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
@@ -47,7 +47,7 @@ import { frameInputFromRow } from '../src/lib/protoEngine/generateFrame'
 import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderStack, unitObjs } from '../src/lib/protoEngine/layerModel'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
-import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledFileFromKey, customDesignIdFromName, defaultMappingForLayers, designEngine, isBundledAssetKey, isCustomDesign, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
+import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledDesignByFile, bundledFileFromKey, customDesignIdFromName, defaultMappingForLayers, designEngine, isBundledAssetKey, isCustomDesign, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, EventTemplate, GeneratedDesign, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
@@ -5789,6 +5789,63 @@ test('sinkron §B10: Modal fullScreen menutupi seluruh layar (h-[100dvh], tanpa 
   const plainCls = String(plain.root.findByProps({ role: 'dialog' }).props.className ?? '')
   assert.ok(plainCls.includes('rounded-t-[1.75rem]'), 'modal biasa tetap ber-radius')
   act(() => plain.unmount())
+})
+
+test('sinkron §B10: upload master menolak nama file desain bawaan (cek lokal, sebelum kirim)', () => {
+  // Regresi uji live 2026-12-10: file master Pink diunggah sebagai "Uji
+  // Upload" — server menolak karena nama file sudah ada di repo, tapi
+  // penolakan itu hanya tampil sebagai toast 3,5 detik sehingga tampak
+  // gagal diam-diam. Cek lokal harus menangkapnya sebelum dikirim.
+  const pink = bundledDesignByFile('master-frame-peserta-pink.psd')
+  assert.equal(pink?.type, 'PARTICIPANT_FRAME')
+  assert.equal(pink?.design.id, 'pink')
+  assert.equal(pink?.design.name, 'Pink')
+  assert.equal(bundledDesignByFile('MASTER-FRAME-PESERTA-PINK.PSD')?.design.id, 'pink', 'pencocokan tanpa peduli huruf besar-kecil')
+  assert.equal(bundledDesignByFile('master-e-certificate.psd')?.type, 'E_CERTIFICATE')
+  assert.equal(bundledDesignByFile('master-sadar-kamera-v2.psd')?.design.id, 'maroon', 'file gerbang BUNDLED_MASTER_FILES juga dikenali')
+  assert.equal(bundledDesignByFile('frame-baru-saya.psd'), undefined, 'nama file baru lolos cek')
+})
+
+test('sinkron §B10: gasUploadMaster memakai timeout 120 detik (commit GitHub multi-MB)', async () => {
+  // Regresi uji live 2026-12-10: gas() menggugurkan semua panggilan di 30
+  // detik — commit master besar + cold start GAS bisa melewatinya. Upload
+  // memakai GAS_UPLOAD_TIMEOUT_MS (120 dtk); panggilan biasa tetap 30 dtk.
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  const realSetTimeout = globalThis.setTimeout
+  const delays: number[] = []
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  setGasSession('sesi-uji')
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async () => ({
+    ok: true,
+    json: async () => ({ ok: true, design: { id: 'custom-uji', name: 'Uji', file: 'uji.psd' }, pagesUrl: 'https://x/uji.psd', status: 'pending' }),
+  })
+  ;(globalThis as unknown as { setTimeout: unknown }).setTimeout = (fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    delays.push(ms ?? 0)
+    return realSetTimeout(fn, 0, ...args)
+  }
+  try {
+    await gas('listFonts', {})
+    const res = await gasUploadMaster('uji.psd', 'Uji', 'PARTICIPANT_FRAME', 'AAAA')
+    assert.equal(res.design.id, 'custom-uji')
+    assert.equal(GAS_UPLOAD_TIMEOUT_MS, 120_000)
+    assert.deepEqual(delays, [GAS_REQUEST_TIMEOUT_MS, GAS_UPLOAD_TIMEOUT_MS])
+  } finally {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    ;(globalThis as unknown as { setTimeout: unknown }).setTimeout = realSetTimeout
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    clearGasSession()
+  }
 })
 
 // --- effectiveTemplate: event lama tanpa baris frame (Route A) ---
