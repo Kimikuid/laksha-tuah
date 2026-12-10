@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { fetchPhotoDataUrl } from '../lib/gasPhoto'
+import { fetchPhotoDataUrlTimed } from '../lib/gasPhoto'
 import { IMG_FALLBACK_SRC } from '../features/public/imgFallback'
 
 /** GIF transparan 1×1 — src sementara sebelum foto proksi selesai dimuat. */
@@ -23,18 +23,23 @@ interface PhotoImgProps {
  * `<img>` foto peserta via proksi getPhoto (C3): tidak pernah memakai URL
  * Telegram bertoken. Bila `src` (data URL lokal) tersedia, dipakai
  * langsung; bila hanya ada `photoId`, konten diambil lewat POST getPhoto
- * dan di-cache per sesi (lib/gasPhoto.ts). Gagal muat → placeholder
- * "Foto tidak tersedia" (sama seperti handleImgError).
+ * dan di-cache per sesi (lib/gasPhoto.ts). Selama memuat tampil skeleton
+ * (bukan piksel transparan yang terlihat seperti foto hilang); bila
+ * getPhoto gagal sesaat (GAS sibuk / timeout saat banyak foto dimuat
+ * bersamaan — temuan review 2026-12-10), dicoba sekali lagi sebelum
+ * jatuh ke placeholder "Foto tidak tersedia".
  */
 export function PhotoImg({ photoId, src, alt, className, eager = false, onClick }: PhotoImgProps) {
   const [url, setUrl] = useState<string | null>(src ?? null)
   const [failed, setFailed] = useState(false)
+  const [loading, setLoading] = useState(!src && !!photoId)
   const [inView, setInView] = useState(eager)
   const ref = useRef<HTMLImageElement | null>(null)
 
   useEffect(() => {
     setUrl(src ?? null)
     setFailed(false)
+    setLoading(!src && !!photoId)
     setInView(eager)
   }, [photoId, src, eager])
 
@@ -58,13 +63,30 @@ export function PhotoImg({ photoId, src, alt, className, eager = false, onClick 
   useEffect(() => {
     if (!inView || src || !photoId) return
     let cancelled = false
-    fetchPhotoDataUrl(photoId).then((u) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    setLoading(true)
+    setFailed(false)
+    const load = async (attempt: number): Promise<void> => {
+      const u = await fetchPhotoDataUrlTimed(photoId)
       if (cancelled) return
-      if (u) setUrl(u)
-      else setFailed(true)
-    })
+      if (u) {
+        setUrl(u)
+        setLoading(false)
+        return
+      }
+      // Gagal sesaat → satu percobaan ulang (jeda 1,5 dtk, cukup untuk
+      // antrean getPhoto mereda); baru sesudah itu placeholder.
+      if (attempt === 0) {
+        timer = setTimeout(() => { void load(1) }, 1500)
+        return
+      }
+      setFailed(true)
+      setLoading(false)
+    }
+    void load(0)
     return () => {
       cancelled = true
+      if (timer !== undefined) clearTimeout(timer)
     }
   }, [inView, photoId, src])
 
@@ -76,7 +98,7 @@ export function PhotoImg({ photoId, src, alt, className, eager = false, onClick 
       ref={ref}
       src={url ?? TRANSPARENT}
       alt={alt}
-      className={className}
+      className={loading && !url ? `${className ?? ''} animate-pulse bg-slate-200` : className}
       onClick={onClick}
       onError={(e) => {
         const img = e.currentTarget

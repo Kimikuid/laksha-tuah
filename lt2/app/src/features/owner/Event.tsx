@@ -217,6 +217,10 @@ export function Event() {
                 <Link to="/owner/paket" className="btn btn-ghost mt-2.5 px-3 py-1.5 text-xs">Kelola Paket Pendaftaran</Link>
               </div>
             </div>
+            {/* Spacer: konten terakhir harus bisa di-scroll sampai terlihat
+                penuh di atas bar aksi sticky (pola yang sama dengan
+                Template Designer — tanpa ini bar menutupi bawah form). */}
+            <div aria-hidden="true" className="h-[calc(4rem+env(safe-area-inset-bottom,0px))]" />
             <div className="sticky bottom-0 -mx-1 flex justify-end gap-2 rounded-2xl border border-slate-200 bg-white/95 px-3 py-3 shadow-[0_-8px_24px_-12px_rgba(15,23,42,0.25)] backdrop-blur">
               <Button variant="ghost" onClick={() => { setEditId(null); setForm(null) }}>Batal</Button>
               <Button onClick={save}>Simpan Perubahan</Button>

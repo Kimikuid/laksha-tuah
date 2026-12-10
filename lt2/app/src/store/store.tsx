@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type {
   Announcement, AppState, AppUser, AuditEntry, AutoGenerateJob, CatalogPackage, ContestEvent, CostItem,
   EventCoupon, EventPackage, EventTemplate, FaqItem, FulfillmentStatus, GeneratedDesign,
@@ -237,6 +237,12 @@ interface StoreValue {
   /** True hanya saat mode GAS dan hidrasi awal masih berjalan; false di
    *  mode lokal (tidak ada pemuatan async). */
   loading: boolean
+  /** True saat mode GAS dan hidrasi ULANG sedang berjalan (mis. sesudah
+   *  login / aksi staf). Berbeda dengan `loading`: refresh ulang TIDAK
+   *  mengosongkan halaman — angka lama (server, sudah terverifikasi)
+   *  tetap tampil sampai angka baru tiba, supaya total tidak berkedip
+   *  atau menghitung ulang dari 0 (temuan review 2026-12-10). */
+  gasRefreshing: boolean
   /** Masuk staf (live): mode GAS → gasLogin, mode lokal → loginStaff. */
   signIn: (email: string, password: string) => Promise<ActionResult>
   /** Buat Owner pertama (live): mode GAS → gasSetupOwner + login + kode
@@ -636,6 +642,11 @@ const toStatusLookupResult = (
   r: Registration,
   serverInfo: Record<string, unknown> | undefined,
   s: AppState,
+  // Nama + nomor event dari server (lookupRegistration) — dipakai bila
+  // event itu tidak ada di state lokal (hidrasi publik hanya memuat event
+  // OPEN + yang sudah diumumkan; nomor dobel antar event jadi ambigu
+  // bila judulnya hilang dan nomor jatuh ke 0).
+  serverEvent?: { title?: string; number?: number },
 ): StatusLookupResult => {
   const event = s.events.find((e) => e.id === r.eventId)
   const regWinners = s.winners.filter((w) => w.registrationId === r.id)
@@ -680,8 +691,8 @@ const toStatusLookupResult = (
       } : null
   return {
     registration: { ...r, packageName },
-    eventTitle: event?.title ?? '',
-    eventNumber: event?.eventNumber ?? 0,
+    eventTitle: event?.title ?? serverEvent?.title ?? '',
+    eventNumber: event?.eventNumber ?? serverEvent?.number ?? 0,
     eventStatus: event?.status ?? '',
     awardTitles: regWinners.length > 0
       ? regWinners.map((w) => w.awardTitle)
@@ -701,6 +712,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // --- Backend Google Apps Script (opsional) ---
   const [gasStatus, setGasStatus] = useState<'off' | 'loading' | 'ready' | 'error'>(isGasEnabled() ? 'loading' : 'off')
   const [gasError, setGasError] = useState('')
+  /** Hidrasi pertama sudah selesai (sukses) — refresh berikutnya tidak
+   *  lagi memakai `gasStatus='loading'` (yang membuat GasHydrationGate
+   *  melepas seluruh halaman + animasi angka mulai dari 0). */
+  const hydratedOnceRef = useRef(false)
+  /** Hidrasi yang sedang berjalan — panggilan gasRefresh bersamaan
+   *  (mount + login) digabung ke janji yang sama, bukan dua hidrasi. */
+  const gasRefreshInflightRef = useRef<Promise<void> | null>(null)
+  const [gasRefreshing, setGasRefreshing] = useState(false)
 
   useEffect(() => {
     try {
@@ -733,45 +752,75 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    *  dimuat untuk Owner (MA-1/OM-36). */
   const gasRefresh = useCallback(async () => {
     if (!isGasEnabled()) return
-    setGasStatus('loading')
-    try {
-      const role = state.currentRole === 'OWNER' ? 'OWNER' : state.currentRole === 'ADMIN' ? 'ADMIN' : null
-      const hydrated = await loadGasState(role)
-      setState((s) => {
-        let next = applyGasHydration(s, hydrated)
-        // M6: lepas klaim kupon basi (>48 jam) setiap hidrasi.
-        const staleLegacy = staleLockedCouponIds(next.coupons)
-        const staleEvent = staleLockedCouponIds(next.eventCoupons ?? [])
-        if (staleLegacy.length + staleEvent.length > 0) {
-          next = {
-            ...next,
-            coupons: next.coupons.map((c) => staleLegacy.includes(c.id)
-              ? { ...c, status: 'ACTIVE' as const, redeemedInRegistrationId: undefined, lockedAt: null } : c),
-            eventCoupons: (next.eventCoupons ?? []).map((c) => staleEvent.includes(c.id)
-              ? { ...c, status: ((c.limit > 0 && c.usedCount >= c.limit ? 'EXPIRED' : 'ACTIVE') as EventCoupon['status']), lockedByRegistrationId: null, lockedAt: null }
-              : c),
+    // Temuan review 2026-12-10 (angka berubah-ubah saat load): mount +
+    // login memanggil gasRefresh bersamaan → dua hidrasi berurutan, tiap
+    // hidrasi menghidupkan GasHydrationGate (unmount seluruh halaman) dan
+    // AnimatedNumber menghitung ulang dari 0. Gabung ke satu janji.
+    const inflight = gasRefreshInflightRef.current
+    if (inflight) return inflight
+    // Hidrasi pertama memakai gasStatus 'loading' (Gate menampilkan layar
+    // loading, angka seed/cache TIDAK pernah tampil sebagai angka final).
+    // Hidrasi ulang hanya menandai gasRefreshing — halaman + angka lama
+    // tetap tampil sampai setState atomik menukar ke angka baru.
+    const first = !hydratedOnceRef.current
+    if (first) setGasStatus('loading')
+    else setGasRefreshing(true)
+    let run!: Promise<void>
+    run = (async () => {
+      try {
+        const role = state.currentRole === 'OWNER' ? 'OWNER' : state.currentRole === 'ADMIN' ? 'ADMIN' : null
+        const hydrated = await loadGasState(role)
+        setState((s) => {
+          let next = applyGasHydration(s, hydrated)
+          // M6: lepas klaim kupon basi (>48 jam) setiap hidrasi.
+          const staleLegacy = staleLockedCouponIds(next.coupons)
+          const staleEvent = staleLockedCouponIds(next.eventCoupons ?? [])
+          if (staleLegacy.length + staleEvent.length > 0) {
+            next = {
+              ...next,
+              coupons: next.coupons.map((c) => staleLegacy.includes(c.id)
+                ? { ...c, status: 'ACTIVE' as const, redeemedInRegistrationId: undefined, lockedAt: null } : c),
+              eventCoupons: (next.eventCoupons ?? []).map((c) => staleEvent.includes(c.id)
+                ? { ...c, status: ((c.limit > 0 && c.usedCount >= c.limit ? 'EXPIRED' : 'ACTIVE') as EventCoupon['status']), lockedByRegistrationId: null, lockedAt: null }
+                : c),
+            }
           }
+          // A11: salin jejak audit aset ke AppState.auditLog (tanpa duplikat).
+          const known = new Set(next.auditLog.map((a) => a.id))
+          const extra = readAssetAuditLog()
+            .filter((e) => !known.has(e.id))
+            .map((e) => ({
+              id: e.id,
+              at: e.at,
+              actor: e.actor,
+              action: `Aset: ${e.action}`,
+              detail: [e.title, e.detail].filter(Boolean).join(' — ') || e.action,
+            }))
+          if (extra.length > 0) next = { ...next, auditLog: [...next.auditLog, ...extra].slice(-200) }
+          return next
+        })
+        hydratedOnceRef.current = true
+        setGasStatus('ready')
+        setGasError('')
+      } catch (e) {
+        // Gagal hidrasi ULANG: angka lama (server, terakhir terverifikasi)
+        // dipertahankan — jangan turunkan ke 'error'/'loading' karena itu
+        // melepas halaman atau menampilkan layar error atas data yang
+        // masih sah; cukup catat galatnya untuk OfflineBanner/percobaan
+        // ulang. Hidrasi PERTAMA yang gagal tetap 'error' seperti dulu.
+        if (first) {
+          setGasStatus('error')
+          setGasError(e instanceof Error ? e.message : 'Gagal memuat data dari Google Sheets.')
+        } else {
+          setGasError(e instanceof Error ? e.message : 'Gagal memuat data dari Google Sheets.')
         }
-        // A11: salin jejak audit aset ke AppState.auditLog (tanpa duplikat).
-        const known = new Set(next.auditLog.map((a) => a.id))
-        const extra = readAssetAuditLog()
-          .filter((e) => !known.has(e.id))
-          .map((e) => ({
-            id: e.id,
-            at: e.at,
-            actor: e.actor,
-            action: `Aset: ${e.action}`,
-            detail: [e.title, e.detail].filter(Boolean).join(' — ') || e.action,
-          }))
-        if (extra.length > 0) next = { ...next, auditLog: [...next.auditLog, ...extra].slice(-200) }
-        return next
-      })
-      setGasStatus('ready')
-      setGasError('')
-    } catch (e) {
-      setGasStatus('error')
-      setGasError(e instanceof Error ? e.message : 'Gagal memuat data dari Google Sheets.')
-    }
+      } finally {
+        setGasRefreshing(false)
+        if (gasRefreshInflightRef.current === run) gasRefreshInflightRef.current = null
+      }
+    })()
+    gasRefreshInflightRef.current = run
+    return run
   }, [state.currentRole])
 
   // Saat mode GAS aktif: sekali saat mount, ganti state lokal (seed/cache)
@@ -2381,9 +2430,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         serverWinnerInfo = new Map(rawRegs
           .filter((r) => (r.winnerInfo as Record<string, unknown> | undefined) !== undefined)
           .map((r) => [String(r.id), r.winnerInfo as Record<string, unknown>]))
+        // Judul + nomor event per pendaftaran (dari server) — lihat
+        // toStatusLookupResult: state lokal belum tentu memuat event itu.
+        const serverEventByReg = new Map(rawRegs.map((r) => [String(r.id), {
+          title: typeof r.eventTitle === 'string' ? r.eventTitle : undefined,
+          number: typeof r.eventNumber === 'number' ? r.eventNumber : undefined,
+        }]))
         regs = rawRegs.map((r) =>
           mapGasRegistrationToLocal(r, (r.photos as Record<string, unknown>[] | undefined) ?? [], pkgIdMap),
         )
+        return regs.map((r) => toStatusLookupResult(r, serverWinnerInfo.get(r.id), state, serverEventByReg.get(r.id)))
       } else {
         // Cabang lokal — cocok-persis WA atau nomor peserta dari state
         // (sama seperti Status.tsx lt2 sekarang).
@@ -2411,7 +2467,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const pkgIdMap = buildPackageIdMap(state.events, state.eventPackages ?? [])
       const reg = mapGasRegistrationToLocal(raw, (raw.photos as Record<string, unknown>[] | undefined) ?? [], pkgIdMap)
       const serverInfo = raw.winnerInfo as Record<string, unknown> | undefined
-      return { ...toStatusLookupResult(reg, serverInfo, state), testimonialToken: t }
+      const serverEvent = {
+        title: typeof raw.eventTitle === 'string' ? raw.eventTitle : undefined,
+        number: typeof raw.eventNumber === 'number' ? raw.eventNumber : undefined,
+      }
+      return { ...toStatusLookupResult(reg, serverInfo, state, serverEvent), testimonialToken: t }
     },
 
     /** Ambil link magic testimoni pemenang (staf ADMIN/OWNER, GAS). */
@@ -4622,6 +4682,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     gasEnabled: isGasEnabled(),
     gasStatus,
     gasError,
+    gasRefreshing,
     gasRefresh,
 
     gasLogin: async (email, password) => {
@@ -4784,7 +4845,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       gas('recordExport', {}, { withSession: true }).catch(() => undefined)
       return { filename, content }
     },
-  }), [state, storageError, gasStatus, gasError])
+  }), [state, storageError, gasStatus, gasError, gasRefreshing])
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }

@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Award, Download, Trophy } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select, useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
-import { certificateLabel, getEvent, padNumber, rupiah, winnerTrophyLabel } from '../../lib/utils'
+import { certificateLabel, getEvent, isTestEventTitle, padNumber, rupiah, winnerTrophyLabel } from '../../lib/utils'
 import { downloadCertificate } from '../../lib/certificate'
 import { fetchPhotoDataUrl } from '../../lib/gasPhoto'
 import { OfflineBanner } from './OfflineBanner'
@@ -12,18 +12,39 @@ import type { Registration, Winner } from '../../types'
 export function Pemenang() {
   const { state } = useStore()
   const toast = useToast()
-  // Uji live 2026-12-05 (temuan A): SEMUA event ANNOUNCED/ARCHIVED tampil,
-  // termasuk yang berlabel TEST. Filter OM-34 dulu membuang event TEST dari
-  // halaman ini, sehingga setelah publish di event TEST halaman tetap
-  // kosong ("Belum ada pemenang diumumkan") padahal server mengembalikan
-  // announced:true + 2 pemenang — dan Beranda sendiri menampilkan badge
-  // "Pemenang Diumumkan" yang menaut ke halaman kosong ini. Menerbitkan
-  // pemenang adalah tindakan eksplisit Owner; Mode Uji memang dibuat untuk
-  // memverifikasi alur penuh termasuk halaman publik, dan event TEST dihapus
-  // setelah pengujian selesai. Penyembunyian TEST tetap berlaku di daftar
-  // event Beranda, Galeri, dan pengumuman.
-  const announced = state.events.filter((e) => e.status === 'ANNOUNCED' || e.status === 'ARCHIVED')
-  const [eventId, setEventId] = useState<number>(announced[0]?.id ?? 0)
+  // Review 2026-12-10 — halaman ini PUBLIK, jadi event TEST tidak boleh
+  // tampil di sini: pemenang/judul event uji bukan data publik (aturan
+  // yang sama sudah berlaku di daftar event Beranda, Galeri, dan
+  // pengumuman — OM-34). Keputusan 2026-12-05 yang dulu memasukkan TEST
+  // ke daftar announced dicabut untuk halaman publik: verifikasi alur
+  // penuh Mode Uji dilakukan lewat Laporan Uji / Penjurian staf, bukan
+  // lewat halaman publik. Dampak live: Event Ke-2 (ANNOUNCED berlabel
+  // TEST) tidak lagi ditawarkan; pemenang yang Dashboard hitung (4)
+  // berasal dari event-event TEST/DRAFT yang memang tidak diumumkan —
+  // jadi halaman ini jujur menampilkan "Belum ada pemenang diumumkan"
+  // sampai ada event NON-TEST yang diumumkan. Itu bukan bug halaman ini,
+  // melainkan definisi Dashboard (staf, semua event) vs publik.
+  // Default: event ANNOUNCED/ARCHIVED non-TEST terbaru yang punya
+  // pemenang; bila belum ada yang punya pemenang, event non-TEST terbaru
+  // yang sudah diumumkan; bila tidak ada sama sekali, 0 (empty state).
+  const announced = state.events.filter(
+    (e) => (e.status === 'ANNOUNCED' || e.status === 'ARCHIVED') && !isTestEventTitle(e.title),
+  )
+  const winnerCountByEvent = (eventId: number) => state.winners.filter((w) => w.eventId === eventId).length
+  const defaultEventId = (() => {
+    const withWinners = announced.filter((e) => winnerCountByEvent(e.id) > 0)
+    const pool = withWinners.length > 0 ? withWinners : announced
+    if (pool.length === 0) return 0
+    return [...pool].sort((a, b) => b.eventNumber - a.eventNumber)[0].id
+  })()
+  const [eventId, setEventId] = useState<number>(defaultEventId)
+  // Pilihan bisa basi bila daftar announced berubah setelah mount
+  // (mis. hidrasi ulang): kembalikan ke default yang valid, jangan
+  // biarkan halaman terkunci di event yang tidak ada / TEST.
+  useEffect(() => {
+    if (!announced.some((e) => e.id === eventId)) setEventId(defaultEventId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [announced.length, defaultEventId])
   const event = getEvent(state.events, eventId)
   const winners = state.winners.filter((w) => w.eventId === eventId)
   // m25: tombol E-Sertifikat hanya tampil bila sertifikat memang bisa
@@ -39,8 +60,11 @@ export function Pemenang() {
       <OfflineBanner />
       <Card dense>
         <SectionTitle dense title="Pengumuman Pemenang" subtitle="E-Sertifikat siap cetak 300 DPI — unduh sendiri, tanpa menunggu panitia" action={
-          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-40">
-            {announced.length ? announced.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>) : <option value={0}>Belum ada</option>}
+          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-44">
+            {announced.length ? [...announced].sort((a, b) => b.eventNumber - a.eventNumber).map((e) => {
+              const n = winnerCountByEvent(e.id)
+              return <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}{n > 0 ? ` · ${n} pemenang` : ''}</option>
+            }) : <option value={0}>Belum ada</option>}
           </Select>
         } />
         {winners.length === 0 ? (

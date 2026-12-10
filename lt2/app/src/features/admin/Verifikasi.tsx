@@ -256,7 +256,7 @@ export function Verifikasi() {
                         : <span className="flex h-12 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 font-display text-base font-bold text-brand-700">{r.childFullName.charAt(0)}</span>}
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-bold text-slate-900">{r.childFullName}</p>
-                        <p className="truncate text-[11px] text-slate-400">{r.instagramHandle} · {r.domicile} · {formatDate(r.createdAt)}</p>
+                        <p className="truncate text-[11px] text-slate-500">{r.instagramHandle} · {r.domicile} · {formatDate(r.createdAt)}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                           <Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge>
                           {coupon && <Badge tone="amber">{coupon.couponCode}</Badge>}
@@ -277,7 +277,7 @@ export function Verifikasi() {
             <div className="hidden overflow-x-auto lg:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                  <tr><th className="py-2">Anak</th><th>Kategori</th><th>Paket</th><th>Total</th><th>Kupon</th><th>Masuk</th><th></th></tr>
+                  <tr><th className="py-2">Foto</th><th>Anak</th><th>Kategori</th><th>Paket</th><th>Total</th><th>Kupon</th><th>Masuk</th><th></th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {regs.map((r) => {
@@ -287,9 +287,18 @@ export function Verifikasi() {
                     const frameBadge = autoGenerateJobBadge(frameJob, 'Frame')
                     return (
                       <tr key={r.id} className="transition-colors hover:bg-brand-50/50">
-                        <td className="py-2"><p className="font-semibold text-slate-800">{r.childFullName}</p><p className="text-xs text-slate-400">{r.instagramHandle} · {r.domicile}</p>{frameBadge && <p className="mt-1"><span title={frameJob?.message}><Badge tone={frameBadge.tone}>{frameBadge.label}</Badge></span></p>}</td>
+                        {/* Thumbnail foto pertama — pola yang sama dengan
+                            kartu HP (PhotoImg via proksi getPhoto); tanpa
+                            kolom ini Admin desktop tidak bisa membedakan
+                            pendaftar sekilas dari fotonya. */}
+                        <td className="py-2 pr-2">
+                          {r.photos[0]
+                            ? <button onClick={() => openDetail(r)} aria-label={`Lihat detail ${r.childFullName}`} className="shrink-0 overflow-hidden rounded-xl border border-slate-200"><PhotoImg photoId={r.photos[0].id} src={r.photos[0].rawPhotoUrl} alt={`Foto pertama ${r.childFullName}`} className="h-12 w-10 object-cover" /></button>
+                            : <span className="flex h-12 w-10 items-center justify-center rounded-xl bg-brand-50 font-display text-base font-bold text-brand-700">{r.childFullName.charAt(0)}</span>}
+                        </td>
+                        <td className="py-2"><p className="font-semibold text-slate-800">{r.childFullName}</p><p className="text-xs text-slate-500">{r.instagramHandle} · {r.domicile}</p>{frameBadge && <p className="mt-1"><span title={frameJob?.message}><Badge tone={frameBadge.tone}>{frameBadge.label}</Badge></span></p>}</td>
                         <td><Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge></td>
-                        <td className="text-xs text-slate-600">{pkg?.packageName ?? '-'}<br /><span className="text-slate-400">{r.photos.length} foto · {r.intakeSource === 'ADMIN_MANUAL' ? 'Manual' : 'Portal'}</span></td>
+                        <td className="text-xs text-slate-600">{pkg?.packageName ?? '-'}<br /><span className="text-slate-500">{r.photos.length} foto · {r.intakeSource === 'ADMIN_MANUAL' ? 'Manual' : 'Portal'}</span></td>
                         <td className="font-semibold text-slate-700">{rupiah(r.finalAmount)}</td>
                         <td>{coupon ? <Badge tone="amber">{coupon.couponCode}</Badge> : <span className="text-slate-300">-</span>}</td>
                         <td className="text-xs text-slate-500">{formatDate(r.createdAt)}</td>

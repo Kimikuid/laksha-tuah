@@ -24,8 +24,8 @@ import {
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, gasUploadMaster, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile, GAS_REQUEST_TIMEOUT_MS, GAS_UPLOAD_TIMEOUT_MS } from '../src/lib/gas'
-import { clearPhotoCache, fetchPhotoDataUrlTimed, fetchTestimonialMediaDataUrl, PHOTO_LOAD_TIMEOUT_MS } from '../src/lib/gasPhoto'
-import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasTestimonialToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, registerGasRegistrationId, resolveGasRegistrationId, testimonialToGasRow } from '../src/lib/gasMap'
+import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, dedupeFaqItems, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasTestimonialToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, publicFaqItemsForEvent, registerGasRegistrationId, resolveGasRegistrationId, testimonialToGasRow } from '../src/lib/gasMap'
+import { clearPhotoCache, fetchPhotoDataUrl, fetchPhotoDataUrlTimed, fetchTestimonialMediaDataUrl, PHOTO_LOAD_TIMEOUT_MS, PHOTO_MAX_CONCURRENT } from '../src/lib/gasPhoto'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx, clearBundledMasterBytesCache } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
@@ -56,7 +56,7 @@ import { Daftar, STEPS, PAYMENT_METHODS, wizardEventFor, wizardPackagesFor, hasV
 import { Status, testimonialFormState, testimonialTokenFromSearch, WinnerTestimonialForm } from '../src/features/public/Status'
 import { Galeri } from '../src/features/public/Galeri'
 import { Pemenang } from '../src/features/public/Pemenang'
-import { Testimoni } from '../src/features/public/Testimoni'
+import { Testimoni, publicTestimonialStats } from '../src/features/public/Testimoni'
 import { Dashboard as AdminDashboard } from '../src/features/admin/Dashboard'
 import { Verifikasi } from '../src/features/admin/Verifikasi'
 import { Manual } from '../src/features/admin/Manual'
@@ -65,7 +65,7 @@ import { AsetPemenang } from '../src/features/admin/AsetPemenang'
 import { AsetSemua } from '../src/features/admin/AsetSemua'
 import { Publikasi } from '../src/features/admin/Publikasi'
 import { Pengiriman, waTestimonialRequest } from '../src/features/admin/Pengiriman'
-import { Dashboard as OwnerDashboard, dashboardTotals } from '../src/features/owner/Dashboard'
+import { Dashboard as OwnerDashboard, dashboardTotals, eventApprovedCount, isDashboardDataComplete } from '../src/features/owner/Dashboard'
 import { Event } from '../src/features/owner/Event'
 import { Template, testOneBlocker, buildPreviewData } from '../src/features/owner/Template'
 import { Font } from '../src/features/owner/Font'
@@ -2065,6 +2065,50 @@ test('gasPhoto: fetchPhotoDataUrlTimed mengembalikan null saat foto tak kunjung 
   })
 })
 
+test('gasPhoto: getPhoto paralel dibatasi maks 3 bersamaan (temuan review 2026-12-10)', async () => {
+  // Foto 5, 6, 9 Yaya tampil placeholder: belasan getPhoto bersamaan
+  // saling antre di GAS sampai ada yang melewati batas 30 dtk. Pembatas
+  // harus menahan konkurensi di 3 — foto tampil progresif, bukan gagal.
+  clearPhotoCache()
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  clearGasSession()
+  let active = 0
+  let maxActive = 0
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown, init?: { body?: string }) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    if (body.action === 'getPhoto') {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      active -= 1
+      return { json: async () => ({ ok: true, photoId: body.photoId, mimeType: 'image/jpeg', base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }) }
+    }
+    return { json: async () => ({ ok: true, items: [] }) }
+  }
+  try {
+    const results = await Promise.all(['ph-1', 'ph-2', 'ph-3', 'ph-4', 'ph-5', 'ph-6'].map((id) => fetchPhotoDataUrl(id)))
+    assert.equal(results.filter(Boolean).length, 6, 'semua foto harus kembali')
+    assert.equal(maxActive, PHOTO_MAX_CONCURRENT, `konkurensi puncak harus tepat ${PHOTO_MAX_CONCURRENT} (pembatas dipakai, bukan serial)`)
+  } finally {
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+    clearPhotoCache()
+  }
+})
+
 test('editor progresif: pratinjau tampil begitu foto utama siap meski foto lain masih tertunda', async () => {
   const { state, cinta } = gasModeEditorState()
   const design = editorDesignFor(cinta)
@@ -3262,9 +3306,79 @@ test('Cek Status: hasil pencarian "#001" menampilkan domisili, paket, dan harga'
     assert.ok(text.includes('Surabaya'), 'domisili tidak tampil')
     assert.ok(text.includes('Reguler 3 Foto'), 'nama paket tidak tampil')
     assert.ok(text.includes('Rp 30.000'), 'harga paket tidak tampil')
+    // Temuan review 2026-12-10: nama event harus tampil di tiap hasil
+    // (nomor peserta dobel antar event) — bukan hanya "Event Ke-N" kecil.
+    assert.ok(text.includes('Laksha Tuah Photo Contest Event Ke-3'), 'nama event harus tampil di kartu hasil')
     assert.equal(text.includes('·  ·'), false, 'tidak boleh ada segmen kosong di sub-line')
   } finally {
     if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
+})
+
+test('Cek Status: selama pencarian berjalan tampil "Mencari…", bukan "Data tidak ditemukan"', async () => {
+  // Temuan review 2026-12-10: pencarian "#001" sempat menampilkan
+  // "Data tidak ditemukan" padahal lookup GAS masih jalan (~30 dtk).
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  clearGasSession()
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (url: unknown, init?: { body?: string }) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    if (body.action === 'lookupRegistration') {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      return { json: async () => ({ ok: true, registrations: [] }) }
+    }
+    return { json: async () => GAS_GET_EVENT_REPLY }
+  }
+  let r: any
+  let store2: ReturnType<typeof useStore> | undefined
+  const Capture2 = () => { store2 = useStore(); return null }
+  try {
+    resetDemo()
+    await act(async () => {
+      r = TestRenderer.create(
+        <MemoryRouter initialEntries={['/public/status']}>
+          <StoreProvider><Capture2 /><ToastProvider><Status /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    await act(async () => { await store2!.gasRefresh() })
+    assert.equal(store2!.gasStatus, 'ready', 'hidrasi harus ready sebelum pencarian')
+    const input = r.root.findAllByType('input').find((i: any) => i.props.placeholder === 'Contoh: 081234567890 atau #001')
+    assert.ok(input, 'kolom pencarian tidak ditemukan')
+    act(() => { input.props.onChange({ target: { value: '#001' } }) })
+    const btn = r.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Cari Status') || textOf(b.props.children).includes('Mencari'))
+    assert.ok(btn, 'tombol Cari Status tidak ditemukan')
+    act(() => { btn.props.onClick() })
+    const during = textOf(r.toJSON())
+    assert.ok(during.includes('Mencari “#001”'), 'status "Mencari…" harus tampil selama pencarian berjalan')
+    assert.equal(during.includes('Data tidak ditemukan'), false, '"Data tidak ditemukan" tidak boleh tampil selama pencarian masih berjalan')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)) })
+    const after = textOf(r.toJSON())
+    assert.ok(after.includes('Data tidak ditemukan'), 'sesudah pencarian selesai tanpa hasil, "Data tidak ditemukan" boleh tampil')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
     resetDemo()
   }
 })
@@ -3935,6 +4049,79 @@ test('Beranda: pengumuman hanya tampil bila dalam jendela tanggal', () => {
   assert.equal(html.includes('Info terbaru dari panitia'), false, 'seksi pengumuman tidak boleh tampil tanpa pengumuman aktif')
 })
 
+// --- FAQ TRIPLIKAT + FAQ UJI BOCOR (review 2026-12-10) ---
+// Akar: FAQ disimpan PER EVENT (duplikasi event menyalin FaqItems), hidrasi
+// menggabungkan semua event ke satu larik, Beranda menampilkannya tanpa
+// filter event — tiap pertanyaan muncul sekali per event + FAQ uji bocor.
+test('publicFaqItemsForEvent: FAQ per event, dedupe, tanpa FAQ event TEST', () => {
+  const events = demoState().events
+  const items = [
+    ...makeFaqItems(1), ...makeFaqItems(2), ...makeFaqItems(3),
+    { id: 'faq-uji-2', eventId: 2, question: 'Apakah ini data uji?', answer: 'Ya — FAQ ini hanya data uji Test Mode.', sortOrder: 900, isActive: true },
+    { id: 'faq-dup-3', eventId: 3, question: 'Bagaimana cara mendaftar?', answer: 'Pilih paket di tab Paket, lalu buka halaman Daftar: isi data anak, unggah foto sesuai kuota paket, pilih metode pembayaran (QRIS, transfer, atau e-wallet), dan unggah bukti bayar. Setelah admin memverifikasi, anak mendapat 1 nomor peserta resmi.', sortOrder: 9, isActive: true },
+    { id: 'faq-off-3', eventId: 3, question: 'Pertanyaan nonaktif?', answer: 'Tidak tampil.', sortOrder: 10, isActive: false },
+  ]
+  const out = publicFaqItemsForEvent(items, events, 3)
+  assert.equal(out.length, 5, 'hanya 5 FAQ event Ke-3 (dedupe + tanpa salinan event lain)')
+  assert.equal(out.filter((f) => f.question === 'Bagaimana cara mendaftar?').length, 1, 'pertanyaan duplikat dalam event yang sama muncul sekali')
+  assert.equal(out.some((f) => f.question.includes('data uji')), false, 'FAQ uji tidak boleh lolos')
+  assert.equal(out.some((f) => f.question.includes('nonaktif')), false, 'FAQ nonaktif tidak boleh lolos')
+  // Event TEST: FAQ-nya tidak pernah tampil di publik, walau event itu
+  // yang sedang dibuka.
+  const testOut = publicFaqItemsForEvent(items, events.map((e) => (e.id === 3 ? { ...e, title: 'Event Ke-3 — TEST' } : e)), 3)
+  assert.equal(testOut.length, 0, 'FAQ event TEST tidak tampil di publik')
+  // Dedupe hidrasi: baris sama persis dalam satu event dibuang.
+  assert.equal(dedupeFaqItems([...makeFaqItems(3), ...makeFaqItems(3)]).length, 5, 'dedupe hidrasi: 10 baris identik event yang sama -> 5')
+  assert.equal(dedupeFaqItems([...makeFaqItems(3), ...makeFaqItems(2)]).length, 10, 'dedupe hidrasi: salinan antar-event dipertahankan (per-event)')
+})
+
+test('Beranda: FAQ triplikat + FAQ uji tidak tampil (review 2026-12-10)', () => {
+  const demo = demoState()
+  const triplicated = [
+    ...makeFaqItems(1), ...makeFaqItems(2), ...makeFaqItems(3),
+    { id: 'faq-uji-2', eventId: 2, question: 'Apakah ini data uji?', answer: 'Ya — FAQ ini hanya data uji Test Mode dan akan terhapus bersama event TEST.', sortOrder: 900, isActive: true },
+    { id: 'faq-uji-4', eventId: 4, question: 'Apakah ini data uji?', answer: 'Ya. Semua data pada event ini adalah data uji dan akan dihapus.', sortOrder: 1, isActive: true },
+  ]
+  demo.faqs = triplicated
+  demo.faqItems = triplicated
+  remountWith(demo)
+  try {
+    const html = renderPublic('/public/beranda', Beranda)
+    const count = (q: string) => html.split(q).length - 1
+    // Beranda menampilkan event OPEN (Ke-3): tiap pertanyaan aktifnya sekali.
+    assert.equal(count('Bagaimana cara mendaftar?'), 1, 'FAQ "Bagaimana cara mendaftar?" tampil 3x (triplikat)')
+    assert.equal(count('Satu pendaftaran bisa untuk berapa anak?'), 1, 'FAQ kembar tampil 3x (triplikat)')
+    assert.equal(count('Kapan e-sertifikat bisa diunduh?'), 1, 'FAQ e-sertifikat tampil 3x (triplikat)')
+    assert.equal(count('Apakah ini data uji?'), 0, 'FAQ data uji bocor ke Beranda publik')
+  } finally {
+    resetDemo()
+  }
+})
+
+test('Konten: daftar FAQ Owner hanya event aktif (tidak triplikat)', () => {
+  const demo = demoState()
+  const triplicated = [
+    ...makeFaqItems(1), ...makeFaqItems(2), ...makeFaqItems(3),
+    { id: 'faq-uji-2', eventId: 2, question: 'Apakah ini data uji?', answer: 'Ya — FAQ ini hanya data uji Test Mode.', sortOrder: 900, isActive: true },
+  ]
+  demo.faqs = triplicated
+  demo.faqItems = triplicated
+  remountWith(demo)
+  try {
+    const html = renderPublic('/owner/konten', Konten)
+    // Hitung hanya teks pertanyaan yang TAMPIL (<p>…</p>) — tombol
+    // Naikkan/Turunkan/Hapus memakai aria-label berisi pertanyaan yang
+    // sama, jadi hitungan mentah atas seluruh HTML selalu lebih besar.
+    const count = (q: string) => html.split(`>${q}<`).length - 1
+    // Event aktif = OPEN (Ke-3): hanya FAQ Ke-3, sekali tiap pertanyaan.
+    assert.equal(count('Bagaimana cara mendaftar?'), 1, 'FAQ Owner tampil 3x (triplikat antar-event)')
+    assert.equal(count('Apakah ini data uji?'), 0, 'FAQ uji event lain tidak tampil di Konten event aktif')
+    assert.ok(html.includes('FAQ Event Ke-3'), 'subtitle Konten harus menyebut event yang dikelola')
+  } finally {
+    resetDemo()
+  }
+})
+
 test('Daftar: opsi kembar, kupon event tanpa hardcode, grup paket, tombol Detail', async () => {
   // Stub FileReader untuk unggah foto di lingkungan test.
   ;(globalThis as unknown as Record<string, unknown>).FileReader = class {
@@ -3972,8 +4159,13 @@ test('Daftar: opsi kembar, kupon event tanpa hardcode, grup paket, tombol Detail
     act(() => { input.props.onChange({ target: { value } }) })
   }
   setInput('Contoh: Cinta Aulia', 'Zara Baru')
-  const dateInput = r.root.findAllByType('input').find((i: any) => i.props.type === 'date')
-  act(() => { dateInput.props.onChange({ target: { value: '2024-06-20' } }) })
+  // Tanggal lahir kini dd/mm/yyyy (mask angka), bukan <input type="date">
+  // — nilai yang diketik tetap ISO yang sama (2024-06-20) ke store.
+  const dateInput = r.root.findAllByType('input').find((i: any) => i.props.placeholder === 'dd/mm/yyyy')
+  assert.ok(dateInput, 'field tanggal lahir dd/mm/yyyy tidak ada')
+  act(() => { dateInput.props.onChange({ target: { value: '20062024' } }) })
+  const dateAfter = r.root.findAllByType('input').find((i: any) => i.props.placeholder === 'dd/mm/yyyy')
+  assert.equal(dateAfter.props.value, '20/06/2024', 'mask tanggal harus menampilkan 20/06/2024')
   setInput('Contoh: Surabaya', 'Surabaya')
   setInput('@username', '@zarabaru')
   setInput('08xxxxxxxxxx', '081234567891')
@@ -4112,12 +4304,19 @@ test('Galeri: urutan sesuai state, tab kategori berhitung, cari nama/nomor', () 
 })
 
 test('Pemenang: kartu pemenang dengan foto berbingkai, nama dan IG terpisah', () => {
-  // Event default = Event Ke-1 (ARCHIVED, pertama di daftar announced)
-  // tanpa pemenang → empty state jujur, bukan kartu kosong.
+  // Default baru (review 2026-12-10): event ANNOUNCED non-TEST terbaru
+  // yang punya pemenang — di demo itu Event Ke-2 (2 pemenang Alya/Bima),
+  // bukan lagi Event Ke-1 (ARCHIVED tanpa pemenang).
   const html = renderPublic('/public/pemenang', Pemenang)
-  assert.ok(html.includes('Belum ada pemenang diumumkan'), 'empty state Event Ke-1 tidak ada')
-  // Kartu pemenang (Alya/Bima) ada di Event Ke-2 — pindah lewat Select
-  // kustom dengan pola teruji (createNodeMock + stub window lokal).
+  const clean = html.replace(/<!-- -->/g, '')
+  assert.ok(clean.includes('Alya Putri'), 'nama pemenang default (Event Ke-2) tidak ada')
+  assert.ok(clean.includes('Best of the Best'), 'predikat pemenang tidak ada')
+  assert.ok(clean.includes('@alya.putri'), 'IG pemenang tidak ada')
+  assert.ok(clean.includes('Hadiah Rp 200.000'), 'detail hadiah tidak ada')
+  assert.ok(clean.includes('Piala 4 Kaki'), 'piala pemenang tidak ada')
+  assert.ok(clean.includes('Event Ke-2 · 2 pemenang'), 'dropdown harus menyebut jumlah pemenang')
+  // Pindah lewat Select kustom dengan pola teruji (createNodeMock + stub
+  // window lokal) ke Event Ke-1 (ARCHIVED tanpa pemenang) → empty state.
   const textOf = (node: any): string => {
     if (typeof node === 'string') return node
     if (Array.isArray(node)) return node.map(textOf).join('')
@@ -4140,16 +4339,12 @@ test('Pemenang: kartu pemenang dengan foto berbingkai, nama dan IG terpisah', ()
     })
     const trigger = r.root.findByProps({ 'aria-haspopup': 'listbox' })
     act(() => { trigger.props.onClick() })
-    const option = r.root.findAllByProps({ role: 'option' }).find((o: any) => textOf(o.props.children).includes('Event Ke-2'))
-    assert.ok(option, 'opsi Event Ke-2 tidak ada')
+    const option = r.root.findAllByProps({ role: 'option' }).find((o: any) => textOf(o.props.children).includes('Event Ke-1'))
+    assert.ok(option, 'opsi Event Ke-1 tidak ada')
     act(() => { option.props.onClick() })
     const text = textOf(r.toJSON())
-    assert.ok(text.includes('Alya Putri'), 'nama pemenang tidak ada')
-    assert.ok(text.includes('Best of the Best'), 'predikat pemenang tidak ada')
-    assert.ok(text.includes('@alya.putri'), 'IG pemenang tidak ada')
-    assert.ok(text.includes('Hadiah Rp 200.000'), 'detail hadiah tidak ada')
-    assert.ok(text.includes('Piala 4 Kaki'), 'piala pemenang tidak ada')
-    assert.ok(r.root.findAllByType('img').length > 0, 'foto pemenang tidak dirender')
+    assert.ok(text.includes('Belum ada pemenang diumumkan'), 'empty state Event Ke-1 tidak ada setelah pindah event')
+    assert.equal(text.includes('Alya Putri'), false, 'nama pemenang Event Ke-2 masih tampil setelah pindah ke Ke-1')
   } finally {
     if (r) act(() => { r.unmount() })
     if (prevWindow === undefined) delete g.window
@@ -4157,28 +4352,22 @@ test('Pemenang: kartu pemenang dengan foto berbingkai, nama dan IG terpisah', ()
   }
 })
 
-test('Pemenang: event ANNOUNCED berlabel TEST tetap menampilkan pemenang (uji live 2026-12-05)', () => {
-  // Reproduksi temuan A: event TEST Ke-2 ANNOUNCED dengan 2 pemenang, tapi
-  // halaman publik menampilkan "Belum ada pemenang diumumkan" karena
-  // filter OM-34 membuang event berlabel TEST dari daftar announced.
-  // Skenario live: Event Ke-1 CLOSED_JUDGING (bukan announced), Event Ke-2
-  // ANNOUNCED berlabel TEST — satu-satunya event announced adalah TEST.
+test('Pemenang: event ANNOUNCED berlabel TEST TIDAK tampil di publik (review 2026-12-10)', () => {
+  // Perilaku lama (uji live 2026-12-05) menampilkan pemenang event TEST
+  // di halaman publik; dicabut — pemenang/data event TEST bukan data
+  // publik. Skenario live: Event Ke-1 CLOSED_JUDGING (bukan announced),
+  // Event Ke-2 ANNOUNCED berlabel TEST — satu-satunya event announced
+  // adalah TEST, jadi halaman publik jujur kosong.
   const demo = demoState()
   demo.events.find((e) => e.eventNumber === 1)!.status = 'CLOSED_JUDGING'
   demo.events.find((e) => e.eventNumber === 2)!.title = 'Event Ke-2 — TEST (Data Dummy)'
   remountWith(demo)
   try {
     const html = renderPublic('/public/pemenang', Pemenang)
-    assert.equal(html.includes('Belum ada pemenang diumumkan'), false, 'halaman pemenang masih kosong untuk event TEST yang sudah ANNOUNCED')
-    assert.ok(html.includes('Alya Putri'), 'nama pemenang event TEST tidak tampil')
-    assert.ok(html.includes('Best of the Best'), 'predikat pemenang tidak tampil')
-    // Uji live 2026-12-05: kartu pemenang publik tidak menampilkan nomor
-    // peserta (nama pun kosong di mode GAS karena mapper membuangnya).
-    // renderToString menyisipkan <!-- --> di batas ekspresi JSX, jadi
-    // kupas dulu sebelum memeriksa teks '#007'.
-    const text = html.replace(/<!-- -->/g, '')
-    assert.ok(text.includes('#007'), 'nomor peserta pemenang #007 tidak tampil')
-    assert.ok(text.includes('#008'), 'nomor peserta pemenang #008 tidak tampil')
+    assert.ok(html.includes('Belum ada pemenang diumumkan'), 'halaman pemenang harus kosong bila hanya event TEST yang diumumkan')
+    assert.equal(html.includes('Alya Putri'), false, 'nama pemenang event TEST bocor ke publik')
+    assert.equal(html.includes('Best of the Best'), false, 'predikat pemenang event TEST bocor ke publik')
+    assert.equal(html.includes('Event Ke-2'), false, 'dropdown tidak boleh menawarkan event TEST')
   } finally {
     resetDemo()
   }
@@ -4266,7 +4455,7 @@ test('loadGasState (staf): pemenang listTable membawa nama + nomor (uji live 202
     paymentMethod: '', updatedBy: '', updatedAt: '', createdAt: '2026-12-05T00:00:00.000Z',
   })
   const ev2row = {
-    id: 2, eventNumber: 2, title: 'Event Ke-2 — TEST (Data Dummy)', theme: 'Bebas',
+    id: 2, eventNumber: 2, title: 'Laksha Tuah Photo Contest Event Ke-2', theme: 'Bebas',
     description: 'Lomba foto anak Laksha Tuah Photo Contest — tema bebas, usia 0–13 tahun.',
     openDate: '2026-12-05T03:15:55.482Z', closeDate: '2027-01-01T17:00:00.000Z',
     announcementDate: '2027-01-08T17:00:00.000Z', status: 'ANNOUNCED',
@@ -4318,8 +4507,12 @@ test('loadGasState (staf): pemenang listTable membawa nama + nomor (uji live 202
 })
 
 test('loadGasState (publik): pemenang event ANNOUNCED tampil tanpa sesi staf (uji live 2026-12-05)', async () => {
+  // Judul event sengaja TANPA label TEST: sejak review 2026-12-10 event
+  // TEST yang diumumkan tidak lagi masuk state publik (lihat test
+  // berikutnya) — mekanisme yang diuji di sini adalah pemenang ANNOUNCED
+  // tanpa sesi staf, bukan label TEST-nya.
   const ev2row = {
-    id: 2, eventNumber: 2, title: 'Event Ke-2 — TEST (Data Dummy)', theme: 'Bebas',
+    id: 2, eventNumber: 2, title: 'Laksha Tuah Photo Contest Event Ke-2', theme: 'Bebas',
     description: 'Lomba foto anak Laksha Tuah Photo Contest — tema bebas, usia 0–13 tahun.',
     openDate: '2026-12-05T03:15:55.482Z', closeDate: '2027-01-01T17:00:00.000Z',
     announcementDate: '2027-01-08T17:00:00.000Z', status: 'ANNOUNCED',
@@ -4365,16 +4558,66 @@ test('loadGasState (publik): pemenang event ANNOUNCED tampil tanpa sesi staf (uj
   }
 })
 
+test('loadGasState (publik): event ANNOUNCED berlabel TEST tidak masuk state publik (review 2026-12-10)', async () => {
+  const ev2row = {
+    id: 2, eventNumber: 2, title: 'Event Ke-2 — TEST (Data Dummy)', theme: 'Bebas',
+    description: 'Lomba foto anak Laksha Tuah Photo Contest — tema bebas, usia 0–13 tahun.',
+    openDate: '2026-12-05T03:15:55.482Z', closeDate: '2027-01-01T17:00:00.000Z',
+    announcementDate: '2027-01-08T17:00:00.000Z', status: 'ANNOUNCED',
+    isAntiZonkActive: true, isGiveawayActive: true, giveawayTitle: 'Giveaway',
+    paymentInfo: '', createdAt: '2026-12-05T00:00:00.000Z',
+  }
+  const liveWinners = [
+    { id: 'win_test_1', eventId: 2, awardTitle: 'Best of the Best', awardGroup: 'MAIN_CATEGORY', categoryScope: 'KIDS', cashPrize: 200000, trophyType: '4_LEGS', childFullName: 'Uji Anak 02', participantNumber: 7, category: 'KIDS', photoId: '', selectedPhotoId: '' },
+  ]
+  const { restore } = withMockGasFetchByAction({
+    getEvent: () => GAS_GET_EVENT_REPLY,
+    listGallery: () => ({ ok: true, items: [] }),
+    listTestimonials: () => ({ ok: true, items: [] }),
+    listWinners: () => ({ ok: true, announced: false, winners: [] }),
+    listAnnouncements: () => ({ ok: true, items: [] }),
+    listAnnouncedWinners: () => ({ ok: true, events: [ev2row], winners: liveWinners }),
+  }, false)
+  let h: Awaited<ReturnType<typeof loadGasState>> | undefined
+  try {
+    h = await loadGasState(null)
+    assert.equal((h.patch.events ?? []).some((e) => e.id === 2), false, 'hidrasi publik tidak boleh memuat event TEST')
+    assert.equal((h.patch.winners ?? []).length, 0, 'hidrasi publik tidak boleh membawa pemenang event TEST')
+  } finally {
+    restore()
+  }
+  remountWith(applyGasHydration(demoState(), h!))
+  try {
+    const html = renderPublic('/public/pemenang', Pemenang)
+    assert.equal(html.includes('Uji Anak 02'), false, 'pemenang event TEST tidak boleh tampil di Pemenang publik')
+  } finally {
+    resetDemo()
+  }
+})
+
 test('Testimoni: empty state jujur + form kirim (tanpa testimoni palsu)', () => {
   const html = renderPublic('/public/testimoni', Testimoni)
-  assert.ok(html.includes('Belum ada testimoni'), 'empty state jujur tidak ada')
+  assert.ok(html.includes('Belum ada testimoni yang diterbitkan'), 'ajakan ringkas saat daftar kosong tidak ada')
   assert.ok(html.includes('Bagikan pengalaman Anda'), 'form kirim testimoni tidak ada')
   assert.ok(html.includes('Minimal 4 kata (30 karakter)'), 'penjelasan penjaga kualitas tidak ada')
+  assert.equal(html.includes('Jadilah yang pertama membagikan pengalaman keluarga Anda lewat formulir di bawah'), false, 'kartu kosong besar harus sudah disederhanakan')
   assert.equal(html.includes('Contoh tampilan'), false, 'label contoh palsu masih ada')
   // 'Ibu Rina' live hanya ada sebagai placeholder contoh di field nama
   // (bukan testimoni yang diterbitkan) — itu wajar, bukan konten palsu.
   assert.ok(html.includes('Contoh: Ibu Rina'), 'placeholder contoh nama tidak ada')
   assert.equal(html.includes('Ayah Dimas'), false, 'testimoni hardcode masih ada')
+})
+
+test('publicTestimonialStats: hanya event non-TEST yang dihitung (review 2026-12-10)', () => {
+  const demo = demoState()
+  // Demo: Ke-1 ARCHIVED (0 reg), Ke-2 ANNOUNCED (2 reg, 2 pemenang),
+  // Ke-3 OPEN (5 reg), Ke-4 DRAFT (0 reg) → 7 pendaftar, 4 event, 2 pemenang.
+  assert.deepEqual(publicTestimonialStats(demo), { totalPendaftar: 7, totalEvent: 4, totalPemenang: 2 })
+  // Bila Ke-2 (satu-satunya yang mengumumkan pemenang) berlabel TEST:
+  // pendaftar/pemenangnya keluar dari statistik publik.
+  const testDemo = demoState()
+  testDemo.events.find((e) => e.eventNumber === 2)!.title = 'Event Ke-2 — TEST (Data Dummy)'
+  assert.deepEqual(publicTestimonialStats(testDemo), { totalPendaftar: 5, totalEvent: 3, totalPemenang: 0 })
 })
 
 console.log('\n=== 9b. TESTIMONI MEDIA PEMENANG (2026-12-09) ===')
@@ -5313,6 +5556,32 @@ test('Dashboard Owner: tanpa ringkasan server, hitungan memakai state lokal', ()
   const totals = dashboardTotals(demoState())
   assert.equal(totals.totalRegistrations, 7, 'fallback: panjang registrations')
   assert.equal(totals.winnerCount, 2, 'fallback: panjang winners')
+})
+
+test('Dashboard: "Peserta Disetujui" memakai approvedCount server; potongan lokal yang belum lengkap terdeteksi', () => {
+  // Temuan review 2026-12-10 #7e: "Pendaftar sudah diverifikasi 0" vs
+  // "Sudah terverifikasi 3" — potongan lokal mode GAS (baseline galeri:
+  // hanya PUBLISHED ke atas) menghilangkan REGISTERED yang belum
+  // diposting, sementara ringkasan server menghitung semuanya.
+  const slim = demoState()
+  slim.events.find((e) => e.eventNumber === 1)!.totalRegistrations = 0
+  slim.events.find((e) => e.eventNumber === 2)!.totalRegistrations = 2
+  slim.events.find((e) => e.eventNumber === 3)!.totalRegistrations = 5
+  slim.events.find((e) => e.eventNumber === 4)!.totalRegistrations = 0
+  slim.events.find((e) => e.eventNumber === 3)!.approvedCount = 3
+  // Potongan seolah baseline galeri: 2 REGISTERED Event Ke-3 hilang.
+  slim.registrations = slim.registrations.filter((r) => !(r.eventId === 3 && r.status === 'REGISTERED'))
+  assert.equal(slim.registrations.length, 5, 'fixture: potongan 5 dari total server 7')
+  assert.equal(eventApprovedCount(slim, 3), 3, 'approvedCount server (3) harus menang atas hitungan potongan lokal (1)')
+  assert.equal(isDashboardDataComplete(slim, true), false, 'potongan 5/7 harus dinyatakan belum lengkap')
+  assert.equal(isDashboardDataComplete(slim, false), true, 'mode lokal: potongan lokal adalah satu-satunya data')
+  const full = demoState()
+  full.events.find((e) => e.eventNumber === 1)!.totalRegistrations = 0
+  full.events.find((e) => e.eventNumber === 2)!.totalRegistrations = 2
+  full.events.find((e) => e.eventNumber === 3)!.totalRegistrations = 5
+  full.events.find((e) => e.eventNumber === 4)!.totalRegistrations = 0
+  assert.equal(isDashboardDataComplete(full, true), true, 'potongan 7/7 harus dinyatakan lengkap')
+  assert.equal(eventApprovedCount(demoState(), 3), 3, 'fallback lokal tanpa ringkasan: 2 REGISTERED + 1 PUBLISHED')
 })
 
 test('keuangan: panel P&L dan buku biaya modal tampil', () => {
@@ -7659,6 +7928,28 @@ test('Cek Status: query "#001" dikirim sebagai participantNumber, WA sebagai wha
   }
 })
 
+test('Cek Status: lookup membawa nama event dari server bila event tidak ada di state lokal', async () => {
+  // Temuan review 2026-12-10: nomor peserta dobel antar event; hidrasi
+  // publik hanya memuat event OPEN + yang sudah diumumkan, jadi event
+  // lain tidak ada di state — judul/nomornya harus datang dari server.
+  const reply = {
+    ok: true,
+    registrations: [
+      { id: 'reg-9', eventId: 99, eventTitle: 'Laksha Tuah Photo Contest Event Ke-9', eventNumber: 9, participantNumber: 1, childFullName: 'Anak Event Lain', ageDisplay: '3 tahun', category: 'KIDS', status: 'REGISTERED', domicile: 'Temanggung', instagramHandle: 'yy', packageName: 'Reguler 3 Foto', amount: 30000, photos: [{ id: 'pho-9', photoIndex: 1 }] },
+    ],
+  }
+  const { restore } = withMockGasFetch(reply)
+  try {
+    resetLive()
+    const res = await store.lookupStatus('#001')
+    assert.equal(res.length, 1, 'lookup harus menemukan 1 pendaftaran')
+    assert.equal(res[0].eventTitle, 'Laksha Tuah Photo Contest Event Ke-9', 'judul event dari server harus dipakai bila event tidak ada di state')
+    assert.equal(res[0].eventNumber, 9, 'nomor event dari server harus dipakai (bukan 0)')
+  } finally {
+    restore()
+  }
+})
+
 test('gas: uploadPhotoToGas mengirim draftId + childName untuk topik per peserta', async () => {
   const { calls, restore } = withMockGasFetch({ ok: true, photoId: 'pho-1', url: 'https://example.invalid/f1.jpg', topicId: 5, messageId: 42, chatId: -100123 })
   try {
@@ -7945,6 +8236,72 @@ test('Daftar (mode GAS): bila hidrasi gagal tampil layar error dengan tombol cob
     }
     ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
     clearGasSession()
+  }
+})
+
+test('gasRefresh: panggilan bersamaan digabung; hidrasi ulang tidak menurunkan gasStatus (temuan review 2026-12-10)', async () => {
+  // Akar angka berubah-ubah: mount + login memanggil gasRefresh bersamaan
+  // → dua hidrasi berurutan, tiap hidrasi menghidupkan GasHydrationGate
+  // (unmount halaman) dan AnimatedNumber menghitung ulang dari 0.
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  // reset2() DULU, sebelum env GAS dipasang: remount provider global
+  // dalam mode GAS ikut memanggil gasRefresh (hidrasi sendiri) dan
+  // merusak hitungan getEvent di bawah — provider global harus mount
+  // dalam mode lokal.
+  reset2()
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  clearGasSession()
+  let delayMs = 50
+  let getEventCalls = 0
+  const stubFetch = async (url: unknown, init?: { body?: string }) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    if (body.action === 'getEvent') getEventCalls += 1
+    await new Promise((resolve) => setTimeout(resolve, delayMs))
+    return { json: async () => GAS_GET_EVENT_REPLY }
+  }
+  ;(globalThis as unknown as { fetch: unknown }).fetch = stubFetch
+  let r: any
+  let store2: ReturnType<typeof useStore> | undefined
+  const Capture2 = () => { store2 = useStore(); return null }
+  try {
+    await act(async () => {
+      r = TR.create(
+        <StoreProvider><Capture2 /></StoreProvider>,
+      )
+    })
+    // Efek mount sudah memulai satu hidrasi; dua panggilan eksplisit yang
+    // balapan dengannya harus bergabung, bukan menambah dua hidrasi lagi.
+    await act(async () => { await Promise.all([store2!.gasRefresh(), store2!.gasRefresh()]) })
+    assert.equal(getEventCalls, 1, 'mount + 2 panggilan bersamaan harus jadi SATU hidrasi (getEvent 1x)')
+    assert.equal(store2!.gasStatus, 'ready', 'hidrasi pertama harus ready')
+    assert.equal(store2!.gasRefreshing, false, 'tidak ada refresh berjalan sesudah hidrasi pertama')
+    // Hidrasi ulang dengan fetch lambat: halaman tidak boleh dilepas
+    // (gasStatus tetap ready), hanya penanda gasRefreshing yang hidup.
+    delayMs = 400
+    let p: Promise<void> | undefined
+    act(() => { p = store2!.gasRefresh() })
+    assert.equal(store2!.gasStatus, 'ready', 'hidrasi ulang tidak boleh menurunkan gasStatus ke loading')
+    assert.equal(store2!.gasRefreshing, true, 'hidrasi ulang harus menandai gasRefreshing')
+    await act(async () => { await p })
+    assert.equal(store2!.gasStatus, 'ready', 'hidrasi ulang selesai: gasStatus tetap ready')
+    assert.equal(store2!.gasRefreshing, false, 'hidrasi ulang selesai: gasRefreshing mati')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+    reset2()
   }
 })
 

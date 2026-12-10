@@ -1,9 +1,43 @@
 import { Link } from 'react-router-dom'
-import { ArrowRight, CalendarCog, Award, Ticket, ChartNoAxesCombined, Users, Gavel, Palette, Wallet, ShieldCheck, Package, CircleAlert, CircleCheck } from 'lucide-react'
+import { ArrowRight, CalendarCog, Award, Ticket, ChartNoAxesCombined, Users, Gavel, Palette, Wallet, ShieldCheck, Package, CircleAlert, CircleCheck, RefreshCw } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Card, SectionTitle, StatCard } from '../../components/ui'
+import { Badge, Button, Card, SectionTitle, StatCard } from '../../components/ui'
+import { RefreshingPill, StatCardSkeleton } from '../../components/StatSkeleton'
 import { formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
 import type { AppState } from '../../types'
+
+/** Hitungan "sudah terverifikasi" SATU definisi untuk semua dashboard
+ *  (temuan review 2026-12-10 #7e — kontradiksi 0 vs 3): ringkasan server
+ *  per event (`approvedCount` dari getEvent: REGISTERED ke atas) adalah
+ *  sumber kebenaran, SAMA seperti angka "Sudah terverifikasi" di Beranda.
+ *  Hitungan lokal dari state.registrations hanya fallback bila ringkasan
+ *  tidak ada (mode lokal/seed) — potongan lokal di mode GAS (galeri
+ *  baseline: hanya PUBLISHED ke atas, atau tabel staf yang gagal dimuat)
+ *  TIDAK BOLEH dipakai sebagai angka final karena mengecilkan hitungan
+ *  (REGISTERED yang belum diposting hilang → 0 padahal server bilang 3). */
+export const eventApprovedCount = (state: AppState, eventId: number | undefined): number => {
+  if (eventId === undefined) return 0
+  const event = state.events.find((e) => e.id === eventId)
+  if (event?.approvedCount !== undefined) return event.approvedCount
+  return state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status)).length
+}
+
+/** Apakah potongan pendaftaran lokal sudah LENGKAP untuk menghitung angka
+ *  turunan (omzet, foto terdaftar, rincian tahap)? Di mode GAS, ringkasan
+ *  server (totalRegistrations per event) adalah patokannya: bila jumlah
+ *  pendaftaran lokal kurang dari total server, potongan itu belum lengkap
+ *  (mis. hidrasi baseline galeri tertahan karena listRegistrations gagal)
+ *  dan angka turunan harus ditahan (skeleton), bukan ditampilkan sebagai
+ *  angka final. Mode lokal / tanpa ringkasan: potongan lokal adalah
+ *  satu-satunya data → lengkap. */
+export const isDashboardDataComplete = (state: AppState, gasEnabled: boolean): boolean => {
+  if (!gasEnabled) return true
+  const withStats = state.events.filter((e) => e.totalRegistrations !== undefined)
+  if (withStats.length === 0) return true
+  if (withStats.length !== state.events.length) return false
+  const total = state.events.reduce((s, e) => s + (e.totalRegistrations ?? 0), 0)
+  return state.registrations.length >= total
+}
 
 /** Hitungan Dashboard (temuan B, uji live 2026-12-05): Total Pendaftar dan
  *  Pemenang dihitung dari ringkasan server per event (totalRegistrations /
@@ -24,10 +58,18 @@ export const dashboardTotals = (state: AppState): { totalRegistrations: number; 
 }
 
 export function Dashboard() {
-  const { state } = useStore()
+  const { state, gasEnabled, gasRefreshing, gasRefresh } = useStore()
   const totals = dashboardTotals(state)
   const totalRegs = totals.totalRegistrations
   const winnerTotal = totals.winnerCount
+  // Omzet dihitung dari potongan lokal — HANYA final bila potongan itu
+  // lengkap (lihat isDashboardDataComplete). Bila belum lengkap (mis.
+  // hidrasi staf tertahan di baseline galeri), angka parsial pernah
+  // tampil sebagai omzet final (Rp 351.304 → Rp 850.000 saat refresh
+  // berikutnya tiba) — sekarang ditahan di balik skeleton + tombol muat
+  // ulang. Total Pendaftar/Pemenang tidak kena ini: keduanya sudah dari
+  // ringkasan server (dashboardTotals).
+  const dataComplete = isDashboardDataComplete(state, gasEnabled)
   const omzet = state.registrations.filter((r) => isApprovedStatus(r.status)).reduce((s, r) => s + r.finalAmount, 0)
   const activeCoupons = state.coupons.filter((c) => c.status === 'ACTIVE').length
   const openEvent = state.events.find((e) => e.status === 'OPEN')
@@ -36,7 +78,7 @@ export function Dashboard() {
   return (
     <div className="space-y-3">
       <Card>
-        <SectionTitle dense title="Owner Control Center" subtitle="Ringkasan seluruh siklus lomba Laksha Tuah" action={<Badge tone="amber">{state.events.length} seri event</Badge>} />
+        <SectionTitle dense title="Owner Control Center" subtitle="Ringkasan seluruh siklus lomba Laksha Tuah" action={<span className="flex items-center gap-2">{gasRefreshing && <RefreshingPill />}<Badge tone="amber">{state.events.length} seri event</Badge></span>} />
         {(pending > 0 || openEvent?.status === 'CLOSED_JUDGING') && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2.5 sm:mb-5 sm:px-4 sm:py-3">
             <span className="flex items-center gap-2 text-sm font-semibold text-brand-900">
@@ -50,10 +92,22 @@ export function Dashboard() {
         )}
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <StatCard animate label="Total Pendaftar" value={totalRegs} sub="Semua event" icon={<Users size={20} />} />
-          <StatCard label="Omzet Disetujui" value={rupiah(omzet)} sub="Kumulatif" icon={<ChartNoAxesCombined size={20} />} />
+          {dataComplete ? (
+            <StatCard label="Omzet Disetujui" value={rupiah(omzet)} sub="Kumulatif" icon={<ChartNoAxesCombined size={20} />} />
+          ) : (
+            <StatCardSkeleton label="Omzet Disetujui" />
+          )}
           <StatCard animate label="Kupon Aktif" value={activeCoupons} sub="Siap dipakai" icon={<Ticket size={20} />} />
           <StatCard animate label="Pemenang" value={winnerTotal} sub="Semua event" icon={<Award size={20} />} />
         </div>
+        {!dataComplete && (
+          <p role="status" className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] font-medium leading-relaxed text-amber-900 sm:text-[13px]">
+            <span className="flex-1">Data pendaftaran belum lengkap — omzet ditahan sampai data server lengkap, supaya angka parsial tidak tampil sebagai angka final.</span>
+            <Button size="sm" variant="ghost" onClick={() => void gasRefresh()} disabled={gasRefreshing}>
+              <RefreshCw size={13} className={gasRefreshing ? 'animate-spin' : undefined} /> {gasRefreshing ? 'Memuat…' : 'Muat ulang'}
+            </Button>
+          </p>
+        )}
       </Card>
 
       {/* Checklist pra-peluncuran: menandai data yang masih placeholder/kosong

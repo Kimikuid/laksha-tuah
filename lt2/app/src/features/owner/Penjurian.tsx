@@ -6,6 +6,7 @@ import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { autoGenerateJobBadge, posterJobKey } from '../../lib/autoGenerate'
 import { certificateLabel, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
+import { eventApprovedCount } from './Dashboard'
 import type { Category, Prize, Registration, TrophyType, Winner } from '../../types'
 
 interface Slot {
@@ -290,7 +291,7 @@ export function Penjurian() {
         {/* Ringkasan panel: sekilas kemajuan penjurian event ini. */}
         <div className="mb-3 grid grid-cols-2 gap-1.5 lg:grid-cols-4">
           {[
-            { icon: Users, label: 'Peserta terverifikasi', value: approved.length },
+            { icon: Users, label: 'Peserta terverifikasi', value: eventApprovedCount(state, eventId) },
             { icon: Images, label: 'Foto dinilai', value: totalPhotos },
             { icon: Trophy, label: 'Pilihan belum diterbitkan', value: pickedCount },
             { icon: Award, label: 'Pemenang sudah ditetapkan', value: eventWinners.length },

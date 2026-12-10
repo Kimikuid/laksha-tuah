@@ -22,7 +22,7 @@ import type {
   Prize, PrizeType, Registration, RegistrationPhoto, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
 } from '../types'
 import { makeHomeSlides, makeTemplates } from '../data/seed'
-import { defaultHomeConfig } from './utils'
+import { defaultHomeConfig, isTestEventTitle } from './utils'
 import { loadGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
 import { costItemTotal } from './finance'
 import { gas, getGasSession, isGasEnabled, resizeImageToJpeg, uploadPhotoToGas } from './gas'
@@ -457,6 +457,55 @@ export const mapGasFaqItemToLocal = (row: GasRow): FaqItem => ({
   sortOrder: toNum(row.sortOrder, 1),
   isActive: toBool(row.isActive, true),
 })
+
+/**
+ * Akar triplikasi FAQ (review 2026-12-10): FAQ disimpan PER EVENT —
+ * duplikasi event menyalin seluruh FaqItems ke event baru (Code.gs
+ * duplicateEventInternal_ + store buildDuplicatedEvent), jadi Sheet berisi
+ * N salinan 5 pertanyaan yang sama untuk N event. Hidrasi menggabungkan
+ * semua event ke satu larik datar, dan Beranda dulu menampilkannya tanpa
+ * filter event — tiap pertanyaan muncul N kali. Dua lapis perbaikan:
+ * (1) dedupe di hidrasi — buang baris yang sama persis (event + pertanyaan
+ * + jawaban ternormalisasi) dalam satu event, simpan kemunculan pertama;
+ * (2) `publicFaqItemsForEvent` — Beranda hanya memakai FAQ event-nya
+ * sendiri, bukan dari event TEST.
+ */
+const normalizeFaqKey = (f: FaqItem): string =>
+  `${f.question.trim().toLowerCase()}|${f.answer.trim().toLowerCase()}`
+
+export const dedupeFaqItems = (items: FaqItem[]): FaqItem[] => {
+  const seen = new Set<string>()
+  const out: FaqItem[] = []
+  for (const f of items) {
+    const key = `${f.eventId ?? ''}|${normalizeFaqKey(f)}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(f)
+  }
+  return out
+}
+
+/** FAQ publik untuk satu event: hanya yang aktif, milik event itu (atau
+ *  tanpa event = global), BUKAN dari event TEST, tiap pertanyaan sekali
+ *  (urut sortOrder). Bila event itu tidak punya FAQ sendiri, kembalikan
+ *  larik kosong — Beranda memakai teks FAQ baku sebagai fallback. */
+export const publicFaqItemsForEvent = (
+  items: FaqItem[],
+  events: ContestEvent[],
+  eventId: number,
+): FaqItem[] => {
+  const testIds = new Set(events.filter((e) => isTestEventTitle(e.title)).map((e) => e.id))
+  const seen = new Set<string>()
+  return items
+    .filter((f) => f.isActive && !testIds.has(f.eventId ?? -1) && (f.eventId == null || f.eventId === eventId))
+    .filter((f) => {
+      const key = normalizeFaqKey(f)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+}
 
 /** Baris Sheet Testimonials → `TestimonialItem` live (`body` Sheet →
  *  `quote`; live tidak punya `eventId`). */
@@ -1081,13 +1130,20 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
   if (!hasSession) {
     try {
       const ann = await gas<{ events: GasRow[]; winners: GasRow[] }>('listAnnouncedWinners', {})
+      // Review 2026-12-10: event TEST yang sudah diumumkan (judul TEST)
+      // TIDAK boleh masuk state publik — pemenang/judulnya bukan data
+      // publik. Hanya event non-TEST yang digabung ke state.
+      const keptAnnouncedIds = new Set<number>()
       for (const evRow of ann.events ?? []) {
+        if (isTestEventTitle(toStr(evRow.title))) continue
+        keptAnnouncedIds.add(toNum(evRow.id))
         if (!events.some((e) => e.id === toNum(evRow.id))) {
           events.push({ ...mapGasEventToLocal(evRow), packages: [], templates: [] })
         }
       }
       const knownWinnerIds = new Set(winners.map((w) => w.id))
       for (const item of ann.winners ?? []) {
+        if (!keptAnnouncedIds.has(toNum(item.eventId))) continue
         const mapped = mapGasWinnerListItemToLocal(item, toNum(item.eventId), registrations)
         if (!knownWinnerIds.has(mapped.id)) {
           winners.push(mapped)
@@ -1190,6 +1246,12 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
       }
     }
   }
+
+  // Dedupe FAQ di hidrasi (akar triplikasi — lihat dedupeFaqItems):
+  // baris yang sama persis dalam satu event (mis. seed ganda) dibuang
+  // sebelum masuk state; salinan antar-event tetap ada (per-event) dan
+  // disaring di Beranda via publicFaqItemsForEvent.
+  faqItems = dedupeFaqItems(faqItems)
 
   return {
     packageIdMap,

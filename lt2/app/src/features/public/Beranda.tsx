@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Award, Baby, Banknote, CalendarDays, Camera, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Gem, Gift, Info, Instagram, Medal, Megaphone, MessageCircle, ShieldCheck, Sparkles, Star, Ticket, Timer, Trophy, Users } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
-import { Accordion, AnimatedNumber, Badge, Card, SectionTitle } from '../../components/ui'
+import { Accordion, Badge, Card, SectionTitle } from '../../components/ui'
+import { RefreshingPill } from '../../components/StatSkeleton'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { categoryRangeLabel, certificateLabel, ctaForStatus, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
+import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
 import { OfflineBanner } from './OfflineBanner'
 import { packageIconFor } from '../../lib/packageIcons'
@@ -205,7 +207,7 @@ function HeroCarousel({ slides }: { slides: { src: string; alt: string }[] }) {
 }
 
 export function Beranda() {
-  const { state } = useStore()
+  const { state, gasRefreshing } = useStore()
   const [detailPkg, setDetailPkg] = useState<EventPackage | null>(null)
   const [tab, setTab] = useState<TabId>('info')
   const [syaratMode, setSyaratMode] = useState<'syarat' | 'kriteria'>('syarat')
@@ -276,7 +278,14 @@ export function Beranda() {
   const bannerAnnouncement = announcements.find((a) => a.kind === 'URGENT') ?? announcements[0]
   // Defense-in-depth (hotfix Beranda blank): cache lama tanpa kunci `faqs`
   // membuat `state.faqs` undefined; fallback ke `faqItems` (alias lt2).
-  const faqItems = (state.faqs ?? state.faqItems ?? []).filter((f) => f.isActive)
+  // Review 2026-12-10 (akar triplikasi): FAQ disimpan PER EVENT dan
+  // hidrasi menggabungkan semua event ke satu larik — dulu ditampilkan
+  // apa adanya sehingga tiap pertanyaan muncul sekali per event, plus
+  // FAQ uji dari event TEST bocor ke publik. publicFaqItemsForEvent
+  // hanya memakai FAQ aktif milik event ini, bukan dari event TEST, dan
+  // tiap pertanyaan sekali (pengumuman di atas memakai pola yang sama:
+  // filter event + TEST).
+  const faqItems = publicFaqItemsForEvent(state.faqs ?? state.faqItems ?? [], state.events, event.id)
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col">
@@ -302,8 +311,12 @@ export function Beranda() {
         </section>
       )}
       {/* ===== HERO RINGKAS — bagian atas halaman; ikut tergeser saat
-          halaman di-scroll agar konten tab di bawahnya selalu terjangkau ===== */}
-      <section className="shrink-0 overflow-hidden rounded-[1.75rem] border border-[var(--line)] bg-white shadow-[var(--shadow-soft)]">
+          halaman di-scroll agar konten tab di bawahnya selalu terjangkau.
+          scroll-mt 4.5rem (sama seperti :focus di index.css): lompatan
+          scroll/fokus ke hero tidak boleh mendarat tepat di bawah header
+          (h-14) + bilah tab sticky — review 2026-12-10: hero sempat
+          terpotong di bawah header saat scroll. ===== */}
+      <section id="beranda-hero" className="shrink-0 scroll-mt-[4.5rem] overflow-hidden rounded-[1.75rem] border border-[var(--line)] bg-white shadow-[var(--shadow-soft)]">
         <div className="grid md:grid-cols-[1.05fr_1fr]">
           <div className="flex flex-col justify-center px-3.5 py-3 md:px-9 md:py-10">
             <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
@@ -338,17 +351,18 @@ export function Beranda() {
             {home.showStats && (
             <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[var(--line)] pt-2.5 md:mt-7 md:gap-3 md:pt-5">
               <div>
-                <p className="font-display text-base font-extrabold leading-none text-slate-900 md:text-xl"><AnimatedNumber value={totalRegs} /></p>
+                <p className="font-display text-base font-extrabold leading-none text-slate-900 md:text-xl">{totalRegs}</p>
                 <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Pendaftar event ini</p>
               </div>
               <div>
-                <p className="font-display text-base font-extrabold leading-none text-slate-900 md:text-xl"><AnimatedNumber value={approvedRegs} /></p>
+                <p className="font-display text-base font-extrabold leading-none text-slate-900 md:text-xl">{approvedRegs}</p>
                 <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Sudah terverifikasi</p>
               </div>
               <div>
-                <p className="font-display text-base font-extrabold leading-none text-brand-700 md:text-xl"><AnimatedNumber value={totalPrizeCash(prizes)} format={rupiah} /></p>
+                <p className="font-display text-base font-extrabold leading-none text-brand-700 md:text-xl">{rupiah(totalPrizeCash(prizes))}</p>
                 <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Total hadiah uang tunai</p>
               </div>
+              {gasRefreshing && (<div className="col-span-3"><RefreshingPill /></div>)}
             </div>
             )}
           </div>
@@ -402,7 +416,7 @@ export function Beranda() {
           geser kiri/kanan di HP berpindah tab ===== */}
       <div
         key={tab}
-        className="animate-in mt-2.5 pb-2"
+        className="animate-in mt-2.5 scroll-mt-[4.5rem] pb-2"
         onTouchStart={(e) => { touchX.current = e.touches[0]?.clientX ?? null }}
         onTouchEnd={(e) => {
           if (touchX.current === null) return
@@ -482,15 +496,51 @@ export function Beranda() {
               {home.showSeries && (
               <Card dense>
                 <SectionTitle dense title="Seri Event Laksha Tuah" subtitle="Arsip dan siklus event" />
-                <div className="space-y-1.5">
-                  {/* OM-34: event TEST (dummy) tidak tampil di arsip publik. */}
-                  {[...state.events].reverse().filter((e) => !isTestEventTitle(e.title)).map((e) => (
-                    <div key={e.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-2">
-                      <span className="text-xs font-semibold text-slate-700">Event Ke-{e.eventNumber} <span className="font-normal text-slate-400">· Tema {e.theme} · tutup {formatDate(e.closeDate)}</span></span>
-                      <Badge tone={e.status === 'OPEN' ? 'green' : e.status === 'ANNOUNCED' ? 'blue' : 'slate'}>{e.status.replace(/_/g, ' ')}</Badge>
-                    </div>
-                  ))}
-                </div>
+                {(() => {
+                  // Seri aktif (yang dipakai Beranda & wizard Daftar) selalu
+                  // paling atas; seri OPEN lain di bawahnya, lalu seri yang
+                  // sudah lewat dari terbaru. Sebelumnya urutan dibalik
+                  // (terbaru dulu) dan semua baris tampak sama — dua seri
+                  // OPEN dengan tanggal tutup yang sama tidak bisa dibedakan.
+                  const series = [...state.events].filter((e) => !isTestEventTitle(e.title))
+                  const openCount = series.filter((e) => e.status === 'OPEN').length
+                  const ordered = [...series].sort((a, b) => {
+                    const aActive = a.id === event.id ? 0 : 1
+                    const bActive = b.id === event.id ? 0 : 1
+                    if (aActive !== bActive) return aActive - bActive
+                    const aOpen = a.status === 'OPEN' ? 0 : 1
+                    const bOpen = b.status === 'OPEN' ? 0 : 1
+                    if (aOpen !== bOpen) return aOpen - bOpen
+                    return aOpen === 0 ? a.eventNumber - b.eventNumber : b.eventNumber - a.eventNumber
+                  })
+                  return (
+                    <>
+                      <div className="space-y-1.5">
+                        {ordered.map((e) => {
+                          const isActive = e.id === event.id
+                          const isOpen = e.status === 'OPEN'
+                          return (
+                            <div key={e.id} className={`rounded-lg border px-3 py-2 ${isActive ? 'border-brand-200 bg-brand-50/60' : 'border-[var(--line)]'}`}>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-slate-900">Event Ke-{e.eventNumber}</span>
+                                <span className="flex flex-wrap items-center gap-1.5">
+                                  {isActive && <span className="rounded-full bg-brand-700 px-2 py-0.5 text-[10px] font-bold text-white">Seri aktif</span>}
+                                  {isOpen && !isActive && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">Juga dibuka</span>}
+                                  <Badge tone={e.status === 'OPEN' ? 'green' : e.status === 'ANNOUNCED' ? 'blue' : 'slate'}>{e.status.replace(/_/g, ' ')}</Badge>
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-[11px] leading-snug text-slate-600">Tema {e.theme} · Buka {formatDate(e.openDate)} · Tutup {formatDate(e.closeDate)}</p>
+                              {isActive && <p className="mt-0.5 text-[11px] font-medium leading-snug text-brand-700">Pendaftaran baru masuk ke seri ini.</p>}
+                            </div>
+                          )
+                        })}
+                      </div>
+                      {openCount > 1 && (
+                        <p className="mt-2 text-[11px] leading-relaxed text-slate-600">Dua seri sedang dibuka bersamaan — pendaftaran baru masuk ke seri aktif di atas.</p>
+                      )}
+                    </>
+                  )
+                })()}
               </Card>
               )}
             </div>

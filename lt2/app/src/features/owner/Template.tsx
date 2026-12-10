@@ -192,7 +192,7 @@ function Fold({ title, summary, children }: { title: string; summary?: string; c
   return (
     <details className="card group">
       <summary className="flex cursor-pointer list-none select-none items-center gap-2 text-sm font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">
-        <span className="min-w-0 flex-1 truncate">{title}{summary && <span className="ml-2 text-[11px] font-normal text-slate-400">{summary}</span>}</span>
+        <span className="min-w-0 flex-1 truncate">{title}{summary && <span className="ml-2 text-[11px] font-normal text-slate-500">{summary}</span>}</span>
         <ChevronDown size={16} className="shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
       </summary>
       <div className="mt-3">{children}</div>
@@ -1037,7 +1037,7 @@ export function Template() {
                   <Button size="sm" onClick={() => void confirmUploadMaster()} disabled={uploadingMaster || !uploadName.trim()}>{uploadingMaster ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />} Unggah &amp; Pasang</Button>
                   <Button size="sm" variant="ghost" onClick={() => { setUploadFile(null); setUploadName('') }} disabled={uploadingMaster}>Batal</Button>
                 </div>
-                <p className="mt-2 text-[10px] leading-relaxed text-slate-400">File PSD di-commit ke situs (lt2/app/public/templates/) dan tercatat sebagai opsi desain baru di template ini. Desain hasil upload di-generate lewat jalur mesin lama (master PSD + pemetaan layer).</p>
+                <p className="mt-2 text-[10px] leading-relaxed text-slate-500">File PSD di-commit ke situs (lt2/app/public/templates/) dan tercatat sebagai opsi desain baru di template ini. Desain hasil upload di-generate lewat jalur mesin lama (master PSD + pemetaan layer).</p>
               </div>
             )}
             {deployPending && (
@@ -1054,28 +1054,28 @@ export function Template() {
                     <option key={d.id} value={d.id}>{designLabelFor(d, draft.layoutConfig)}</option>
                   ))}
                 </Select>
-                <span className="mt-1 block text-[10px] leading-relaxed text-slate-400">Dipilih sekali per event — preview, uji & generate memakai desain ini.</span>
+                <span className="mt-1 block text-[10px] leading-relaxed text-slate-500">Dipilih sekali per event — preview, uji & generate memakai desain ini.</span>
               </label>
             )}
             {type === 'PARTICIPANT_FRAME' ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
                 {activeDesign?.custom ? (
                   <>
-                    Master: <strong>{activeDesign.file}</strong> <span className="text-xs text-slate-400">(desain upload — jalur mesin lama)</span>
-                    <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
+                    Master: <strong>{activeDesign.file}</strong> <span className="text-xs text-slate-500">(desain upload — jalur mesin lama)</span>
+                    <p className="mt-1 text-xs text-slate-500">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
                     <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">Master hasil upload sudah di-commit ke situs (deploy Pages ~2 menit); di browser ini langsung bisa dipakai generate.</p>
                   </>
                 ) : (
                   <>
                     <p className="text-[11px] leading-relaxed text-slate-500">Mesin prototipe — frame dibuat dari kode (kanvas 1254×1254, persegi, sama dengan template Pink), tanpa master PSD dan tanpa pemetaan token. Varian Maroon/Pink adalah definisi warna; font diatur per unit teks di bawah.</p>
-                    <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · mesin baru</p>
+                    <p className="mt-1 text-xs text-slate-500">{draft.canvasWidth} × {draft.canvasHeight} px · mesin baru</p>
                   </>
                 )}
               </div>
             ) : (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
                 {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang Master Bawaan.'}
-                <p className="mt-1 text-xs text-slate-400">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
+                <p className="mt-1 text-xs text-slate-500">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
                 {/* A2 (§B10): label jujur — master bawaan tersimpan di situs
                     dan bisa dipakai generate di perangkat mana pun; master
                     hasil upload (§B10) juga sudah di-commit ke situs
@@ -1113,7 +1113,7 @@ export function Template() {
 
           <Card dense>
             <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Live Preview</p>
-            <p className="mb-2 text-[10px] text-slate-400">{type === 'PARTICIPANT_FRAME' ? 'Dari mesin prototipe (tanpa master PSD)' : draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
+            <p className="mb-2 text-[10px] text-slate-500">{type === 'PARTICIPANT_FRAME' ? 'Dari mesin prototipe (tanpa master PSD)' : draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
             <label className="mb-2 block">
               <span className="text-[11px] font-semibold text-slate-600">Data preview</span>
               <Select className="mt-1 w-full" value={previewRegId} onChange={(e) => setPreviewRegId(e.target.value)}>
@@ -1123,10 +1123,10 @@ export function Template() {
                 ))}
               </Select>
             </label>
-            <p className="mb-2 text-[10px] leading-relaxed text-slate-400">Label contoh = teks generik; pilih peserta untuk melihat data aslinya.</p>
+            <p className="mb-2 text-[10px] leading-relaxed text-slate-500">Label contoh = teks generik; pilih peserta untuk melihat data aslinya.</p>
             {preview
               ? <img src={preview} alt="Preview template" className="mx-auto max-h-56 rounded-lg border border-slate-200" />
-              : <div className="flex h-32 items-center justify-center text-xs text-slate-400">Menyiapkan preview...</div>}
+              : <div className="flex h-32 items-center justify-center text-xs text-slate-500">Menyiapkan preview...</div>}
             {allDesigns.length > 1 && activeDesign && (
               <p className="mt-2 text-[11px] font-semibold text-slate-600">Desain: {activeDesignLabel}</p>
             )}
@@ -1144,7 +1144,7 @@ export function Template() {
             </div>
             <div className="mt-2 flex flex-wrap gap-1">
               {tokenEntries.map((token) => (
-                <span key={token.key} className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${mapping[token.key] ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'}`}>
+                <span key={token.key} className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${mapping[token.key] ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                   {mapping[token.key] ? `✓ ${token.label}` : `○ ${token.label}`}
                 </span>
               ))}
@@ -1163,9 +1163,9 @@ export function Template() {
           </Fold>
 
           <Fold title="Font per Layer Teks" summary={textLayers.length ? `${textLayers.length} layer teks` : 'Belum ada layer teks'}>
-            <p className="text-[10px] leading-relaxed text-slate-400">Pilih font untuk tiap layer teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font asli PSD. Teks melengkung (arc) tetap memakai font master.</p>
+            <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap layer teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font asli PSD. Teks melengkung (arc) tetap memakai font master.</p>
             {textLayers.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-400">Belum ada layer teks yang dipetakan — petakan token ke layer dulu.</p>
+              <p className="mt-2 text-xs text-slate-500">Belum ada layer teks yang dipetakan — petakan token ke layer dulu.</p>
             ) : (
               <div className="mt-3 space-y-2">
                 {textLayers.map(({ layer, psdFont }) => (
@@ -1185,7 +1185,7 @@ export function Template() {
 
           {type === 'PARTICIPANT_FRAME' && (
             <Fold title="Font per Unit Teks" summary="5 unit teks">
-              <p className="text-[10px] leading-relaxed text-slate-400">Pilih font untuk tiap unit teks frame — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (judul/pita: Playfair Display; nama/nomor/keterangan: Montserrat).</p>
+              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks frame — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (judul/pita: Playfair Display; nama/nomor/keterangan: Montserrat).</p>
               <div className="mt-3 space-y-2">
                 {([
                   ['name', 'Nama peserta'],
@@ -1207,7 +1207,7 @@ export function Template() {
           )}
 
           <Fold title="Kelola Desain" summary={`Aktif: ${activeDesignLabel}`}>
-            <p className="text-[10px] leading-relaxed text-slate-400">Ganti nama tampilan atau sembunyikan varian desain kategori ini. Desain yang disembunyikan tidak muncul di pemilih desain, tapi file master-nya tetap tersimpan di situs dan bisa dipulihkan. Bila desain yang sedang aktif disembunyikan, desain aktif beralih otomatis ke desain default. Desain hasil upload bisa dihapus (file master-nya ikut dihapus dari situs bila tidak dipakai template lain); desain bawaan hanya bisa disembunyikan.</p>
+            <p className="text-[10px] leading-relaxed text-slate-500">Ganti nama tampilan atau sembunyikan varian desain kategori ini. Desain yang disembunyikan tidak muncul di pemilih desain, tapi file master-nya tetap tersimpan di situs dan bisa dipulihkan. Bila desain yang sedang aktif disembunyikan, desain aktif beralih otomatis ke desain default. Desain hasil upload bisa dihapus (file master-nya ikut dihapus dari situs bila tidak dipakai template lain); desain bawaan hanya bisa disembunyikan.</p>
             <div className="mt-3 space-y-2">
               {allDesigns.map((d) => {
                 const hidden = draft.layoutConfig?.hiddenDesigns?.includes(d.id)
@@ -1240,7 +1240,7 @@ export function Template() {
                 )
               })}
             </div>
-            {allDesigns.length <= 1 && <p className="mt-2 text-[11px] text-slate-400">Kategori ini baru punya satu desain — varian baru nantinya muncul di sini.</p>}
+            {allDesigns.length <= 1 && <p className="mt-2 text-[11px] text-slate-500">Kategori ini baru punya satu desain — varian baru nantinya muncul di sini.</p>}
             <ConfirmDialog
               open={deleteTarget !== null}
               title="Hapus desain?"
@@ -1254,6 +1254,14 @@ export function Template() {
 
         </div>
       </div>
+
+      {/* Ruang gulir di bawah konten (≥ tinggi bar aksi + safe-area):
+          bar aksi menempel (sticky bottom-0) sehingga tanpa ruang ini
+          bagian bawah konten terakhir — mis. bawah Live Preview — tetap
+          tertutup bar saat preview selesai dirender setelah scroll
+          (placeholder h-32 tumbuh jadi gambar 224px). Dengan ruang ini,
+          scroll mentok menempatkan konten terakhir jelas di atas bar. */}
+      <div aria-hidden="true" className="h-[calc(4rem+env(safe-area-inset-bottom,0px))]" />
 
       {/* Bar aksi menempel di bawah area konten: tombol utama selalu
           terjangkau tanpa scroll ke ujung halaman. Bar ini sticky di dalam

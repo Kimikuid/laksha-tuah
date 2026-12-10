@@ -1,18 +1,41 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, Camera, ExternalLink, Heart, MessageSquareQuote, PenLine, Quote, Search, Sparkles, Star } from 'lucide-react'
+import { ArrowRight, Camera, ExternalLink, Heart, PenLine, Quote, Search, Sparkles, Star } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Select, Textarea, useToast } from '../../components/ui'
 import { TestimonialMedia } from '../../components/TestimonialMedia'
 import { OfflineBanner } from './OfflineBanner'
 import { isTestEventTitle } from '../../lib/utils'
+import type { AppState } from '../../types'
+
+/**
+ * Statistik publik halaman Testimoni — definisi yang sama dipakai
+ * komponen di bawah. Hanya event NON-TEST yang dihitung; pemenang hanya
+ * dari event non-TEST yang sudah diumumkan (yang tampil di Pemenang).
+ * Berbeda dari Dashboard (staf) yang menghitung SEMUA event termasuk
+ * TEST/DRAFT — selisih itu disengaja, bukan bug hitung.
+ */
+export const publicTestimonialStats = (state: AppState): { totalPendaftar: number; totalEvent: number; totalPemenang: number } => {
+  const publicEvents = state.events.filter((e) => !isTestEventTitle(e.title))
+  const totalPendaftar = publicEvents.reduce(
+    (s, e) => s + (e.totalRegistrations ?? state.registrations.filter((r) => r.eventId === e.id).length),
+    0,
+  )
+  const totalEvent = publicEvents.length
+  const announcedPublicIds = new Set(
+    publicEvents.filter((e) => e.status === 'ANNOUNCED' || e.status === 'ARCHIVED').map((e) => e.id),
+  )
+  return {
+    totalPendaftar,
+    totalEvent,
+    totalPemenang: state.winners.filter((w) => announcedPublicIds.has(w.eventId)).length,
+  }
+}
 
 export function Testimoni() {
   const { state, submitTestimonial } = useStore()
   const toast = useToast()
-  const totalPendaftar = state.events.reduce((s, e) => s + (e.totalRegistrations ?? 0), 0)
-  const totalEvent = state.events.length
-  const totalPemenang = state.winners.length
+  const { totalPendaftar, totalEvent, totalPemenang } = publicTestimonialStats(state)
   // M11 + OM-34: hanya testimoni APPROVED yang tampil, dan bukan
   // testimoni dummy Mode Uji (seed menulis eventLabel 'Event Uji').
   const approved = state.testimonials.filter((t) => t.status === 'APPROVED' && t.eventLabel !== 'Event Uji' && !isTestEventTitle(t.eventLabel))
@@ -87,13 +110,12 @@ export function Testimoni() {
           <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">Dikirim peserta lewat formulir di bawah dan sudah disetujui Owner.</p>
         </div>
         {approved.length === 0 ? (
-          <Card className="p-4 text-center sm:p-5">
-            <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl bg-brand-50 text-brand-600"><MessageSquareQuote size={19} /></span>
-            <p className="mt-2 text-sm font-semibold text-slate-800">Belum ada testimoni yang diterbitkan</p>
-            <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500 sm:text-sm">
-              Jadilah yang pertama membagikan pengalaman keluarga Anda lewat formulir di bawah — testimoni tampil di sini setelah disetujui Owner.
-            </p>
-          </Card>
+          // Review 2026-12-10: daftar kosong tidak perlu kartu besar —
+          // satu baris ajakan ringkas sudah cukup; formulir + ajakan di
+          // bawah tetap tampil rapi.
+          <p className="rounded-xl border border-dashed border-[var(--line)] bg-white px-3 py-2.5 text-center text-xs leading-relaxed text-slate-500 sm:text-sm">
+            Belum ada testimoni yang diterbitkan — jadilah yang pertama lewat formulir di bawah.
+          </p>
         ) : (
           <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
             {approved.map((t) => (

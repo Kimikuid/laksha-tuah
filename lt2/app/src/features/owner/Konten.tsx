@@ -4,6 +4,7 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
 import { TestimonialMedia } from '../../components/TestimonialMedia'
 import { resolveArtwork } from '../../lib/assetStore'
+import { dedupeFaqItems } from '../../lib/gasMap'
 import { formatDate, readFileAsDataURL, uid } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
 import type { FaqItem, HomeConfig, HomeSlide, TestimonialItem } from '../../types'
@@ -314,20 +315,29 @@ export function Konten() {
     setFaqFormOpen(true)
   }
 
+  // Review 2026-12-10 (akar triplikasi, sama seperti Beranda): FAQ
+  // disimpan PER EVENT — daftar ini dulu menampilkan FAQ SEMUA event
+  // sehingga tiap pertanyaan berulang sekali per event. Konten mengelola
+  // FAQ event aktif saja (event TEST tetap terlihat di sini karena ini
+  // halaman staf, bukan publik).
+  const faqEventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0
+  const faqEventNumber = state.events.find((e) => e.id === faqEventId)?.eventNumber
+  const faqs = dedupeFaqItems(
+    [...(state.faqItems ?? state.faqs ?? [])].filter((f) => f.eventId == null || f.eventId === faqEventId),
+  ).sort((a, b) => a.sortOrder - b.sortOrder)
+
   const submitFaq = async () => {
     if (!faqQuestion.trim() || !faqAnswer.trim()) { toast('Pertanyaan dan jawaban wajib diisi.', 'error'); return }
     // ADAPTASI KOLISI: saveFaqItem live ({id?, question, answer,
     // isActive}) => Promise<ActionResult>; lt2 (item: FaqItem) => void —
     // FaqItem lengkap dibangun di sini (id, sortOrder, eventId). Event
     // pemilik = event aktif (FAQ lt2 per-event, bukan global seperti live).
-    const faqEventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0
-    const allFaqs = state.faqItems ?? state.faqs ?? []
     const res = await saveFaqItem({
       id: editingFaq?.id ?? uid('faq'),
       eventId: editingFaq?.eventId ?? faqEventId,
       question: faqQuestion.trim(),
       answer: faqAnswer.trim(),
-      sortOrder: editingFaq?.sortOrder ?? (allFaqs.reduce((m, f) => Math.max(m, f.sortOrder), 0) + 1),
+      sortOrder: editingFaq?.sortOrder ?? (faqs.reduce((m, f) => Math.max(m, f.sortOrder), 0) + 1),
       isActive: editingFaq?.isActive ?? true,
     })
     toast(res.message, res.ok ? 'success' : 'error')
@@ -335,10 +345,6 @@ export function Konten() {
   }
 
   const slides = [...(state.homeSlides ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)
-  // ADAPTASI: store lt2 menulis FAQ ke `faqItems` (alias lt2 untuk `faqs`
-  // live); `state.faqs` tidak pernah diisi di lt2, jadi dibaca faqItems
-  // dulu dengan faqs sebagai cadangan.
-  const faqs = [...(state.faqItems ?? state.faqs ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)
 
   useEffect(() => {
     let alive = true
@@ -405,7 +411,7 @@ export function Konten() {
         <SectionTitle
           dense
           title="Sering Ditanyakan (FAQ)"
-          subtitle="Item tanya-jawab di tab Info Beranda — perubahan langsung tampil"
+          subtitle={`FAQ Event Ke-${faqEventNumber ?? '-'} — tampil di tab Info Beranda`}
           action={<Button size="sm" onClick={() => openFaqForm()}><Plus size={14} /> Tambah FAQ</Button>}
         />
         <div className="space-y-1.5">

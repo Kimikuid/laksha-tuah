@@ -65,7 +65,10 @@
   --surface: #ffffff;
   --surface-alt: #f5efe4;
   --text: #2b2326;
-  --dim: #8a7a7e;
+  /* Teks sekunder: #6d5c61 (dulu #8a7a7e, kontras 3,8:1 di atas krem —
+     di bawah ambang AA 4,5:1). Warna baru tetap abu-mauve hangat dalam
+     palet yang sama, kontras 5,8:1 di atas krem / 6,3:1 di atas putih. */
+  --dim: #6d5c61;
   --border: #ede3d8;
   --accent: #7c1d3e;
   --accent-soft: #f5e2e7;
@@ -224,10 +227,10 @@ button { touch-action: manipulation; }
     transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
     color: var(--text);
   }
-  .input::placeholder { color: #b3a3a6; }
+  .input::placeholder { color: #9a888c; }
   .input:focus { border-color: #c4718d; box-shadow: 0 0 0 2px #f5e2e7; }
   .input:hover { border-color: #ebc6d0; }
-  .input:disabled { background: var(--surface-alt); color: #8a7a7e; cursor: not-allowed; opacity: 0.75; }
+  .input:disabled { background: var(--surface-alt); color: var(--dim); cursor: not-allowed; opacity: 0.75; }
 
   /* ===== Dropdown / select — gaya menyatu dengan tema =====
      Sebelumnya <select> hanya memakai .input, jadi panah & tampilannya
@@ -262,10 +265,10 @@ button { touch-action: manipulation; }
   .select:focus, select.input:focus { border-color: #c4718d; background-color: #fff; box-shadow: 0 0 0 3px #f5e2e7; }
   .select:disabled, select.input:disabled {
     background-color: var(--surface-alt);
-    color: #8a7a7e;
+    color: var(--dim);
     cursor: not-allowed;
     opacity: 0.75;
-    background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a7a7e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='m6 9 6 6 6-6'/%3e%3c/svg%3e");
+    background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236d5c61' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='m6 9 6 6 6-6'/%3e%3c/svg%3e");
   }
   .select option, select.input option {
     font-family: inherit;
@@ -275,7 +278,7 @@ button { touch-action: manipulation; }
     background: #fff;
   }
   .select option:checked, select.input option:checked { background: #f5e2e7; color: #5e142e; font-weight: 700; }
-  .select option:disabled, select.input option:disabled { color: #b3a3a6; }
+  .select option:disabled, select.input option:disabled { color: #9a888c; }
   .select optgroup, select.input optgroup { font-family: inherit; font-weight: 700; color: #5e142e; background: #fff; }
 
   /* ===== Pemicu dropdown buatan (komponen Select di ui.tsx) =====
@@ -296,7 +299,7 @@ button { touch-action: manipulation; }
   }
   .select-trigger:hover { border-color: #dda0b2; background-color: #faf3f4; }
   .select-trigger:focus { border-color: #c4718d; background-color: #fff; box-shadow: 0 0 0 3px #f5e2e7; }
-  .select-trigger:disabled { background: var(--surface-alt); color: #8a7a7e; cursor: not-allowed; opacity: 0.75; box-shadow: none; }
+  .select-trigger:disabled { background: var(--surface-alt); color: var(--dim); cursor: not-allowed; opacity: 0.75; box-shadow: none; }
 
   /* Pemilih tanggal memakai ikon kalender bawaan browser yang juga
      belum bergaya — samakan warnanya dengan tema dan beri area
@@ -340,7 +343,7 @@ button { touch-action: manipulation; }
     margin-bottom: 0.375rem;
     font-size: 12px;
     font-weight: 600;
-    color: #8a7a7e;
+    color: var(--dim);
   }
   .chip {
     display: inline-flex;

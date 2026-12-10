@@ -103,7 +103,7 @@ export function RoleSwitch({ current, sessionRole, onNavigate, compact = false }
         })}
       </div>
       {sessionRole === 'OWNER' && (
-        <p className={`px-1 ${compact ? 'pt-1' : 'pt-1.5'} text-[10px] leading-relaxed text-slate-400`}>Sebagai Owner kamu bisa bekerja di semua ruang, termasuk Ruang Admin.</p>
+        <p className={`px-1 ${compact ? 'pt-1' : 'pt-1.5'} text-[10px] leading-relaxed text-slate-500`}>Sebagai Owner kamu bisa bekerja di semua ruang, termasuk Ruang Admin.</p>
       )}
     </div>
   )
@@ -197,7 +197,12 @@ export function Layout({ children }: { children: ReactNode }) {
         <>
           <p className="px-2 text-[11px] font-semibold text-[var(--dim)]">Masuk sebagai</p>
           <p className="break-words px-2 pt-0.5 text-sm font-semibold leading-snug text-slate-800">{session.name}</p>
-          <p className="break-words px-2 text-[11px] leading-snug text-slate-400">{session.email} · {session.role === 'OWNER' ? 'Owner' : 'Admin'}</p>
+          {/* Email panjang (mis. innekeputridwianggraini@gmail.com) tampil
+              utuh di barisnya sendiri dengan break-all; peran di baris
+              berikutnya — dulu email + " · Owner" sebaris sehingga "·"
+              menggantung di ujung baris dan "Owner" terlempar sendiri. */}
+          <p className="break-all px-2 pt-0.5 text-[11px] leading-snug text-slate-500">{session.email}</p>
+          <p className="px-2 pt-0.5 text-[11px] font-semibold text-slate-600">{session.role === 'OWNER' ? 'Owner' : 'Admin'}</p>
           {withSwitch && (
             <div className={compact ? 'mt-2' : 'mt-2.5'}>
               <RoleSwitch current={role} sessionRole={session.role} compact={compact} onNavigate={() => { setMobileOpen(false); setSheetOpen(false) }} />
@@ -213,7 +218,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <Link to="/login" onClick={() => { setMobileOpen(false); setSheetOpen(false) }} className="btn btn-primary w-full px-3 py-2 text-xs">
             <LogIn size={14} /> Masuk Admin / Owner
           </Link>
-          <p className={`px-2 ${compact ? 'pt-1.5' : 'pt-2'} text-[11px] leading-relaxed text-slate-400`}>Portal publik tetap terbuka tanpa login.</p>
+          <p className={`px-2 ${compact ? 'pt-1.5' : 'pt-2'} text-[11px] leading-relaxed text-slate-500`}>Portal publik tetap terbuka tanpa login.</p>
         </>
       )}
     </div>
@@ -250,7 +255,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <Badge tone={role === 'OWNER' ? 'amber' : role === 'ADMIN' ? 'blue' : 'green'}>
               {role === 'OWNER' && <Crown size={11} />}{roleLabel[role]}
             </Badge>
-            <span className="text-[11px] text-slate-400">{openEvent?.status.replace(/_/g, ' ')}</span>
+            <span className="text-[11px] text-slate-500">{openEvent?.status.replace(/_/g, ' ')}</span>
           </div>
         </div>
 
@@ -283,7 +288,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 </span>
               </Link>
               <div className="flex items-center gap-2">
-                <span className="hidden text-[11px] text-slate-400 sm:inline">
+                <span className="hidden text-[11px] text-slate-500 sm:inline">
                   {openEvent?.status === 'OPEN' ? 'Pendaftaran dibuka' : 'Event'}
                 </span>
                 <Badge tone={openEvent?.status === 'OPEN' ? 'green' : 'amber'}>Event Ke-{openEvent?.eventNumber ?? '-'}</Badge>
@@ -327,7 +332,7 @@ export function Layout({ children }: { children: ReactNode }) {
                                 <span className={`flex h-4 w-4 shrink-0 items-center justify-center ${isActiveEvent ? 'text-brand-700' : 'text-transparent'}`}><Check size={13} strokeWidth={3} /></span>
                                 <span className="min-w-0">
                                   <span className="block truncate font-semibold text-slate-800">Event Ke-{e.eventNumber}</span>
-                                  {e.title && <span className="block truncate text-[11px] font-normal text-slate-400">{e.title}</span>}
+                                  {e.title && <span className="block truncate text-[11px] font-normal text-slate-500">{e.title}</span>}
                                 </span>
                               </span>
                               <Badge tone={e.status === 'OPEN' ? 'green' : 'slate'}>{e.status}</Badge>

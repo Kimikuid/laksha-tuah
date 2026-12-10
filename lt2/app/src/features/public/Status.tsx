@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
@@ -370,6 +370,10 @@ export function Status() {
   const [submitted, setSubmitted] = useState('')
   const [results, setResults] = useState<StatusLookupResult[]>([])
   const [searching, setSearching] = useState(false)
+  /** Nomor urut pencarian — jawaban dari pencarian lama yang datang
+   *  terlambat (lookup GAS bisa ~30 dtk) tidak boleh menimpa hasil
+   *  pencarian terbaru. */
+  const searchSeqRef = useRef(0)
   const [downloadingId, setDownloadingId] = useState('')
   const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null)
   const [copiedId, setCopiedId] = useState('')
@@ -421,14 +425,24 @@ export function Status() {
     setSubmitted(q)
     setTokenMode(false)
     if (!q) { setResults([]); return }
+    // Temuan review 2026-12-10: "Data tidak ditemukan" sempat tampil
+    // padahal pencarian masih jalan (~30 dtk). Hasil lama dibersihkan
+    // dulu supaya tidak menyesatkan, dan status "tidak ditemukan" hanya
+    // boleh tampil bila pencarian SUDAH selesai (lihat render di bawah).
+    const seq = searchSeqRef.current + 1
+    searchSeqRef.current = seq
+    setResults([])
     setSearching(true)
     try {
-      setResults(await lookupStatus(q))
+      const found = await lookupStatus(q)
+      if (searchSeqRef.current !== seq) return
+      setResults(found)
     } catch {
+      if (searchSeqRef.current !== seq) return
       setResults([])
       toast('Pencarian gagal. Coba lagi sebentar.', 'error')
     } finally {
-      setSearching(false)
+      if (searchSeqRef.current === seq) setSearching(false)
     }
   }
 
@@ -514,11 +528,17 @@ export function Status() {
         />
       )}
 
-      {submitted && results.length > 0 && (
+      {submitted && !searching && results.length > 0 && (
         <p className="px-1 text-xs text-slate-500">Ditemukan <strong className="text-brand-600">{results.length}</strong> pendaftaran untuk “{submitted}”.</p>
       )}
 
-      {submitted && results.length === 0 && (
+      {/* "Mencari…" tampil SELAMA pencarian berjalan; "Data tidak
+          ditemukan" HANYA sesudah pencarian selesai tanpa hasil. */}
+      {submitted && searching && (
+        <p role="status" className="flex items-center gap-2 px-1 text-xs text-slate-500"><Loader2 size={14} className="animate-spin" /> Mencari “{submitted}”…</p>
+      )}
+
+      {submitted && !searching && results.length === 0 && (
         <EmptyState
           icon={<Search size={28} />}
           title="Data tidak ditemukan"
@@ -554,7 +574,13 @@ export function Status() {
                     )}
                   </div>
                 </div>
-                <Badge tone={info.tone}><Icon size={13} /> {info.label}</Badge>
+                <div className="flex flex-col items-end gap-1.5">
+                  <Badge tone={info.tone}><Icon size={13} /> {info.label}</Badge>
+                  {/* Nomor peserta dobel antar event (by design) — nama event
+                      selalu tampil di tiap hasil, bukan hanya di baris meta:
+                      judul dari server (lookup) atau nomor event lokal. */}
+                  <Badge tone="amber">{res.eventTitle || (res.eventNumber ? `Event Ke-${res.eventNumber}` : 'Event tidak diketahui')}</Badge>
+                </div>
               </div>
 
               {isApprovedStatus(r.status) && (

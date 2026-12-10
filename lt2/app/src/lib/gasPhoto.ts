@@ -18,6 +18,35 @@ const photoCache = new Map<string, string>()
 /** Request getPhoto yang sedang berjalan (dedup: satu photoId = satu POST). */
 const inflight = new Map<string, Promise<string | null>>()
 
+/**
+ * Pembatas konkurensi getPhoto (temuan review 2026-12-10: Foto 5, 6, 9
+ * Yaya tampil placeholder). Satu hasil Cek Status / Galeri merender
+ * banyak PhotoImg sekaligus; tiap getPhoto adalah POST GAS + getFile
+ * Telegram (cold start berdetik-detik). Tanpa batas, belasan POST
+ * bersamaan saling antre di Apps Script sampai ada yang melewati batas
+ * 30 dtk → null → placeholder permanen. Maks. 3 yang berjalan; sisanya
+ * antre FIFO. Batas ini sengaja kecil: foto tampil progresif, bukan
+ * gagal massal.
+ */
+export const PHOTO_MAX_CONCURRENT = 3
+let photoActive = 0
+const photoWaiters: Array<() => void> = []
+const acquirePhotoSlot = (): Promise<void> => {
+  if (photoActive < PHOTO_MAX_CONCURRENT) {
+    photoActive += 1
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => photoWaiters.push(() => {
+    photoActive += 1
+    resolve()
+  }))
+}
+const releasePhotoSlot = (): void => {
+  photoActive = Math.max(0, photoActive - 1)
+  const next = photoWaiters.shift()
+  if (next) next()
+}
+
 /** Batas waktu satu foto saat dimuat progresif (editor hasil generate):
  *  lewat dari ini foto dianggap tidak tersedia untuk saat ini — editor
  *  tidak menunggu, dan percobaan ulang bisa dimulai dari tombol. */
@@ -33,6 +62,7 @@ export const fetchPhotoDataUrl = (photoId: string): Promise<string | null> => {
   if (running) return running
   let p!: Promise<string | null>
   p = (async (): Promise<string | null> => {
+    await acquirePhotoSlot()
     try {
       if (!isGasEnabled()) return null
       const res = await gas<{ photoId: string; mimeType: string; base64: string }>('getPhoto', { photoId })
@@ -43,6 +73,7 @@ export const fetchPhotoDataUrl = (photoId: string): Promise<string | null> => {
     } catch {
       return null
     } finally {
+      releasePhotoSlot()
       // Hapus hanya bila masih janji ini (janji lain untuk foto yang sama
       // bisa dimulai sesudah timeout — jangan hapus entri janji baru).
       if (inflight.get(photoId) === p) inflight.delete(photoId)
@@ -98,6 +129,7 @@ export const fetchTestimonialMediaDataUrl = (testimonialId: string, opts: { with
   if (running) return running
   let p!: Promise<string | null>
   p = (async (): Promise<string | null> => {
+    await acquirePhotoSlot()
     try {
       if (!isGasEnabled()) return null
       const res = await gas<{ mediaType: string; mimeType: string; base64: string }>('getTestimonialMedia', { testimonialId }, { withSession: opts.withSession ?? false })
@@ -108,6 +140,7 @@ export const fetchTestimonialMediaDataUrl = (testimonialId: string, opts: { with
     } catch {
       return null
     } finally {
+      releasePhotoSlot()
       // Hapus hanya bila masih janji ini (lihat fetchPhotoDataUrl).
       if (testimonialMediaInflight.get(testimonialId) === p) testimonialMediaInflight.delete(testimonialId)
     }
@@ -134,10 +167,15 @@ export const resolveRegistrationPhotos = async (regs: Registration[]): Promise<R
   return Promise.all(regs.map(async (r) => ({ ...r, photos: await resolvePhotoUrls(r.photos) })))
 }
 
-/** Kosongkan cache foto (dipakai saat logout / ganti sesi). */
+/** Kosongkan cache foto (dipakai saat logout / ganti sesi). Pembatas
+ *  konkurensi ikut direset: janji getPhoto sesi lama yang masih
+ *  menggantung (mis. timeout) tidak boleh menahan slot selamanya —
+ *  pemanggilnya sudah tidak menunggu lagi. */
 export const clearPhotoCache = (): void => {
   photoCache.clear()
   inflight.clear()
   testimonialMediaCache.clear()
   testimonialMediaInflight.clear()
+  photoActive = 0
+  photoWaiters.length = 0
 }

@@ -61,6 +61,118 @@ export const hasValidPackageSelection = (
   wizardPackages: ContestEvent['packages'],
 ): boolean => packageId !== 0 && wizardPackages.some((p) => p.id === packageId)
 
+/** ISO yyyy-mm-dd → tampilan dd/mm/yyyy. */
+export const isoToDdMmYyyy = (iso: string): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  return m ? `${m[2]}/${m[3]}/${m[1]}` : ''
+}
+
+/** dd/mm/yyyy lengkap → ISO yyyy-mm-dd; null bila tanggalnya tidak ada
+ *  di kalender (mis. 31/02/2021) atau formatnya belum lengkap. */
+export const ddMmYyyyToIso = (text: string): string | null => {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text)
+  if (!m) return null
+  const d = Number(m[1])
+  const mo = Number(m[2])
+  const y = Number(m[3])
+  if (mo < 1 || mo > 12 || d < 1) return null
+  if (d > new Date(y, mo, 0).getDate()) return null
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+
+/** Input tanggal lahir format Indonesia dd/mm/yyyy.
+ *  <input type="date"> menampilkan mm/dd/yyyy bila locale browser
+ *  en-US — pengguna Indonesia membaca dd/mm/yyyy. Komponen ini memakai
+ *  text input + mask angka, dan menyimpan nilai ISO yyyy-mm-dd ke
+ *  parent, jadi classifyAge / validateBirthDate / server tidak berubah.
+ *  Kursor melompat ke akhir saat mengetik di tengah (mask dihitung ulang
+ *  dari digit) — perilaku wajar untuk kolom tanggal bermask. */
+export function BirthDateInput({ label, value, min, max, onChange, error }: {
+  label: string
+  /** Nilai ISO yyyy-mm-dd ('' = kosong). */
+  value: string
+  /** Batas ISO (inklusif) — di luar itu tampil pesan, bukan ISO lama. */
+  min?: string
+  max?: string
+  onChange: (iso: string) => void
+  error?: string
+}) {
+  const [text, setText] = useState(() => isoToDdMmYyyy(value))
+  const [localError, setLocalError] = useState('')
+  // Nilai dari luar (pulih draft / reset) menimpa tampilan; ketikan
+  // sendiri tidak boleh menghapus isian — bedakan lewat ref ISO terakhir
+  // yang dikirim, bukan lewat `value` mentah (ketikan parsial mengirim
+  // '' sehingga effect naif akan mengosongkan kolom saat mengedit).
+  const lastIsoRef = useRef(value)
+  useEffect(() => {
+    if (value !== lastIsoRef.current) {
+      lastIsoRef.current = value
+      setText(isoToDdMmYyyy(value))
+    }
+  }, [value])
+
+  const emit = (iso: string) => {
+    lastIsoRef.current = iso
+    onChange(iso)
+  }
+
+  const apply = (next: string) => {
+    setText(next)
+    if (next.length === 10) {
+      const iso = ddMmYyyyToIso(next)
+      if (!iso) {
+        setLocalError('Tanggal tidak valid — periksa tanggal, bulan, dan tahunnya.')
+        emit('')
+        return
+      }
+      if (min && iso < min) {
+        setLocalError('Tanggal lahir terlalu lama untuk lomba ini.')
+        emit('')
+        return
+      }
+      if (max && iso > max) {
+        setLocalError('Tanggal lahir tidak boleh di masa depan.')
+        emit('')
+        return
+      }
+      setLocalError('')
+      emit(iso)
+      return
+    }
+    setLocalError('')
+    emit('')
+  }
+
+  const onInput = (e: ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value
+    // Tempel nilai ISO utuh (mis. dari autofill) dipakai apa adanya.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      apply(isoToDdMmYyyy(raw))
+      return
+    }
+    const digits = raw.replace(/\D/g, '').slice(0, 8)
+    let next = digits
+    if (digits.length > 4) next = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`
+    else if (digits.length > 2) next = `${digits.slice(0, 2)}/${digits.slice(2)}`
+    apply(next)
+  }
+
+  return (
+    <Input
+      label={label}
+      value={text}
+      onChange={onInput}
+      onBlur={() => {
+        if (text && text.length < 10) setLocalError('Lengkapi tanggal lahir dengan format dd/mm/yyyy.')
+      }}
+      placeholder="dd/mm/yyyy"
+      inputMode="numeric"
+      autoComplete="bday"
+      error={error || localError || undefined}
+    />
+  )
+}
+
 /** Event yang dipakai wizard: event aktif staf bila OPEN, jika tidak event
  *  OPEN pertama. BUG-2 (uji live 2026-12-05): wizard memakai event OPEN
  *  pertama sehingga pendaftaran masuk Event Ke-1 padahal Event Ke-2 yang
@@ -640,10 +752,10 @@ export function Daftar() {
           {STEPS.map((label, i) => (
             <div key={label} className="flex flex-1 items-center last:flex-none">
               <button onClick={() => { if (i < step) { setErrors({}); setStep(i) } }} aria-current={i === step ? 'step' : undefined} className="flex flex-col items-center gap-0.5" disabled={i > step}>
-                <span className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold transition-all duration-300 ${i === step ? 'scale-110 bg-brand-700 text-white ring-4 ring-brand-100' : i < step ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-400'}`}>
+                <span className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold transition-all duration-300 ${i === step ? 'scale-110 bg-brand-700 text-white ring-4 ring-brand-100' : i < step ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-500'}`}>
                   {i < step ? <Check size={13} /> : i + 1}
                 </span>
-                <span className={`whitespace-nowrap text-[9px] font-semibold transition-colors duration-300 ${i === step ? 'text-brand-700' : 'text-slate-400'}`}>{label}</span>
+                <span className={`whitespace-nowrap text-[9px] font-semibold transition-colors duration-300 ${i === step ? 'text-brand-700' : 'text-slate-500'}`}>{label}</span>
               </button>
               {i < STEPS.length - 1 && <div className={`mx-1 mb-2 h-0.5 flex-1 transition-colors duration-500 ${i < step ? 'bg-brand-500' : 'bg-slate-200'}`} />}
             </div>
@@ -651,7 +763,10 @@ export function Daftar() {
         </div>
       </div>
 
-      <div className="fit-scroll mx-auto min-h-0 w-full max-w-3xl flex-1 overflow-y-auto px-2.5 py-2 sm:px-6">
+      {/* Ruang bawah konten (24px): kartu terakhir tidak lagi menempel
+          persis di footer aksi — di posisi scroll mentok pun ada jarak
+          yang jelas antara isi terakhir dan bar "Paket · % / Lanjut". */}
+      <div className="fit-scroll mx-auto min-h-0 w-full max-w-3xl flex-1 overflow-y-auto px-2.5 pb-6 pt-2 sm:px-6">
         <div key={step} className="animate-in h-full space-y-2.5">
           {step === 0 && (() => {
             // ADAPTASI PORT (W3): daftar tampil = wizardPackages (cermin
@@ -716,7 +831,7 @@ export function Daftar() {
                     </button>
                     {active
                       ? <span className={`inline-flex items-center gap-1 text-xs font-bold ${gold ? 'text-gold-700' : 'text-brand-700'}`}><Check size={13} strokeWidth={3} /> Terpilih</span>
-                      : <span className="whitespace-nowrap text-xs font-medium text-slate-400">Ketuk untuk memilih</span>}
+                      : <span className="whitespace-nowrap text-xs font-medium text-slate-500">Ketuk untuk memilih</span>}
                   </div>
                 </div>
               )
@@ -790,7 +905,7 @@ export function Daftar() {
                 {isTwin && (
                   <Input className="col-span-2" label="Nama Anak Kembar Kedua *" value={twinName} onChange={(e) => { setTwinName(e.target.value); clearError('twinName') }} placeholder="Contoh: Cahaya Aulia" error={errors.twinName} />
                 )}
-                <Input label="Tanggal Lahir *" type="date" min={minBirth} max={maxBirth} value={birthDate} onChange={(e) => { setBirthDate(e.target.value); clearError('birthDate') }} error={errors.birthDate} />
+                <BirthDateInput label="Tanggal Lahir *" value={birthDate} min={minBirth} max={maxBirth} onChange={(iso) => { setBirthDate(iso); clearError('birthDate') }} error={errors.birthDate} />
                 <Input label="Domisili *" value={domicile} onChange={(e) => { setDomicile(e.target.value); clearError('domicile') }} placeholder="Contoh: Surabaya" error={errors.domicile} />
                 <Input label="Instagram *" value={handle} onChange={(e) => { setHandle(e.target.value); clearError('handle') }} placeholder="@username" error={errors.handle} />
                 <Input label="WhatsApp *" value={whatsapp} onChange={(e) => { setWhatsapp(e.target.value); clearError('whatsapp') }} placeholder="08xxxxxxxxxx" inputMode="numeric" error={errors.whatsapp} />
@@ -825,7 +940,7 @@ export function Daftar() {
                 </div>
                 <span className="text-[11px] font-bold text-brand-600">{photos.length}/{pkg.photoQuota}</span>
               </div>
-              <p className="mb-1.5 text-[10px] text-slate-400">Ketuk foto untuk pratinjau besar · urutan foto bisa digeser dengan panah</p>
+              <p className="mb-1.5 text-[10px] text-slate-500">Ketuk foto untuk pratinjau besar · urutan foto bisa digeser dengan panah</p>
               {draftPhotoNames.length > 0 && photos.length === 0 && (
                 <p className="mb-2 break-words rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800 ring-1 ring-amber-200">
                   Draft sebelumnya memuat {draftPhotoNames.length} foto ({draftPhotoNames.slice(0, 3).join(', ')}{draftPhotoNames.length > 3 ? '…' : ''}), tapi foto tidak tersimpan di draft — pilih ulang foto di bawah.

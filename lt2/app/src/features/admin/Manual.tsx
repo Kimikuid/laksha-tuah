@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { ImagePlus, UserPlus, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Button, Card, Input, SectionTitle, Select } from '../../components/ui'
+import { BirthDateInput } from '../../features/public/Daftar'
 import { useToast } from '../../components/ui'
 import { checkCooldown, classifyAge, normalizeHandle, readFileAsDataURL, rupiah, uid, validateBirthDate, validateWaNumber } from '../../lib/utils'
 import type { Registration, RegistrationPhoto } from '../../types'
@@ -49,6 +50,8 @@ export function Manual() {
   if (!pkg) return <Card><p className="text-sm text-slate-500">Paket pendaftaran belum tersedia untuk event ini.</p></Card>
   // M20: klasifikasi usia memakai tanggal BUKA event (bukan hari ini).
   const age = birth ? classifyAge(birth, new Date(event.openDate), { babyMaxMonths: event.babyMaxMonths, kidsMaxMonths: event.kidsMaxMonths }) : null
+  // Batas atas tanggal lahir = hari ini (validateBirthDate menolak masa depan).
+  const maxBirth = new Date().toISOString().slice(0, 10)
 
   const onFiles = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
@@ -116,7 +119,7 @@ export function Manual() {
         <div className="grid gap-4 md:grid-cols-2">
           <Input label={isTwin ? 'Nama Anak Kembar Pertama *' : 'Nama Lengkap Anak *'} value={name} onChange={(e) => setName(e.target.value)} />
           {isTwin && <Input label="Nama Anak Kembar Kedua *" value={twinName} onChange={(e) => setTwinName(e.target.value)} />}
-          <Input label="Tanggal Lahir *" type="date" value={birth} onChange={(e) => setBirth(e.target.value)} />
+          <BirthDateInput label="Tanggal Lahir *" value={birth} max={maxBirth} onChange={(iso) => setBirth(iso)} />
           <Input label="Domisili *" value={domicile} onChange={(e) => setDomicile(e.target.value)} />
           <Input label="Akun Instagram *" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@username" />
           <Input label="Nomor WhatsApp *" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
