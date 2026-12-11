@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Award, Download, Grid3X3, Loader2, Pencil, Sparkles, Sticker, Trash2 } from 'lucide-react'
+import { Award, Download, Grid3X3, Loader2, Sparkles, Sticker } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
-import { GeneratedThumb } from '../../components/GeneratedThumb'
+import { GeneratedResults } from '../../components/GeneratedResults'
 import { FabricDesignEditor } from '../../components/FabricDesignEditor'
 import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../lib/utils'
 import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderGrid20Detailed, renderTemplateDetailed, withDpi } from '../../lib/canvasEngine'
@@ -16,7 +16,6 @@ import { formatTanggalSertifikat } from '../../lib/protoEngine/generateAward'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { resolveArtwork } from '../../lib/assetStore'
 import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, gridWinnerEntries, templateHasMaster } from '../../lib/assetGenerator'
-import { designBadgeLabel } from '../../assets/masterPsd'
 import type { GeneratedDesign, Registration, Winner } from '../../types'
 
 export function AsetPemenang() {
@@ -312,25 +311,16 @@ export function AsetPemenang() {
             {generated.length > 0 && (
               <div className="mt-6 border-t border-slate-100 pt-4">
                 <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700"><Sparkles size={15} /> Hasil Generate ({generated.length})</p>
-                <div className="space-y-2">
-                  {generated.map((design) => {
-                    const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
-                    return (
-                      <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
-                        <GeneratedThumb pngKey={design.pngKey} alt={`Hasil generate — ${design.title}`} />
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">Poster Pemenang{designSuffix ? ` — ${designSuffix}` : ''}</Badge></span>
-                        <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
-                          PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
-                        </Badge>
-                        {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
-                        <Button size="sm" variant="ghost" onClick={() => setEditingDesign(design)}><Pencil size={14} /> Edit</Button>
-                        <Button size="sm" variant="ghost" onClick={() => downloadDesign(design)}><Download size={14} /> PNG</Button>
-                        {design.psdKey && <Button size="sm" variant="ghost" onClick={() => downloadPsd(design)}><Download size={14} /> PSD</Button>}
-                        <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={14} /></Button>
-                      </div>
-                    )
-                  })}
-                </div>
+                {/* Folder per peserta, pola sama dengan Aset Peserta. */}
+                <GeneratedResults
+                  designs={generated}
+                  registrations={state.registrations}
+                  emptyText="Belum ada hasil generate."
+                  onEdit={setEditingDesign}
+                  onDownloadPng={(design) => void downloadDesign(design)}
+                  onDownloadPsd={(design) => void downloadPsd(design)}
+                  onDelete={(design) => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}
+                />
               </div>
             )}
           </>

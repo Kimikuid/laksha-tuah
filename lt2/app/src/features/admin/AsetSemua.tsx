@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react'
-import { Download, Loader2, Package, Pencil, Sparkles, Trash2 } from 'lucide-react'
+import { Loader2, Package, Sparkles, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select } from '../../components/ui'
+import { Button, Card, ConfirmDialog, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { cleanupOrphanArtwork, resolveArtwork } from '../../lib/assetStore'
-import { GeneratedThumb } from '../../components/GeneratedThumb'
+import { GeneratedResults } from '../../components/GeneratedResults'
 import { FabricDesignEditor } from '../../components/FabricDesignEditor'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { buildRowsDetailed, downloadAllZip, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
-import { designBadgeLabel, designLabelForTemplate, designsForType, isBundledAssetKey } from '../../assets/masterPsd'
+import { designLabelForTemplate, designsForType, isBundledAssetKey } from '../../assets/masterPsd'
 import { getEvent } from '../../lib/utils'
 import { isAwardType } from '../../lib/protoEngine/awardDesign'
 import { isGridType } from '../../lib/protoEngine/gridDesign'
@@ -41,15 +41,13 @@ export function AsetSemua() {
   const [zips, setZips] = useState<Partial<Record<TemplateType, ZipEntry[]>>>({})
   const [summary, setSummary] = useState('')
   const [filterType, setFilterType] = useState('ALL')
-  const [filterQuery, setFilterQuery] = useState('')
   const [confirmCleanup, setConfirmCleanup] = useState(false)
   const [cleaning, setCleaning] = useState(false)
   const [editingDesign, setEditingDesign] = useState<GeneratedDesign | null>(null)
   const event = getEvent(state.events, eventId)
   const designs = (state.generatedDesigns ?? []).filter((d) =>
     d.eventId === eventId
-    && (filterType === 'ALL' || d.templateType === filterType)
-    && (!filterQuery || d.title.toLowerCase().includes(filterQuery.toLowerCase())),
+    && (filterType === 'ALL' || d.templateType === filterType),
   )
 
   // Baris template efektif: baris tersimpan bila ada, bila belum ada tapi
@@ -220,34 +218,19 @@ export function AsetSemua() {
             <option value="ALL">Semua jenis</option>
             {TYPES.map((type) => <option key={type} value={type}>{TEMPLATE_LABELS[type]}</option>)}
           </Select>
-          <Input className="max-w-xs flex-1" value={filterQuery} onChange={(e) => setFilterQuery(e.target.value)} placeholder="Cari nama peserta..." />
         </div>
-        {designs.length === 0 ? (
-          <p className="text-sm text-slate-500">Belum ada aset. Upload master PSD di menu Template lalu klik Generate Semua.</p>
-        ) : (
-          <div className="space-y-2">
-            {designs.map((design) => {
-              const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
-              return (
-              <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
-                <GeneratedThumb pngKey={design.pngKey} alt={`Hasil generate — ${design.title}`} />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{TEMPLATE_LABELS[design.templateType]}{designSuffix ? ` — ${designSuffix}` : ''}</Badge></span>
-                {/* A11: status PSD + pelaku per desain. */}
-                <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
-                  PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
-                </Badge>
-                {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
-                {(design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME' || isAwardType(design.templateType) || isGridType(design.templateType) || isBannerType(design.templateType)) && (
-                  <Button size="sm" variant="ghost" onClick={() => setEditingDesign(design)}><Pencil size={13} /> Edit</Button>
-                )}
-                <Button size="sm" variant="ghost" onClick={() => download(design, 'pngKey')}><Download size={13} /> PNG</Button>
-                {design.psdKey && <Button size="sm" variant="ghost" onClick={() => download(design, 'psdKey')}><Download size={13} /> PSD</Button>}
-                <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={13} /></Button>
-              </div>
-              )
-            })}
-          </div>
-        )}
+        {/* Folder per peserta + pencarian nama/nomor (pola sama dengan
+            Aset Peserta); filter jenis di atas tetap berlaku. */}
+        <GeneratedResults
+          designs={designs}
+          registrations={state.registrations}
+          emptyText="Belum ada aset. Upload master PSD di menu Template lalu klik Generate Semua."
+          canEdit={(design) => design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME' || isAwardType(design.templateType) || isGridType(design.templateType) || isBannerType(design.templateType)}
+          onEdit={setEditingDesign}
+          onDownloadPng={(design) => void download(design, 'pngKey')}
+          onDownloadPsd={(design) => void download(design, 'psdKey')}
+          onDelete={(design) => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}
+        />
       </Card>
       <ConfirmDialog
         open={confirmCleanup}

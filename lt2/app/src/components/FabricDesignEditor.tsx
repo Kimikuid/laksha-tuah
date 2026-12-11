@@ -21,6 +21,7 @@ import { isAwardType } from '../lib/protoEngine/awardDesign'
 import { ProtoGridEditor } from './ProtoGridEditor'
 import { isGridType } from '../lib/protoEngine/gridDesign'
 import { ProtoBannerEditor } from './ProtoBannerEditor'
+import { EditorRegMissing } from './EditorRegMissing'
 import { isBannerType } from '../lib/protoEngine/bannerDesign'
 
 interface FabricDesignEditorProps {
@@ -142,7 +143,7 @@ export function FabricDesignEditor(props: FabricDesignEditorProps) {
  * minZoomForFit dari ukuran asli foto + kotak foto).
  */
 function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEditorProps) {
-  const { state, saveGeneratedDesign } = useStore()
+  const { state, saveGeneratedDesign, gasRefreshing } = useStore()
   const toast = useToast()
   const [edit, setEdit] = useState<DesignEdit>(() => (design ? resolveEditDefaults(state, design) : {}))
   const [reg, setReg] = useState<Registration | null>(null)
@@ -175,6 +176,8 @@ function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEdit
   /** Kotak foto efektif dari master (untuk lantai zoom + pemetaan Fabric). */
   const [photoBox, setPhotoBox] = useState<{ x: number; y: number; width: number; height: number } | null>(null)
   const designId = design?.id
+  const ownerId = design ? registrationOfDesign(state, design)?.id : undefined
+  const [retryNonce, setRetryNonce] = useState(0)
 
   const aliveRef = useRef(true)
   useEffect(() => {
@@ -246,7 +249,7 @@ function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEdit
     })()
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [designId])
+  }, [designId, ownerId, retryNonce])
 
   const event = design ? getEvent(state.events, design.eventId) : undefined
   const template = useMemo(
@@ -648,7 +651,7 @@ function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEdit
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Master template belum terpasang — pasang master di halaman Template dulu.</p>
       )}
       {editableType && template && !reg && (
-        <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — pendaftaran atau foto aslinya tidak ditemukan (mungkin sudah dihapus).</p>
+        <EditorRegMissing refreshing={gasRefreshing} onRetry={() => setRetryNonce((n) => n + 1)} />
       )}
       {editableType && template && reg && photoRequired && reg.photos.length === 0 && (
         <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — peserta ini tidak punya foto.</p>

@@ -21,6 +21,7 @@ import {
 import { useStore } from '../store/store'
 import { Button, Input, Modal, useToast } from './ui'
 import { PhotoImg } from './PhotoImg'
+import { EditorRegMissing } from './EditorRegMissing'
 import {
   registrationOfDesign, resolveEditDefaults, saveEditedDesign,
 } from '../lib/designEdit'
@@ -120,7 +121,7 @@ const STICKERS: { key: string; label: string; make: () => ProtoExtraState }[] = 
 ]
 
 export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorProps) {
-  const { state, saveGeneratedDesign } = useStore()
+  const { state, saveGeneratedDesign, gasRefreshing } = useStore()
   const toast = useToast()
   const [edit, setEdit] = useState<DesignEdit>(() => (design ? resolveEditDefaults(state, design) : {}))
   const [reg, setReg] = useState<Registration | null>(null)
@@ -158,7 +159,10 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
   const importInputRef = useRef<HTMLInputElement | null>(null)
   const stickerInputRef = useRef<HTMLInputElement | null>(null)
   const [rebuildNonce, setRebuildNonce] = useState(0)
+  /** Naik saat user menekan Coba lagi pada keadaan pendaftaran hilang. */
+  const [retryNonce, setRetryNonce] = useState(0)
   const designId = design?.id
+  const ownerId = design ? registrationOfDesign(state, design)?.id : undefined
 
   const aliveRef = useRef(true)
   useEffect(() => {
@@ -240,7 +244,7 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
       builtForDesignRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [designId])
+  }, [designId, ownerId, retryNonce])
 
   const event = design ? getEvent(state.events, design.eventId) : undefined
   const template = useMemo(
@@ -735,6 +739,7 @@ export function ProtoFrameEditor({ design, onClose, onSaved }: ProtoFrameEditorP
           <FileDown size={14} /> <span className="hidden sm:inline">PSD</span>
         </Button>
       </div>
+      {!reg && <EditorRegMissing refreshing={gasRefreshing} onRetry={() => setRetryNonce((n) => n + 1)} />}
       {reg && reg.photos.length === 0 && (
         <p className="mt-2 shrink-0 rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — peserta ini tidak punya foto.</p>
       )}

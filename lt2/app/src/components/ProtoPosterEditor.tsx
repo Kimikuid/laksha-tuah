@@ -18,6 +18,7 @@ import {
 import { useStore } from '../store/store'
 import { Button, Input, Modal, useToast } from './ui'
 import { PhotoImg } from './PhotoImg'
+import { EditorRegMissing } from './EditorRegMissing'
 import { registrationOfDesign, resolveEditDefaults, saveEditedDesign } from '../lib/designEdit'
 import { effectiveTemplate } from '../lib/assetGenerator'
 import { bytesToDataUrl, getEvent, padNumber } from '../lib/utils'
@@ -51,7 +52,7 @@ const downloadDataUrl = (dataUrl: string, filename: string) => {
 }
 
 export function ProtoPosterEditor({ design, onClose, onSaved }: ProtoPosterEditorProps) {
-  const { state, saveGeneratedDesign } = useStore()
+  const { state, saveGeneratedDesign, gasRefreshing } = useStore()
   const toast = useToast()
   const [edit, setEdit] = useState<DesignEdit>(() => (design ? resolveEditDefaults(state, design) : {}))
   const [reg, setReg] = useState<Registration | null>(null)
@@ -67,6 +68,8 @@ export function ProtoPosterEditor({ design, onClose, onSaved }: ProtoPosterEdito
   const handleRef = useRef<ProtoPosterHandle | null>(null)
   const builtForDesignRef = useRef<string | null>(null)
   const designId = design?.id
+  const ownerId = design ? registrationOfDesign(state, design)?.id : undefined
+  const [retryNonce, setRetryNonce] = useState(0)
 
   const aliveRef = useRef(true)
   useEffect(() => {
@@ -122,7 +125,7 @@ export function ProtoPosterEditor({ design, onClose, onSaved }: ProtoPosterEdito
       builtForDesignRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [designId])
+  }, [designId, ownerId, retryNonce])
 
   const event = design ? getEvent(state.events, design.eventId) : undefined
   const template = useMemo(
@@ -336,6 +339,7 @@ export function ProtoPosterEditor({ design, onClose, onSaved }: ProtoPosterEdito
         </Button>
         <span className="min-w-0 flex-1 truncate text-[11px] text-slate-500">Poster Pemenang · mesin baru · 1080×1350</span>
       </div>
+      {!reg && <EditorRegMissing refreshing={gasRefreshing} onRetry={() => setRetryNonce((n) => n + 1)} />}
       {reg && reg.photos.length === 0 && (
         <p className="mt-2 shrink-0 rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — peserta ini tidak punya foto.</p>
       )}

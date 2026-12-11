@@ -41,6 +41,8 @@ import { clampPhotoFit, defaultPhotoFit, buildEditRow, saveEditedDesign, resolve
 import * as designEditLib from '../src/lib/designEdit'
 import { GeneratedThumb } from '../src/components/GeneratedThumb'
 import { FabricDesignEditor } from '../src/components/FabricDesignEditor'
+import { groupGeneratedDesigns, filterGeneratedGroups, defaultOpenGroupKeys } from '../src/lib/generatedGroups'
+import { GeneratedResults } from '../src/components/GeneratedResults'
 import * as fabricModule from 'fabric'
 import { buildProtoFrame, applyFrameVariant, setFramePhoto, fitFramePhoto, minZoomPctFor, setPhotoZoomPct, photoZoomPct, fitTextToOneLine } from '../src/lib/protoEngine/frameDesign'
 import { buildProtoPsd } from '../src/lib/protoEngine/psdWriter'
@@ -2143,9 +2145,11 @@ test('proto-award: hasil E-Sertifikat + Stiker Piala punya tombol Edit dan membu
     })
     const editButtons = r.root.findAllByType('button').filter((b: any) => flatText(b.props.children).trim() === 'Edit')
     assert.equal(editButtons.length, 4, `hasil sertifikat + 3 stiker harus masing-masing punya tombol Edit (dapat ${editButtons.length})`)
-    // Klik Edit sertifikat (baris pertama) → editor award terbuka.
+    // Klik Edit sertifikat → editor award terbuka. Baris kini terfolder
+    // per peserta dan terurut judul ("Best of the Best…" stiker sebelum
+    // "Sertifikat Partisipasi…"), jadi tombol sertifikat yang terakhir.
     await act(async () => {
-      editButtons[0].props.onClick()
+      editButtons[editButtons.length - 1].props.onClick()
       await new Promise((resolve) => setTimeout(resolve, 800))
     })
     const text = rootText(r.root)
@@ -7413,7 +7417,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v35'), 'CACHE sw.js belum naik ke v35')
+  assert.ok(sw.includes('laksha-tuah-v36'), 'CACHE sw.js belum naik ke v36')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9983,7 +9987,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v35'), 'CACHE sw.js belum naik ke v35')
+  assert.ok(sw.includes('laksha-tuah-v36'), 'CACHE sw.js belum naik ke v36')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -9996,6 +10000,141 @@ test('percepat-2: slide Beranda terkompres (total < 400 KB)', () => {
   const total = ['hero-lomba.webp', 'carousel-foto.webp', 'carousel-piala.webp']
     .reduce((sum, f) => sum + readFileSync(`public/slides/${f}`).byteLength, 0)
   assert.ok(total < 400_000, `total slide ${total} B harus < 400 KB (sebelumnya ~1,08 MB)`)
+})
+
+// --- Folder Hasil Generate + editor blank (laporan user 2026-12-11) --------
+// Hasil Generate daftar datar: 100 peserta Anti Zonk × 10 foto = 1000 baris.
+// Harus jadi folder per peserta (tertutup bila banyak, thumbnail tidak
+// dirender saat tertutup) + pencarian nama/nomor. Editor: pendaftaran tidak
+// ditemukan saat dibuka (mis. hidrasi latar belum selesai) membuat kanvas +
+// panel kosong putih total tanpa pesan — tidak boleh blank lagi.
+
+test('folder hasil: pengelompokan per peserta + urutan + ringkasan PSD', () => {
+  const mk = (id: string, registrationId: string | undefined, title: string, psdStatus?: GeneratedDesign['psdStatus']): GeneratedDesign => ({
+    id, eventId: 1, registrationId, templateType: 'PARTICIPANT_FRAME',
+    variant: `${registrationId ?? 'x'}-${id}`, title, pngKey: `png-${id}`,
+    psdKey: psdStatus === 'ready' ? `psd-${id}` : undefined, psdStatus,
+    createdAt: '2026-03-02T00:00:00.000Z',
+  })
+  const regs = [
+    { id: 'reg-b', childFullName: 'Bowo', participantNumber: 4 },
+    { id: 'reg-a', childFullName: 'Yaya', participantNumber: 1 },
+  ] as Registration[]
+  const designs = [
+    mk('1', 'reg-b', 'Bowo · Foto 10', 'ready'),
+    mk('2', 'reg-a', 'Yaya · Foto 2', 'ready'),
+    mk('3', 'reg-a', 'Yaya · Foto 10', 'pending'),
+    mk('4', 'reg-a', 'Yaya · Foto 1', 'ready'),
+    mk('5', undefined, 'Banner Utama', 'ready'),
+    mk('6', 'reg-hilang', 'Edo · Foto 1', 'ready'),
+  ]
+  const groups = groupGeneratedDesigns(designs, regs)
+  assert.equal(groups.length, 4, 'folder: Yaya, Bowo, Edo (pendaftaran hilang), tanpa peserta')
+  assert.equal(groups[0].name, 'Yaya', 'urutan folder menurut nomor peserta')
+  assert.equal(groups[0].participantNumber, 1)
+  assert.deepEqual(groups[0].designs.map((d) => d.title), ['Yaya · Foto 1', 'Yaya · Foto 2', 'Yaya · Foto 10'], 'Foto 10 sesudah Foto 2 (urutan alami)')
+  assert.equal(groups[0].psdReady, 2, 'ringkasan PSD siap per folder')
+  assert.equal(groups[1].name, 'Bowo')
+  assert.equal(groups[2].name, 'Edo', 'pendaftaran hilang: nama dari judul hasil')
+  assert.equal(groups[3].registrationId, undefined, 'hasil tanpa peserta (banner) di folder terakhir')
+})
+
+test('folder hasil: pencarian nama dan nomor peserta', () => {
+  const regs = [
+    { id: 'reg-a', childFullName: 'Yaya', participantNumber: 1 },
+    { id: 'reg-b', childFullName: 'Bowo', participantNumber: 4 },
+  ] as Registration[]
+  const mk = (registrationId: string, title: string): GeneratedDesign => ({
+    id: title, eventId: 1, registrationId, templateType: 'PARTICIPANT_FRAME',
+    title, pngKey: 'x', createdAt: '2026-03-02T00:00:00.000Z',
+  })
+  const groups = groupGeneratedDesigns([mk('reg-a', 'Yaya · Foto 1'), mk('reg-b', 'Bowo · Foto 1')], regs)
+  assert.deepEqual(filterGeneratedGroups(groups, 'yaya').map((g) => g.name), ['Yaya'])
+  assert.deepEqual(filterGeneratedGroups(groups, '004').map((g) => g.name), ['Bowo'], 'nomor 004 menemukan peserta #004')
+  assert.deepEqual(filterGeneratedGroups(groups, '#1').map((g) => g.name), ['Yaya'], '#1 menemukan peserta #001')
+  assert.equal(filterGeneratedGroups(groups, '').length, 2, 'pencarian kosong menampilkan semua')
+  assert.equal(filterGeneratedGroups(groups, 'tidakada').length, 0)
+})
+
+test('folder hasil: default terbuka hanya bila sedikit', () => {
+  const mkGroups = (nGroups: number, perGroup: number) => groupGeneratedDesigns(
+    Array.from({ length: nGroups * perGroup }, (_, i) => ({
+      id: `d${i}`, eventId: 1, registrationId: `reg-${Math.floor(i / perGroup)}`,
+      templateType: 'PARTICIPANT_FRAME' as const, title: `Anak ${Math.floor(i / perGroup)} · Foto ${(i % perGroup) + 1}`,
+      pngKey: 'x', createdAt: '2026-03-02T00:00:00.000Z',
+    })),
+    Array.from({ length: nGroups }, (_, i) => ({ id: `reg-${i}`, childFullName: `Anak ${i}`, participantNumber: i + 1 })) as Registration[],
+  )
+  assert.equal(defaultOpenGroupKeys(mkGroups(2, 3)).size, 2, 'sedikit hasil: folder terbuka')
+  assert.equal(defaultOpenGroupKeys(mkGroups(100, 10)).size, 0, '100 peserta Anti Zonk: semua folder tertutup')
+})
+
+test('folder hasil: 30 hasil tampil sebagai folder tertutup tanpa thumbnail', async () => {
+  const state = demoState()
+  const byEvent = new Map<number, Registration[]>()
+  for (const r of state.registrations) byEvent.set(r.eventId, [...(byEvent.get(r.eventId) ?? []), r])
+  const approved = [...byEvent.values()].sort((a, b) => b.length - a.length)[0].slice(0, 3)
+  assert.ok(approved.length >= 2, 'seed butuh peserta untuk tes folder')
+  state.activeEventId = approved[0].eventId
+  state.generatedDesigns = approved.flatMap((reg) => Array.from({ length: 10 }, (_, i) => ({
+    id: `gen-${reg.id}-${i}`, eventId: reg.eventId, registrationId: reg.id,
+    templateType: 'PARTICIPANT_FRAME' as const, variant: `${reg.id}-foto-${i + 1}`,
+    title: `${reg.childFullName} · Foto ${i + 1}`, pngKey: 'art_tidak_ada',
+    psdStatus: 'ready' as const, createdAt: '2026-03-02T00:00:00.000Z',
+  })))
+  remountWith(state)
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/admin/aset']}>
+          <StoreProvider><ToastProvider><AsetPeserta /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+        { createNodeMock: testNodeMock },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    const text = flatText(r.toJSON())
+    assert.ok(text.includes('Hasil Generate'), 'judul Hasil Generate tetap ada')
+    assert.ok(text.includes('10 hasil'), 'folder menampilkan jumlah hasil per peserta')
+    const thumbs = r.root.findAllByType('img').filter((im: any) => im.props['data-testid'] === 'generated-thumb')
+    assert.equal(thumbs.length, 0, 'folder tertutup tidak boleh me-render thumbnail (1000 hasil tidak memberatkan halaman)')
+    const search = r.root.findAllByType('input').find((i: any) => String(i.props.placeholder ?? '').includes('Cari'))
+    assert.ok(search, 'kotak pencarian nama/nomor harus ada di atas daftar hasil')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
+})
+
+test('editor blank: pendaftaran tidak ditemukan menampilkan pesan + coba lagi, bukan layar kosong', async () => {
+  const state = demoState()
+  remountWith(state)
+  const design: GeneratedDesign = {
+    id: 'gen_edo', eventId: state.events[0].id, registrationId: 'reg-tidak-ada-di-state',
+    templateType: 'PARTICIPANT_FRAME', variant: 'reg-tidak-ada-di-state-foto-1',
+    title: 'Edo · Foto 1', pngKey: 'uji-png', designId: 'pink',
+    createdAt: '2026-03-02T00:00:00.000Z',
+  }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/admin/aset']}>
+          <StoreProvider><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+        { createNodeMock: testNodeMock },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    const text = rootText(r.root)
+    assert.ok(text.includes('Edit — Edo · Foto 1'), 'judul editor tampil')
+    assert.ok(/tidak ditemukan|Menyiapkan editor/.test(text), `editor harus menjelaskan keadaan, bukan blank. Teks: ${text.slice(0, 300)}`)
+    assert.ok(text.includes('Coba lagi'), 'harus ada tombol coba lagi')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
 })
 
 act(() => storeRenderer.unmount())

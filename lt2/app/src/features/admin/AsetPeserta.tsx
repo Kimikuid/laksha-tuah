@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, ClipboardCopy, Download, Heart, Image as ImageIcon, Loader2, MessageCircle, Package, Pencil, Sparkles, Trash2 } from 'lucide-react'
+import { Check, ClipboardCopy, Download, Heart, Image as ImageIcon, Loader2, MessageCircle, Package, Sparkles } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
@@ -11,11 +11,11 @@ import { makeFrameInfo } from '../../lib/protoEngine/frameInfo'
 import { resolveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { PhotoImg } from '../../components/PhotoImg'
-import { GeneratedThumb } from '../../components/GeneratedThumb'
+import { GeneratedResults } from '../../components/GeneratedResults'
 import { FabricDesignEditor } from '../../components/FabricDesignEditor'
-import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, loadRenderSetup, templateHasMaster, TEMPLATE_LABELS, valuesOf } from '../../lib/assetGenerator'
+import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, loadRenderSetup, templateHasMaster, valuesOf } from '../../lib/assetGenerator'
 import { renderPsdPngFromParsedDetailed } from '../../lib/psdEngine'
-import { designBadgeLabel, designForTemplate } from '../../assets/masterPsd'
+import { designForTemplate } from '../../assets/masterPsd'
 import type { EventTemplate, GeneratedDesign, Registration } from '../../types'
 
 export function AsetPeserta() {
@@ -276,26 +276,17 @@ export function AsetPeserta() {
         {generated.length > 0 && (
           <div className="mt-6 border-t border-slate-100 pt-4">
             <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700"><Sparkles size={15} /> Hasil Generate ({generated.length})</p>
-            <div className="space-y-2">
-              {generated.map((design) => {
-                const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
-                return (
-                <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
-                  <GeneratedThumb pngKey={design.pngKey} alt={`Hasil generate — ${design.title}`} />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">{design.title} <Badge tone="slate">{TEMPLATE_LABELS[design.templateType]}{designSuffix ? ` — ${designSuffix}` : ''}</Badge></span>
-                  {/* A11: status PSD per desain (pending/ready/failed). */}
-                  <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
-                    PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
-                  </Badge>
-                  {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
-                  <Button size="sm" variant="ghost" onClick={() => setEditingDesign(design)}><Pencil size={14} /> Edit</Button>
-                  <Button size="sm" variant="ghost" onClick={() => downloadDesign(design)}><Download size={14} /> PNG</Button>
-                  {design.psdKey && <Button size="sm" variant="ghost" onClick={() => downloadPsd(design)}><Download size={14} /> PSD</Button>}
-                  <Button size="sm" variant="ghost" onClick={() => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}><Trash2 size={14} /></Button>
-                </div>
-                )
-              })}
-            </div>
+            {/* Folder per peserta: 100 peserta Anti Zonk tidak lagi jadi
+                1000 baris datar (laporan user 2026-12-11). */}
+            <GeneratedResults
+              designs={generated}
+              registrations={state.registrations}
+              emptyText="Belum ada hasil generate."
+              onEdit={setEditingDesign}
+              onDownloadPng={(design) => void downloadDesign(design)}
+              onDownloadPsd={(design) => void downloadPsd(design)}
+              onDelete={(design) => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}
+            />
           </div>
         )}
       </Card>
