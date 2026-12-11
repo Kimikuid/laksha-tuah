@@ -152,8 +152,19 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
    * dengan alasan. Bila belum ada foto terpilih, foto pertama dipakai
    * (perilaku lama yang sah) — dicatat sebagai pilihan default, bukan
    * sebagai foto kemenangan yang salah.
+   *
+   * Keberadaan foto ditentukan oleh RECORD fotonya, bukan isi
+   * `rawPhotoUrl`: hidrasi GAS memetakan foto dengan rawPhotoUrl ''
+   * (konten diambil lewat getPhoto saat generate, lihat gasMap
+   * mapGasPhotoToLocal). Menganggap URL kosong = tidak ada foto membuat
+   * kartu Aset Semua menghitung poster pemenang sah sebagai 0 aset +
+   * tombol Generate nonaktif, dan Generate Semua melewatinya
+   * (regresi live 2026-12-11, Event Ke-3 Uji Polos). Pemanggil generate
+   * tetap wajib me-resolve foto dulu; baris yang URL-nya masih kosong
+   * saat render digagalkan eksplisit di generateType/generate*Rows,
+   * bukan dirender tanpa foto.
    */
-  const winnerPhoto = (winner: Winner): { url?: string; skip?: string } => {
+  const winnerPhoto = (winner: Winner): { url: string } | { skip: string } => {
     const reg = regOf(winner.registrationId)
     if (!reg) return { skip: `Pendaftaran pemenang '${winner.awardTitle}' tidak ditemukan.` }
     if (winner.selectedPhotoId) {
@@ -189,7 +200,7 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
       const reg = regOf(winner.registrationId)
       if (!reg) { skipped.push({ title: winner.awardTitle, reason: `Pendaftaran pemenang '${winner.awardTitle}' tidak ditemukan.` }); continue }
       const photo = winnerPhoto(winner)
-      if (!photo.url) { skipped.push({ title: `${winner.awardTitle} — ${reg.childFullName}`, reason: photo.skip ?? 'Foto pemenang tidak ditemukan.' }); continue }
+      if ('skip' in photo) { skipped.push({ title: `${winner.awardTitle} — ${reg.childFullName}`, reason: photo.skip }); continue }
       const row = perWinner(winner, reg, state, `${winner.id}-poster`)
       rows.push({ ...row, photos: [photo.url] })
     }
@@ -200,8 +211,8 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
     const photos: string[] = []
     for (const w of winners.filter((w) => w.awardGroup === group).slice(0, 20)) {
       const photo = winnerPhoto(w)
-      if (photo.url) photos.push(photo.url)
-      else skipped.push({ title: w.awardTitle, reason: photo.skip ?? 'Foto tidak ditemukan.' })
+      if ('skip' in photo) skipped.push({ title: w.awardTitle, reason: photo.skip })
+      else photos.push(photo.url)
     }
     if (!photos.length) return { rows: [], skipped }
     return {
@@ -226,7 +237,7 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
       const reg = regOf(winner.registrationId)
       if (!reg) { skipped.push({ title: winner.awardTitle, reason: `Pendaftaran pemenang '${winner.awardTitle}' tidak ditemukan.` }); continue }
       const photo = winnerPhoto(winner)
-      if (!photo.url) { skipped.push({ title: `${winner.awardTitle} — ${reg.childFullName}`, reason: photo.skip ?? 'Foto pemenang tidak ditemukan.' }); continue }
+      if ('skip' in photo) { skipped.push({ title: `${winner.awardTitle} — ${reg.childFullName}`, reason: photo.skip }); continue }
       const row = perWinner(winner, reg, state, `${winner.id}-stiker`)
       rows.push({ ...row, photos: [photo.url] })
     }
@@ -476,7 +487,7 @@ export const generateType = async (
       // Foto wajib untuk frame/poster/stiker; sertifikat boleh tanpa foto
       // (foto hanya hiasan bila template punya slot foto).
       const photoRequired = template.templateType !== 'E_CERTIFICATE'
-      if (photoRequired && !row.photos.length && slots.length > 0) {
+      if (photoRequired && !row.photos.some(Boolean) && slots.length > 0) {
         throw new Error('Tidak ada foto untuk baris ini — lewati, jangan render poster kosong.')
       }
       const detail = await renderRowPng(setup, template, row)

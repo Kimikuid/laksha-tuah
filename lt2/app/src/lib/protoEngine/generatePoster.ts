@@ -68,7 +68,7 @@ export const generatePosterRows = async (
     const row = rows[i]
     onProgress(i + 1, rows.length, row.title)
     try {
-      if (!row.photos.length) {
+      if (!row.photos[0]) {
         throw new Error('Tidak ada foto untuk baris ini — lewati, jangan render poster kosong.')
       }
       warnings.push(...fontWarningsFor(template, row))

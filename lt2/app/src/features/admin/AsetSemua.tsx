@@ -7,7 +7,7 @@ import { cleanupOrphanArtwork, resolveArtwork } from '../../lib/assetStore'
 import { GeneratedThumb } from '../../components/GeneratedThumb'
 import { FabricDesignEditor } from '../../components/FabricDesignEditor'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
-import { buildRows, buildRowsDetailed, downloadAllZip, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
+import { buildRowsDetailed, downloadAllZip, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster, TEMPLATE_LABELS } from '../../lib/assetGenerator'
 import { designBadgeLabel, designLabelForTemplate, designsForType, isBundledAssetKey } from '../../assets/masterPsd'
 import { getEvent } from '../../lib/utils'
 import type { GeneratedDesign, TemplateType } from '../../types'
@@ -55,7 +55,11 @@ export function AsetSemua() {
   // tanpa Owner memasang dulu di Template Designer.
   const types = useMemo(() => TYPES.map((type) => {
     const template = effectiveTemplate(event, type)
-    return { type, template, rows: template ? buildRows(state, eventId, type).length : 0 }
+    // Alasan baris dilewati ikut dihitung supaya kartu bisa menjelaskan
+    // kenapa jumlahnya 0 / tombol nonaktif — bukan diam tanpa sebab
+    // (temuan live 2026-12-11: poster pemenang 0 aset tanpa penjelasan).
+    const detailed = template ? buildRowsDetailed(state, eventId, type) : { rows: [], skipped: [] }
+    return { type, template, rows: detailed.rows.length, skipped: detailed.skipped }
   }), [event, state, eventId])
 
   const runType = async (type: TemplateType) => {
@@ -69,7 +73,7 @@ export function AsetSemua() {
       registrations: state.registrations.map((r) => resolvedRegs.find((x) => x.id === r.id) ?? r),
     }
     const { rows, skipped } = buildRowsDetailed(resolvedState, eventId, type)
-    if (!rows.length) { toast(`${TEMPLATE_LABELS[type]}: tidak ada data yang digenerate.${skipped.length ? ` Dilewati: ${skipped.map((s) => s.title).join(', ')}.` : ''}`, 'info'); return }
+    if (!rows.length) { toast(`${TEMPLATE_LABELS[type]}: tidak ada data yang digenerate.${skipped.length ? ` Dilewati: ${skipped.map((s) => `${s.title} (${s.reason})`).join('; ')}.` : ''}`, 'info'); return }
     setBusy(type); setDone(0); setTotal(rows.length); setLabel(TEMPLATE_LABELS[type]); setSummary('')
     try {
       // A11: actor diteruskan agar generatedBy berisi nama pelaku.
@@ -193,6 +197,11 @@ export function AsetSemua() {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-slate-800">{TEMPLATE_LABELS[item.type]}</p>
                 <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template ? (item.template.photopea?.assetKey ? (isBundledAssetKey(item.template.photopea.assetKey) ? 'master bawaan' : 'master siap') : 'master bawaan') : 'master belum di-upload'}{designsForType(item.type, item.template?.layoutConfig).length > 1 && item.template ? ` · Desain: ${designLabelForTemplate(item.template)}` : ''}</p>
+                {item.skipped.length > 0 && (
+                  <p className="mt-0.5 text-[11px] leading-snug text-amber-700">
+                    Dilewati: {item.skipped.map((s) => s.reason).join(' ')}
+                  </p>
+                )}
               </div>
               <Button size="sm" variant="ghost" onClick={() => runType(item.type)} disabled={!!busy || !item.template || !templateHasMaster(item.template) || !item.rows}><Loader2 size={13} className={busy === item.type ? 'animate-spin' : 'hidden'} /> Generate</Button>
               {zips[item.type]?.length ? <Button size="sm" onClick={async () => downloadTypeZip(item.type, await toZipFiles(zips[item.type]!))}><Package size={13} /> ZIP</Button> : null}

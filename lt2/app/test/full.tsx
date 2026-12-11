@@ -7469,6 +7469,66 @@ test('A7: buildRowsDetailed lewati pemenang yang foto terpilihnya sudah tidak ad
   assert.equal(normal.skipped.length, 0)
 })
 
+test('buildRowsDetailed: foto GAS belum ter-resolve (rawPhotoUrl kosong) tetap dihitung ada', () => {
+  // Regresi live 2026-12-11: hidrasi GAS memetakan foto dengan
+  // rawPhotoUrl '' (konten diambil lewat getPhoto saat generate).
+  // Kartu Aset Semua menghitung baris dari state yang BELUM ter-resolve,
+  // jadi poster pemenang sah terbaca 0 aset + tombol Generate nonaktif
+  // dan Generate Semua melewatinya — padahal selectedPhotoId valid.
+  const s = demoState()
+  const gasLike: AppState = {
+    ...s,
+    registrations: s.registrations.map((r) => ({
+      ...r,
+      photos: r.photos.map((p) => ({ ...p, rawPhotoUrl: '' })),
+    })),
+  }
+  const poster = buildRowsDetailed(gasLike, 2, 'WINNER_SINGLE_FRAME')
+  assert.equal(poster.rows.length, 2, 'poster pemenang sah harus tetap terhitung sebelum foto ter-resolve')
+  assert.equal(poster.skipped.length, 0)
+  // Jalur pemenang lain memakai winnerPhoto yang sama.
+  const grouped: AppState = {
+    ...gasLike,
+    winners: gasLike.winners.map((w, i) => (i === 0
+      ? { ...w, awardGroup: 'GOLDEN_TICKET' as const, trophyType: '1_LEG' as const }
+      : w)),
+  }
+  assert.equal(buildRowsDetailed(grouped, 2, 'GRID_20_GOLDEN_TICKET').rows.length, 1)
+  assert.equal(buildRowsDetailed(grouped, 2, 'TROPHY_STICKER_1_LEG').rows.length, 1)
+})
+
+test('AsetSemua: kartu Poster Pemenang aktif untuk pemenang sah + alasan dilewati terlihat', () => {
+  const s = demoState()
+  const gasLike: AppState = {
+    ...s,
+    activeEventId: 2,
+    registrations: s.registrations.map((r) => ({
+      ...r,
+      photos: r.photos.map((p) => ({ ...p, rawPhotoUrl: '' })),
+    })),
+  }
+  try {
+    remountWith(gasLike)
+    const html = renderPublic('/admin/aset-semua', AsetSemua).replace(/<!-- -->/g, '')
+    const posterIdx = html.indexOf('Poster Pemenang')
+    const nextCard = html.indexOf('Grid 20 Golden Ticket', posterIdx)
+    const posterCard = html.slice(posterIdx, nextCard === -1 ? undefined : nextCard)
+    assert.ok(posterCard.includes('2 aset'), `kartu poster harus menghitung 2 aset, dapat: ${posterCard.slice(0, 300)}`)
+    assert.equal(/<button[^>]*disabled/.test(posterCard), false, 'tombol Generate poster masih disabled')
+    // Foto terpilih basi: baris dilewati DAN alasannya tampil di kartu,
+    // bukan tombol nonaktif tanpa penjelasan.
+    const stale: AppState = {
+      ...gasLike,
+      winners: gasLike.winners.map((w, i) => (i === 0 ? { ...w, selectedPhotoId: 'foto-asing' } : w)),
+    }
+    remountWith(stale)
+    const html2 = renderPublic('/admin/aset-semua', AsetSemua).replace(/<!-- -->/g, '')
+    assert.ok(html2.includes('foto terpilih tidak ditemukan'), 'alasan baris dilewati tidak tampil di Aset Semua')
+  } finally {
+    resetDemo()
+  }
+})
+
 test('A9: render PSD mengosongkan layer data pribadi yang tidak terpetakan (bukan data contoh)', async () => {
   const s = demoState()
   const photo = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!.photos[0].rawPhotoUrl
