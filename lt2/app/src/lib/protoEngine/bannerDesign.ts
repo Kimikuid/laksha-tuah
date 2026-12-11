@@ -177,7 +177,7 @@ export const BANNER_DEFS: Record<BannerType, BannerDef> = {
       { key: 'coming_soon', unit: 'isi', value: () => 'COMING SOON', x: 540, top: 598, align: 'center', family: MONTS, weight: 700, size: 34, color: MAROON, maxWidth: 640, minSize: 20 },
       temaBesar(678, 106),
       { key: 'info_daftar', unit: 'info', value: () => 'Pendaftaran Segera Dibuka', x: 540, top: 918, align: 'center', family: GARAMOND, size: 36, color: DARK, maxWidth: 820, minSize: 22 },
-      { key: 'info_dm', unit: 'info', value: () => 'DM Instagram untuk info', x: 540, top: 973, align: 'center', family: GARAMOND, size: 30, color: GREY, maxWidth: 720, minSize: 19 },
+      { key: 'info_dm', unit: 'info', value: (i) => `DM Instagram ${i.ig || '@lakshaphotocontest'} untuk info`, x: 540, top: 973, align: 'center', family: GARAMOND, size: 30, color: GREY, maxWidth: 820, minSize: 19 },
     ],
     order: ['bg_base', 'border', 'logo_lt', 'deco', 'judul', 'isi', 'tema', 'info'],
     unitLabels: {
@@ -205,7 +205,7 @@ export const BANNER_DEFS: Record<BannerType, BannerDef> = {
       { key: 'hadiah_nilai', unit: 'hadiah', value: (i) => i.hadiahNilai || 'Rp 850.000', x: 540, top: 693, align: 'center', family: GARAMOND, size: 84, color: MAROON, maxWidth: 680, minSize: 44 },
       { key: 'daftar_label', unit: 'daftar', value: () => 'INFO & PENDAFTARAN', x: 540, top: 848, align: 'center', family: MONTS, weight: 700, size: 24, color: MAROON, maxWidth: 640, minSize: 16 },
       { key: 'daftar_dm', unit: 'daftar', value: () => 'DM INSTAGRAM', x: 540, top: 883, align: 'center', family: CINZEL, size: 52, color: MAROON, maxWidth: 760, minSize: 32 },
-      { key: 'daftar_sub', unit: 'daftar', value: () => 'Yuk, DM sekarang untuk info lengkap', x: 540, top: 948, align: 'center', family: GARAMOND, size: 28, color: GREY, maxWidth: 820, minSize: 18 },
+      { key: 'daftar_sub', unit: 'daftar', value: (i) => `Yuk, DM ${i.ig || '@lakshaphotocontest'} untuk info lengkap`, x: 540, top: 948, align: 'center', family: GARAMOND, size: 28, color: GREY, maxWidth: 820, minSize: 18 },
       {
         key: 'footer', unit: 'footer',
         value: (i) => `LAKSHA TUAH  •  PHOTO CONTEST  •  ${(i.eventLabel || 'Event Ke-1').toUpperCase()}`,
@@ -300,7 +300,7 @@ export const BANNER_DEFS: Record<BannerType, BannerDef> = {
       { key: 'harga_2_label', unit: 'harga', value: () => '2 KAKI', x: 777, top: 743, align: 'center', family: MONTS, weight: 700, size: 28, color: MAROON, maxWidth: 360, minSize: 18 },
       { key: 'harga_2_nilai', unit: 'harga', value: (i) => i.harga2 || 'Rp 185.000', x: 777, top: 788, align: 'center', family: GARAMOND, size: 56, color: MAROON, maxWidth: 380, minSize: 32 },
       { key: 'ongkir', unit: 'info', value: () => 'Free Ongkir Pulau Jawa', x: 540, top: 918, align: 'center', family: MONTS, weight: 700, size: 32, color: MAROON, maxWidth: 820, minSize: 20 },
-      { key: 'info_dm', unit: 'info', value: () => 'DM Instagram untuk daftar', x: 540, top: 973, align: 'center', family: GARAMOND, size: 28, color: GREY, maxWidth: 760, minSize: 18 },
+      { key: 'info_dm', unit: 'info', value: (i) => `DM Instagram ${i.ig || '@lakshaphotocontest'} untuk daftar`, x: 540, top: 973, align: 'center', family: GARAMOND, size: 28, color: GREY, maxWidth: 860, minSize: 18 },
     ],
     order: ['bg_base', 'border', 'logo_lt', 'deco', 'card', 'trophy', 'judul', 'isi', 'tema', 'harga', 'info'],
     unitLabels: {
