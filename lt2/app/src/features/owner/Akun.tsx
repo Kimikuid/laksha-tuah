@@ -314,6 +314,28 @@ export function Akun() {
       </Card>
 
       <Card>
+        <SectionTitle title="Pengingat Keamanan" subtitle="Empat hal di luar aplikasi yang menjaga data peserta tetap aman" />
+        <ul className="space-y-2 text-xs leading-relaxed text-slate-600">
+          <li className="flex items-start gap-2">
+            <ShieldCheck size={14} className="mt-0.5 shrink-0 text-brand-700" />
+            <span><strong className="text-slate-800">Kode pemulihan tersimpan aman.</strong> {hasRecoveryCode ? 'Kode Anda sudah dibuat — pastikan Anda tahu di mana menyimpannya; bila ragu, buat kode baru di atas.' : 'Anda belum punya kode pemulihan — buat sekarang di kartu di atas dan simpan di tempat aman.'}</span>
+          </li>
+          <li className="flex items-start gap-2">
+            <ShieldCheck size={14} className="mt-0.5 shrink-0 text-brand-700" />
+            <span><strong className="text-slate-800">Password Owner unik.</strong> Jangan memakai password yang sama dengan akun lain; percobaan login salah berulang dikunci otomatis, tapi password yang bocor dari layanan lain tetap bisa dicoba sekali dan langsung masuk.</span>
+          </li>
+          <li className="flex items-start gap-2">
+            <ShieldCheck size={14} className="mt-0.5 shrink-0 text-brand-700" />
+            <span><strong className="text-slate-800">Verifikasi dua langkah akun Google.</strong> Database lomba tersimpan di Google Sheets akun Anda — aktifkan verifikasi dua langkah di akun Google itu supaya database tidak bisa dibuka hanya dengan password Google.</span>
+          </li>
+          <li className="flex items-start gap-2">
+            <ShieldCheck size={14} className="mt-0.5 shrink-0 text-brand-700" />
+            <span><strong className="text-slate-800">Grup Telegram hanya staf.</strong> Foto peserta dan bukti transfer tersimpan di grup Telegram privat — semua anggota grup bisa melihatnya, jadi jangan undang orang di luar staf.</span>
+          </li>
+        </ul>
+      </Card>
+
+      <Card>
         <SectionTitle title="Akun Staf" subtitle="Akun Owner/Admin tersimpan di server — password tidak pernah ditampilkan, hanya statusnya" />
         {owners.length <= 1 && (
           <p className="mb-3 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">

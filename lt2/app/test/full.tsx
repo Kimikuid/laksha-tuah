@@ -6442,7 +6442,7 @@ test('akun: first-run Owner tanpa sandi, peringatan Owner cadangan, dan sesi akt
   // SSR menyisipkan komentar di antara teks dan ekspresi
   // (`Hanya ada <!-- -->1<!-- --> akun Owner`) — buang dulu.
   const clean = html.replace(/<!-- -->/g, '')
-  for (const marker of ['Sesi Login', 'Kode Pemulihan (Lupa Password)', 'Akun Staf', 'Audit Log', 'Hanya ada 1 akun Owner', 'Anda belum punya kode pemulihan', 'Belum ada password']) {
+  for (const marker of ['Sesi Login', 'Kode Pemulihan (Lupa Password)', 'Akun Staf', 'Audit Log', 'Hanya ada 1 akun Owner', 'Anda belum punya kode pemulihan', 'Belum ada password', 'Pengingat Keamanan', 'Verifikasi dua langkah akun Google', 'Grup Telegram hanya staf']) {
     assert.ok(clean.includes(marker), `marker "${marker}" tidak ada di Akun`)
   }
 })
@@ -7418,7 +7418,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v37'), 'CACHE sw.js belum naik ke v37')
+  assert.ok(sw.includes('laksha-tuah-v38'), 'CACHE sw.js belum naik ke v38')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9988,7 +9988,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v37'), 'CACHE sw.js belum naik ke v37')
+  assert.ok(sw.includes('laksha-tuah-v38'), 'CACHE sw.js belum naik ke v38')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

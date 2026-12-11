@@ -330,7 +330,7 @@ export const readFileAsDataUrl = async (file: Blob): Promise<string> => {
  */
 export const uploadTestimonialMediaToGas = async (
   dataUrlOrBase64: string,
-  opts: { registrationId: string; eventId: number; mediaType: 'photo' | 'video'; fileName?: string },
+  opts: { registrationId: string; eventId: number; mediaType: 'photo' | 'video'; fileName?: string; testimonialToken?: string },
 ): Promise<{ mediaType: 'photo' | 'video'; mediaFileId: string; mediaMessageId: number; mediaChatId: number | string }> => {
   const base64 = dataUrlToBase64(dataUrlOrBase64)
   if (!base64) throw new GasError('Data media tidak ditemukan.')
@@ -340,6 +340,8 @@ export const uploadTestimonialMediaToGas = async (
     eventId: opts.eventId,
     mediaType: opts.mediaType,
     fileName: opts.fileName ?? (opts.mediaType === 'video' ? 'testimoni.mp4' : 'testimoni.jpg'),
+    // Magic token wajib sejak audit keamanan 2026-12-12 (sama seperti submit).
+    testimonialToken: opts.testimonialToken ?? '',
   })
 }
 

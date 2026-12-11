@@ -295,7 +295,7 @@ export function WinnerTestimonialForm({ res, testimonialToken, onRefresh }: { re
         const check = validateTestimonialMediaFile(file)
         if (!check.ok || !check.mediaType) { setError(check.message ?? 'File tidak valid.'); setSending(false); return }
         const dataUrl = check.mediaType === 'photo' ? await resizeImageToJpeg(file) : await readFileAsDataUrl(file)
-        mediaRef = await uploadTestimonialMediaToGas(dataUrl, { registrationId: res.registration.id, eventId: res.registration.eventId, mediaType: check.mediaType, fileName: file.name })
+        mediaRef = await uploadTestimonialMediaToGas(dataUrl, { registrationId: res.registration.id, eventId: res.registration.eventId, mediaType: check.mediaType, fileName: file.name, testimonialToken })
       }
       const result = await submitWinnerTestimonial({
         registrationId: res.registration.id,
