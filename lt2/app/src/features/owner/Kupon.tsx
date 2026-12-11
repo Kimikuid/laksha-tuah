@@ -3,6 +3,7 @@ import { Pencil, Plus, Power, Ticket, Trash2 } from 'lucide-react'
 import { useStore, type CouponInput } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Toggle, useToast } from '../../components/ui'
 import { couponValueLabel, formatDate, rupiah } from '../../lib/utils'
+import { couponViews } from '../../lib/couponView'
 import type { Coupon } from '../../types'
 
 const STATUS_TONE: Record<string, 'green' | 'amber' | 'red' | 'slate' | 'blue'> = {
@@ -63,10 +64,13 @@ export function Kupon() {
   const [busyId, setBusyId] = useState<string | null>(null)
 
   const coupons = useMemo(() => {
-    const managed = state.coupons.filter((c) => c.kind !== 'LEGACY')
-    const legacy = state.coupons.filter((c) => c.kind === 'LEGACY')
+    // Kupon server (eventCoupons: buatan Owner + hadiah Penjurian) wajib
+    // ikut tampil — state.coupons saja kosong di mode GAS (bug 2026-12-12).
+    const all = couponViews(state)
+    const managed = all.filter((c) => c.kind !== 'LEGACY')
+    const legacy = all.filter((c) => c.kind === 'LEGACY')
     return [...managed, ...legacy]
-  }, [state.coupons])
+  }, [state])
 
   if (!event) return null
   const packages = event.packages
@@ -105,7 +109,7 @@ export function Kupon() {
     // OM-30: server tidak menolak kode duplikat — cegah di klien (kode
     // unik lintas event; pemakaian kode dicari global oleh server).
     const codeTaken =
-      state.coupons.some((c) => c.couponCode === code && c.id !== editing?.id)
+      coupons.some((c) => c.couponCode === code && c.id !== editing?.id)
       || (state.eventCoupons ?? []).some((c) => c.code === code && c.id !== editing?.id)
     if (codeTaken) { toast(`Kode "${code}" sudah dipakai kupon lain — pakai kode yang berbeda.`, 'error'); return }
     // OM-33: kedaluwarsa lampau ditolak; limit 0 tidak valid (kosong =

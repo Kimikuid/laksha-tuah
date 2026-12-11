@@ -7422,7 +7422,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v40'), 'CACHE sw.js belum naik ke v40')
+  assert.ok(sw.includes('laksha-tuah-v41'), 'CACHE sw.js belum naik ke v41')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9992,7 +9992,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v40'), 'CACHE sw.js belum naik ke v40')
+  assert.ok(sw.includes('laksha-tuah-v41'), 'CACHE sw.js belum naik ke v41')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10333,6 +10333,45 @@ test('special offer Beranda: kartu aktif tampil interaktif, kedaluwarsa hilang',
     <MemoryRouter><SpecialOfferCard offer={{ ...offer, claimedCount: 10, remainingClaims: 0 }} packageName="Reguler 3 Foto" normalPrice={30000} /></MemoryRouter>,
   )
   assert.equal(soldOut.includes('Ambil Promo'), false, 'promo habis klaim tidak tampil')
+})
+
+test('kupon: kupon server (eventCoupons) tampil di halaman Kupon & Voucher', async () => {
+  // Regresi 2026-12-12: kupon buatan Owner tersimpan di tabel Coupons GAS
+  // → hidrasi masuk state.eventCoupons, sedangkan halaman Kupon membaca
+  // state.coupons (selalu [] di mode GAS) sehingga daftar kosong padahal
+  // cek kupon valid. Halaman harus menampilkan kupon server itu.
+  const state = demoState()
+  state.coupons = []
+  state.eventCoupons = [
+    {
+      id: 'ecpn_uji_voucher', eventId: state.events[0].id, kind: 'Voucher', code: 'HEMATUJI',
+      discountType: 'fixed', discountValue: 10000, appliesToPackageIds: [],
+      limit: 5, usedCount: 1, status: 'ACTIVE', lockedByRegistrationId: null, lockedAt: null,
+    },
+    {
+      id: 'ecpn_uji_gt', eventId: state.events[0].id, kind: 'Golden Ticket', code: 'GTUJI',
+      discountType: 'full', discountValue: 0, appliesToPackageIds: [],
+      limit: 0, usedCount: 0, status: 'EXPIRED', lockedByRegistrationId: null, lockedAt: null,
+    },
+  ]
+  remountWith(state)
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/owner/kupon']}>
+          <StoreProvider><ToastProvider><Kupon /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    const text = flatText(r.toJSON())
+    assert.ok(text.includes('HEMATUJI'), 'kupon voucher server harus tampil di daftar')
+    assert.ok(text.includes('GTUJI'), 'kupon Golden Ticket server harus tampil di daftar')
+    assert.equal(text.includes('Belum ada kupon'), false, 'keadaan kosong tidak boleh tampil bila kupon server ada')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
 })
 
 act(() => storeRenderer.unmount())

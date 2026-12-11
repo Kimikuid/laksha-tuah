@@ -6,6 +6,7 @@ import { Badge, Button, Card, SectionTitle, StatCard } from '../../components/ui
 import { StatCardSkeleton } from '../../components/StatSkeleton'
 import { computeSetupStatus, defaultSetupProgress } from '../../lib/setupWizard'
 import { formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
+import { couponViews } from '../../lib/couponView'
 import type { AppState } from '../../types'
 
 /** Hitungan "sudah terverifikasi" SATU definisi untuk semua dashboard
@@ -73,7 +74,7 @@ export function Dashboard() {
   // ringkasan server (dashboardTotals).
   const dataComplete = isDashboardDataComplete(state, gasEnabled)
   const omzet = state.registrations.filter((r) => isApprovedStatus(r.status)).reduce((s, r) => s + r.finalAmount, 0)
-  const activeCoupons = state.coupons.filter((c) => c.status === 'ACTIVE').length
+  const activeCoupons = couponViews(state).filter((c) => c.displayStatus === 'AKTIF').length
   const openEvent = state.events.find((e) => e.status === 'OPEN')
   const pending = state.registrations.filter((r) => r.eventId === openEvent?.id && r.status === 'PENDING_VERIFY').length
 

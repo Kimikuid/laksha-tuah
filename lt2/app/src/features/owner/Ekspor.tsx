@@ -4,6 +4,7 @@ import { AlertTriangle, DatabaseBackup, Download, FileSpreadsheet, RotateCcw, Sh
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select, useToast } from '../../components/ui'
 import { couponValueLabel, formatDate, prizeGiftLabel } from '../../lib/utils'
+import { couponViews } from '../../lib/couponView'
 import type { ContestEvent } from '../../types'
 
 const csvCell = (v: unknown): string => {
@@ -146,10 +147,10 @@ export function Ekspor() {
       section: 'Kupon',
       label: 'Kupon & Voucher (CSV)',
       desc: 'Semua kupon (kelolaan Owner + retensi undian) dengan status dan pemakaiannya.',
-      count: state.coupons.length,
+      count: couponViews(state).length,
       build: () => toCsv(
         ['Kode', 'Jenis', 'Nilai', 'Cakupan Paket', 'Terpakai', 'Limit', 'Kedaluwarsa', 'Status', 'Dari Event', 'Pemilik (retensi)'],
-        state.coupons.map((c) => [
+        couponViews(state).map((c) => [
           c.couponCode,
           c.kind === 'LEGACY' ? 'Retensi undian/publish' : c.kind === 'GOLDEN_TICKET' ? 'Golden Ticket' : 'Voucher Potongan',
           couponValueLabel(c),
@@ -195,7 +196,7 @@ export function Ekspor() {
       paket: ev.packages,
       metodePembayaran: state.paymentMethods.filter((m) => m.eventId === ev.id),
       bukuBiaya: state.costItems.filter((c) => c.eventId === ev.id),
-      kupon: state.coupons,
+      kupon: couponViews(state),
       pengumumanTampil: state.announcements,
     }
     downloadText(JSON.stringify(payload, null, 2), `cadangan-laksha-event-${ev.eventNumber}-${stamp()}.json`, 'application/json;charset=utf-8')
