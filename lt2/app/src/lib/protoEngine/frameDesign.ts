@@ -252,7 +252,7 @@ export const fitTextToOneLine = (
 ): void => {
   const lines = () => (box.textLines?.length ?? 1)
   let guard = 0
-  while (lines() > 1 && (box.fontSize ?? 0) > minSize && guard < 16) {
+  while (lines() > 1 && (box.fontSize ?? 0) > minSize && guard < 80) {
     box.set('fontSize', Math.max(minSize, (box.fontSize ?? minSize) - step))
     box.initDimensions()
     guard++
@@ -327,7 +327,18 @@ export const buildProtoFrame = (canvas: fabric.Canvas, input: FrameInput): Proto
   // data 1023, kartu data 1038–1152 (pita bawah y 1174).
   const info = input.info
   const temaVal = infoDisplayValue(info?.theme ?? '')
-  const temaSize = temaVal.length <= 12 ? 80 : temaVal.length <= 20 ? 65 : 55
+  // Tema HARUS satu baris: geometri di bawah (pita hadiah dst.) dihitung
+  // untuk satu baris tema, jadi tema panjang yang wrap 2 baris menabrak
+  // pita HADIAH PEMENANG. Tingkat ukuran menurut panjang teks (kotak
+  // 577px, script Great Vibes) + fitTextToOneLine sesudah temaValue
+  // dibuat untuk menangkap font lebar/huruf kapital yang lolos hitungan
+  // panjang. Tema pendek (mis. "Bebas") tidak berubah.
+  const temaSize = temaVal.length <= 12 ? 80
+    : temaVal.length <= 20 ? 65
+    : temaVal.length <= 27 ? 55
+    : temaVal.length <= 34 ? 44
+    : temaVal.length <= 42 ? 36
+    : 30
   const hadiahList = makeInfoText((info?.prizeLines ?? ['-']).join('\n'), {
     left: COL_RIGHT.x + CARD_PAD_X, top: 0, width: COL_RIGHT.w - CARD_PAD_X * 2,
     fontFamily: infoFont('hadiah', 'value', layerFonts), fontWeight: 600, fontSize: 22,
@@ -402,6 +413,14 @@ export const buildProtoFrame = (canvas: fabric.Canvas, input: FrameInput): Proto
     left: COL_RIGHT.x, top: temaValueTop, width: COL_RIGHT.w, textAlign: 'center',
     fontFamily: infoFont('tema', 'value', layerFonts), fontWeight: 400, fontSize: temaSize, fill: variant.script,
   })
+  // Pengaman font asli: bila tema tetap wrap (huruf kapital lebar, font
+  // pengganti Owner), kecilkan sampai satu baris. Lantai 14px hanya
+  // tercapai tema ekstrem (harness tools/jaga-tema-panjang: 41 karakter
+  // KAPITAL di Great Vibes sangat lebar, butuh ~14px untuk satu baris
+  // di kotak 577px; tema panjang wajar berhenti jauh di atasnya).
+  // Pita hadiah dihitung dari temaSize awal, jadi pengecilan hanya
+  // menambah celah, tidak pernah menabrak.
+  fitTextToOneLine(temaValue, 14, 2)
   const hadiahHeader = ribbonText('HADIAH PEMENANG', hadiahRibbonTop + 5)
   const nomorHeader = ribbonText('NOMOR PESERTA', nomorRibbonTop + 5)
   const dataHeader = ribbonText('DATA PESERTA', dataRibbonTop + 5)

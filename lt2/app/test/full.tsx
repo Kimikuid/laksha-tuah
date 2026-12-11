@@ -1837,6 +1837,29 @@ test('proto-engine: nilai biaya panjang dikecilkan sampai satu baris (regresi: "
   assert.equal(impossible.fontSize, 56, 'berhenti di lantai 56px')
 })
 
+test('proto-engine: tema event panjang dikecilkan sampai satu baris (tidak menabrak pita hadiah)', () => {
+  const build = (theme: string) => {
+    const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
+    return buildProtoFrame(canvas, {
+      name: 'Yaya Putri', sub: '#001 • BABY', variant: 'pink',
+      info: makeFrameInfo(theme, makePrizes(1), '20rbu', null, '2 th', 'Jakarta'),
+    })
+  }
+  // Tema pendek yang sudah benar tidak berubah.
+  const short = build('Bebas')
+  assert.equal(short.temaValue.fontSize, 80, 'tema pendek tetap 80px')
+  // Tema 29 karakter: dulu 55px dan wrap 2 baris di kotak 577px,
+  // baris ke-2 menabrak pita HADIAH PEMENANG di bawahnya.
+  const long = build('Festival Anak Ceria Nusantara')
+  assert.ok((long.temaValue.fontSize ?? 99) <= 44, `tema 29 karakter harus mengecil dari 55px (dapat ${long.temaValue.fontSize})`)
+  const temaBottom = (long.temaValue.top ?? 0) + (long.temaValue.fontSize ?? 0) * 1.13
+  assert.ok(temaBottom < (long.hadiahRibbon.top ?? 0), `bawah tema (${temaBottom}) harus di atas pita hadiah (${long.hadiahRibbon.top})`)
+  // Tema sangat panjang tetap di atas lantai keterbacaan.
+  const veryLong = build('Festival Anak Ceria Nusantara Penuh Warna Bahagia')
+  assert.ok((veryLong.temaValue.fontSize ?? 0) >= 14, `tema sangat panjang di atas lantai 14px (dapat ${veryLong.temaValue.fontSize})`)
+  assert.ok((veryLong.temaValue.fontSize ?? 99) <= 36, `tema sangat panjang harus jauh lebih kecil (dapat ${veryLong.temaValue.fontSize})`)
+})
+
 test('proto-engine: panel info — PSD: teks info Txt2 + round-trip impor', async () => {
   const photoUrl = svgPhoto('#7C1D3E', 'Yaya')
   const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
