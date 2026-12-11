@@ -19,6 +19,7 @@ import {
 } from '../lib/gasMap'
 import { deleteArtwork, removeGeneratedDesignMeta, saveArtwork } from '../lib/assetStore'
 import { readAssetAuditLog } from '../lib/assetAudit'
+import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KEY, type SetupProgress, type SetupServerFacts } from '../lib/setupWizard'
 import { autoGenerateParticipantFrame, autoGenerateWinnerPoster } from '../lib/autoGenerate'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
@@ -468,6 +469,21 @@ interface StoreValue {
   gasValidateCoupon: (code: string, packageId: number | string) => Promise<{ ok: boolean; discount: number; couponId?: string; message: string }>
   /** Unduh backup JSON penuh dari GAS (exportData + recordExport). */
   gasExportBackup: () => Promise<{ filename: string; content: string }>
+  // --- Wizard Setup Owner (2026-12-11) ---
+  /** Progres wizard (server AppMeta di mode GAS; localStorage di mode lokal). null = belum dimuat. */
+  setupProgress: SetupProgress | null
+  /** True bila progres wizard sudah dimuat (mode lokal: langsung dari localStorage). */
+  setupProgressLoaded: boolean
+  /** Fakta server untuk wizard (status kode pemulihan + cadangan terakhir). */
+  setupFacts: SetupServerFacts | null
+  /** Status kode pemulihan akun Owner yang sedang masuk (null = belum diketahui). */
+  ownerHasRecoveryCode: boolean | null
+  /** Muat progres + status akun wizard (best-effort; sekali per sesi kecuali dipaksa). */
+  refreshSetupState: (force?: boolean) => Promise<void>
+  /** Simpan sebagian progres wizard (digabung dengan yang ada). */
+  saveSetupProgress: (patch: Partial<SetupProgress>) => Promise<ActionResult>
+  /** Kirim cadangan database ke topik Telegram "Backup Database" (Owner, mode GAS). */
+  gasBackupToTelegram: () => Promise<ActionResult>
 }
 
 const StoreContext = createContext<StoreValue | null>(null)
@@ -720,6 +736,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    *  (mount + login) digabung ke janji yang sama, bukan dua hidrasi. */
   const gasRefreshInflightRef = useRef<Promise<void> | null>(null)
   const [gasRefreshing, setGasRefreshing] = useState(false)
+  // --- Wizard Setup Owner (2026-12-11) ---
+  /** Progres wizard: mode lokal dibaca langsung dari localStorage (sinkron);
+   *  mode GAS dimuat dari server lewat refreshSetupState (null = belum dimuat). */
+  const [setupProgress, setSetupProgress] = useState<SetupProgress | null>(() => {
+    if (isGasEnabled()) return null
+    try {
+      const raw = localStorage.getItem(SETUP_PROGRESS_STORAGE_KEY)
+      return raw ? normalizeSetupProgress(JSON.parse(raw)) : defaultSetupProgress()
+    } catch { return defaultSetupProgress() }
+  })
+  const [setupProgressLoaded, setSetupProgressLoaded] = useState(!isGasEnabled())
+  const [setupFacts, setSetupFacts] = useState<SetupServerFacts | null>(null)
+  const [ownerHasRecoveryCode, setOwnerHasRecoveryCode] = useState<boolean | null>(null)
+  const setupRefreshInflightRef = useRef<Promise<void> | null>(null)
 
   useEffect(() => {
     try {
@@ -4845,7 +4875,101 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       gas('recordExport', {}, { withSession: true }).catch(() => undefined)
       return { filename, content }
     },
-  }), [state, storageError, gasStatus, gasError, gasRefreshing])
+
+    // --- Wizard Setup Owner (2026-12-11) ---
+    setupProgress,
+    setupProgressLoaded,
+    setupFacts,
+    ownerHasRecoveryCode,
+
+    refreshSetupState: async (force = false) => {
+      if (setupProgressLoaded && !force) return
+      const inflight = setupRefreshInflightRef.current
+      if (inflight) return inflight
+      const run = (async () => {
+        if (!isGasEnabled()) {
+          // Mode lokal: kode pemulihan dari hash lokal akun Owner yang
+          // sedang masuk (atau Owner pertama bila belum login sebagai Owner).
+          const me = state.currentUser
+            ? (state.staffUsers ?? []).find((u) => u.id === state.currentUser?.id)
+            : (state.staffUsers ?? []).find((u) => u.role === 'OWNER')
+          const hasCode = !!me?.recoveryCodeHash
+          setOwnerHasRecoveryCode(hasCode)
+          setSetupFacts({ hasRecoveryCode: hasCode, lastExportAt: state.lastExportAt ?? null, lastTelegramBackupAt: null })
+          setSetupProgressLoaded(true)
+          return
+        }
+        // Mode GAS: progres + fakta dari server (3 aksi OWNER-only, paralel).
+        // Kegagalan satu aksi tidak menggagalkan yang lain (allSettled).
+        const [progressRes, recoveryRes, pwRes] = await Promise.allSettled([
+          gas<{ progress: SetupProgress; lastExportAt?: string | null; lastTelegramBackupAt?: string | null }>('getSetupProgress', {}, { withSession: true }),
+          gas<{ hasRecoveryCode: boolean }>('getRecoveryStatus', {}, { withSession: true }),
+          gas<{ items: { userId: string; hasPassword: boolean }[] }>('getStaffPasswordStatus', {}, { withSession: true }),
+        ])
+        if (progressRes.status === 'fulfilled') {
+          setSetupProgress(normalizeSetupProgress(progressRes.value.progress))
+          setSetupFacts({
+            hasRecoveryCode: recoveryRes.status === 'fulfilled' ? recoveryRes.value.hasRecoveryCode : null,
+            lastExportAt: progressRes.value.lastExportAt ?? null,
+            lastTelegramBackupAt: progressRes.value.lastTelegramBackupAt ?? null,
+          })
+          if (recoveryRes.status === 'fulfilled') setOwnerHasRecoveryCode(recoveryRes.value.hasRecoveryCode)
+        } else {
+          // Server tidak terjangkau: pakai cermin localStorage bila ada
+          // (progres tidak hilang), fakta server ditandai belum diketahui.
+          try {
+            const raw = localStorage.getItem(SETUP_PROGRESS_STORAGE_KEY)
+            if (raw) setSetupProgress(normalizeSetupProgress(JSON.parse(raw)))
+          } catch { /* abaikan — progres tetap null */ }
+          setSetupFacts({ hasRecoveryCode: null, lastExportAt: state.lastExportAt ?? null, lastTelegramBackupAt: null })
+        }
+        if (pwRes.status === 'fulfilled') {
+          // Perbaiki flag hasPassword yang selalu false dari hidrasi GAS
+          // (gasMap tidak pernah menerima hash) — sekaligus memperbaiki
+          // checklist pra-peluncuran Dashboard yang menandai semua akun
+          // tanpa password di mode GAS.
+          const byId = new Map(pwRes.value.items.map((i) => [i.userId, i.hasPassword]))
+          setState((s) => ({ ...s, users: s.users.map((u) => (byId.has(u.id) ? { ...u, hasPassword: byId.get(u.id)! } : u)) }))
+        }
+        setSetupProgressLoaded(true)
+      })()
+      setupRefreshInflightRef.current = run
+      try { await run } finally { setupRefreshInflightRef.current = null }
+    },
+
+    saveSetupProgress: async (patch) => {
+      const merged = normalizeSetupProgress({ ...(setupProgress ?? defaultSetupProgress()), ...patch, updatedAt: new Date().toISOString() })
+      if (!isGasEnabled()) {
+        try { localStorage.setItem(SETUP_PROGRESS_STORAGE_KEY, JSON.stringify(merged)) } catch { /* penyimpanan penuh — progres tetap di memori */ }
+        setSetupProgress(merged)
+        return { ok: true, message: 'Progres setup disimpan.' }
+      }
+      try {
+        const res = await gas<{ progress: SetupProgress }>('setSetupProgress', { progress: merged }, { withSession: true })
+        setSetupProgress(normalizeSetupProgress(res.progress))
+        try { localStorage.setItem(SETUP_PROGRESS_STORAGE_KEY, JSON.stringify(merged)) } catch { /* cermin lokal opsional */ }
+        return { ok: true, message: 'Progres setup disimpan di server.' }
+      } catch (e) {
+        // Fallback: server gagal — simpan lokal supaya progres tidak hilang.
+        try { localStorage.setItem(SETUP_PROGRESS_STORAGE_KEY, JSON.stringify(merged)) } catch { /* abaikan */ }
+        setSetupProgress(merged)
+        return { ok: false, message: e instanceof Error ? `Gagal menyimpan ke server — progres disimpan lokal sementara: ${e.message}` : 'Gagal menyimpan ke server — progres disimpan lokal sementara.' }
+      }
+    },
+
+    gasBackupToTelegram: async () => {
+      if (!isGasEnabled()) return { ok: false, message: 'Backup Telegram hanya tersedia di mode GAS.' }
+      try {
+        const res = await gas<{ fileName?: string }>('backupToTelegram', {}, { withSession: true })
+        // Segarkan fakta cadangan (lastTelegramBackupAt) supaya checklist
+        // langkah 7 langsung hijau tanpa muat ulang halaman.
+        void value.refreshSetupState(true)
+        return { ok: true, message: res.fileName ? `Cadangan terkirim ke Telegram (${res.fileName}).` : 'Cadangan terkirim ke Telegram.' }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal mengirim cadangan ke Telegram.' }
+      }
+    },
+  }), [state, storageError, gasStatus, gasError, gasRefreshing, setupProgress, setupProgressLoaded, setupFacts, ownerHasRecoveryCode])
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }

@@ -37,6 +37,7 @@ import { Keuangan } from './features/owner/Keuangan'
 import { Ekspor } from './features/owner/Ekspor'
 import { LaporanUji } from './features/owner/LaporanUji'
 import { Akun } from './features/owner/Akun'
+import { Setup } from './features/owner/Setup'
 
 /**
  * Gerbang rute staf (perilaku ASLI live): area Admin/Owner hanya terbuka
@@ -148,6 +149,7 @@ function RoleRoutes() {
         <Route path="ekspor" element={<Ekspor />} />
         <Route path="laporan-uji" element={<LaporanUji />} />
         <Route path="akun" element={<Akun />} />
+        <Route path="setup" element={<Setup />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Routes></Layout></RequireStaff>} />
       <Route path="*" element={<Navigate to={roleHome[role]} replace />} />

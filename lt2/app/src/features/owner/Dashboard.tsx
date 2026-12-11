@@ -1,8 +1,10 @@
+import { useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, CalendarCog, Award, Ticket, ChartNoAxesCombined, Users, Gavel, Palette, Wallet, ShieldCheck, Package, CircleAlert, CircleCheck, RefreshCw } from 'lucide-react'
+import { ArrowRight, CalendarCog, Award, Ticket, ChartNoAxesCombined, Users, Gavel, Palette, Wallet, ShieldCheck, Package, CircleAlert, CircleCheck, RefreshCw, Wand2, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, SectionTitle, StatCard } from '../../components/ui'
 import { RefreshingPill, StatCardSkeleton } from '../../components/StatSkeleton'
+import { computeSetupStatus, defaultSetupProgress } from '../../lib/setupWizard'
 import { formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
 import type { AppState } from '../../types'
 
@@ -58,7 +60,7 @@ export const dashboardTotals = (state: AppState): { totalRegistrations: number; 
 }
 
 export function Dashboard() {
-  const { state, gasEnabled, gasRefreshing, gasRefresh } = useStore()
+  const { state, gasEnabled, gasRefreshing, gasRefresh, setupProgress, setupProgressLoaded, setupFacts, ownerHasRecoveryCode, refreshSetupState, saveSetupProgress } = useStore()
   const totals = dashboardTotals(state)
   const totalRegs = totals.totalRegistrations
   const winnerTotal = totals.winnerCount
@@ -74,6 +76,19 @@ export function Dashboard() {
   const activeCoupons = state.coupons.filter((c) => c.status === 'ACTIVE').length
   const openEvent = state.events.find((e) => e.status === 'OPEN')
   const pending = state.registrations.filter((r) => r.eventId === openEvent?.id && r.status === 'PENDING_VERIFY').length
+
+  // Wizard Setup Owner (2026-12-11): muat progres + status akun sekali saat
+  // dashboard dibuka (guard di store membuat refresh lanjutan no-op kecuali
+  // dipaksa). Fakta server dipakai bila ada; sebelum itu status kode
+  // pemulihan diambil dari refresh lokal (null = belum diketahui).
+  useEffect(() => { void refreshSetupState() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const wizardProgress = setupProgress ?? defaultSetupProgress()
+  const wizardFacts = useMemo(
+    () => setupFacts ?? { hasRecoveryCode: ownerHasRecoveryCode, lastExportAt: state.lastExportAt ?? null, lastTelegramBackupAt: null },
+    [setupFacts, ownerHasRecoveryCode, state.lastExportAt],
+  )
+  const wizardStatus = useMemo(() => computeSetupStatus(state, wizardFacts, wizardProgress), [state, wizardFacts, wizardProgress])
+  const showWizardBanner = setupProgressLoaded && !wizardStatus.ready && !wizardProgress.bannerDismissed
 
   return (
     <div className="space-y-3">
@@ -109,6 +124,28 @@ export function Dashboard() {
           </p>
         )}
       </Card>
+
+      {/* Wizard Setup Owner (2026-12-11): pengingat sekali-sekali yang bisa
+          ditutup — TIDAK pernah memaksa, tidak memblokir aplikasi. */}
+      {showWizardBanner && (
+        <div className="flex flex-col gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4 sm:py-3">
+          <span className="flex min-w-0 flex-1 items-start gap-2 text-sm">
+            <Wand2 size={17} className="mt-0.5 shrink-0 text-amber-700" />
+            <span className="min-w-0">
+              <strong className="text-amber-900">Wizard Setup: {wizardStatus.doneCount} dari {wizardStatus.total} langkah beres.</strong>{' '}
+              <span className="text-amber-900/80">Selesaikan setup supaya event siap dibuka ke publik.</span>
+            </span>
+          </span>
+          <span className="flex items-center gap-2 self-end sm:self-auto">
+            <Link to="/owner/setup" className="app-press inline-flex items-center gap-1 rounded-xl bg-brand-700 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-brand-800">
+              Lanjutkan Wizard Setup <ArrowRight size={13} />
+            </Link>
+            <button type="button" aria-label="Tutup pengingat setup" onClick={() => void saveSetupProgress({ bannerDismissed: true })} className="app-press rounded-lg p-2 text-amber-800 transition hover:bg-amber-100">
+              <X size={16} />
+            </button>
+          </span>
+        </div>
+      )}
 
       {/* Checklist pra-peluncuran: menandai data yang masih placeholder/kosong
           pada event OPEN agar Owner mengisinya sendiri sebelum dibuka ke

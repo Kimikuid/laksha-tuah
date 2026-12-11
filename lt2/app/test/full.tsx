@@ -48,6 +48,8 @@ import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderSt
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledDesignByFile, bundledFileFromKey, customDesignIdFromName, defaultMappingForLayers, designEngine, isBundledAssetKey, isCustomDesign, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
+import { computeSetupStatus, defaultSetupProgress, isPlaceholderPaymentInfo, normalizeSetupProgress, resolveSetupEvent, SETUP_STEPS, type SetupProgress, type SetupServerFacts } from '../src/lib/setupWizard'
+import { Setup } from '../src/features/owner/Setup'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, EventTemplate, GeneratedDesign, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
@@ -8658,6 +8660,125 @@ test('font: generatePsd menulis font override ke layer PSD editable', async () =
   const bytes2 = await generatePsd(masterV2Bytes, values, [])
   const nama2 = readPsdLayers(bytes2).layers.find((l) => l.name === 'nama_anak')
   assert.equal(nama2!.font, 'EBGaramond-Regular')
+})
+
+console.log('\n=== 20. WIZARD SETUP OWNER ===')
+
+const setupFactsNone: SetupServerFacts = { hasRecoveryCode: false, lastExportAt: null, lastTelegramBackupAt: null }
+
+/** demoState + semua syarat setup terpenuhi (dipakai uji "semua selesai"). */
+const setupDoneState = (): AppState => {
+  const s = demoState()
+  // Langkah 1: kode pemulihan Owner ada + semua staf aktif punya password
+  // (Owner DAN Admin — keduanya di `users`, bukan hanya Admin).
+  const owner = (s.staffUsers ?? []).find((u) => u.role === 'OWNER')
+  if (owner) { owner.recoveryCodeHash = 'hash-kode'; owner.recoverySalt = 'salt' }
+  const dina = (s.staffUsers ?? []).find((u) => u.role === 'ADMIN')
+  if (dina) { dina.passwordHash = 'hash-sandi' }
+  s.users = s.users.map((u) => ({ ...u, hasPassword: true }))
+  // Langkah 2: satu metode aktif + instruksi pembayaran resmi (bukan placeholder).
+  const ev3 = s.events.find((e) => e.eventNumber === 3)!
+  ev3.paymentInfo = 'Transfer BCA 9876543210 a.n. Laksha Tuah Photo Contest.'
+  s.paymentMethods = [{ id: 1, eventId: ev3.id, methodType: 'TRANSFER', label: 'BCA Laksha Tuah', detail: '9876543210', accountName: 'Laksha Tuah Photo Contest', isActive: true, sortOrder: 1, usageCount: 0 }]
+  // Langkah 3: semua item biaya event punya harga modal.
+  s.costItems = s.costItems.map((c) => ({ ...c, unitCost: 50000, totalCost: c.quantity * 50000 }))
+  // Langkah 5: desain Frame Peserta berbeda antar event aktif (non-TEST,
+  // non-ARCHIVED): Event Ke-2 Pink, Ke-3 Maroon (default), Ke-4 desain kustom.
+  const frameOf = (ev: ContestEvent) => ev.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')!
+  frameOf(s.events.find((e) => e.eventNumber === 2)!).layoutConfig = { ...frameOf(s.events.find((e) => e.eventNumber === 2)!).layoutConfig, designId: 'pink' }
+  const frame4 = frameOf(s.events.find((e) => e.eventNumber === 4)!)
+  frame4.layoutConfig = { ...frame4.layoutConfig, designId: 'custom-biru', customDesigns: [{ id: 'custom-biru', name: 'Biru', file: 'master-frame-biru.psd' }] }
+  return s
+}
+const setupFactsDone: SetupServerFacts = { hasRecoveryCode: true, lastExportAt: '2026-12-11T00:00:00.000Z', lastTelegramBackupAt: null }
+
+test('wizard: demoState belum siap — langkah 1, 2, 3, 5 belum beres; 4 dan 6 beres', () => {
+  // demoState: Owner + Dina tanpa password/kode, tanpa metode bayar,
+  // paymentInfo placeholder, semua biaya Rp 0, 3 event aktif berdesain
+  // default sama; Event Ke-3 OPEN valid + FAQ 5 item aktif.
+  const st = computeSetupStatus(demoState(), setupFactsNone, defaultSetupProgress())
+  assert.equal(st.eventLabel, 'Event Ke-3', 'wizard menarget event OPEN (Ke-3 di demoState)')
+  const byId = (id: string) => st.steps.find((s) => s.id === id)!
+  assert.equal(byId('akun').done, false, 'akun belum beres: tanpa kode pemulihan + staf tanpa password')
+  assert.equal(byId('pembayaran').done, false, 'pembayaran belum beres: tanpa metode + info placeholder')
+  assert.equal(byId('biaya').done, false, 'biaya belum beres: semua item Rp 0')
+  assert.equal(byId('event').done, true, 'event beres: Ke-3 OPEN, tanggal berurutan, 5 paket + hadiah ada')
+  assert.equal(byId('desain').done, false, 'desain belum beres: 3 event aktif berbagi desain default Maroon')
+  assert.equal(byId('beranda').done, true, 'beranda beres: FAQ event aktif ada 5')
+  assert.equal(st.backupDone, false, 'backup belum: tidak ada ekspor/cadangan tercatat')
+  assert.equal(st.doneCount, 2, 'baru 2 dari 7 pemeriksaan lolos')
+  assert.equal(st.ready, false, 'belum siap diluncurkan')
+})
+
+test('wizard: semua syarat terpenuhi → 7/7 dan siap diluncurkan', () => {
+  const st = computeSetupStatus(setupDoneState(), setupFactsDone, defaultSetupProgress())
+  assert.equal(st.doneCount, 7, 'semua 7 pemeriksaan lolos')
+  assert.equal(st.ready, true, 'siap diluncurkan')
+  assert.equal(st.launchReady, false, 'belum ditandai siap (launchReadyAt kosong)')
+  const marked = computeSetupStatus(setupDoneState(), setupFactsDone, { ...defaultSetupProgress(), launchReadyAt: '2026-12-11T01:00:00.000Z' })
+  assert.equal(marked.launchReady, true, 'launchReadyAt + semua beres = ditandai siap')
+  assert.equal(marked.launchStale, false, 'tidak basi bila tidak ada yang berubah')
+})
+
+test('wizard: langkah yang dilewati tercatat tapi tetap memblokir peluncuran', () => {
+  const progress: SetupProgress = { ...defaultSetupProgress(), skipped: ['biaya'] }
+  const st = computeSetupStatus(setupDoneState(), setupFactsDone, progress)
+  const biaya = st.steps.find((s) => s.id === 'biaya')!
+  assert.equal(biaya.skipped, true, 'biaya tercatat dilewati')
+  assert.equal(biaya.done, false, 'dilewati bukan berarti beres')
+  assert.equal(st.ready, false, 'peluncuran tetap diblokir bila ada langkah dilewati')
+})
+
+test('wizard: launchReadyAt jadi basi bila state mundur sesudah ditandai siap', () => {
+  const progress: SetupProgress = { ...defaultSetupProgress(), launchReadyAt: '2026-12-11T01:00:00.000Z' }
+  const regressed = setupDoneState()
+  regressed.paymentMethods = []
+  const st = computeSetupStatus(regressed, setupFactsDone, progress)
+  assert.equal(st.launchReady, false, 'tidak lagi siap bila metode bayar dihapus')
+  assert.equal(st.launchStale, true, 'ditandai basi karena state mundur')
+})
+
+test('wizard: isPlaceholderPaymentInfo mendeteksi placeholder, bukan nomor asli', () => {
+  assert.equal(isPlaceholderPaymentInfo('Transfer BCA 1234567890 a.n. Laksha Tuah Photo Contest.'), true, 'nomor contoh 1234567890 = placeholder')
+  assert.equal(isPlaceholderPaymentInfo('Transfer BCA 9876543210 a.n. Laksha Tuah.'), false, 'nomor asli bukan placeholder')
+  assert.equal(isPlaceholderPaymentInfo('Contoh: QRIS panitia'), true, 'kata "contoh" = placeholder')
+  assert.equal(isPlaceholderPaymentInfo(''), false, 'kosong bukan placeholder — ditangani terpisah sebagai "belum diisi"')
+})
+
+test('wizard: resolveSetupEvent memilih OPEN, lalu DRAFT terbaru, lalu terakhir', () => {
+  assert.equal(resolveSetupEvent(demoState())?.eventNumber, 3, 'demoState: OPEN Ke-3')
+  const noOpen = demoState()
+  noOpen.events.find((e) => e.eventNumber === 3)!.status = 'CLOSED_JUDGING'
+  assert.equal(resolveSetupEvent(noOpen)?.eventNumber, 4, 'tanpa OPEN: DRAFT Ke-4')
+  const none = demoState()
+  none.events.forEach((e) => { e.status = 'ARCHIVED' })
+  assert.equal(resolveSetupEvent(none)?.eventNumber, 4, 'tanpa OPEN/DRAFT: event terakhir')
+  assert.equal(resolveSetupEvent({ ...demoState(), events: [] }), undefined, 'tanpa event: undefined')
+})
+
+test('wizard: normalizeSetupProgress membersihkan masukan liar dari server/localStorage', () => {
+  const clean = normalizeSetupProgress({ skipped: ['biaya', 'tidak-ada', 'event'], currentStep: 99, bannerDismissed: true, launchReadyAt: '2026-12-11T01:00:00.000Z', aneh: 1 } as unknown as SetupProgress)
+  assert.deepEqual(clean.skipped, ['biaya', 'event'], 'skipped hanya id langkah yang dikenal')
+  assert.equal(clean.currentStep, 6, 'currentStep dijepit ke 0..6')
+  assert.equal(clean.bannerDismissed, true, 'bannerDismissed dipertahankan')
+  assert.equal(clean.launchReadyAt, '2026-12-11T01:00:00.000Z', 'launchReadyAt dipertahankan')
+  assert.equal((clean as unknown as Record<string, unknown>).aneh, undefined, 'kunci tak dikenal dibuang')
+  assert.deepEqual(normalizeSetupProgress(null), defaultSetupProgress(), 'null → default')
+  assert.deepEqual(normalizeSetupProgress('bukan-objek' as unknown as SetupProgress), defaultSetupProgress(), 'bukan objek → default')
+})
+
+test('wizard: halaman Setup merender 7 langkah + tombol aksi', () => {
+  const html = renderOwner(Setup, '/owner/setup')
+  // renderToString meng-escape '&' menjadi '&amp;' (konvensi file ini, lih. tes Kupon).
+  for (const marker of ['Wizard Setup Owner', 'Akun &amp; keamanan', 'Pembayaran', 'Harga modal', 'Event &amp; paket', 'Desain per event', 'Beranda &amp; konten', 'Cek akhir']) {
+    assert.ok(html.includes(marker), `marker "${marker}" tidak ada di halaman Setup`)
+  }
+})
+
+test('wizard: banner Dashboard Owner mengajak ke Wizard Setup bila belum lengkap', () => {
+  const html = renderOwner(OwnerDashboard, '/owner/dashboard')
+  assert.ok(html.includes('Wizard Setup'), 'banner Wizard Setup harus ada di Dashboard Owner saat setup belum lengkap')
+  assert.ok(html.includes('Lanjutkan Wizard Setup'), 'banner harus punya tombol lanjut ke wizard')
 })
 
 act(() => storeRenderer.unmount())

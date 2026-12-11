@@ -1,4 +1,4 @@
-import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Award, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical, Type } from 'lucide-react'
+import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Award, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical, Type, Wand2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
@@ -26,6 +26,7 @@ export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]>
   ],
   OWNER: [
     { to: '/owner/dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
+    { to: '/owner/setup', label: 'Wizard Setup', icon: <Wand2 size={18} /> },
     { to: '/owner/event', label: 'Manajemen Event', icon: <CalendarCog size={18} /> },
     { to: '/owner/hadiah', label: 'Daftar Hadiah', icon: <Trophy size={18} /> },
     { to: '/owner/paket', label: 'Paket Pendaftaran', icon: <Package size={18} /> },
@@ -119,6 +120,7 @@ const shortLabel: Record<string, string> = {
   'Galeri Peserta': 'Galeri',
   'Pemenang & Sertifikat': 'Pemenang',
   Dashboard: 'Beranda',
+  'Wizard Setup': 'Setup',
   'Verifikasi Pendaftar': 'Verifikasi',
   'Input Manual WA/DM': 'Manual',
   'Aset Peserta': 'Aset',
