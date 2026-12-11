@@ -177,3 +177,145 @@ export const renderFramePng = async (
     handle.dispose()
   }
 }
+
+// ---- Poster Pemenang (Fase 2) ----
+import {
+  POSTER_W, POSTER_H, POSTER_PHOTO, POSTER_ARTWORK, applyPosterLayerOrder, buildProtoPoster, clampPosterPhoto,
+  fitPosterPhoto, setPosterPhoto, type PosterInput, type ProtoPosterDoc, type ProtoPosterHandle,
+} from './posterDesign'
+
+export type PosterArtworkLoader = (
+  loadImage: (source: PhotoSource) => Promise<fabric.Image>,
+) => Promise<Record<string, fabric.Image>>
+
+const artworkDataUrlCache = new Map<string, string>()
+
+/**
+ * Muat artwork raster poster dari situs (public/templates/proto/).
+ * Data URL di-cache per berkas; objek fabric dibuat baru tiap dokumen.
+ * Gagal muat = error jujur (poster tanpa artwork adalah poster rusak).
+ */
+export const loadPosterArtwork: PosterArtworkLoader = async (loadImage) => {
+  let base = '/'
+  try {
+    const env = (import.meta as unknown as { env?: { BASE_URL?: unknown } }).env
+    if (env && typeof env.BASE_URL === 'string' && env.BASE_URL) base = env.BASE_URL
+  } catch { /* bukan Vite */ }
+  const out: Record<string, fabric.Image> = {}
+  await Promise.all(POSTER_ARTWORK.map(async (def) => {
+    let url = artworkDataUrlCache.get(def.file)
+    if (!url) {
+      const res = await fetch(`${base}templates/proto/${def.file}`)
+      if (!res.ok) throw new Error(`Artwork poster ${def.file} tidak dapat dimuat (${res.status}).`)
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      let bin = ''
+      const CHUNK = 0x8000
+      for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+      url = `data:image/png;base64,${btoa(bin)}`
+      artworkDataUrlCache.set(def.file, url)
+    }
+    out[def.key] = await loadImage(url)
+  }))
+  return out
+}
+
+export interface CreateProtoPosterOpts {
+  loadImage?: (source: PhotoSource) => Promise<fabric.Image>
+  loadArtwork?: PosterArtworkLoader
+  doc?: ProtoPosterDoc
+}
+
+/** PhotoFit → transform foto poster (kotak arch 140,195,800×834). */
+export const posterPhotoFitToTransform = (
+  fit: PhotoFit, imgWidth: number, imgHeight: number,
+): { scale: number; left: number; top: number } => {
+  const f = clampPhotoFit(fit ?? defaultPhotoFit(), 0.05)
+  const cover = Math.max(POSTER_PHOTO.w / imgWidth, POSTER_PHOTO.h / imgHeight)
+  const scale = cover * f.zoom
+  const iw = imgWidth * scale
+  const ih = imgHeight * scale
+  return {
+    scale,
+    left: POSTER_PHOTO.x + (POSTER_PHOTO.w - iw) / 2 + f.dx * POSTER_PHOTO.w,
+    top: POSTER_PHOTO.y + (POSTER_PHOTO.h - ih) / 2 + f.dy * POSTER_PHOTO.h,
+  }
+}
+
+/** Transform foto poster → PhotoFit. */
+export const posterTransformToPhotoFit = (photo: fabric.Image, minZoom = 1): PhotoFit => {
+  const imgWidth = photo.width ?? 0
+  const imgHeight = photo.height ?? 0
+  if (!imgWidth || !imgHeight) return defaultPhotoFit()
+  const cover = Math.max(POSTER_PHOTO.w / imgWidth, POSTER_PHOTO.h / imgHeight)
+  const scale = photo.scaleX ?? 1
+  const cx = (photo.left ?? 0) + (imgWidth * scale) / 2
+  const cy = (photo.top ?? 0) + (imgHeight * scale) / 2
+  return clampPhotoFit({
+    dx: (cx - (POSTER_PHOTO.x + POSTER_PHOTO.w / 2)) / POSTER_PHOTO.w,
+    dy: (cy - (POSTER_PHOTO.y + POSTER_PHOTO.h / 2)) / POSTER_PHOTO.h,
+    zoom: Math.round((scale / cover) * 1000) / 1000,
+  }, minZoom)
+}
+
+/** Bangun dokumen poster lengkap: artwork + objek + foto + doc tersimpan. */
+export const createProtoPoster = async (
+  canvasEl: HTMLCanvasElement | fabric.Canvas,
+  input: PosterInput,
+  opts: CreateProtoPosterOpts = {},
+): Promise<ProtoPosterHandle> => {
+  const loadImage = opts.loadImage ?? loadPhotoImage
+  const canvas = (canvasEl as fabric.Canvas).getObjects
+    ? (canvasEl as fabric.Canvas)
+    : new fabric.Canvas(canvasEl as HTMLCanvasElement, {
+      width: POSTER_W, height: POSTER_H,
+      preserveObjectStacking: true, selection: false,
+      stopContextMenu: true, targetFindTolerance: 14,
+    })
+  const artwork = await (opts.loadArtwork ?? loadPosterArtwork)(loadImage)
+  const handle = buildProtoPoster(canvas, input, artwork, opts.doc)
+  if (input.photoDataUrl) {
+    const img = await loadImage(input.photoDataUrl)
+    setPosterPhoto(handle, img, input.photoId ?? 'foto')
+    if (input.photoFit) {
+      const t = posterPhotoFitToTransform(input.photoFit, img.width ?? 0, img.height ?? 0)
+      img.set({ scaleX: t.scale, scaleY: t.scale, left: t.left, top: t.top })
+      img.setCoords()
+      clampPosterPhoto(handle)
+    } else {
+      fitPosterPhoto(handle)
+    }
+    // Foto baru ditambah di atas semua objek — kembalikan urutan unit
+    // (arc/judul/nama di atas foto, seperti master).
+    applyPosterLayerOrder(handle)
+  }
+  canvas.requestRenderAll()
+  return handle
+}
+
+/** Ekspor PNG poster tepat 1080×1350. */
+export const exportPosterPng = (h: ProtoPosterHandle, createCanvas?: CreateCanvas): string => {
+  h.canvas.discardActiveObject()
+  h.canvas.requestRenderAll()
+  const zoom = h.canvas.getZoom() || 1
+  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / zoom)
+  const exact = exactExportCanvas(el, createCanvas ?? ((w, hh) => {
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = hh
+    return c as unknown as CanvasLike
+  }), POSTER_W, POSTER_H)
+  return (exact as unknown as { toDataURL: (type?: string) => string }).toDataURL('image/png')
+}
+
+/** Render PNG poster tanpa menampilkan kanvas (preview Designer). */
+export const renderPosterPng = async (
+  input: PosterInput, opts: CreateProtoPosterOpts = {},
+): Promise<string> => {
+  const el = document.createElement('canvas')
+  const handle = await createProtoPoster(el, input, opts)
+  try {
+    return exportPosterPng(handle)
+  } finally {
+    handle.dispose()
+  }
+}

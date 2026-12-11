@@ -15,6 +15,7 @@ import { getEvent, padNumber } from '../lib/utils'
 import { fetchPhotoDataUrlTimed, PHOTO_LOAD_TIMEOUT_MS } from '../lib/gasPhoto'
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
 import { ProtoFrameEditor } from './ProtoFrameEditor'
+import { ProtoPosterEditor } from './ProtoPosterEditor'
 
 interface FabricDesignEditorProps {
   /** Desain yang diedit; null = editor tertutup. */
@@ -29,7 +30,8 @@ type EditorTab = 'foto' | 'posisi' | 'varian' | 'teks'
 
 /**
  * Router editor (Fase 1, 2026-12-10): Frame Peserta → mesin prototipe
- * (ProtoFrameEditor); Poster Pemenang → implementasi fusi lama di bawah.
+ * (ProtoFrameEditor); Poster Pemenang bawaan → ProtoPosterEditor (Fase 2);
+ * desain hasil upload → implementasi fusi lama di bawah.
  * §B10/D5: Frame Peserta memakai ProtoFrameEditor HANYA bila desain yang
  * diedit adalah desain bawaan (Maroon/Pink). Desain hasil upload master
  * PSD dibuka di editor lama — mesin prototipe tidak membaca master, jadi
@@ -38,6 +40,20 @@ type EditorTab = 'foto' | 'posisi' | 'varian' | 'teks'
  */
 export function FabricDesignEditor(props: FabricDesignEditorProps) {
   const { state } = useStore()
+  // Fase 2: Poster Pemenang desain bawaan → editor mesin prototipe;
+  // desain hasil upload tetap editor lama (master + mapping).
+  if (props.design?.templateType === 'WINNER_SINGLE_FRAME') {
+    const event = getEvent(state.events, props.design.eventId)
+    const template = effectiveTemplate(event, 'WINNER_SINGLE_FRAME')
+    const editDefaults = resolveEditDefaults(state, props.design)
+    const designId = editDefaults.designId ?? props.design.designId
+    const design = designById('WINNER_SINGLE_FRAME', designId, template?.layoutConfig)
+      ?? (template ? designForTemplate(template) : undefined)
+    if (!design || designEngine(design) === 'proto') {
+      return <ProtoPosterEditor {...props} />
+    }
+    return <FabricDesignEditorLegacy {...props} />
+  }
   if (props.design?.templateType === 'PARTICIPANT_FRAME') {
     const event = getEvent(state.events, props.design.eventId)
     const template = effectiveTemplate(event, 'PARTICIPANT_FRAME')

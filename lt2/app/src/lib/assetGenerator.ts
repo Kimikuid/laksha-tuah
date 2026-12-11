@@ -4,6 +4,8 @@ import { recordAssetEvent } from './assetAudit'
 import { downloadZip, withDpi } from './canvasEngine'
 import { generatePsd, loadMasterPsd, photoBoxOf, readPsdLayers, renderPsdPngFromParsedDetailed, type PsdRenderDetail } from './psdEngine'
 import { generateFrameRows } from './protoEngine/generateFrame'
+import { generatePosterRows } from './protoEngine/generatePoster'
+import type { PosterArtworkLoader } from './protoEngine/render'
 import { BUNDLED_MASTER_FILES, bundledAssetKeyForFile, defaultMappingForLayers, designEngine, designForTemplate, designLabelFor, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { defaultLayout, dims } from '../data/seed'
 import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
@@ -305,6 +307,8 @@ export interface GenerateTypeOptions {
   prizes?: Prize[]
   /** Event — dipakai panel info Frame Peserta (igHandle) + label event. */
   event?: ContestEvent | null
+  /** Loader artwork poster (default dari situs) — seam test Fase 2. */
+  loadArtwork?: PosterArtworkLoader
 }
 
 const buildPsdValues = (row: AssetRow, mapping: Record<string, string>): { values: Record<string, string>; missingTokens: string[] } => {
@@ -441,6 +445,15 @@ export const generateType = async (
         ...opts,
         eventLabel: `Event Ke-${template.eventId}`,
       })
+    }
+  }
+  // Fase 2 (2026-12-11): Poster Pemenang desain bawaan memakai mesin
+  // prototipe (generatePosterRows, artwork ekstraksi + arc di kode).
+  // Desain hasil upload tetap jalur lama di bawah (master + mapping).
+  if (template.templateType === 'WINNER_SINGLE_FRAME') {
+    const activeDesign = designForTemplate(template)
+    if (activeDesign && designEngine(activeDesign) === 'proto') {
+      return generatePosterRows(template, rows, onSave, onProgress, opts)
     }
   }
   const actor = opts.actor ?? 'staf'

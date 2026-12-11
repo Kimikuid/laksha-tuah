@@ -32,12 +32,14 @@
  * memakai jalur master di atas — ProtoFrameEditor mengedit dokumen
  * layer (DesignEdit.protoDoc) dan saveEditedDesign merender lewat
  * generateFrameRows (PNG + PSD dari writer prototipe, tanpa master).
- * Poster Pemenang tetap jalur v2 (master PSD + generateType).
+ * Poster Pemenang (Fase 2, 2026-12-11): ProtoPosterEditor + generatePosterRows
+ * untuk desain bawaan; desain upload tetap jalur v2.
  */
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
 import type { AssetRow } from './assetGenerator'
 import { buildRowsDetailed, effectiveTemplate, generateType, loadRenderSetup, renderRowPng, templateHasMaster } from './assetGenerator'
 import { generateFrameRows } from './protoEngine/generateFrame'
+import { generatePosterRows } from './protoEngine/generatePoster'
 import { designEngine, designForTemplate } from '../assets/masterPsd'
 import { clampPhotoFit, defaultPhotoFit, fittedPhotoRect, minZoomForFit } from './psdEngine'
 import { resolveRegistrationPhotos } from './gasPhoto'
@@ -166,6 +168,7 @@ export const resolveEditDefaults = (state: AppState, design: GeneratedDesign): D
     // Dokumen layer mesin prototipe (frame saja): salin dalam (JSON) supaya
     // edit editor tidak memutasi desain tersimpan sebelum Simpan.
     protoDoc: design.edit?.protoDoc ? JSON.parse(JSON.stringify(design.edit.protoDoc)) as DesignEdit['protoDoc'] : undefined,
+    protoPosterDoc: design.edit?.protoPosterDoc ? JSON.parse(JSON.stringify(design.edit.protoPosterDoc)) as DesignEdit['protoPosterDoc'] : undefined,
   }
 }
 
@@ -188,6 +191,7 @@ export const buildEditRow = (state: AppState, design: GeneratedDesign, edit: Des
   const values = { ...base.values }
   const overrides = edit.textOverrides ?? {}
   if (overrides.nama_anak?.trim()) values['nama_anak'] = overrides.nama_anak.trim()
+  if (overrides.predikat_juara?.trim()) values['predikat_juara'] = overrides.predikat_juara.trim()
   if (overrides.nomor_peserta?.trim()) {
     const v = overrides.nomor_peserta.trim()
     values['nomor_peserta'] = /^\d+$/.test(v) ? `#${padNumber(Number(v))}` : v
@@ -233,7 +237,10 @@ export const saveEditedDesign = async (
   // Frame Peserta (mesin prototipe, Fase 1) tidak butuh master PSD —
   // gerbang master hanya untuk 14 jenis lain.
   const isFrame = design.templateType === 'PARTICIPANT_FRAME'
-  if (!template || (!isFrame && !templateHasMaster(template))) return { ok: false, message: 'Master template belum tersedia.' }
+  const isPoster = design.templateType === 'WINNER_SINGLE_FRAME'
+  const activeDesign0 = template ? designForTemplate(template) : undefined
+  const isProto = (isFrame || isPoster) && (!activeDesign0 || designEngine(activeDesign0) === 'proto')
+  if (!template || (!isProto && !templateHasMaster(template))) return { ok: false, message: 'Master template belum tersedia.' }
   // A1: foto di-resolve dulu (mode GAS: rawPhotoUrl kosong).
   const [resolved] = await resolveRegistrationPhotos([reg])
   const resolvedState: AppState = {
@@ -256,6 +263,7 @@ export const saveEditedDesign = async (
     ...(edit.designId ? { designId: edit.designId } : {}),
     ...(edit.textOverrides ? { textOverrides: edit.textOverrides } : {}),
     ...(edit.protoDoc ? { protoDoc: edit.protoDoc } : {}),
+    ...(edit.protoPosterDoc ? { protoPosterDoc: edit.protoPosterDoc } : {}),
   }
   // Frame Peserta: simpan lewat mesin prototipe BILA desain efektifnya
   // bawaan (Maroon/Pink). Desain hasil upload master PSD disimpan lewat
@@ -263,6 +271,19 @@ export const saveEditedDesign = async (
   // jadi menyimpan desain master lewat generateFrameRows akan diam-diam
   // me-render ulang sebagai frame prototipe (§B10/D5).
   const editDesign = designForTemplate(templateForEdit)
+  if (isPoster && (!editDesign || designEngine(editDesign) === 'proto')) {
+    const { files, failed } = await generatePosterRows(
+      templateForEdit, [row], deps.saveDesign, () => {},
+      { actor: deps.actor, edit: normalizedEdit },
+    )
+    if (!files.length) return { ok: false, message: failed[0] ?? 'Render gagal — desain tidak berubah.' }
+    recordAssetEvent({
+      actor: deps.actor, action: 'EDIT_DESAIN', templateType: design.templateType,
+      registrationId: design.registrationId, title: design.title, result: 'sukses',
+      detail: `Edit disimpan (varian ${design.variant ?? '-'})${edit.designId && edit.designId !== design.designId ? `, desain ${edit.designId}` : ''}.`,
+    })
+    return { ok: true, message: 'Hasil edit tersimpan.' }
+  }
   if (isFrame && (!editDesign || designEngine(editDesign) === 'proto')) {
     const { files, failed } = await generateFrameRows(
       templateForEdit, [row], deps.saveDesign, () => {},

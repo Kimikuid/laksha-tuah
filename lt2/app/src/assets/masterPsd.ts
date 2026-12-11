@@ -87,6 +87,8 @@ export function loadMasterPsdBytes(): Promise<ArrayBuffer> {
  *  — dipakai gerbang "punya master bawaan" (templateHasMaster) dan fallback
  *  bila baris template belum memilih desain. */
 export const BUNDLED_MASTER_FILES: Record<TemplateType, string> = {
+  // Poster Pemenang (Fase 2): sama — gerbang saja, mesin prototipe
+  // memakai artwork ekstraksi di public/templates/proto/, bukan master ini.
   // Frame Peserta: entri dipertahankan sebagai GERBANG saja
   // (templateHasMaster) — mesin prototipe (Fase 1) TIDAK membaca berkas
   // master ini lagi; varian Maroon/Pink adalah definisi warna di kode.
@@ -151,7 +153,7 @@ export const isCustomDesign = (design?: TemplateDesign): boolean => !!design?.cu
 export const designEngine = (design: TemplateDesign): 'proto' | 'master' => {
   if (design.custom) return 'master'
   if (design.engine) return design.engine
-  return design.id === 'maroon' || design.id === 'pink' ? 'proto' : 'master'
+  return design.id === 'maroon' || design.id === 'pink' || design.id === 'pemenang' ? 'proto' : 'master'
 }
 
 /** Slug id desain kustom dari nama tampilan: `custom-<slug>`. Aturan yang
@@ -188,7 +190,7 @@ export const TEMPLATE_DESIGNS: Record<TemplateType, TemplateDesign[]> = {
     { id: 'maroon', name: 'Maroon', file: 'master-sadar-kamera-v2.psd', engine: 'proto' },
     { id: 'pink', name: 'Pink', file: 'master-frame-peserta-pink.psd', engine: 'proto' },
   ],
-  WINNER_SINGLE_FRAME: [{ id: 'pemenang', name: 'Pemenang', file: 'master-winner-single-frame.psd' }],
+  WINNER_SINGLE_FRAME: [{ id: 'pemenang', name: 'Pemenang', file: 'master-winner-single-frame.psd', engine: 'proto' }],
   GRID_20_GOLDEN_TICKET: [{ id: 'golden-ticket', name: 'Golden Ticket', file: 'master-grid-20-golden-ticket.psd' }],
   GRID_20_VOUCHER: [{ id: 'voucher', name: 'Voucher', file: 'master-grid-20-voucher.psd' }],
   E_CERTIFICATE: [{ id: 'sertifikat', name: 'Sertifikat', file: 'master-e-certificate.psd' }],

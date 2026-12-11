@@ -281,6 +281,8 @@ class CanvasStub {
       beginPath() {},
       moveTo() {},
       arcTo() {},
+      arc() {},
+      lineTo() {},
       closePath() {},
     }
     const el = {

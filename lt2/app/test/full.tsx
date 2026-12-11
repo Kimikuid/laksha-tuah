@@ -47,6 +47,9 @@ import { loadPhotoImage, createProtoFrame, minZoomForPhoto } from '../src/lib/pr
 import { importPsdToFrame } from '../src/lib/protoEngine/importPsd'
 import { formatPrizeLines, infoDisplayValue, makeFrameInfo } from '../src/lib/protoEngine/frameInfo'
 import { frameInputFromRow } from '../src/lib/protoEngine/generateFrame'
+import { POSTER_W, POSTER_H, POSTER_PHOTO, POSTER_ARC_DEF, buildProtoPoster, posterArcLetters, pointInPosterArch, posterNameLayout, setPosterPhoto, fitPosterPhoto } from '../src/lib/protoEngine/posterDesign'
+import { buildPosterPsd } from '../src/lib/protoEngine/psdWriter'
+import { posterInputFromRow } from '../src/lib/protoEngine/generatePoster'
 import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderStack, unitObjs } from '../src/lib/protoEngine/layerModel'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
@@ -1860,6 +1863,116 @@ test('proto-engine: tema event panjang dikecilkan sampai satu baris (tidak menab
   assert.ok((veryLong.temaValue.fontSize ?? 99) <= 36, `tema sangat panjang harus jauh lebih kecil (dapat ${veryLong.temaValue.fontSize})`)
 })
 
+
+test('proto-poster Fase 2: geometri arc + arch dari master (fail-before)', () => {
+  assert.equal(POSTER_W, 1080); assert.equal(POSTER_H, 1350)
+  assert.deepEqual(POSTER_PHOTO, { x: 140, y: 195, w: 800, h: 834 })
+  assert.equal(POSTER_ARC_DEF.center[0], 540); assert.equal(POSTER_ARC_DEF.center[1], 595)
+  assert.equal(POSTER_ARC_DEF.radius, 462); assert.equal(POSTER_ARC_DEF.span, 122)
+  const letters = posterArcLetters('BEST OF THE BEST')
+  assert.equal(letters.length, 13, '13 huruf tampil (spasi dilewati)')
+  assert.equal(letters.map((l) => l.ch).join(''), 'BESTOFTHEBEST')
+  // Simetris: huruf pertama/terakhir berlawanan sudut, tengah ~0.
+  assert.ok(Math.abs(letters[0].angle + letters[12].angle) < 0.02, 'arc simetris')
+  assert.ok(Math.abs(letters[6].angle) < 0.08, 'huruf tengah di puncak busur')
+  // Predikat lain melengkung busur sama; predikat panjang mengecil.
+  const umum = posterArcLetters('JUARA UMUM')
+  assert.equal(umum.length, 9)
+  assert.ok(Math.abs(umum[0].angle + umum[8].angle) < 0.02)
+  const panjang = posterArcLetters('JUARA HARAPAN TERBAIK SEPANJANG MASA')
+  assert.ok(panjang[0].fontSize < 80, `predikat panjang font mengecil (dapat ${panjang[0].fontSize})`)
+  assert.equal(letters[0].fontSize, 80, 'predikat standar tetap 80px seperti master')
+  // Arch: puncak tengah di dalam, sudut atas kotak di luar, bawah di dalam.
+  assert.equal(pointInPosterArch(540, 200), true)
+  assert.equal(pointInPosterArch(145, 200), false, 'sudut kiri-atas kotak foto di luar arch')
+  assert.equal(pointInPosterArch(935, 200), false)
+  assert.equal(pointInPosterArch(145, 1020), true)
+  assert.equal(pointInPosterArch(540, 1035), false, 'di bawah kotak foto')
+})
+
+test('proto-poster Fase 2: nama panjang muat plakat (maks 2 baris, mengecil)', () => {
+  const measure = (text: string, size: number) => text.length * size * 0.5
+  const pendek = posterNameLayout('Yaya Putri', measure)
+  assert.equal(pendek.fontSize, 82); assert.deepEqual(pendek.lines, ['Yaya Putri'])
+  const dua = posterNameLayout('Kalandra M. Ryu Shankara', measure)
+  assert.ok(dua.lines.length <= 2)
+  for (const line of dua.lines) assert.ok(measure(line, dua.fontSize) <= 760, `baris "${line}" muat plakat`)
+  const panjang = posterNameLayout('Alexandria Putri Maharani Kusumawardhani', measure)
+  assert.ok(panjang.lines.length <= 2, 'nama sangat panjang tetap maks 2 baris')
+  assert.ok(panjang.fontSize < 82, 'nama sangat panjang font mengecil')
+  for (const line of panjang.lines) assert.ok(measure(line, panjang.fontSize) <= 760)
+})
+
+test('proto-poster Fase 2: PSD poster — arc per huruf Txt2, data hidden, foto clip arch', async () => {
+  const canvas = new fabricModule.fabric.Canvas(null, { width: POSTER_W, height: POSTER_H })
+  const h = buildProtoPoster(canvas, {
+    name: 'Kalandra M. Ryu Shankara', predicate: 'JUARA UMUM',
+    nomor: '#007', kategori: 'KIDS', tema: 'Bebas', usia: 'Usia : 4 th', domisili: 'Domisili : Jakarta',
+  })
+  const img = await loadPhotoImage(svgPhoto('#7C1D3E', 'Kalandra'))
+  setPosterPhoto(h, img, 'photo-1')
+  fitPosterPhoto(h)
+  const bytes = buildPosterPsd(h)
+  const psd = readPsd(bytes, { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
+  assert.equal(psd.width, 1080); assert.equal(psd.height, 1350)
+  const names = psd.children.map((l: any) => l.name)
+  const fotoIdx = names.indexOf('foto')
+  assert.equal(names[fotoIdx - 1], 'foto_clip_arch', 'clip arch tepat di bawah foto')
+  const foto = psd.children[fotoIdx]
+  assert.equal(foto.clipping, true); assert.ok(foto.mask, 'foto punya mask arch')
+  const arc = psd.children.filter((l: any) => /^arc_predikat_juara_\d+$/.test(l.name))
+  assert.equal(arc.length, 9, 'JUARA UMUM = 9 layer huruf arc')
+  assert.equal(arc.map((l: any) => l.text.text).join(''), 'JUARAUMUM')
+  for (const l of psd.children.filter((x: any) => x.text)) {
+    assert.ok(l.engineData, `layer teks ${l.name} harus Txt2`)
+  }
+  const hidden = Object.fromEntries(psd.children.filter((l: any) => l.hidden).map((l: any) => [l.name, l.text?.text]))
+  assert.equal(hidden['predikat_juara'], 'JUARA UMUM', 'predikat lurus hidden paritas master')
+  assert.equal(hidden['nomor_peserta'], '#007')
+  assert.equal(hidden['kategori'], 'KIDS')
+  assert.equal(hidden['tema_event'], 'Bebas')
+  assert.equal(hidden['usia'], 'Usia : 4 th')
+  assert.equal(hidden['domisili'], 'Domisili : Jakarta')
+  assert.ok(String(hidden['arcdef_predikat_juara']).includes('"radius":462'), 'arcdef hidden ikut')
+  const nama = psd.children.find((l: any) => l.name === 'nama_anak')
+  assert.ok(nama.text.text.includes('Kalandra'), 'nama tampil di plakat')
+  assert.equal(nama.hidden, false)
+  h.dispose()
+})
+
+test('proto-poster Fase 2: posterInputFromRow memetakan data pemenang', () => {
+  const row: any = {
+    key: 'w1-poster', registrationId: 'r1', variant: 'w1-poster', title: 'Juara Umum — Yaya',
+    values: { nama_anak: 'Yaya Putri', nomor_peserta: '#001', kategori: 'BABY', predikat_juara: 'Juara Umum', tema_event: 'Bebas', usia: 'Usia : 2 th', domisili: 'Domisili : Jakarta', biaya_daftar: '20rbu' },
+    photos: ['data:image/png;base64,AAAA'],
+  }
+  const input = posterInputFromRow(row)
+  assert.equal(input.name, 'Yaya Putri')
+  assert.equal(input.predicate, 'Juara Umum')
+  assert.equal(input.nomor, '#001'); assert.equal(input.kategori, 'BABY')
+  assert.equal(input.photoDataUrl, 'data:image/png;base64,AAAA')
+})
+
+
+test('proto-poster Fase 2: generateType poster bawaan mesin prototipe + dedupe', async () => {
+  resetDemo()
+  const event = store.state.events.find((e) => e.id === 2)!
+  const template = effectiveTemplate(event, 'WINNER_SINGLE_FRAME')!
+  const { rows } = buildRowsDetailed(store.state, 2, 'WINNER_SINGLE_FRAME')
+  assert.ok(rows.length >= 1, 'event 2 punya baris poster pemenang')
+  const saved: GeneratedDesign[] = []
+  // Artwork di-inject (stub fabric) — jalur prototipe tidak fetch master PSD.
+  const loadArtwork = async () => ({})
+  const res = await generateType(template, [rows[0]], (d) => { saved.push(d); act(() => store.saveGeneratedDesign(d)) }, () => {}, { actor: 'penguji', loadArtwork })
+  assert.equal(res.files.length, 1, `poster PNG harus jadi (gagal: ${res.failed.join('; ')})`)
+  assert.equal(saved[0].templateType, 'WINNER_SINGLE_FRAME')
+  assert.equal(saved[0].designId, 'pemenang')
+  // PSD menyusul di latar belakang.
+  await new Promise((r) => setTimeout(r, 50))
+  const designs = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'WINNER_SINGLE_FRAME' && d.variant === rows[0].variant)
+  assert.equal(designs.length, 1, 'dedupe: satu desain per varian poster')
+})
+
 test('proto-engine: panel info — PSD: teks info Txt2 + round-trip impor', async () => {
   const photoUrl = svgPhoto('#7C1D3E', 'Yaya')
   const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })
@@ -2037,6 +2150,12 @@ const withPhotoFetch = async (
     if (u.includes('master-sadar-kamera-v2.psd')) return { ok: true, arrayBuffer: async () => masterV2Bytes }
     if (u.includes('master-frame-peserta-pink.psd')) return { ok: true, arrayBuffer: async () => pinkBytes }
     if (u.includes('master-winner-single-frame.psd')) return { ok: true, arrayBuffer: async () => winnerMasterBytes }
+    // Fase 2: artwork poster mesin prototipe dari public/templates/proto/.
+    const proto = u.match(/templates\/proto\/(poster-[a-z_]+\.png)/)
+    if (proto) {
+      const bytes = readFileSync(`public/templates/proto/${proto[1]}`)
+      return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }
+    }
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
     if (body.action === 'getPhoto') {
       const b = behavior(String(body.photoId))
@@ -6100,7 +6219,7 @@ test('sinkron §B10: designEngine — Maroon/Pink mesin prototipe, desain upload
   assert.equal(designEngine(designById('PARTICIPANT_FRAME', 'maroon')!), 'proto')
   assert.equal(designEngine(designById('PARTICIPANT_FRAME', 'pink')!), 'proto')
   assert.equal(designEngine(designById('PARTICIPANT_FRAME', 'custom-biru', customFrameLayout())!), 'master')
-  assert.equal(designEngine(designById('WINNER_SINGLE_FRAME', 'pemenang')!), 'master')
+  assert.equal(designEngine(designById('WINNER_SINGLE_FRAME', 'pemenang')!), 'proto', 'Fase 2: Poster Pemenang bawaan mesin prototipe')
   assert.equal(customDesignIdFromName('Biru Langit'), 'custom-biru-langit')
   assert.equal(customDesignIdFromName('A & B!'), 'custom-a-b')
   assert.equal(customDesignIdFromName('!!!'), 'custom-desain')
@@ -6564,7 +6683,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v28'), 'CACHE sw.js belum naik ke v28')
+  assert.ok(sw.includes('laksha-tuah-v29'), 'CACHE sw.js belum naik ke v29')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -7025,6 +7144,12 @@ const stubMasterFetch = () => {
     if (u.includes('master-sadar-kamera-v2.psd')) return { ok: true, arrayBuffer: async () => masterV2Bytes }
     if (u.includes('master-frame-peserta-pink.psd')) return { ok: true, arrayBuffer: async () => pinkBytes }
     if (u.includes('master-winner-single-frame.psd')) return { ok: true, arrayBuffer: async () => winnerMasterBytes }
+    // Fase 2: artwork poster mesin prototipe dari public/templates/proto/.
+    const proto = u.match(/templates\/proto\/(poster-[a-z_]+\.png)/)
+    if (proto) {
+      const bytes = readFileSync(`public/templates/proto/${proto[1]}`)
+      return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }
+    }
     return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }
   }
   return prevFetch

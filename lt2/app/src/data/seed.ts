@@ -49,6 +49,18 @@ export const defaultLayout = (type: TemplateType): LayoutConfig => {
       ],
     }
   }
+  if (type === 'WINNER_SINGLE_FRAME') {
+    // Mesin prototipe (Fase 2): kotak foto arch 140,195,800×834 di kanvas
+    // 1080×1350 → % x:13, y:14.4, w:74.1, h:61.8. Posisi teks diatur
+    // mesin (posterDesign.ts); texts hanya penanda token.
+    return {
+      photoBox: { x: 13, y: 14.4, width: 74.1, height: 61.8, shape: 'ARCH' },
+      texts: [
+        text('t_name', 'nama_anak', 13, 79.5, 74, 11),
+        text('t_pred', 'predikat_juara', 13, 7.5, 74, 22),
+      ],
+    }
+  }
   if (type === 'E_CERTIFICATE') {
     return {
       photoBox: { x: 38, y: 30, width: 24, height: 30, shape: 'RECT' },

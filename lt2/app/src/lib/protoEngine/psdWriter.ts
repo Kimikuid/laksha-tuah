@@ -19,6 +19,7 @@ import { isTextObj } from './layerModel'
 import { synthesizeTxt2 } from './txt2'
 import { psdFontFor } from './fonts'
 import type { FontEntry } from '../fonts'
+import { POSTER_W, POSTER_H, POSTER_PHOTO, POSTER_BG, posterUnitObjs, type ProtoPosterHandle } from './posterDesign'
 
 /** Kanvas 2D minimal yang dipakai writer (HTMLCanvasElement / stub test). */
 export interface CanvasLike {
@@ -32,6 +33,8 @@ export interface CanvasLike {
     beginPath: () => void
     moveTo: (x: number, y: number) => void
     arcTo: (x1: number, y1: number, x2: number, y2: number, r: number) => void
+    arc: (x: number, y: number, r: number, start: number, end: number, ccw?: boolean) => void
+    lineTo: (x: number, y: number) => void
     closePath: () => void
   } | null
   toDataURL?: (type?: string) => string
@@ -155,9 +158,12 @@ export const textDataFor = (
  * dibulatkan ke piksel layar, jadi toCanvasElement(1/zoom) bisa 1254×1256
  * dan writePsd menolaknya ("Document canvas must have the same size").
  */
-export const exactExportCanvas = (el: CanvasLike, createCanvas: CreateCanvas): CanvasLike => {
-  if (el.width === FRAME_W * FRAME_EXPORT_SCALE && el.height === FRAME_H * FRAME_EXPORT_SCALE) return el
-  const c = createCanvas(FRAME_W * FRAME_EXPORT_SCALE, FRAME_H * FRAME_EXPORT_SCALE)
+export const exactExportCanvas = (
+  el: CanvasLike, createCanvas: CreateCanvas,
+  width: number = FRAME_W * FRAME_EXPORT_SCALE, height: number = FRAME_H * FRAME_EXPORT_SCALE,
+): CanvasLike => {
+  if (el.width === width && el.height === height) return el
+  const c = createCanvas(width, height)
   c.getContext('2d')?.drawImage(el, 0, 0, c.width, c.height)
   return c
 }
@@ -167,7 +173,8 @@ export const exactExportCanvas = (el: CanvasLike, createCanvas: CreateCanvas): C
  * `outScale` dipakai thumbnail (skala relatif terhadap skala ekspor).
  */
 export const renderLayerCanvas = (
-  h: ProtoFrameHandle, objs: fabric.Object[], outScale?: number, createCanvas?: CreateCanvas,
+  h: { canvas: fabric.Canvas }, objs: fabric.Object[], outScale?: number, createCanvas?: CreateCanvas,
+  dims?: { width: number; height: number },
 ): CanvasLike => {
   const canvas = h.canvas
   const all = canvas.getObjects()
@@ -181,8 +188,9 @@ export const renderLayerCanvas = (
   const el = (outScale
     ? (canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement((FRAME_EXPORT_SCALE / (canvas.getZoom() || 1)) * outScale)
     : exactExportCanvas(
-      (canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(FRAME_EXPORT_SCALE / (canvas.getZoom() || 1)),
+      (canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement((dims ? 1 : FRAME_EXPORT_SCALE) / (canvas.getZoom() || 1)),
       createCanvas ?? defaultCreateCanvas,
+      dims?.width, dims?.height,
     )) as CanvasLike
   all.forEach((o, i) => { o.visible = prevVisible[i] })
   canvas.backgroundColor = prevBg
@@ -370,6 +378,157 @@ export const buildProtoPsd = (h: ProtoFrameHandle, opts: BuildProtoPsdOpts = {})
   })
   return writePsd({
     width: FRAME_W * FRAME_EXPORT_SCALE, height: FRAME_H * FRAME_EXPORT_SCALE,
+    canvas: composite as unknown as HTMLCanvasElement, children,
+  }, {}) as ArrayBuffer
+}
+
+
+/** Path arch di ctx (kotak foto poster): sisi lurus + setengah lingkaran atas. */
+const archPath = (ctx: NonNullable<ReturnType<CanvasLike['getContext']>>, x: number, y: number, w: number, h: number): void => {
+  const r = w / 2
+  const cy = y + r
+  ctx.beginPath()
+  ctx.moveTo(x, y + h)
+  ctx.lineTo(x, cy)
+  ctx.arc(x + r, cy, r, Math.PI, 0)
+  ctx.lineTo(x + w, y + h)
+  ctx.closePath()
+}
+
+/**
+ * Mask siluet arch foto poster (generalisasi makeFrameMask ke bentuk arch,
+ * Fase 2 §C1). Mask dibaca ag-psd dari kanal merah.
+ */
+export const makePosterMask = (createCanvas: CreateCanvas): Layer['mask'] => {
+  const maskCanvas = createCanvas(POSTER_PHOTO.w, POSTER_PHOTO.h)
+  const mctx = maskCanvas.getContext('2d')
+  if (mctx) {
+    ;(mctx as unknown as { fillStyle: string }).fillStyle = '#000000'
+    mctx.fillRect(0, 0, POSTER_PHOTO.w, POSTER_PHOTO.h)
+    ;(mctx as unknown as { fillStyle: string }).fillStyle = '#ffffff'
+    archPath(mctx, 0, 0, POSTER_PHOTO.w, POSTER_PHOTO.h)
+    mctx.fill()
+  }
+  return {
+    canvas: maskCanvas as unknown as HTMLCanvasElement,
+    top: POSTER_PHOTO.y, left: POSTER_PHOTO.x,
+    bottom: POSTER_PHOTO.y + POSTER_PHOTO.h, right: POSTER_PHOTO.x + POSTER_PHOTO.w,
+    defaultColor: 0,
+  }
+}
+
+/**
+ * Bangun PSD Poster Pemenang mesin prototipe (Fase 2): urutan children =
+ * layerOrder poster (cermin master), nama layer = nama master
+ * (bg_base, leaves, foto, foto_clip_arch, arc_predikat_juara, nama_anak +
+ * data hidden), teks hidup + Txt2, foto utuh + mask arch + clipping ke
+ * foto_clip_arch tepat di bawahnya. JANGAN klaim editable di
+ * Photopea/Procraft dari read-back — hanya terbukti di HP user.
+ */
+export const buildPosterPsd = (h: ProtoPosterHandle, opts: BuildProtoPsdOpts = {}): ArrayBuffer => {
+  const createCanvas = opts.createCanvas ?? defaultCreateCanvas
+  const canvas = h.canvas
+  const active = canvas.getActiveObject()
+  canvas.discardActiveObject()
+  canvas.renderAll()
+  const composite = exactExportCanvas(
+    (canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / (canvas.getZoom() || 1)),
+    createCanvas, POSTER_W, POSTER_H,
+  )
+  const layers: Layer[] = []
+  const pushLayer = (name: string, objs: fabric.Object[], textObj: fabric.Object | null, hidden = false) => {
+    const single = objs.length === 1 ? objs[0] : null
+    const isPhoto = !!single && single === h.photo
+    // Layer hidden (data + unit disembunyikan editor) tetap ditulis ber-isi.
+    const menuHidden = objs.filter((o) => (o as ProtoObject).__hiddenByMenu || o.visible === false)
+    const savedVis = menuHidden.map((o) => o.visible)
+    menuHidden.forEach((o) => { o.visible = true })
+    let savedClip: fabric.Object['clipPath'] = undefined
+    let el: CanvasLike
+    try {
+      if (isPhoto && single) {
+        savedClip = single.clipPath
+        single.clipPath = undefined
+      }
+      el = renderLayerCanvas(h, objs, undefined, createCanvas, { width: POSTER_W, height: POSTER_H })
+    } finally {
+      if (isPhoto && single) single.clipPath = savedClip
+      menuHidden.forEach((o, i) => { o.visible = savedVis[i] })
+    }
+    const t = trimLayer(el, createCanvas)
+    if (!t) return
+    const layer = { name, left: t.left, top: t.top, canvas: t.canvas } as Layer
+    if (hidden) layer.hidden = true
+    if (textObj) {
+      layer.text = textDataFor(
+        textObj,
+        { left: t.left, top: t.top, width: t.canvas.width, height: t.canvas.height },
+        0, opts.fontEntries,
+      ) as unknown as Layer['text']
+    }
+    layers.push(layer)
+  }
+  const bgCanvas = createCanvas(POSTER_W, POSTER_H)
+  const bgCtx = bgCanvas.getContext('2d')
+  if (bgCtx) {
+    ;(bgCtx as unknown as { fillStyle: string }).fillStyle = POSTER_BG
+    bgCtx.fillRect(0, 0, POSTER_W, POSTER_H)
+  }
+  let fotoIdx = -1
+  for (const key of h.layerOrder) {
+    const unitHidden = h.hiddenUnits.has(key)
+    if (key === 'bg_base' && !h.artwork.bg_base) {
+      layers.push({ name: 'bg_base', left: 0, top: 0, canvas: bgCanvas as unknown as HTMLCanvasElement, hidden: unitHidden } as Layer)
+      continue
+    }
+    if (key === 'photo') {
+      if (h.photo) { fotoIdx = layers.length; pushLayer('foto', [h.photo], null, unitHidden) }
+      continue
+    }
+    if (key === 'arc') {
+      h.arcTexts.forEach((t, i) => pushLayer(`arc_predikat_juara_${String(i + 1).padStart(2, '0')}`, [t], t, unitHidden))
+      continue
+    }
+    if (key === 'judul') {
+      pushLayer('judul_laksha', [h.judulLaksha], h.judulLaksha, unitHidden)
+      pushLayer('judul_tuah', [h.judulTuah], h.judulTuah, unitHidden)
+      pushLayer('subjudul', [h.subjudul], h.subjudul, unitHidden)
+      continue
+    }
+    if (key === 'nama') { pushLayer('nama_anak', [h.nameText], h.nameText, unitHidden); continue }
+    if (key === 'data') {
+      for (const [name, obj] of Object.entries(h.hiddenTexts)) pushLayer(name, [obj], obj, true)
+      continue
+    }
+    // Artwork raster: satu layer per berkas, nama = nama master.
+    for (const o of posterUnitObjs(h, key)) {
+      pushLayer((o as ProtoObject).__kind ?? key, [o], null, unitHidden)
+    }
+  }
+  if (h.photo && fotoIdx >= 0) {
+    const baseCanvas = createCanvas(POSTER_PHOTO.w, POSTER_PHOTO.h)
+    const bctx = baseCanvas.getContext('2d')
+    if (bctx) {
+      ;(bctx as unknown as { fillStyle: string }).fillStyle = POSTER_BG
+      archPath(bctx, 0, 0, POSTER_PHOTO.w, POSTER_PHOTO.h)
+      bctx.fill()
+    }
+    layers.splice(fotoIdx, 0, {
+      name: 'foto_clip_arch', left: POSTER_PHOTO.x, top: POSTER_PHOTO.y,
+      canvas: baseCanvas as unknown as HTMLCanvasElement,
+      hidden: h.hiddenUnits.has('photo'),
+    } as Layer)
+    const fotoLayer = layers[fotoIdx + 1]
+    fotoLayer.mask = makePosterMask(createCanvas)
+    fotoLayer.clipping = true
+  }
+  if (active) canvas.setActiveObject(active)
+  canvas.requestRenderAll()
+  const children = layers
+  children.forEach((l, i) => { if (l.text) l.text.index = i })
+  children.forEach((l) => { if (l.text) l.engineData = synthesizeTxt2(l.text) })
+  return writePsd({
+    width: POSTER_W, height: POSTER_H,
     canvas: composite as unknown as HTMLCanvasElement, children,
   }, {}) as ArrayBuffer
 }
