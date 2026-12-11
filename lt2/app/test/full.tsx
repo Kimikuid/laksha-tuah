@@ -8775,6 +8775,18 @@ test('wizard: halaman Setup merender 7 langkah + tombol aksi', () => {
   }
 })
 
+test('wizard: langkah 1 selalu punya tombol Tambah akun staf', () => {
+  // Selalu tampil (bukan hanya saat ada akun tanpa password): tombol justru
+  // berguna saat staf belum punya akun sama sekali (kasus Dina live 2026-12-11
+  // — tidak ada baris akun, jadi tidak muncul di daftar "tanpa password").
+  const html = renderOwner(Setup, '/owner/setup')
+  assert.ok(html.includes('Tambah akun staf'), 'langkah 1 harus punya tombol Tambah akun staf')
+  // renderOwner memakai MemoryRouter (bukan HashRouter produksi) → Link
+  // merender href="/owner/akun" tanpa '#'.
+  assert.ok(html.includes('href="/owner/akun"'), 'tombol harus deep-link ke halaman Akun')
+  assert.ok(html.includes('harus dibuat dulu di menu Akun'), 'petunjuk harus menjelaskan akun dibuat dulu sebelum atur password')
+})
+
 test('wizard: banner Dashboard Owner mengajak ke Wizard Setup bila belum lengkap', () => {
   const html = renderOwner(OwnerDashboard, '/owner/dashboard')
   assert.ok(html.includes('Wizard Setup'), 'banner Wizard Setup harus ada di Dashboard Owner saat setup belum lengkap')

@@ -230,6 +230,14 @@ export function Setup() {
                 ))}
               </div>
             )}
+            <div>
+              <Link to="/owner/akun" className="btn btn-primary px-4 py-2 text-sm">
+                Tambah akun staf <ArrowRight size={15} />
+              </Link>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                Akun staf baru (mis. Dina) harus dibuat dulu di menu Akun sebelum kata sandinya bisa diatur di sini — wizard tidak bisa mendeteksi staf yang belum punya akun.
+              </p>
+            </div>
             <p className="text-[12px] leading-relaxed text-slate-500">
               Akun Owner cadangan dan detail sesi ada di <Link to="/owner/akun" className="font-bold text-brand-700 underline underline-offset-2">Akun &amp; Audit</Link>.
             </p>
