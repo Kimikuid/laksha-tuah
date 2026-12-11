@@ -20,11 +20,11 @@ import { exactExportCanvas, type CanvasLike, type CreateCanvas } from './psdWrit
 export { exactExportCanvas }
 
 /** Ekspor PNG tepat 1254×1254 dari kanvas frame (port exactExportCanvas). */
-export const exportProtoPng = (h: ProtoFrameHandle, createCanvas?: CreateCanvas): string => {
+export const exportProtoPng = (h: ProtoFrameHandle, createCanvas?: CreateCanvas, scale = 1): string => {
   h.canvas.discardActiveObject()
   h.canvas.requestRenderAll()
   const zoom = h.canvas.getZoom() || 1
-  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(FRAME_EXPORT_SCALE / zoom)
+  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement((FRAME_EXPORT_SCALE * scale) / zoom)
   const exact = exactExportCanvas(el, createCanvas ?? ((w, hh) => {
     const c = document.createElement('canvas')
     c.width = w
@@ -33,6 +33,15 @@ export const exportProtoPng = (h: ProtoFrameHandle, createCanvas?: CreateCanvas)
   }))
   return (exact as unknown as { toDataURL: (type?: string) => string }).toDataURL('image/png')
 }
+
+
+/**
+ * Skala ekspor pratinjau: batasi sisi terpanjang ke ukuran tampil
+ * (pratinjau Designer max-h-56 ≈ 224px CSS, 640 cukup untuk retina).
+ * Generate/unduhan TIDAK memakai ini — tetap skala 1 (resolusi penuh).
+ */
+export const previewExportScale = (width: number, height: number, maxDim = 640): number =>
+  Math.min(1, maxDim / Math.max(width, height))
 
 export type PhotoSource = string | HTMLImageElement | HTMLCanvasElement
 
@@ -167,12 +176,12 @@ export const createProtoFrame = async (
  * dibuang di dalam.
  */
 export const renderFramePng = async (
-  input: FrameInput, opts: CreateProtoFrameOpts = {},
+  input: FrameInput, opts: CreateProtoFrameOpts & { exportScale?: number } = {},
 ): Promise<string> => {
   const el = document.createElement('canvas')
   const handle = await createProtoFrame(el, input, opts)
   try {
-    return exportProtoPng(handle)
+    return exportProtoPng(handle, undefined, opts.exportScale ?? 1)
   } finally {
     handle.dispose()
   }
@@ -293,28 +302,28 @@ export const createProtoPoster = async (
 }
 
 /** Ekspor PNG poster tepat 1080×1350. */
-export const exportPosterPng = (h: ProtoPosterHandle, createCanvas?: CreateCanvas): string => {
+export const exportPosterPng = (h: ProtoPosterHandle, createCanvas?: CreateCanvas, scale = 1): string => {
   h.canvas.discardActiveObject()
   h.canvas.requestRenderAll()
   const zoom = h.canvas.getZoom() || 1
-  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / zoom)
+  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(scale / zoom)
   const exact = exactExportCanvas(el, createCanvas ?? ((w, hh) => {
     const c = document.createElement('canvas')
     c.width = w
     c.height = hh
     return c as unknown as CanvasLike
-  }), POSTER_W, POSTER_H)
+  }), Math.round(POSTER_W * scale), Math.round(POSTER_H * scale))
   return (exact as unknown as { toDataURL: (type?: string) => string }).toDataURL('image/png')
 }
 
 /** Render PNG poster tanpa menampilkan kanvas (preview Designer). */
 export const renderPosterPng = async (
-  input: PosterInput, opts: CreateProtoPosterOpts = {},
+  input: PosterInput, opts: CreateProtoPosterOpts & { exportScale?: number } = {},
 ): Promise<string> => {
   const el = document.createElement('canvas')
   const handle = await createProtoPoster(el, input, opts)
   try {
-    return exportPosterPng(handle)
+    return exportPosterPng(handle, undefined, opts.exportScale ?? 1)
   } finally {
     handle.dispose()
   }
@@ -432,28 +441,28 @@ export const createProtoAward = async (
 }
 
 /** Ekspor PNG award tepat ukuran master tipe tsb. */
-export const exportAwardPng = (h: ProtoAwardHandle, createCanvas?: CreateCanvas): string => {
+export const exportAwardPng = (h: ProtoAwardHandle, createCanvas?: CreateCanvas, scale = 1): string => {
   h.canvas.discardActiveObject()
   h.canvas.requestRenderAll()
   const zoom = h.canvas.getZoom() || 1
-  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / zoom)
+  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(scale / zoom)
   const exact = exactExportCanvas(el, createCanvas ?? ((w, hh) => {
     const c = document.createElement('canvas')
     c.width = w
     c.height = hh
     return c as unknown as CanvasLike
-  }), h.def.width, h.def.height)
+  }), Math.round(h.def.width * scale), Math.round(h.def.height * scale))
   return (exact as unknown as { toDataURL: (type?: string) => string }).toDataURL('image/png')
 }
 
 /** Render PNG award tanpa menampilkan kanvas (preview/ZIP/sertifikat publik). */
 export const renderAwardPng = async (
-  type: AwardType, input: AwardInput, opts: CreateProtoAwardOpts = {},
+  type: AwardType, input: AwardInput, opts: CreateProtoAwardOpts & { exportScale?: number } = {},
 ): Promise<string> => {
   const el = document.createElement('canvas')
   const handle = await createProtoAward(el, type, input, opts)
   try {
-    return exportAwardPng(handle)
+    return exportAwardPng(handle, undefined, opts.exportScale ?? 1)
   } finally {
     handle.dispose()
   }
@@ -592,28 +601,28 @@ export const createProtoGrid = async (
 }
 
 /** Ekspor PNG grid tepat 1080×1350. */
-export const exportGridPng = (h: ProtoGridHandle, createCanvas?: CreateCanvas): string => {
+export const exportGridPng = (h: ProtoGridHandle, createCanvas?: CreateCanvas, scale = 1): string => {
   h.canvas.discardActiveObject()
   h.canvas.requestRenderAll()
   const zoom = h.canvas.getZoom() || 1
-  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / zoom)
+  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(scale / zoom)
   const exact = exactExportCanvas(el, createCanvas ?? ((w, hh) => {
     const c = document.createElement('canvas')
     c.width = w
     c.height = hh
     return c as unknown as CanvasLike
-  }), h.def.width, h.def.height)
+  }), Math.round(h.def.width * scale), Math.round(h.def.height * scale))
   return (exact as unknown as { toDataURL: (type?: string) => string }).toDataURL('image/png')
 }
 
 /** Render PNG grid tanpa menampilkan kanvas (preview/unduh AsetPemenang). */
 export const renderGridPng = async (
-  type: GridType, input: GridInput, opts: CreateProtoGridOpts = {},
+  type: GridType, input: GridInput, opts: CreateProtoGridOpts & { exportScale?: number } = {},
 ): Promise<{ dataUrl: string; failedCells: number[] }> => {
   const el = document.createElement('canvas')
   const { handle, failedCells } = await createProtoGrid(el, type, input, opts)
   try {
-    return { dataUrl: exportGridPng(handle), failedCells }
+    return { dataUrl: exportGridPng(handle, undefined, opts.exportScale ?? 1), failedCells }
   } finally {
     handle.dispose()
   }
@@ -685,28 +694,28 @@ export const createProtoBanner = async (
 }
 
 /** Ekspor PNG banner/slide tepat 1080×1350. */
-export const exportBannerPng = (h: ProtoBannerHandle, createCanvas?: CreateCanvas): string => {
+export const exportBannerPng = (h: ProtoBannerHandle, createCanvas?: CreateCanvas, scale = 1): string => {
   h.canvas.discardActiveObject()
   h.canvas.requestRenderAll()
   const zoom = h.canvas.getZoom() || 1
-  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / zoom)
+  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(scale / zoom)
   const exact = exactExportCanvas(el, createCanvas ?? ((w, hh) => {
     const c = document.createElement('canvas')
     c.width = w
     c.height = hh
     return c as unknown as CanvasLike
-  }), h.def.width, h.def.height)
+  }), Math.round(h.def.width * scale), Math.round(h.def.height * scale))
   return (exact as unknown as { toDataURL: (type?: string) => string }).toDataURL('image/png')
 }
 
 /** Render PNG banner/slide tanpa menampilkan kanvas (preview Designer). */
 export const renderBannerPng = async (
-  type: BannerType, input: BannerInput, opts: CreateProtoBannerOpts = {},
+  type: BannerType, input: BannerInput, opts: CreateProtoBannerOpts & { exportScale?: number } = {},
 ): Promise<string> => {
   const el = document.createElement('canvas')
   const handle = await createProtoBanner(el, type, input, opts)
   try {
-    return exportBannerPng(handle)
+    return exportBannerPng(handle, undefined, opts.exportScale ?? 1)
   } finally {
     handle.dispose()
   }

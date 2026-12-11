@@ -44,7 +44,7 @@ import { FabricDesignEditor } from '../src/components/FabricDesignEditor'
 import * as fabricModule from 'fabric'
 import { buildProtoFrame, applyFrameVariant, setFramePhoto, fitFramePhoto, minZoomPctFor, setPhotoZoomPct, photoZoomPct, fitTextToOneLine } from '../src/lib/protoEngine/frameDesign'
 import { buildProtoPsd } from '../src/lib/protoEngine/psdWriter'
-import { loadPhotoImage, createProtoFrame, minZoomForPhoto } from '../src/lib/protoEngine/render'
+import { loadPhotoImage, createProtoFrame, minZoomForPhoto, previewExportScale } from '../src/lib/protoEngine/render'
 import { importPsdToFrame } from '../src/lib/protoEngine/importPsd'
 import { formatPrizeLines, infoDisplayValue, makeFrameInfo } from '../src/lib/protoEngine/frameInfo'
 import { frameInputFromRow } from '../src/lib/protoEngine/generateFrame'
@@ -85,7 +85,7 @@ import { Publikasi } from '../src/features/admin/Publikasi'
 import { Pengiriman, waTestimonialRequest } from '../src/features/admin/Pengiriman'
 import { Dashboard as OwnerDashboard, dashboardTotals, eventApprovedCount, isDashboardDataComplete } from '../src/features/owner/Dashboard'
 import { Event } from '../src/features/owner/Event'
-import { Template, testOneBlocker, buildPreviewData } from '../src/features/owner/Template'
+import { Template, testOneBlocker, buildPreviewData, previewPhotoNeed, pickPreviewPhotos, previewCacheKey, getCachedPreview, setCachedPreview } from '../src/features/owner/Template'
 import { Font } from '../src/features/owner/Font'
 import { Penjurian, buildPublishSelections, readSavedSelections, restoreSelections, slimSelections, writeSavedSelections } from '../src/features/owner/Penjurian'
 import { Histori } from '../src/features/owner/Histori'
@@ -7413,7 +7413,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v34'), 'CACHE sw.js belum naik ke v34')
+  assert.ok(sw.includes('laksha-tuah-v35'), 'CACHE sw.js belum naik ke v35')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -7844,6 +7844,46 @@ test('Template Designer menyediakan pilihan data preview peserta terdaftar', () 
   assert.ok(src.includes('Label contoh'), 'opsi "Label contoh" tidak ada')
   assert.ok(src.includes('buildPreviewData'), 'preview tidak memakai buildPreviewData')
   assert.ok(src.includes('previewRegId'), 'efek preview tidak bergantung pada pilihan peserta')
+})
+
+// --- Percepat pratinjau Template Designer (2026-12-11): pratinjau lama
+// me-resolve SEMUA foto SEMUA peserta approved lewat getPhoto (konkurensi
+// 3, tiap panggilan 2–7 dtk) padahal hanya butuh 0–20 foto contoh, dan
+// render ekspor resolusi penuh hanya untuk tampil max-h-56.
+test('pratinjau Template hanya mengambil foto contoh yang dibutuhkan', () => {
+  assert.equal(previewPhotoNeed('MAIN_BANNER', true, 0), 0, 'banner proto tanpa foto tidak boleh mengambil foto')
+  assert.equal(previewPhotoNeed('PARTICIPANT_FRAME', true, 0), 1)
+  assert.equal(previewPhotoNeed('WINNER_SINGLE_FRAME', true, 0), 1)
+  assert.equal(previewPhotoNeed('E_CERTIFICATE', true, 0), 1)
+  assert.equal(previewPhotoNeed('GRID_20_VOUCHER', true, 0), 20)
+  assert.equal(previewPhotoNeed('PARTICIPANT_FRAME', false, 3), 3, 'desain upload mengikuti jumlah slot foto')
+  assert.equal(previewPhotoNeed('MAIN_BANNER', false, 0), 1, 'jalur master lama tetap satu foto contoh')
+  const state = demoState()
+  const { orderedRegistrations } = buildPreviewData(state.registrations, 3, 'Bebas', '')
+  const allPhotos = orderedRegistrations.flatMap((r) => r.photos)
+  assert.ok(allPhotos.length > 1, 'data demo harus punya >1 foto agar tes berarti')
+  assert.deepEqual(pickPreviewPhotos(orderedRegistrations, 1).map((p) => p.id), [allPhotos[0].id])
+  assert.deepEqual(pickPreviewPhotos(orderedRegistrations, 0), [])
+  assert.equal(pickPreviewPhotos(orderedRegistrations, 20).length, Math.min(20, allPhotos.length))
+  const src = readSrc('src/features/owner/Template.tsx')
+  assert.equal(src.includes('resolveRegistrationPhotos(orderedRegistrations)'), false,
+    'pratinjau masih me-resolve semua foto semua peserta')
+})
+
+test('skala ekspor pratinjau dibatasi ukuran tampil, hasil penuh tidak berubah', () => {
+  assert.ok(Math.abs(previewExportScale(1254, 1254) - 640 / 1254) < 1e-9)
+  assert.ok(Math.abs(previewExportScale(2480, 3508) - 640 / 3508) < 1e-9)
+  assert.equal(previewExportScale(400, 500), 1, 'kanvas kecil tidak diperbesar')
+})
+
+test('cache pratinjau per desain+event+peserta, terbatas jumlahnya', () => {
+  const a = previewCacheKey({ type: 'PARTICIPANT_FRAME', designId: 'pink', eventId: 1, previewRegId: '', extra: 'Bebas' })
+  const b = previewCacheKey({ type: 'PARTICIPANT_FRAME', designId: 'maroon', eventId: 1, previewRegId: '', extra: 'Bebas' })
+  assert.notEqual(a, b, 'desain berbeda harus kunci berbeda')
+  setCachedPreview(a, 'data:image/png;base64,AAA')
+  assert.equal(getCachedPreview(a), 'data:image/png;base64,AAA')
+  for (let i = 0; i < 40; i += 1) setCachedPreview(`k${i}`, 'x')
+  assert.equal(getCachedPreview(a), undefined, 'entri tertua harus tereviksi melewati batas')
 })
 
 // --- Reproduksi bug tampilan Template Designer (2026-12-06, live 07:40):
@@ -9943,7 +9983,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v34'), 'CACHE sw.js belum naik ke v34')
+  assert.ok(sw.includes('laksha-tuah-v35'), 'CACHE sw.js belum naik ke v35')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
