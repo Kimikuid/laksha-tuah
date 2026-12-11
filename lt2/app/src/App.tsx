@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect } from 'react'
 import { Camera } from 'lucide-react'
 import { StoreProvider, useStore } from './store/store'
 import { isGasSessionValid } from './lib/gas'
+import { prefetchContextFromNavigator, scheduleHeavyChunkPrefetch } from './lib/prefetch'
 import { ToastProvider } from './components/ui'
 import { RefreshingPill } from './components/StatSkeleton'
 import { Layout, roleHome } from './components/Layout'
@@ -136,8 +137,22 @@ function RouteLoading() {
 }
 
 function RoleRoutes() {
-  const { state } = useStore()
+  const { state, gasStatus } = useStore()
   const role = state.currentRole
+  // Prefetch chunk berat (Template Designer + Aset + mesin desain) saat
+  // idle, hanya staf dan hanya setelah aplikasi tampil (hidrasi tidak
+  // lagi memblokir) — klik pertama ke halaman itu jadi seketika.
+  // Publik/hemat-data/2g tidak prefetch (lihat lib/prefetch.ts).
+  useEffect(() => {
+    if (gasStatus === 'loading') return
+    return scheduleHeavyChunkPrefetch(prefetchContextFromNavigator(role), {
+      loaders: [
+        () => import('./features/owner/Template'),
+        () => import('./features/admin/AsetSemua'),
+        () => import('./lib/assetGenerator'),
+      ],
+    })
+  }, [role, gasStatus])
   return (
     <Routes>
       <Route path="/login" element={<Login />} />

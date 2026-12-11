@@ -1,4 +1,4 @@
-const CACHE = 'laksha-tuah-v33'
+const CACHE = 'laksha-tuah-v34'
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-v2.svg']
 
 self.addEventListener('install', (event) => {
@@ -62,14 +62,32 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Master PSD + artwork proto (public/templates/) TIDAK ber-hash di nama berkas:
+  // Artwork mesin prototipe (public/templates/proto/*.png): cache-first
+  // (percepat muat paket 2). Artwork hanya berubah lewat deploy, dan
+  // setiap deploy menaikkan versi CACHE di atas (activate menghapus
+  // cache lama) — jadi salinan basi tidak bisa bertahan melewati
+  // deploy. Pratinjau Template Designer tidak lagi mengunduh ulang
+  // 5,4 MB artwork tiap dibuka.
+  if (url.pathname.includes('/templates/proto/')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => cached || fetch(event.request)
+        .then((response) => {
+          const copy = response.clone()
+          caches.open(CACHE).then((cache) => cache.put(event.request, copy))
+          return response
+        })),
+    )
+    return
+  }
+
+  // Master PSD (public/templates/*.psd) TIDAK ber-hash di nama berkas:
   // cache-first membuat master lama terus disajikan walau berkas di situs
   // sudah diganti (redesign 2026-12-05: browser live merender master lama
   // padahal berkas baru sudah live, terbukti dari piksel statis yang
   // identik dengan komposit master lama). Untuk PSD, pakai network-first —
   // ambil dari server saat online (dan simpan salinan segarnya), cache
   // hanya sebagai fallback saat offline.
-  if (url.pathname.includes('/templates/') && (url.pathname.endsWith('.psd') || url.pathname.includes('/templates/proto/'))) {
+  if (url.pathname.includes('/templates/') && url.pathname.endsWith('.psd')) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {

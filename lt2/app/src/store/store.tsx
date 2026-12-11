@@ -18,6 +18,7 @@ import {
   testimonialToGasRow, trophyTypeFromText,
 } from '../lib/gasMap'
 import { deleteArtwork, removeGeneratedDesignMeta, saveArtwork } from '../lib/assetStore'
+import { clearPhotoCache } from '../lib/gasPhoto'
 import { readAssetAuditLog } from '../lib/assetAudit'
 import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KEY, type SetupProgress, type SetupServerFacts } from '../lib/setupWizard'
 import {
@@ -1627,6 +1628,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     signOut: () => {
       clearLiveSession()
       clearHydratedMarker()
+      clearPhotoCache()
       if (isGasEnabled()) clearGasSession()
       setState((s) => ({
         ...s,
@@ -4857,6 +4859,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     gasLogout: () => {
       clearGasSession()
       clearHydratedMarker()
+      clearPhotoCache()
       setState((s) => ({ ...s, currentRole: 'PUBLIC', currentUser: null }))
     },
 

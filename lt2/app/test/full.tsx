@@ -25,7 +25,8 @@ import {
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, gasUploadMaster, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile, GAS_REQUEST_TIMEOUT_MS, GAS_UPLOAD_TIMEOUT_MS } from '../src/lib/gas'
 import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, dedupeFaqItems, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasTestimonialToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, publicFaqItemsForEvent, registerGasRegistrationId, resolveGasRegistrationId, testimonialToGasRow } from '../src/lib/gasMap'
-import { clearPhotoCache, fetchPhotoDataUrl, fetchPhotoDataUrlTimed, fetchTestimonialMediaDataUrl, PHOTO_LOAD_TIMEOUT_MS, PHOTO_MAX_CONCURRENT } from '../src/lib/gasPhoto'
+import { clearPhotoCache, fetchPhotoDataUrl, fetchPhotoDataUrlTimed, fetchTestimonialMediaDataUrl, PHOTO_LOAD_TIMEOUT_MS, PHOTO_MAX_CONCURRENT, PHOTO_CACHE_TTL_MS, planPhotoCacheEviction, resetPhotoMemoryCache, setPhotoCacheBackendForTest } from '../src/lib/gasPhoto'
+import { scheduleHeavyChunkPrefetch, shouldPrefetchHeavyChunks } from '../src/lib/prefetch'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx, clearBundledMasterBytesCache } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
@@ -7412,7 +7413,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v33'), 'CACHE sw.js belum naik ke v33')
+  assert.ok(sw.includes('laksha-tuah-v34'), 'CACHE sw.js belum naik ke v34')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9855,6 +9856,106 @@ test('wizard: banner Dashboard Owner mengajak ke Wizard Setup bila belum lengkap
   const html = renderOwner(OwnerDashboard, '/owner/dashboard')
   assert.ok(html.includes('Wizard Setup'), 'banner Wizard Setup harus ada di Dashboard Owner saat setup belum lengkap')
   assert.ok(html.includes('Lanjutkan Wizard Setup'), 'banner harus punya tombol lanjut ke wizard')
+})
+
+test('percepat-2: foto kedua dari cache perangkat tanpa panggilan getPhoto, kedaluwarsa diambil ulang', async () => {
+  // Backend cache perangkat palsu (pengganti IndexedDB di Node).
+  const store = new Map<string, { dataUrl: string; savedAt: number; bytes: number }>()
+  setPhotoCacheBackendForTest({
+    get: async (id) => store.get(id),
+    put: async (id, entry) => { store.set(id, entry) },
+    delete: async (ids) => { ids.forEach((id) => store.delete(id)) },
+    entries: async () => [...store.entries()].map(([id, e]) => ({ id, savedAt: e.savedAt, bytes: e.bytes })),
+    clear: async () => { store.clear() },
+  })
+  let calls = 0
+  try {
+    await withPhotoFetch(() => { calls += 1; return { delayMs: 0, ok: true } }, async () => {
+      const first = await fetchPhotoDataUrl('photo-cache-uji')
+      assert.ok(first?.startsWith('data:image/jpeg;base64,'), 'foto pertama harus kembali dari server')
+      assert.equal(calls, 1, 'foto pertama = 1 panggilan getPhoto')
+      // Beri kesempatan penulisan cache perangkat selesai.
+      await new Promise((r) => setTimeout(r, 20))
+      assert.ok(store.has('photo-cache-uji'), 'foto harus tersimpan di cache perangkat')
+      // Simulasi kunjungan berikutnya: cache memori kosong, perangkat tetap.
+      resetPhotoMemoryCache()
+      const second = await fetchPhotoDataUrl('photo-cache-uji')
+      assert.equal(second, first, 'foto kedua harus sama dari cache perangkat')
+      assert.equal(calls, 1, 'foto kedua TIDAK boleh memanggil getPhoto lagi')
+      // Lewat TTL: entri dianggap basi, diambil ulang dari server.
+      const entry = store.get('photo-cache-uji')!
+      store.set('photo-cache-uji', { ...entry, savedAt: Date.now() - PHOTO_CACHE_TTL_MS - 1000 })
+      resetPhotoMemoryCache()
+      const third = await fetchPhotoDataUrl('photo-cache-uji')
+      assert.ok(third, 'foto kedaluwarsa harus diambil ulang dan kembali')
+      assert.equal(calls, 2, 'foto kedaluwarsa harus memanggil getPhoto lagi')
+    })
+  } finally {
+    setPhotoCacheBackendForTest(null)
+    clearPhotoCache()
+  }
+})
+
+test('percepat-2: eviksi cache foto membuang kedaluwarsa + tertua sampai di bawah batas', () => {
+  const now = 1_000_000_000
+  const entries = [
+    { id: 'basi', savedAt: now - PHOTO_CACHE_TTL_MS - 1, bytes: 10 },
+    { id: 'tua', savedAt: now - 3000, bytes: 60 },
+    { id: 'sedang', savedAt: now - 2000, bytes: 60 },
+    { id: 'baru', savedAt: now - 1000, bytes: 60 },
+  ]
+  const drop = planPhotoCacheEviction(entries, now, { maxBytes: 130, maxEntries: 10 })
+  assert.deepEqual(drop.sort(), ['basi', 'tua'], 'kedaluwarsa + tertua dibuang sampai total <= batas')
+  const dropCount = planPhotoCacheEviction(entries.slice(1), now, { maxBytes: 10_000, maxEntries: 2 })
+  assert.deepEqual(dropCount, ['tua'], 'batas jumlah entri membuang tertua')
+})
+
+test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lambat, dan tidak memblokir', async () => {
+  assert.equal(shouldPrefetchHeavyChunks({ role: 'OWNER' }), true)
+  assert.equal(shouldPrefetchHeavyChunks({ role: 'ADMIN' }), true)
+  assert.equal(shouldPrefetchHeavyChunks({ role: 'PUBLIC' }), false, 'publik tidak prefetch chunk staf')
+  assert.equal(shouldPrefetchHeavyChunks({ role: 'OWNER', saveData: true }), false, 'hemat data = jangan prefetch')
+  assert.equal(shouldPrefetchHeavyChunks({ role: 'OWNER', effectiveType: '2g' }), false)
+  assert.equal(shouldPrefetchHeavyChunks({ role: 'OWNER', effectiveType: 'slow-2g' }), false)
+  assert.equal(shouldPrefetchHeavyChunks({ role: 'OWNER', effectiveType: '4g' }), true)
+  // Scheduler: loader TIDAK jalan sebelum idle; pemanggilan kembali seketika.
+  let idleCb: (() => void) | null = null
+  let loaded = 0
+  const cancel = scheduleHeavyChunkPrefetch(
+    { role: 'OWNER' },
+    { requestIdle: (cb) => { idleCb = cb; return 1 }, cancelIdle: () => { idleCb = null }, loaders: [async () => { loaded += 1 }, async () => { loaded += 1 }] },
+  )
+  assert.equal(loaded, 0, 'prefetch tidak boleh jalan sinkron (memblokir render)')
+  assert.ok(idleCb, 'prefetch harus menunggu idle')
+  idleCb!()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(loaded, 2, 'kedua chunk dimuat saat idle')
+  // Batal sebelum idle = tidak ada yang dimuat.
+  loaded = 0
+  const cancel2 = scheduleHeavyChunkPrefetch(
+    { role: 'OWNER' },
+    { requestIdle: (cb) => { idleCb = cb; return 2 }, cancelIdle: () => { idleCb = null }, loaders: [async () => { loaded += 1 }] },
+  )
+  cancel2()
+  assert.equal(idleCb, null, 'cancel harus membatalkan idle callback')
+  cancel()
+})
+
+test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
+  const sw = readSrc('public/sw.js')
+  assert.ok(sw.includes('laksha-tuah-v34'), 'CACHE sw.js belum naik ke v34')
+  assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
+  // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
+  const protoIdx = sw.indexOf("'/templates/proto/'")
+  const protoBranch = sw.slice(protoIdx, protoIdx + 600)
+  assert.ok(protoBranch.indexOf('caches.match') >= 0 && protoBranch.indexOf('caches.match') < protoBranch.indexOf('fetch('), 'artwork proto harus cache-first (match dulu, fetch hanya bila kosong)')
+  assert.ok(sw.includes("endsWith('.psd')"), 'master PSD harus tetap cabang network-first')
+})
+
+test('percepat-2: slide Beranda terkompres (total < 400 KB)', () => {
+  const total = ['hero-lomba.webp', 'carousel-foto.webp', 'carousel-piala.webp']
+    .reduce((sum, f) => sum + readFileSync(`public/slides/${f}`).byteLength, 0)
+  assert.ok(total < 400_000, `total slide ${total} B harus < 400 KB (sebelumnya ~1,08 MB)`)
 })
 
 act(() => storeRenderer.unmount())
