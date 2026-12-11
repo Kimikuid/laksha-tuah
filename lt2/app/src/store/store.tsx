@@ -21,6 +21,7 @@ import { deleteArtwork, removeGeneratedDesignMeta, saveArtwork } from '../lib/as
 import { clearPhotoCache } from '../lib/gasPhoto'
 import { readAssetAuditLog } from '../lib/assetAudit'
 import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KEY, type SetupProgress, type SetupServerFacts } from '../lib/setupWizard'
+import type { BatchVerifyResult } from '../lib/batchVerify'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
@@ -297,6 +298,12 @@ interface StoreValue {
   deleteSpecialOffer: (id: string) => Promise<ActionResult>
   approveRegistration: (id: string, approverId?: string) => ActionResult | Promise<ActionResult>
   rejectRegistration: (id: string, reason: string) => ActionResult | Promise<ActionResult>
+  /** Verifikasi massal (2026-12-12): setujui/tolak beberapa pendaftaran
+   *  PENDING_VERIFY sekaligus. Mode GAS lewat aksi batch server (satu
+   *  lock, hasil per pendaftaran); backend lama tanpa aksi batch →
+   *  fallback berurutan lewat verifyRegistration satuan. Kegagalan satu
+   *  tidak menggagalkan yang lain. */
+  batchVerifyRegistrations: (ids: string[], decision: 'APPROVE' | 'REJECT', reason: string, approverId?: string) => Promise<ActionResult & { results: BatchVerifyResult[] }>
   setRegistrationStatus: (id: string, status: RegistrationStatus) => ActionResult | Promise<ActionResult>
   updateEngagement: (id: string, likes: number, comments: number) => ActionResult | Promise<ActionResult>
   toggleShortlist: (photoId: string) => void
@@ -2306,6 +2313,79 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       applyRejectLocal(id, reason)
       return { ok: true, message: 'Pendaftaran ditolak.' }
+    },
+
+    batchVerifyRegistrations: async (ids, decision, reason, approverId) => {
+      const uniqueIds = [...new Set(ids)]
+      if (uniqueIds.length === 0) {
+        return { ok: false, message: 'Pilih minimal satu pendaftaran.', results: [] }
+      }
+      const applyResult = (r: BatchVerifyResult) => {
+        if (!r.ok) return
+        if (decision === 'APPROVE') applyApproveLocal(r.registrationId, approverId, r.participantNumber)
+        else applyRejectLocal(r.registrationId, reason)
+      }
+      if (isGasEnabled()) {
+        try {
+          const res = await gas<{ results: BatchVerifyResult[]; successCount: number; failureCount: number }>(
+            'verifyRegistrationsBatch',
+            {
+              registrationIds: uniqueIds.map((id) => resolveGasRegistrationId(id)),
+              decision,
+              rejectionReason: reason,
+            },
+            { withSession: true },
+          )
+          // Server melaporkan id GAS; petakan kembali ke id lokal agar
+          // state lokal + ringkasan UI memakai id yang dikenal halaman.
+          const localByGasId = new Map(uniqueIds.map((id) => [resolveGasRegistrationId(id), id]))
+          const results = (res.results ?? []).map((r) => ({
+            ...r,
+            registrationId: localByGasId.get(r.registrationId) ?? r.registrationId,
+          }))
+          results.forEach(applyResult)
+          return {
+            ok: res.failureCount === 0,
+            message: `${res.successCount} dari ${results.length} pendaftaran berhasil diproses.`,
+            results,
+          }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : ''
+          // Backend lama belum punya aksi batch (deploy terbalik):
+          // proses berurutan lewat jalur satuan yang sama, hasil per
+          // pendaftaran tetap dilaporkan. Error lain = gagal total.
+          if (!/tidak dikenal|unknown/i.test(message)) {
+            setGasError(`Verifikasi massal gagal: ${message || 'Gagal memproses verifikasi massal.'}`)
+            return { ok: false, message: message || 'Gagal memproses verifikasi massal.', results: [] }
+          }
+          const results: BatchVerifyResult[] = []
+          for (const id of uniqueIds) {
+            try {
+              const single = await gas<{ participantNumber?: number }>(
+                'verifyRegistration',
+                { registrationId: resolveGasRegistrationId(id), decision, rejectionReason: reason },
+                { withSession: true },
+              )
+              results.push({ registrationId: id, ok: true, participantNumber: single.participantNumber, message: decision === 'APPROVE' ? 'Pendaftaran disetujui.' : 'Pendaftaran ditolak dan kupon dilepas.' })
+            } catch (err) {
+              results.push({ registrationId: id, ok: false, message: err instanceof Error ? err.message : 'Gagal memproses pendaftaran ini.' })
+            }
+          }
+          results.forEach(applyResult)
+          const okCount = results.filter((r) => r.ok).length
+          return { ok: okCount === results.length, message: `${okCount} dari ${results.length} pendaftaran berhasil diproses.`, results }
+        }
+      }
+      // Mode lokal: hanya yang masih PENDING_VERIFY yang diproses.
+      const results: BatchVerifyResult[] = uniqueIds.map((id) => {
+        const target = state.registrations.find((r) => r.id === id)
+        if (!target) return { registrationId: id, ok: false, message: 'Pendaftaran tidak ditemukan.' }
+        if (target.status !== 'PENDING_VERIFY') return { registrationId: id, ok: false, message: 'Pendaftaran ini sudah diputuskan.' }
+        return { registrationId: id, ok: true, message: decision === 'APPROVE' ? 'Pendaftaran disetujui.' : 'Pendaftaran ditolak.' }
+      })
+      results.forEach(applyResult)
+      const okCount = results.filter((r) => r.ok).length
+      return { ok: okCount === results.length, message: `${okCount} dari ${results.length} pendaftaran berhasil diproses.`, results }
     },
 
     setRegistrationStatus: (id, status) => {

@@ -9,6 +9,7 @@ import { fetchPhotoDataUrl, resolvePhotoUrls } from '../../lib/gasPhoto'
 import { autoGenerateJobBadge, frameJobKey } from '../../lib/autoGenerate'
 import { formatDate, getEvent, isApprovedStatus, normalizeHandle, padNumber, participantWaLink, rupiah, SOP_STATUS_LABELS, totalEngagement } from '../../lib/utils'
 import { canWaPaymentReminder, waPaymentReminder } from '../../lib/waMessages'
+import { summarizeBatchVerify, type BatchVerifySummary } from '../../lib/batchVerify'
 import type { Registration } from '../../types'
 
 const STATUS_TABS = [
@@ -43,7 +44,7 @@ function waMessageFor(r: Registration): string {
 }
 
 export function Verifikasi() {
-  const { state, gasError, gasRefresh, approveRegistration, rejectRegistration, markPosted, unpublishRegistration, setRegistrationStatus, updateEngagement, releaseCoupon, deleteRegistration } = useStore()
+  const { state, gasError, gasRefresh, approveRegistration, rejectRegistration, batchVerifyRegistrations, markPosted, unpublishRegistration, setRegistrationStatus, updateEngagement, releaseCoupon, deleteRegistration } = useStore()
   const toast = useToast()
   const [searchParams] = useSearchParams()
   // mA-5: tab awal bisa dibuka lewat ?tab= (dipakai chip SOP Dashboard).
@@ -72,6 +73,14 @@ export function Verifikasi() {
   // (dipakai Lightbox); null = pakai URL lokal apa adanya.
   const [lbPhotos, setLbPhotos] = useState<Registration['photos'] | null>(null)
   const [lbProof, setLbProof] = useState<string | null>(null)
+  // Verifikasi massal (2026-12-12): mode pilih di tab Menunggu.
+  const [selectMode, setSelectMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [batchApproveOpen, setBatchApproveOpen] = useState(false)
+  const [batchRejectOpen, setBatchRejectOpen] = useState(false)
+  const [batchReason, setBatchReason] = useState('')
+  const [batchSummary, setBatchSummary] = useState<{ decision: 'APPROVE' | 'REJECT'; summary: BatchVerifySummary } | null>(null)
 
   const eventRegs = useMemo(() => state.registrations.filter((r) => r.eventId === eventId), [state.registrations, eventId])
   const counts = useMemo(() => {
@@ -164,6 +173,49 @@ export function Verifikasi() {
     toast('Pendaftaran ditolak.')
   }
 
+  // ---- Verifikasi massal ----
+  const pendingVisible = tab === 'PENDING_VERIFY' ? regs : []
+  const selectedRegs = useMemo(
+    () => eventRegs.filter((r) => selectedIds.has(r.id) && r.status === 'PENDING_VERIFY'),
+    [eventRegs, selectedIds],
+  )
+  const toggleSelected = (id: string) => setSelectedIds((prev) => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+  const exitSelectMode = () => { setSelectMode(false); setSelectedIds(new Set()) }
+  const runBatch = async (decision: 'APPROVE' | 'REJECT') => {
+    if (batchBusy || selectedRegs.length === 0) return
+    setBatchBusy(true)
+    const res = await batchVerifyRegistrations(
+      selectedRegs.map((r) => r.id),
+      decision,
+      decision === 'REJECT' ? batchReason.trim() : '',
+      currentUser,
+    )
+    setBatchBusy(false)
+    setBatchApproveOpen(false)
+    setBatchRejectOpen(false)
+    setBatchReason('')
+    if (res.results.length === 0) { toast(res.message, 'error'); return }
+    setBatchSummary({ decision, summary: summarizeBatchVerify(res.results, state.registrations) })
+    // Yang gagal tetap terpilih agar bisa dicoba lagi; yang berhasil lepas.
+    const failedIds = new Set(res.results.filter((r) => !r.ok).map((r) => r.registrationId))
+    setSelectedIds(failedIds)
+    if (failedIds.size === 0) setSelectMode(false)
+  }
+  const selectCheckbox = (r: Registration) => (
+    <input
+      type="checkbox"
+      checked={selectedIds.has(r.id)}
+      onChange={() => toggleSelected(r.id)}
+      aria-label={`Pilih ${r.childFullName} untuk verifikasi massal`}
+      className="h-5 w-5 shrink-0 cursor-pointer accent-[#7c1d3e]"
+    />
+  )
+
   // MA-18: batalkan posting — PUBLISHED → REGISTERED, hanya setelah
   // konfirmasi; foto di Telegram tetap tersimpan (bukan penolakan).
   const unpublish = async (r: Registration) => {
@@ -201,7 +253,7 @@ export function Verifikasi() {
   )
 
   return (
-    <div className="space-y-3">
+    <div className={`space-y-3 ${selectMode && selectedRegs.length > 0 ? 'pb-24' : ''}`}>
       {/* CA-2: banner error server + tombol muat ulang — aksi staf yang
           gagal tidak lagi diam-diam sukses lokal. */}
       {gasError && (
@@ -237,6 +289,25 @@ export function Verifikasi() {
             <ArrowDownWideNarrow size={14} /> {sortNewest ? 'Terbaru' : 'Terlama'}
           </button>
         </div>
+        {/* Verifikasi massal: mode pilih hanya di tab Menunggu. */}
+        {tab === 'PENDING_VERIFY' && regs.length > 0 && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-3 py-2">
+            {!selectMode ? (
+              <>
+                <p className="min-w-0 flex-1 text-xs text-slate-500">{regs.length} pendaftaran menunggu verifikasi di event ini.</p>
+                <Button size="sm" variant="ghost" onClick={() => setSelectMode(true)}>Pilih beberapa</Button>
+              </>
+            ) : (
+              <>
+                <p className="min-w-0 flex-1 text-xs font-semibold text-slate-700">{selectedRegs.length} terpilih</p>
+                <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set(pendingVisible.map((r) => r.id)))}>
+                  Pilih semua yang menunggu ({pendingVisible.length})
+                </Button>
+                <Button size="sm" variant="ghost" onClick={exitSelectMode}>Batal pilih</Button>
+              </>
+            )}
+          </div>
+        )}
         {regs.length === 0 ? (
           <EmptyState title="Tidak ada pendaftar" description={query ? `Tidak ada pendaftar yang cocok dengan “${query}” pada status ini.` : 'Antrean pada status ini kosong untuk event yang dipilih.'} />
         ) : (
@@ -250,8 +321,9 @@ export function Verifikasi() {
                 const frameJob = state.autoGenerateJobs?.[frameJobKey(r.id)]
                 const frameBadge = autoGenerateJobBadge(frameJob, 'Frame')
                 return (
-                  <article key={r.id} className="rounded-2xl border border-[var(--line)] bg-white p-3">
+                  <article key={r.id} className={`rounded-2xl border bg-white p-3 ${selectMode && selectedIds.has(r.id) ? 'border-brand-400 ring-1 ring-brand-200' : 'border-[var(--line)]'}`}>
                     <div className="flex items-start gap-2.5">
+                      {selectMode && <span className="pt-3">{selectCheckbox(r)}</span>}
                       {r.photos[0]
                         ? <button onClick={() => openDetail(r)} aria-label={`Lihat detail ${r.childFullName}`} className="shrink-0 overflow-hidden rounded-xl border border-slate-200"><PhotoImg photoId={r.photos[0].id} src={r.photos[0].rawPhotoUrl} alt={`Foto pertama ${r.childFullName}`} className="h-12 w-10 object-cover" /></button>
                         : <span className="flex h-12 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 font-display text-base font-bold text-brand-700">{r.childFullName.charAt(0)}</span>}
@@ -278,7 +350,7 @@ export function Verifikasi() {
             <div className="hidden overflow-x-auto lg:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                  <tr><th className="py-2">Foto</th><th>Anak</th><th>Kategori</th><th>Paket</th><th>Total</th><th>Kupon</th><th>Masuk</th><th></th></tr>
+                  <tr>{selectMode && <th className="py-2 pr-2"><span className="sr-only">Pilih</span></th>}<th className="py-2">Foto</th><th>Anak</th><th>Kategori</th><th>Paket</th><th>Total</th><th>Kupon</th><th>Masuk</th><th></th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {regs.map((r) => {
@@ -287,7 +359,8 @@ export function Verifikasi() {
                     const frameJob = state.autoGenerateJobs?.[frameJobKey(r.id)]
                     const frameBadge = autoGenerateJobBadge(frameJob, 'Frame')
                     return (
-                      <tr key={r.id} className="transition-colors hover:bg-brand-50/50">
+                      <tr key={r.id} className={`transition-colors hover:bg-brand-50/50 ${selectMode && selectedIds.has(r.id) ? 'bg-brand-50' : ''}`}>
+                        {selectMode && <td className="py-2 pr-2">{selectCheckbox(r)}</td>}
                         {/* Thumbnail foto pertama — pola yang sama dengan
                             kartu HP (PhotoImg via proksi getPhoto); tanpa
                             kolom ini Admin desktop tidak bisa membedakan
@@ -523,6 +596,95 @@ export function Verifikasi() {
         onClose={() => setUnpublishTarget(null)}
         onConfirm={() => { if (unpublishTarget) void unpublish(unpublishTarget) }}
       />
+
+      {/* Bilah aksi verifikasi massal: sticky di dalam area scroll,
+          di atas navbar bawah (navbar menempati ruang layout sendiri),
+          dan konten diberi pb-24 agar baris terakhir tidak tertutup. */}
+      {selectMode && selectedRegs.length > 0 && (
+        <div className="sticky bottom-2 z-30 rounded-2xl border border-brand-200 bg-white/95 p-2.5 shadow-[0_12px_30px_-12px_rgba(94,20,46,0.45)] backdrop-blur">
+          <div className="mb-2 flex items-center gap-2">
+            <p className="min-w-0 flex-1 text-xs font-bold text-slate-800">{selectedRegs.length} terpilih untuk verifikasi massal</p>
+            <Button size="sm" variant="ghost" disabled={batchBusy} onClick={exitSelectMode}>Batal pilih</Button>
+          </div>
+          <div className="flex gap-2">
+            <Button size="sm" variant="danger" className="flex-1" disabled={batchBusy} onClick={() => { setBatchReason(''); setBatchRejectOpen(true) }}>
+              <X size={14} /> Tolak terpilih
+            </Button>
+            <Button size="sm" className="flex-1" disabled={batchBusy} onClick={() => setBatchApproveOpen(true)}>
+              <Check size={14} /> {batchBusy ? 'Memproses…' : 'Setujui terpilih'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Konfirmasi setujui massal — jumlah + nama. */}
+      <ConfirmDialog
+        open={batchApproveOpen}
+        title={`Setujui ${selectedRegs.length} pendaftaran?`}
+        message={`${selectedRegs.length} pendaftaran berikut akan disetujui dan mendapat nomor peserta berurutan. Pastikan foto, bukti bayar, dan klaim kupon masing-masing sudah diperiksa.`}
+        confirmLabel={batchBusy ? 'Memproses…' : `Ya, setujui ${selectedRegs.length}`}
+        onClose={() => setBatchApproveOpen(false)}
+        onConfirm={() => void runBatch('APPROVE')}
+      >
+        <ul className="mt-3 max-h-40 list-disc space-y-0.5 overflow-y-auto pl-5 text-sm text-slate-700">
+          {selectedRegs.map((r) => <li key={r.id}>{r.childFullName}</li>)}
+        </ul>
+      </ConfirmDialog>
+
+      {/* Konfirmasi tolak massal — satu alasan untuk semua (wajib, sama
+          seperti penolakan satuan; foto + topik Telegram dihapus). */}
+      <ConfirmDialog
+        open={batchRejectOpen}
+        title={`Tolak ${selectedRegs.length} pendaftaran?`}
+        message={`${selectedRegs.length} pendaftaran berikut akan DITOLAK dengan alasan yang sama. Foto peserta dan topik Telegram mereka dihapus permanen dan tidak bisa dikembalikan; kupon yang terkunci dilepas.`}
+        confirmLabel={batchBusy ? 'Memproses…' : `Ya, tolak ${selectedRegs.length}`}
+        danger
+        confirmDisabled={!batchReason.trim()}
+        onClose={() => { setBatchRejectOpen(false); setBatchReason('') }}
+        onConfirm={() => void runBatch('REJECT')}
+      >
+        <ul className="mt-3 max-h-32 list-disc space-y-0.5 overflow-y-auto pl-5 text-sm text-slate-700">
+          {selectedRegs.map((r) => <li key={r.id}>{r.childFullName}</li>)}
+        </ul>
+        <div className="mt-3">
+          <Input label="Alasan penolakan untuk semua (wajib)" value={batchReason} onChange={(e) => setBatchReason(e.target.value)} placeholder="Contoh: Foto tidak sesuai ketentuan lomba" />
+        </div>
+      </ConfirmDialog>
+
+      {/* Ringkasan hasil verifikasi massal. */}
+      <Modal open={!!batchSummary} onClose={() => setBatchSummary(null)} title={batchSummary?.decision === 'APPROVE' ? 'Hasil Setujui Massal' : 'Hasil Tolak Massal'}>
+        {batchSummary && (
+          <div className="space-y-3 text-sm">
+            <p className="font-semibold text-slate-800">{batchSummary.summary.headline}</p>
+            {batchSummary.summary.success.length > 0 && (
+              <div>
+                <p className="label">Berhasil ({batchSummary.summary.successCount})</p>
+                <ul className="max-h-40 space-y-1 overflow-y-auto">
+                  {batchSummary.summary.success.map((s) => (
+                    <li key={s.registrationId} className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+                      <span className="min-w-0 truncate font-semibold">{s.name}</span>
+                      {s.participantNumber ? <span className="shrink-0 font-bold">#{padNumber(s.participantNumber)}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {batchSummary.summary.failure.length > 0 && (
+              <div>
+                <p className="label">Gagal ({batchSummary.summary.failureCount}) — tetap terpilih untuk dicoba lagi</p>
+                <ul className="max-h-40 space-y-1 overflow-y-auto">
+                  {batchSummary.summary.failure.map((s) => (
+                    <li key={s.registrationId} className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-900">
+                      <span className="font-semibold">{s.name}</span> — {s.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div className="flex justify-end"><Button onClick={() => setBatchSummary(null)}>Selesai</Button></div>
+          </div>
+        )}
+      </Modal>
 
       <Lightbox
         images={detail ? [

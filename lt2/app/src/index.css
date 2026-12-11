@@ -473,4 +473,8 @@ button { touch-action: manipulation; }
   .report-table { page-break-inside: auto; }
   .report-table thead { display: table-header-group; }
   .report-table tr { page-break-inside: avoid; }
+  /* Label pengiriman: grid 2 kolom A4, tiap label tidak terpotong
+     halaman. Kontrol layar + kartu lain disembunyikan print:hidden. */
+  .shipping-label-sheet { display: grid !important; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .shipping-label { page-break-inside: avoid; break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }

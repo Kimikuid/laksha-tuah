@@ -110,6 +110,8 @@ import { Pengumuman } from '../src/features/owner/Pengumuman'
 import { Konten } from '../src/features/owner/Konten'
 import { Ekspor } from '../src/features/owner/Ekspor'
 import { LaporanUji } from '../src/features/owner/LaporanUji'
+import { summarizeBatchVerify } from '../src/lib/batchVerify'
+import { buildShippingLabels, SHIPPING_SENDER } from '../src/lib/shippingLabels'
 
 const memory = new Map<string, string>()
 ;(globalThis as Record<string, unknown>).localStorage = {
@@ -7425,7 +7427,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v43'), 'CACHE sw.js belum naik ke v43')
+  assert.ok(sw.includes('laksha-tuah-v44'), 'CACHE sw.js belum naik ke v44')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9995,7 +9997,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v43'), 'CACHE sw.js belum naik ke v43')
+  assert.ok(sw.includes('laksha-tuah-v44'), 'CACHE sw.js belum naik ke v44')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10502,6 +10504,56 @@ test('wa baru: Pengiriman menampilkan WA Selamat + WA Resi untuk pemenang SHIPPE
   assert.ok(html.includes('WA Selamat'), 'tombol WA Selamat tidak tampil')
   assert.ok(html.includes('WA Resi'), 'tombol WA Resi tidak tampil untuk SHIPPED + resi')
   assert.ok(html.includes('wa.me/62'), 'tautan wa.me format 62 tidak terbentuk')
+})
+
+test('verifikasi massal: ringkasan hasil sebagian gagal menyebut nama + alasan', () => {
+  const demo = demoState()
+  const pending = demo.registrations.filter((r) => r.status === 'PENDING_VERIFY')
+  assert.equal(pending.length, 2)
+  const summary = summarizeBatchVerify([
+    { registrationId: pending[0].id, ok: true, participantNumber: 4, message: 'Pendaftaran disetujui.' },
+    { registrationId: pending[1].id, ok: false, message: 'Pendaftaran ini sudah diputuskan.' },
+  ], demo.registrations)
+  assert.equal(summary.successCount, 1)
+  assert.equal(summary.failureCount, 1)
+  assert.equal(summary.success[0].name, pending[0].childFullName)
+  assert.equal(summary.failure[0].name, pending[1].childFullName)
+  assert.ok(summary.failure[0].message.includes('sudah diputuskan'))
+  assert.ok(summary.headline.includes('1 dari 2'))
+})
+
+test('verifikasi massal: halaman Verifikasi menawarkan mode pilih di tab Menunggu', () => {
+  resetDemo()
+  const html = renderPublic('/admin/verifikasi', Verifikasi)
+  assert.ok(html.includes('Pilih beberapa'), 'tombol mode pilih massal tidak tampil')
+})
+
+test('label pengiriman: hanya alamat terstruktur lengkap yang jadi label', () => {
+  const demo = demoState()
+  const [w1, w2] = demo.winners
+  const complete: Winner = {
+    ...w1,
+    recipientName: 'Ibu Alya', addressLine: 'Jl. Merdeka No. 10 RT 01 RW 02 Sukamaju',
+    districtCity: 'Coblong, Bandung', postalCode: '40135', recipientPhone: '081234567890',
+  }
+  const incomplete: Winner = { ...w2, recipientName: 'Ibu Bima', addressLine: '', districtCity: '', postalCode: '', recipientPhone: '' }
+  const { labels, skipped } = buildShippingLabels([complete, incomplete], demo.registrations, 2)
+  assert.equal(labels.length, 1, 'hanya pemenang beralamat lengkap yang jadi label')
+  assert.equal(labels[0].recipientName, 'Ibu Alya')
+  assert.equal(labels[0].childName, 'Alya Putri')
+  assert.equal(labels[0].awardTitle, 'Best of the Best')
+  assert.equal(labels[0].eventNumber, 2)
+  assert.equal(skipped.length, 1)
+  assert.equal(skipped[0].childName, 'Bima Pratama')
+  assert.ok(skipped[0].reason.length > 0, 'alasan dilewati harus jelas')
+  assert.equal(SHIPPING_SENDER.wa, '085113742889')
+})
+
+test('label pengiriman: halaman Pengiriman menawarkan cetak label', () => {
+  resetDemo()
+  const html = renderPublic('/admin/pengiriman', Pengiriman)
+  assert.ok(html.includes('Label Pengiriman'), 'seksi label pengiriman tidak tampil')
+  assert.ok(html.includes('Cetak Label'), 'tombol cetak label tidak tampil')
 })
 
 act(() => storeRenderer.unmount())

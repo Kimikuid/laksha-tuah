@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Link2, RefreshCw, Send, Trash2, Truck } from 'lucide-react'
+import { Link2, Printer, RefreshCw, Send, Trash2, Truck } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { isGasEnabled } from '../../lib/gas'
 import { formatDate, getEvent, participantWaLink, validateWinnerAddress, winnerTrophyLabel } from '../../lib/utils'
 import { canWaPrizeShipped, canWaWinnerCongrats, waPrizeShipped, waWinnerCongrats } from '../../lib/waMessages'
+import { buildShippingLabels, SHIPPING_SENDER } from '../../lib/shippingLabels'
 import type { FulfillmentStatus, Winner } from '../../types'
 
 const statuses: FulfillmentStatus[] = ['PENDING', 'TRANSFERRED', 'SHIPPED', 'COMPLETED']
@@ -104,8 +105,20 @@ export function Pengiriman() {
   const [saving, setSaving] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  // Label pengiriman (2026-12-12): pemenang terpilih untuk dicetak.
+  const [labelSelected, setLabelSelected] = useState<Set<string>>(new Set())
   const winners = state.winners.filter((w) => w.eventId === eventId)
   const event = getEvent(state.events, eventId)
+  // Label hanya dari alamat terstruktur lengkap; yang belum lengkap
+  // dilaporkan alasannya dan tidak bisa dipilih.
+  const labelData = buildShippingLabels(winners, state.registrations, event?.eventNumber ?? 0)
+  const printableLabels = labelData.labels.filter((l) => labelSelected.has(l.winnerId))
+  const toggleLabel = (winnerId: string) => setLabelSelected((prev) => {
+    const next = new Set(prev)
+    if (next.has(winnerId)) next.delete(winnerId)
+    else next.add(winnerId)
+    return next
+  })
   // MA-11: peserta dengan >1 baris Winner (satu predikat = satu baris).
   // Alamat yang diisi pemenang berlaku untuk SEMUA baris Winner peserta
   // itu (server: submitWinnerAddress memperbarui semua baris
@@ -273,14 +286,14 @@ export function Pengiriman() {
     <div className="space-y-3">
       {/* CA-2: banner error server + tombol muat ulang. */}
       {gasError && (
-        <Card className="border-rose-200 bg-rose-50 p-3">
+        <Card className="border-rose-200 bg-rose-50 p-3 print:hidden">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="min-w-0 flex-1 text-xs leading-relaxed text-rose-800"><strong>Gagal sinkron ke server:</strong> {gasError}</p>
             <Button size="sm" variant="ghost" onClick={() => void gasRefresh()}><RefreshCw size={13} /> Muat ulang data</Button>
           </div>
         </Card>
       )}
-      <Card dense>
+      <Card dense className="print:hidden">
         <SectionTitle dense title="Pengiriman Hadiah" subtitle="Catat alamat, rekening, status transfer, dan nomor resi piala" action={
           <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-40">
             {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
@@ -438,6 +451,81 @@ export function Pengiriman() {
           </>
         )}
       </Card>
+
+      {/* Label Pengiriman (2026-12-12): pilih pemenang beralamat lengkap,
+          cetak lembar label grid A4 lewat jendela print browser (di HP
+          bisa disimpan sebagai PDF dari menu cetak). Yang alamatnya
+          belum lengkap tidak bisa dipilih dan ditandai alasannya. */}
+      {winners.length > 0 && (
+        <Card dense>
+          <div className="print:hidden">
+            <SectionTitle dense title="Label Pengiriman" subtitle="Cetak label alamat pemenang — grid 2 kolom di kertas A4, potong mengikuti garis putus-putus" action={
+              <Button size="sm" disabled={printableLabels.length === 0} onClick={() => window.print()}>
+                <Printer size={14} /> Cetak Label{printableLabels.length > 0 ? ` (${printableLabels.length})` : ''}
+              </Button>
+            } />
+            <p className="mb-2 text-xs text-slate-500">
+              {labelData.labels.length} pemenang beralamat lengkap · {printableLabels.length} terpilih
+              {labelData.skipped.length > 0 ? ` · ${labelData.skipped.length} belum bisa dicetak` : ''}
+            </p>
+            <div className="mb-2.5 flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="ghost" disabled={labelData.labels.length === 0} onClick={() => setLabelSelected(new Set(labelData.labels.map((l) => l.winnerId)))}>
+                Pilih semua beralamat lengkap
+              </Button>
+              {labelSelected.size > 0 && (
+                <Button size="sm" variant="ghost" onClick={() => setLabelSelected(new Set())}>Batal pilih</Button>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              {labelData.labels.map((l) => (
+                <label key={l.winnerId} className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 ${labelSelected.has(l.winnerId) ? 'border-brand-300 bg-brand-50/60' : 'border-[var(--line)] bg-white'}`}>
+                  <input
+                    type="checkbox"
+                    checked={labelSelected.has(l.winnerId)}
+                    onChange={() => toggleLabel(l.winnerId)}
+                    aria-label={`Pilih label ${l.childName}`}
+                    className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-[#7c1d3e]"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-bold text-slate-900">{l.childName} · {l.awardTitle}</span>
+                    <span className="block truncate text-[11px] text-slate-500">Kepada: {l.recipientName} — {l.districtCity} {l.postalCode}</span>
+                  </span>
+                </label>
+              ))}
+              {labelData.skipped.map((s) => (
+                <div key={s.winnerId} className="flex items-start gap-2.5 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-2 opacity-80">
+                  <input type="checkbox" disabled aria-label={`Label ${s.childName} belum bisa dipilih`} className="mt-0.5 h-5 w-5 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-bold text-slate-500">{s.childName} · {s.awardTitle}</span>
+                    <span className="block text-[11px] leading-snug text-rose-600">{s.reason}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Lembar label: pratinjau di layar = yang tercetak. */}
+          {printableLabels.length > 0 && (
+            <div className="shipping-label-sheet mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 print:mt-0">
+              {printableLabels.map((l) => (
+                <div key={l.winnerId} className="shipping-label rounded-lg border border-dashed border-slate-400 bg-white p-3.5 text-slate-900">
+                  <p className="text-[10px] leading-snug text-slate-500">
+                    Pengirim: <span className="font-bold text-brand-800">{SHIPPING_SENDER.name}</span> · WA {SHIPPING_SENDER.wa}
+                  </p>
+                  <p className="mt-2 text-[10px] font-bold uppercase tracking-wide text-slate-400">Kepada</p>
+                  <p className="text-base font-extrabold leading-tight">{l.recipientName}</p>
+                  <p className="mt-0.5 text-[13px] leading-snug">{l.addressLine}</p>
+                  <p className="text-[13px] font-bold leading-snug">{l.districtCity} {l.postalCode}</p>
+                  <p className="mt-0.5 text-[13px] leading-snug">HP: {l.recipientPhone}</p>
+                  <p className="mt-2 border-t border-dashed border-slate-200 pt-1.5 text-[10px] leading-snug text-slate-500">
+                    Hadiah {l.awardTitle} — {l.childName}{l.participantNumber ? ` (#${String(l.participantNumber).padStart(3, '0')})` : ''} · Event Ke-{l.eventNumber}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
 
       <Modal open={!!edit} onClose={() => setEdit(null)} title={`Pengiriman · ${edit?.awardTitle ?? ''}`}>
         <div className="space-y-3">
