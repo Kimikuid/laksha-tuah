@@ -246,6 +246,12 @@ interface StoreValue {
   gasRefreshing: boolean
   /** Masuk staf (live): mode GAS → gasLogin, mode lokal → loginStaff. */
   signIn: (email: string, password: string) => Promise<ActionResult>
+  /** Masuk staf dengan Google (mode GAS saja): credential ID token dari
+   *  Google Identity Services diverifikasi server (loginGoogle); sesi
+   *  yang diterbitkan sama persis dengan login kata sandi. */
+  signInWithGoogle: (credential: string) => Promise<ActionResult>
+  /** Owner mengatur/menghapus OAuth Client ID login Google (mode GAS). */
+  setGoogleClientId: (clientId: string) => Promise<ActionResult>
   /** Buat Owner pertama (live): mode GAS → gasSetupOwner + login + kode
    *  pemulihan; mode lokal → jalur setup Login.tsx lt2 + kode pemulihan. */
   setupOwner: (name: string, email: string, password: string) => Promise<RecoveryResult>
@@ -448,7 +454,7 @@ interface StoreValue {
    *  Login untuk menyembunyikan form setup pertama bila Owner sudah ada.
    *  Mode GAS memanggil aksi publik getAuthStatus; mode lokal diturunkan
    *  dari state (Owner utama punya hash kata sandi). */
-  gasAuthStatus: () => Promise<{ ownerExists: boolean }>
+  gasAuthStatus: () => Promise<{ ownerExists: boolean; googleClientId: string }>
   /** Keluar: hapus sesi GAS + kembali ke PUBLIC. */
   gasLogout: () => void
   /** Buat Owner pertama di GAS (setupOwner — hanya bila belum ada Owner). */
@@ -1535,6 +1541,51 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }))
       persistLiveSession({ token: `local:${user.id}`, userId: user.id, name: user.name, email: user.email, role: user.role })
       return { ok: true, message: `Selamat datang, ${user.name}.` }
+    },
+
+    signInWithGoogle: async (credential) => {
+      if (!isGasEnabled()) {
+        return { ok: false, message: 'Login dengan Google hanya tersedia di mode server. Masuk dengan email dan kata sandi.' }
+      }
+      try {
+        // Parameter SENGAJA googleCredential — nama token/session akan
+        // menimpa token API/sesi pada payload GAS.
+        const res = await gas<{
+          session: string
+          expiresAt: string
+          user: { id: string; name: string; email: string; role: 'OWNER' | 'ADMIN'; active: boolean; isPrimaryOwner: boolean }
+        }>('loginGoogle', { googleCredential: credential })
+        setGasSession(res.session, res.expiresAt)
+        const role = res.user.role
+        setState((s) => ({
+          ...s,
+          currentRole: role,
+          currentUser: s.users.find((u) => u.id === res.user.id)
+            ?? { id: res.user.id, name: res.user.name, email: res.user.email, role, isActive: res.user.active, hasPassword: true },
+          sessions: [...(s.sessions ?? []), { id: uid('ses'), userId: res.user.id, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString() }],
+        }))
+        persistLiveSession({ token: res.session, userId: res.user.id, name: res.user.name, email: res.user.email, role })
+        void gasRefresh()
+        return { ok: true, message: `Selamat datang, ${res.user.name}.` }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Login Google gagal.' }
+      }
+    },
+
+    setGoogleClientId: async (clientId) => {
+      if (!isGasEnabled()) {
+        return { ok: false, message: 'Login dengan Google hanya tersedia di mode server.' }
+      }
+      try {
+        const res = await gas<{ googleClientId: string; message: string }>(
+          'setGoogleClientId',
+          { googleClientId: clientId.trim() },
+          { withSession: true },
+        )
+        return { ok: true, message: res.message }
+      } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : 'Gagal menyimpan Client ID.' }
+      }
     },
 
     setupOwner: async (name, email, password) => {
@@ -4865,12 +4916,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     gasAuthStatus: async () => {
       if (isGasEnabled()) {
-        const res = await gas<{ ownerExists: boolean }>('getAuthStatus', {})
-        return { ownerExists: !!res.ownerExists }
+        const res = await gas<{ ownerExists: boolean; googleClientId?: string }>('getAuthStatus', {})
+        return { ownerExists: !!res.ownerExists, googleClientId: String(res.googleClientId ?? '') }
       }
       const staffUsers = state.staffUsers ?? []
       const primaryOwner = staffUsers.find((u) => u.isPrimaryOwner) ?? staffUsers.find((u) => u.role === 'OWNER')
-      return { ownerExists: !!primaryOwner?.passwordHash }
+      return { ownerExists: !!primaryOwner?.passwordHash, googleClientId: '' }
     },
 
     gasSetupOwner: async (name, email, password) => {

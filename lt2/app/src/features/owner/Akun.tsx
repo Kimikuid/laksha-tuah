@@ -24,7 +24,7 @@ import type { AppUser, Role } from '../../types'
  *    terakhir tidak dapat dihapus (ditegakkan server).
  */
 export function Akun() {
-  const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword, listSessions, revokeSession, gasLogout, ownerHasRecoveryCode, refreshSetupState } = useStore()
+  const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword, listSessions, revokeSession, gasLogout, ownerHasRecoveryCode, refreshSetupState, gasAuthStatus, setGoogleClientId } = useStore()
   const toast = useToast()
   const [editing, setEditing] = useState<AppUser | null>(null)
   const [name, setName] = useState('')
@@ -41,6 +41,29 @@ export function Akun() {
   const [confirmRegen, setConfirmRegen] = useState(false)
   const [codeBusy, setCodeBusy] = useState(false)
   const [codeMade, setCodeMade] = useState(false)
+  // Login dengan Google: Client ID tersimpan di server (AppMeta),
+  // diisi Owner di kartu di bawah — tanpa deploy ulang kode.
+  const [googleClientIdInput, setGoogleClientIdInput] = useState('')
+  const [googleClientIdSaved, setGoogleClientIdSaved] = useState<string | null>(null)
+  const [googleBusy, setGoogleBusy] = useState(false)
+  useEffect(() => {
+    if (!gasEnabled) return
+    let cancelled = false
+    void gasAuthStatus()
+      .then((r) => { if (!cancelled) { setGoogleClientIdSaved(r.googleClientId); setGoogleClientIdInput(r.googleClientId) } })
+      .catch(() => { if (!cancelled) setGoogleClientIdSaved('') })
+    return () => { cancelled = true }
+  }, [gasEnabled]) // eslint-disable-line react-hooks/exhaustive-deps
+  const submitGoogleClientId = async (value: string) => {
+    setGoogleBusy(true)
+    const res = await setGoogleClientId(value)
+    setGoogleBusy(false)
+    toast(res.message, res.ok ? 'success' : 'error')
+    if (res.ok) {
+      setGoogleClientIdSaved(value.trim())
+      setGoogleClientIdInput(value.trim())
+    }
+  }
 
   // OC-2: di mode GAS, daftar sesi diambil dari server (listSessions,
   // OWNER-only, tanpa token) — bukan dari cache lokal. Sesi bisa dicabut
@@ -309,6 +332,52 @@ export function Akun() {
               </Button>
             </div>
             <p className="text-[11px] leading-relaxed text-slate-400">Dipakai lewat “Lupa password” di layar login: email akun Owner + kode ini → atur password baru dan langsung masuk. Setelah 5 kode salah, pemulihan akun ini dikunci 30 menit dan setiap percobaan tercatat di audit log.</p>
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <SectionTitle title="Login dengan Google" subtitle="Staf masuk dengan akun Google yang emailnya terdaftar — kata sandi tetap jadi cadangan" />
+        {!gasEnabled ? (
+          <p className="text-sm text-slate-500">Login dengan Google hanya tersedia di mode server.</p>
+        ) : (
+          <div className="space-y-3">
+            {googleClientIdSaved ? (
+              <p className="flex items-start gap-2 rounded-xl bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-900 ring-1 ring-emerald-200">
+                <ShieldCheck size={15} className="mt-0.5 shrink-0" />
+                <span><strong>Login dengan Google aktif.</strong> Tombolnya tampil di halaman login; hanya akun Google yang emailnya sama persis dengan email akun staf aktif yang bisa masuk.</span>
+              </p>
+            ) : (
+              <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
+                <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+                <span><strong>Login dengan Google belum diatur.</strong> Buat OAuth Client ID sekali di Google Cloud Console (panduan di bawah), tempel di sini, dan tombolnya langsung tampil di halaman login — tanpa deploy ulang.</span>
+              </p>
+            )}
+            <Input
+              label="OAuth Client ID"
+              value={googleClientIdInput}
+              onChange={(e) => setGoogleClientIdInput(e.target.value)}
+              placeholder="123456789012-xxxx.apps.googleusercontent.com"
+              autoComplete="off"
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => void submitGoogleClientId(googleClientIdInput)} disabled={googleBusy || !googleClientIdInput.trim() || googleClientIdInput.trim() === (googleClientIdSaved ?? '')}>
+                <ShieldCheck size={13} /> {googleBusy ? 'Menyimpan…' : 'Simpan Client ID'}
+              </Button>
+              {!!googleClientIdSaved && (
+                <Button size="sm" variant="ghost" onClick={() => void submitGoogleClientId('')} disabled={googleBusy}>
+                  Matikan login Google
+                </Button>
+              )}
+            </div>
+            <ol className="list-decimal space-y-1 pl-5 text-xs leading-relaxed text-slate-600">
+              <li>Buka <strong>console.cloud.google.com</strong> dengan akun Google Owner, buat/pilih proyek (mis. “Laksha Tuah”).</li>
+              <li>Menu <strong>APIs &amp; Services → OAuth consent screen</strong>: pilih <strong>External</strong>, nama aplikasi <strong>Laksha Tuah</strong>, isi email dukungan, simpan. Bila statusnya masih “Testing”, tambahkan email staf sebagai <strong>Test users</strong> — atau tekan <strong>Publish app</strong> supaya semua staf bisa masuk.</li>
+              <li>Menu <strong>APIs &amp; Services → Credentials → Create credentials → OAuth client ID</strong>: tipe <strong>Web application</strong>, nama bebas (mis. “Laksha Tuah Web”).</li>
+              <li>Di <strong>Authorized JavaScript origins</strong> tambahkan persis: <strong>https://kimikuid.github.io</strong> — lalu <strong>Create</strong>.</li>
+              <li>Salin <strong>Client ID</strong> yang muncul (berakhiran .apps.googleusercontent.com) dan tempel di kolom di atas, lalu Simpan. Client Secret tidak dibutuhkan dan jangan ditempel di mana pun.</li>
+            </ol>
+            <p className="text-[11px] leading-relaxed text-slate-400">Email akun Google staf harus sama persis dengan email di daftar Akun Staf di bawah. Keamanan login ikut verifikasi dua langkah akun Google masing-masing staf.</p>
           </div>
         )}
       </Card>

@@ -9,6 +9,7 @@ import { StoreProvider, useStore, type StatusLookupResult } from '../src/store/s
 import { GasHydrationGate, RequireStaff } from '../src/App'
 import { Accordion, AnimatedNumber, Button, Lightbox as UiLightbox, Modal, Select, ToastProvider } from '../src/components/ui'
 import { RoleSwitcher } from '../src/components/RoleSwitcher'
+import { isValidGoogleClientId, shouldShowGoogleLogin } from '../src/lib/googleLogin'
 import { Login } from '../src/features/Login'
 import { Layout, RoleSwitch } from '../src/components/Layout'
 import { createSeedState, defaultLayout, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
@@ -7418,7 +7419,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v38'), 'CACHE sw.js belum naik ke v38')
+  assert.ok(sw.includes('laksha-tuah-v39'), 'CACHE sw.js belum naik ke v39')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9988,7 +9989,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v38'), 'CACHE sw.js belum naik ke v38')
+  assert.ok(sw.includes('laksha-tuah-v39'), 'CACHE sw.js belum naik ke v39')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10243,6 +10244,20 @@ test('perhatian: pengumuman publik baru = aktif, dalam jendela, belum dilihat', 
   assert.deepEqual(unseen.map((a) => a.id), ['baru'])
   const publik = attentionByRoute(computeAttention(s, { sessionRole: null, unseenAnnouncementCount: unseen.length }))
   assert.equal(publik['/public/beranda']?.count, 1, 'badge pengumuman baru di Beranda publik')
+})
+
+test('login Google: validasi client ID + tombol hanya bila terkonfigurasi', () => {
+  assert.equal(isValidGoogleClientId('123456789012-abcdefghijklmnopqrstuvwx.apps.googleusercontent.com'), true)
+  assert.equal(isValidGoogleClientId(''), false)
+  assert.equal(isValidGoogleClientId('bukan-client-id'), false)
+  assert.equal(isValidGoogleClientId('123456789012-abc.apps.googleusercontent.com.evil.example'), false)
+  // Tombol hanya tampil di mode GAS dengan client ID valid; tanpa itu
+  // login kata sandi berjalan seperti biasa (tanpa tombol Google).
+  assert.equal(shouldShowGoogleLogin('123456789012-abcdefghijklmnopqrstuvwx.apps.googleusercontent.com', true), true)
+  assert.equal(shouldShowGoogleLogin('', true), false, 'tanpa client ID tombol tidak tampil')
+  assert.equal(shouldShowGoogleLogin('123456789012-abcdefghijklmnopqrstuvwx.apps.googleusercontent.com', false), false, 'mode lokal tidak ada login Google')
+  assert.equal(shouldShowGoogleLogin(null, true), false)
+  assert.equal(shouldShowGoogleLogin(undefined, true), false)
 })
 
 act(() => storeRenderer.unmount())

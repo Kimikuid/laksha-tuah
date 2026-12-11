@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Camera, Crown, KeyRound, Loader2, LogIn, ShieldCheck, UserRound } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
 import { roleHome } from '../components/Layout'
 import { Button, Input, RecoveryCodeDisplay, useToast } from '../components/ui'
+import { renderGoogleLoginButton, shouldShowGoogleLogin } from '../lib/googleLogin'
 
 /**
  * Layar masuk staf. Tiga keadaan:
@@ -19,7 +20,7 @@ import { Button, Input, RecoveryCodeDisplay, useToast } from '../components/ui'
  * Portal publik selalu terbuka tanpa login.
  */
 export function Login() {
-  const { state, gasEnabled, session, signIn, setupOwner, recoverWithCode, gasAuthStatus } = useStore()
+  const { state, gasEnabled, session, signIn, signInWithGoogle, setupOwner, recoverWithCode, gasAuthStatus } = useStore()
   const navigate = useNavigate()
   const toast = useToast()
   // OM-16/C1: di mode GAS, ada/tidaknya Owner ditanyakan langsung ke
@@ -28,11 +29,14 @@ export function Login() {
   // walau Owner sudah dibuat (server lalu menolak setupOwner).
   // null = pengecekan masih berjalan (form belum ditampilkan).
   const [ownerExists, setOwnerExists] = useState<boolean | null>(null)
+  // Client ID login Google dari server (getAuthStatus). Kosong = Owner
+  // belum mengaturnya → tombol Google tidak ditampilkan sama sekali.
+  const [googleClientId, setGoogleClientId] = useState('')
   useEffect(() => {
     if (!gasEnabled) return
     let cancelled = false
     void gasAuthStatus()
-      .then((r) => { if (!cancelled) setOwnerExists(r.ownerExists) })
+      .then((r) => { if (!cancelled) { setOwnerExists(r.ownerExists); setGoogleClientId(r.googleClientId) } })
       .catch(() => { if (!cancelled) setOwnerExists(false) })
     return () => { cancelled = true }
   }, [gasEnabled, gasAuthStatus])
@@ -94,6 +98,37 @@ export function Login() {
     } catch { /* abaikan */ }
     navigate(roleHome[role])
   }
+
+  // Login dengan Google: tombol resmi GIS dirender hanya bila Owner
+  // sudah mengisi Client ID (menu Akun). Credential ID token dikirim
+  // ke server untuk diverifikasi — frontend tidak memutuskan sendiri.
+  const googleButtonRef = useRef<HTMLDivElement | null>(null)
+  const showGoogle = shouldShowGoogleLogin(googleClientId, gasEnabled) && !needsSetup && mode === 'login' && !session
+  useEffect(() => {
+    if (!showGoogle || !googleButtonRef.current) return
+    let cancelled = false
+    let cleanup: (() => void) | undefined
+    void renderGoogleLoginButton(googleButtonRef.current, googleClientId, (credential) => {
+      void (async () => {
+        setError('')
+        setBusy(true)
+        const res = await signInWithGoogle(credential)
+        setBusy(false)
+        if (!res.ok) { setError(res.message); return }
+        toast(res.message)
+        let role: 'OWNER' | 'ADMIN' = 'OWNER'
+        try {
+          const raw = localStorage.getItem('laksha.session')
+          const parsed = raw ? (JSON.parse(raw) as { role?: string }) : null
+          if (parsed?.role === 'ADMIN') role = 'ADMIN'
+        } catch { /* abaikan */ }
+        navigate(roleHome[role])
+      })()
+    }).then((fn) => { if (cancelled) fn(); else cleanup = fn })
+      .catch(() => { /* GIS gagal dimuat — login kata sandi tetap jalan */ })
+    return () => { cancelled = true; cleanup?.() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showGoogle, googleClientId])
 
   const submitRecover = async (e: FormEvent) => {
     e.preventDefault()
@@ -217,6 +252,19 @@ export function Login() {
           </form>
         ) : (
           <form onSubmit={(e) => void submitLogin(e)} className="card space-y-3">
+            {showGoogle && (
+              <>
+                <div ref={googleButtonRef} className="flex min-h-11 justify-center" aria-label="Masuk dengan Google" />
+                <p className="text-center text-[11px] leading-relaxed text-slate-400">
+                  Masuk dengan akun Google yang emailnya terdaftar sebagai staf — atau pakai email dan kata sandi di bawah.
+                </p>
+                <div className="flex items-center gap-3" aria-hidden="true">
+                  <span className="h-px flex-1 bg-slate-200" />
+                  <span className="text-[11px] font-semibold text-slate-400">atau</span>
+                  <span className="h-px flex-1 bg-slate-200" />
+                </div>
+              </>
+            )}
             <Input label="Email akun staf" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@anda.id" autoComplete="email" />
             <Input label="Password / PIN" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password akun Anda" autoComplete="current-password" />
             {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
