@@ -9,6 +9,8 @@ import { resolveHomeConfig } from '../../lib/homeConfig'
 import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
 import { OfflineBanner } from './OfflineBanner'
+import { SpecialOfferCard } from '../../components/SpecialOfferCard'
+import { isSpecialOfferLive } from '../../lib/specialOffer'
 import { packageIconFor } from '../../lib/packageIcons'
 import type { Prize } from '../../types'
 import type { EventPackage } from '../../types'
@@ -309,6 +311,23 @@ export function Beranda() {
           <p className={`mt-0.5 break-words text-[11px] leading-relaxed md:text-sm ${bannerAnnouncement.kind === 'URGENT' ? 'text-brand-100' : 'text-gold-800'}`}>{bannerAnnouncement.body}</p>
         </section>
       )}
+      {/* ===== SPECIAL OFFER — promo terbatas Owner, tampil langsung di
+          Beranda di atas hero; hilang otomatis saat berakhir/habis/
+          nonaktif. Hanya event yang sedang dibuka & bukan event TEST. ===== */}
+      {isOpen && !isTestEventTitle(event.title) && (state.specialOffers ?? [])
+        .filter((o) => o.eventId === event.id && isSpecialOfferLive(o))
+        .map((o) => {
+          const pkg = event.packages.find((x) => x.id === o.packageId && x.isActive)
+          if (!pkg) return null
+          return (
+            <SpecialOfferCard
+              key={o.id}
+              offer={o}
+              packageName={pkg.packageName}
+              normalPrice={pkg.price}
+            />
+          )
+        })}
       {/* ===== HERO RINGKAS — bagian atas halaman; ikut tergeser saat
           halaman di-scroll agar konten tab di bawahnya selalu terjangkau.
           scroll-mt 4.5rem (sama seperti :focus di index.css): lompatan

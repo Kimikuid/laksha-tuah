@@ -61,6 +61,12 @@ export interface FinanceSummary {
    *  REDEEMED (GT = harga paket penuh, Voucher = jumlah diskon; LOCKED
    *  belum dihitung; server: couponCostForEvent_). */
   couponCost: number
+  /** Potongan Special Offer = Σ promoDiscountAmount pendaftar belum
+   *  ditolak yang memakai promo (server: promoDiscountForEvent_). Baris
+   *  tersendiri seperti couponCost — omzet kotor tetap harga normal,
+   *  bersih/laba memakai harga promo yang dibayar. Tidak dobel dengan
+   *  kupon: promo dan kupon tidak pernah ditumpuk. */
+  promoDiscount: number
   /** Jumlah cashPrize pemenang — PER BARIS Winner (OM-23). */
   prizes: number
   /** Alias prizes (nama server: cashPrizes). */
@@ -168,7 +174,10 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
     if (legacy?.status === 'REDEEMED') return s + r.discountAmount
     return s
   }, 0)
-  const netIncome = grossIncome - couponCost
+  const promoDiscount = counted.reduce(
+    (s, r) => s + (r.specialOfferId ? (r.promoDiscountAmount ?? 0) : 0), 0,
+  )
+  const netIncome = grossIncome - couponCost - promoDiscount
   const cashPrizes = winners.reduce((s, w) => s + w.cashPrize, 0)
   const totalPrizeValue = cashPrizes + couponCost
   const redeemed = coupons.filter((c) => c.status === 'REDEEMED').length
@@ -190,8 +199,8 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const couponCostExcluded = costItems
     .filter((c) => isPromoCategory(c.category))
     .reduce((s, c) => s + costTotal(c), 0)
-  const profitForecast = grossIncome - couponCost - cashPrizes - costForecast
-  const profitActual = grossIncome - couponCost - cashPrizes - costActual
+  const profitForecast = grossIncome - couponCost - promoDiscount - cashPrizes - costForecast
+  const profitActual = grossIncome - couponCost - promoDiscount - cashPrizes - costActual
 
   const avgOrder = approved.length ? Math.round(net / approved.length) : 0
   const scopedEvent = eventId ? state.events.find((e) => e.id === eventId) : undefined
@@ -238,7 +247,7 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
 
   return {
     registrations, counted, approved, pending,
-    gross: grossIncome, grossIncome, discount, net, netIncome, couponCost,
+    gross: grossIncome, grossIncome, discount, net, netIncome, couponCost, promoDiscount,
     prizes: cashPrizes, cashPrizes, totalPrizeValue,
     costItemsTotal, excludedCosts,
     prizeCash: cashPrizes,

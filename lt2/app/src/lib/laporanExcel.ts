@@ -85,6 +85,7 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
   const summaryRows: [string, number, string?][] = [
     ['Omzet Kotor', f.grossIncome],
     ['Biaya Kupon (Hadiah)', f.couponCost],
+    ['Potongan Special Offer', f.promoDiscount],
     ['Pemasukan Bersih', f.netIncome],
     ['Hadiah Tunai', f.cashPrizes],
     ['Biaya Modal (Prakiraan)', f.goodsCostForecast],

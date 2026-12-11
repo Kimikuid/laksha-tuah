@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Banknote, Download, ExternalLink, Gift, Link2, Pencil, PieChart, Plus, Scale, Ticket, Trash2, Wallet } from 'lucide-react'
+import { Banknote, Download, ExternalLink, Gift, Link2, Pencil, PieChart, Plus, Scale, Sparkles, Ticket, Trash2, Wallet } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
@@ -86,7 +86,7 @@ export function Keuangan() {
   // profitActual, grossIncome, couponCost, cashPrizes, totalPrizeValue,
   // goodsCostForecast / goodsCostActual.
   const {
-    registrations: scope, approved, counted, grossIncome, netIncome, couponCost,
+    registrations: scope, approved, counted, grossIncome, netIncome, couponCost, promoDiscount,
     cashPrizes, totalPrizeValue, goodsCostForecast, goodsCostActual,
     coupons: couponScope, redeemed, eventCoupons, eventRedeemed, redemptionRate: rate,
     byPayment: paymentBreakdown, byPackage: packageBreakdown,
@@ -120,8 +120,8 @@ export function Keuangan() {
   // per baris Winner + biaya kupon REDEEMED. Baris buku biaya kategori
   // Voucher/Golden Ticket TIDAK masuk goodsCost — nilainya sudah dihitung
   // sebagai couponCost di atas (menghitung lagi = double-count).
-  const totalCostForecast = goodsCostForecast + cashPrizes + couponCost
-  const totalCostActual = goodsCostActual + cashPrizes + couponCost
+  const totalCostForecast = goodsCostForecast + cashPrizes + couponCost + promoDiscount
+  const totalCostActual = goodsCostActual + cashPrizes + couponCost + promoDiscount
   const costFormGrams = Number(costForm.gramsPerUnit.replace(',', '.')) || 0
   const costFormTotal = costForm.unitBasis === 'PER_GRAM'
     ? Math.round((Number(costForm.quantity) || 0) * costFormGrams * (Number(costForm.unitCost) || 0))
@@ -242,8 +242,9 @@ export function Keuangan() {
   const stats = [
     { label: 'Omzet Kotor', value: rupiah(grossIncome), sub: `${counted.length} pendaftar dihitung · ${approved.length} disetujui`, icon: Wallet },
     { label: 'Biaya Kupon (Hadiah)', value: rupiah(couponCost), sub: `Golden Ticket + Voucher ditebus · total nilai hadiah ${rupiah(totalPrizeValue)}`, icon: Ticket },
+    { label: 'Potongan Special Offer', value: rupiah(promoDiscount), sub: 'Promo terbatas Beranda yang dipakai pendaftar', icon: Sparkles },
     { label: 'Hadiah Tunai', value: rupiah(cashPrizes), sub: `${winnerCount} baris pemenang · per baris Winner (satu peserta boleh dua predikat)`, icon: Gift },
-    { label: 'Laba (prakiraan)', value: rupiah(profitForecast), sub: `Kotor − kupon − hadiah tunai − biaya modal · aktual ${rupiah(profitActual)}`, icon: Banknote },
+    { label: 'Laba (prakiraan)', value: rupiah(profitForecast), sub: `Kotor − kupon − promo − hadiah tunai − biaya modal · aktual ${rupiah(profitActual)}`, icon: Banknote },
   ]
 
   return (
@@ -298,10 +299,10 @@ export function Keuangan() {
           <div className="rounded-xl bg-brand-50/70 p-3">
             <p className="text-[11px] font-semibold text-slate-500">Total pemasukan (kotor)</p>
             <p className="mt-1 font-display text-lg font-extrabold leading-none text-slate-900 sm:text-xl">{rupiah(grossIncome)}</p>
-            <p className="mt-1 text-[11px] text-slate-400">{counted.length} pendaftar dihitung (belum ditolak) · setelah kupon {rupiah(netIncome)}</p>
+            <p className="mt-1 text-[11px] text-slate-400">{counted.length} pendaftar dihitung (belum ditolak) · setelah kupon & promo {rupiah(netIncome)}</p>
           </div>
           <div className="rounded-xl bg-slate-50 p-3">
-            <p className="text-[11px] font-semibold text-slate-500">Total biaya (hadiah + modal)</p>
+            <p className="text-[11px] font-semibold text-slate-500">Total biaya (hadiah + modal + promo)</p>
             <p className="mt-1 font-display text-lg font-extrabold leading-none text-slate-900 sm:text-xl">{rupiah(totalCostForecast)}</p>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               Prakiraan {rupiah(totalCostForecast)} · aktual (sudah dibeli/dibayar) {rupiah(totalCostActual)}
@@ -310,7 +311,7 @@ export function Keuangan() {
           <div className={`rounded-xl p-3 ${profitForecast >= 0 ? 'bg-emerald-50' : 'bg-rose-50'}`}>
             <p className="text-[11px] font-semibold text-slate-500">Untung / rugi (prakiraan)</p>
             <p className={`mt-1 font-display text-lg font-extrabold leading-none sm:text-xl ${profitForecast >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{rupiah(profitForecast)}</p>
-            <p className="mt-1 text-[11px] text-slate-500">Margin {marginForecast}% dari pemasukan setelah kupon · aktual {rupiah(profitActual)}</p>
+            <p className="mt-1 text-[11px] text-slate-500">Margin {marginForecast}% dari pemasukan setelah kupon & promo · aktual {rupiah(profitActual)}</p>
           </div>
           <div className="rounded-xl bg-gold-50 p-3">
             <p className="text-[11px] font-semibold text-gold-800">Total nilai hadiah</p>

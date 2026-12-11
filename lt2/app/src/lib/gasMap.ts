@@ -19,7 +19,7 @@
 import type {
   Announcement, AppState, CatalogPackage, CertificateKind, ContestEvent, CostCategory, CostItem, CostStatus,
   EventCoupon, EventPackage, EventTemplate, FaqItem, GeneratedDesign, HomeSlide, LayoutConfig, PaymentMethodItem,
-  Prize, PrizeType, Registration, RegistrationPhoto, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
+  Prize, PrizeType, Registration, RegistrationPhoto, SpecialOffer, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
 } from '../types'
 import { makeHomeSlides, makeTemplates } from '../data/seed'
 import { defaultHomeConfig, isTestEventTitle } from './utils'
@@ -583,6 +583,9 @@ export const mapGasRegistrationToLocal = (
   packageName: optStr(row.packageName),
   couponId: undefined,
   eventCouponId: optStr(row.couponId) ?? null,
+  specialOfferId: optStr(row.specialOfferId),
+  specialOfferTitle: optStr(row.specialOfferTitle),
+  promoDiscountAmount: toNum(row.promoDiscountAmount),
   originalAmount: toNum(row.originalAmount),
   discountAmount: toNum(row.discountAmount),
   // Lookup publik hanya mengirim `amount` (harga yang dibayar) — pakai itu
@@ -613,6 +616,32 @@ export const mapGasRegistrationToLocal = (
   photos: [...photos]
     .sort((a, b) => toNum(a.photoIndex) - toNum(b.photoIndex))
     .map(mapGasPhotoToLocal),
+})
+
+/** Baris/view Special Offer server → tipe lokal. packageId server
+ *  (string Sheet) dipetakan ke id paket legacy numerik lewat
+ *  packageIdMap; packageCode dari server jadi cadangan pencocokan. */
+export const mapGasSpecialOfferToLocal = (
+  row: GasRow,
+  pkgIdMap: Map<string, number>,
+): SpecialOffer => ({
+  id: toStr(row.id),
+  eventId: toNum(row.eventId),
+  title: toStr(row.title),
+  packageId: pkgIdMap.get(toStr(row.packageId)) ?? 0,
+  gasPackageId: toStr(row.packageId),
+  packageCode: optStr(row.packageCode),
+  packageName: optStr(row.packageName),
+  normalPrice: row.normalPrice === undefined ? undefined : toNum(row.normalPrice),
+  promoPrice: toNum(row.promoPrice),
+  endsAt: toStr(row.endsAt),
+  claimLimit: toNum(row.claimLimit),
+  claimedCount: toNum(row.claimedCount),
+  remainingClaims: row.remainingClaims === null || row.remainingClaims === undefined
+    ? (toNum(row.claimLimit) > 0 ? Math.max(0, toNum(row.claimLimit) - toNum(row.claimedCount)) : null)
+    : toNum(row.remainingClaims),
+  blurb: toStr(row.blurb),
+  isActive: toBool(row.isActive),
 })
 
 /** Item Galeri publik → Registration tampilan (tanpa data privat). */
@@ -1026,6 +1055,8 @@ interface GasEventDetail {
   prizeCashBreakdown?: unknown
   couponCost?: unknown
   totalPrizeValue?: unknown
+  /** Special Offer live event ini (backend baru; lama: tidak ada). */
+  specialOffers?: GasRow[]
 }
 
 /**
@@ -1057,6 +1088,7 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
   const paymentMethods: PaymentMethodItem[] = []
   let faqItems: FaqItem[] = []
   const homeSlides: HomeSlide[] = []
+  let specialOffers: SpecialOffer[] = []
   const packageIdMap = new Map<string, number>()
   for (const detail of detailRows) {
     const evId = toNum(detail.event.id)
@@ -1090,6 +1122,8 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
     paymentMethods.push(...(detail.paymentMethods ?? []).map(mapGasPaymentMethodToLocal))
     faqItems.push(...(detail.faqItems ?? []).map(mapGasFaqItemToLocal))
     homeSlides.push(...(detail.homeSlides ?? []).map(mapGasHomeSlideToLocal))
+    // Promo live publik per event (backend lama tidak mengirim → kosong).
+    specialOffers.push(...(detail.specialOffers ?? []).map((o) => mapGasSpecialOfferToLocal(o, packageIdMap)))
   }
 
   const openEvent = events.find((e) => e.status === 'OPEN') ?? events[0]
@@ -1173,6 +1207,7 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       const annRows = { items: source.staffTables.Announcements }
       const faqRows = { items: source.staffTables.FaqItems }
       const templateRows = { items: source.staffTables.Templates }
+      const offerRows = { items: source.staffTables.SpecialOffers }
       if (Array.isArray(winRows.items)) {
         // Uji live 2026-12-05: baris Winners mentah tidak membawa nama/
         // nomor — gabung dari pendaftaran lengkap staf (allRegs) supaya
@@ -1193,6 +1228,11 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       if (Array.isArray(testiRows.items)) testimonials = (testiRows.items ?? []).map(mapGasTestimonialToLocal)
       if (Array.isArray(annRows.items)) announcements = (annRows.items ?? []).map(mapGasAnnouncementToLocal)
       if (Array.isArray(faqRows.items)) faqItems = (faqRows.items ?? []).map(mapGasFaqItemToLocal)
+      // Staf/Owner: semua promo (termasuk nonaktif/kedaluwarsa) untuk
+      // pengelolaan di menu Paket; menimpa daftar live publik.
+      if (Array.isArray(offerRows.items)) {
+        specialOffers = (offerRows.items ?? []).map((o) => mapGasSpecialOfferToLocal(o, packageIdMap))
+      }
       // A2: template dari GAS (layoutConfig JSON) menempel ke event-nya.
       const gasTemplates = (templateRows.items ?? [])
         .map(mapGasTemplateToLocal)
@@ -1247,6 +1287,7 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       faqs: faqItems,
       testimonials,
       homeSlides,
+      specialOffers,
       staffUsers,
       // GAS tidak pernah mengirim hash kata sandi (publicUser_) sehingga
       // hasPassword tidak bisa diketahui dari hydrate — pakai false
@@ -1306,17 +1347,21 @@ async function loadGasStateLegacy(
       staffRegistrations = perEvent.flatMap((r) => r.items ?? [])
     }
     try {
-      const [winRows, slideRows, testiRows, annRows, faqRows, templateRows] = await Promise.all([
+      const [winRows, slideRows, testiRows, annRows, faqRows, templateRows, offerRows] = await Promise.all([
         gas<{ items: GasRow[] }>('listTable', { table: 'Winners' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'HomeSlides' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'Testimonials' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'Announcements' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'FaqItems' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'Templates' }, { withSession: true }),
+        // Backend lama menolak tabel ini — jangan gagalkan tabel staf lain.
+        gas<{ items: GasRow[] }>('listTable', { table: 'SpecialOffers' }, { withSession: true })
+          .catch(() => ({ items: undefined as GasRow[] | undefined })),
       ])
       staffTables = {
         Winners: winRows.items, HomeSlides: slideRows.items, Testimonials: testiRows.items,
         Announcements: annRows.items, FaqItems: faqRows.items, Templates: templateRows.items,
+        SpecialOffers: offerRows.items,
       }
     } catch (e) {
       // eslint-disable-next-line no-console
@@ -1508,6 +1553,12 @@ export interface MirrorRegistrationOptions {
   reversePkgMap: Map<number, string>
   /** Kode kupon event yang diklaim (bila ada). */
   couponCode?: string
+  /** Special Offer yang dipilih pendaftar (server memvalidasi ulang;
+   *  promo vs kupon tidak ditumpuk — potongan lebih besar menang). */
+  specialOfferId?: string
+  /** Harga promo yang dilihat pendaftar — server menolak berkode
+   *  SPECIAL_OFFER_UNAVAILABLE bila berubah/berakhir/habis. */
+  expectedPromoPrice?: number
   onError?: (message: string) => void
 }
 
@@ -1515,6 +1566,8 @@ export interface MirrorRegistrationResult {
   ok: boolean
   registrationId?: string
   message?: string
+  /** Kode penolakan server (mis. SPECIAL_OFFER_UNAVAILABLE). */
+  code?: string
   /** Id foto server sejajar urut foto pendaftaran (undefined bila foto itu
    *  tidak diunggah) — dipakai pemanggil untuk menyamakan id foto lokal
    *  dengan id server (BUG-4/5). */
@@ -1600,6 +1653,8 @@ export const mirrorRegistrationToGas = async (
       whatsappNumber: reg.whatsappNumber,
       photoIds,
       couponCode: opts.couponCode ?? '',
+      specialOfferId: opts.specialOfferId ?? '',
+      expectedPromoPrice: opts.expectedPromoPrice ?? '',
       paymentMethodId: reg.paymentMethodId ?? '',
       paymentProofPhotoId: paymentProofPhotoId ?? '',
       // draftId yang sama dengan unggahan foto → GAS mengaitkan topik
@@ -1620,7 +1675,7 @@ export const mirrorRegistrationToGas = async (
       // Abaikan — publik tidak punya sesi; staf bisa membersihkan manual.
     }
     opts.onError?.(message)
-    return { ok: false, message }
+    return { ok: false, message, code: (e as { code?: string })?.code }
   }
 }
 
@@ -1677,6 +1732,8 @@ export const mirrorManualRegistrationToGas = async (
       whatsappNumber: reg.whatsappNumber,
       photoIds,
       couponCode: opts.couponCode ?? '',
+      specialOfferId: opts.specialOfferId ?? '',
+      expectedPromoPrice: opts.expectedPromoPrice ?? '',
       paymentMethodKind: opts.paymentMethodKind ?? '',
       paymentProofPhotoId: paymentProofPhotoId ?? '',
       draftId: reg.id,
@@ -1691,6 +1748,6 @@ export const mirrorManualRegistrationToGas = async (
       // Abaikan — pembersihan foto yatim bersifat best-effort.
     }
     opts.onError?.(message)
-    return { ok: false, message }
+    return { ok: false, message, code: (e as { code?: string })?.code }
   }
 }

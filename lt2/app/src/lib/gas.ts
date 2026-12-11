@@ -60,9 +60,12 @@ export const getGasConfig = (): GasConfig => ({
 export const isGasEnabled = (): boolean => getGasConfig().url.length > 0
 
 export class GasError extends Error {
-  constructor(message: string) {
+  /** Kode penolakan server bila ada (mis. SPECIAL_OFFER_UNAVAILABLE). */
+  code?: string
+  constructor(message: string, code?: string) {
     super(message)
     this.name = 'GasError'
+    this.code = code
   }
 }
 
@@ -81,12 +84,13 @@ export const buildGasPayload = (
 
 /** Petakan respons GAS `{ok, error}` menjadi nilai, atau lempar GasError (murni). */
 export const unwrapGasResponse = <T>(json: unknown): T => {
-  const r = (json ?? {}) as { ok?: boolean; error?: string }
+  const r = (json ?? {}) as { ok?: boolean; error?: string; code?: string }
   if (r.ok !== true) {
     throw new GasError(
       typeof r.error === 'string' && r.error
         ? r.error
         : 'Backend mengembalikan respons yang tidak dikenal.',
+      typeof r.code === 'string' ? r.code : undefined,
     )
   }
   return json as T

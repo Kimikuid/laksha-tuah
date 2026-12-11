@@ -53,6 +53,7 @@ export function LaporanKeuangan() {
   const summaryRows: { label: string; value: number; negative?: boolean; bold?: boolean; note?: string }[] = [
     { label: 'Omzet Kotor', value: f.grossIncome, note: `${f.counted.length} pendaftar dihitung · ${f.approved.length} disetujui` },
     { label: 'Biaya Kupon (Hadiah)', value: f.couponCost, negative: true, note: 'Golden Ticket + Voucher yang sudah ditebus' },
+    { label: 'Potongan Special Offer', value: f.promoDiscount, negative: true, note: 'Promo terbatas Beranda yang dipakai pendaftar' },
     { label: 'Pemasukan Bersih', value: f.netIncome, bold: true },
     { label: 'Hadiah Tunai', value: f.cashPrizes, negative: true, note: `${data.winnerRows.length} baris pemenang · dihitung per baris` },
     { label: 'Biaya Modal (Prakiraan)', value: f.goodsCostForecast, negative: true, note: `Rencana ${rupiah(data.plannedCost)} · sudah dibeli/dibayar ${rupiah(data.realizedCost)}` },

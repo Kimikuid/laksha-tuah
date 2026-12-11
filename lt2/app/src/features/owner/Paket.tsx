@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { Package, Pencil, Plus, Trash2, Trophy } from 'lucide-react'
+import { Package, Pencil, Plus, Sparkles, Trash2, Trophy } from 'lucide-react'
 import { useStore, type PackageInput } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
 import { isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { PACKAGE_ICON_OPTIONS, packageIconFor } from '../../lib/packageIcons'
 import { rupiah } from '../../lib/utils'
-import type { EventPackage } from '../../types'
+import type { EventPackage, SpecialOffer } from '../../types'
+import { isSpecialOfferLive } from '../../lib/specialOffer'
 
 const GROUP_PRESETS = ['Paket Reguler', 'Promo Anti Zonk']
 
@@ -22,13 +23,36 @@ interface PackageForm {
   isActive: boolean
 }
 
+interface OfferForm {
+  title: string
+  packageId: number
+  promoPrice: number
+  endsAtLocal: string
+  claimLimit: string
+  blurb: string
+  isActive: boolean
+}
+
+/** ISO → nilai input datetime-local (waktu perangkat Owner). */
+const toLocalInput = (iso: string): string => {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+const formatEndsAt = (iso: string): string => {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
 const emptyForm = (sortOrder: number): PackageForm => ({
   packageName: '', price: 0, photoQuota: 1, groupLabel: 'Paket Reguler', icon: null, trophyText: '',
   benefitsText: '', sortOrder, isFeatured: false, isActive: true,
 })
 
 export function Paket() {
-  const { state, savePackage, setPackageActive, deletePackage } = useStore()
+  const { state, savePackage, setPackageActive, deletePackage, saveSpecialOffer, deleteSpecialOffer } = useStore()
   const toast = useToast()
   const activeEvent = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
@@ -41,6 +65,11 @@ export function Paket() {
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<EventPackage | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [offerFormOpen, setOfferFormOpen] = useState(false)
+  const [editingOffer, setEditingOffer] = useState<SpecialOffer | null>(null)
+  const [offerForm, setOfferForm] = useState<OfferForm>({ title: '', packageId: 0, promoPrice: 0, endsAtLocal: '', claimLimit: '', blurb: '', isActive: true })
+  const [offerSaving, setOfferSaving] = useState(false)
+  const [deleteOfferTarget, setDeleteOfferTarget] = useState<SpecialOffer | null>(null)
 
   if (!event) return null
 
@@ -121,6 +150,80 @@ export function Paket() {
   }
 
   const isLastActive = isLastActivePkg
+
+  // --- Special Offer (promo terbatas Beranda) ---
+  const offers = (state.specialOffers ?? []).filter((o) => o.eventId === event.id)
+  const offerPkg = (o: SpecialOffer) => packages.find((x) => x.id === o.packageId)
+
+  const openCreateOffer = () => {
+    const first = packages.find((x) => x.isActive) ?? packages[0]
+    const ends = new Date(Date.now() + 3 * 86400000)
+    ends.setHours(23, 59, 0, 0)
+    setEditingOffer(null)
+    setOfferForm({
+      title: '', packageId: first?.id ?? 0,
+      promoPrice: first ? Math.max(0, first.price - 5000) : 0,
+      endsAtLocal: toLocalInput(ends.toISOString()),
+      claimLimit: '', blurb: '', isActive: true,
+    })
+    setOfferFormOpen(true)
+  }
+  const openEditOffer = (o: SpecialOffer) => {
+    setEditingOffer(o)
+    setOfferForm({
+      title: o.title, packageId: o.packageId, promoPrice: o.promoPrice,
+      endsAtLocal: toLocalInput(o.endsAt),
+      claimLimit: o.claimLimit > 0 ? String(o.claimLimit) : '',
+      blurb: o.blurb, isActive: o.isActive,
+    })
+    setOfferFormOpen(true)
+  }
+  const saveOffer = async () => {
+    const pkg = packages.find((x) => x.id === offerForm.packageId)
+    if (!offerForm.title.trim()) { toast('Judul promo wajib diisi.', 'error'); return }
+    if (!pkg) { toast('Pilih paket yang dipromosikan.', 'error'); return }
+    if (!Number.isFinite(offerForm.promoPrice) || offerForm.promoPrice < 0) { toast('Harga promo tidak boleh negatif.', 'error'); return }
+    if (offerForm.promoPrice >= pkg.price) { toast(`Harga promo harus di bawah harga normal ${pkg.packageName} (${rupiah(pkg.price)}).`, 'error'); return }
+    const ends = new Date(offerForm.endsAtLocal)
+    if (Number.isNaN(ends.getTime())) { toast('Batas waktu promo wajib diisi.', 'error'); return }
+    if (offerForm.isActive && ends.getTime() <= Date.now()) { toast('Batas waktu promo aktif harus di masa depan.', 'error'); return }
+    const limit = offerForm.claimLimit.trim() === '' ? 0 : Number(offerForm.claimLimit)
+    if (!Number.isInteger(limit) || limit < 0) { toast('Batas klaim kosongkan (tanpa batas) atau isi angka bulat positif.', 'error'); return }
+    setOfferSaving(true)
+    const res = await saveSpecialOffer({
+      id: editingOffer?.id ?? `so-${Date.now()}`,
+      eventId: event.id,
+      title: offerForm.title.trim(),
+      packageId: pkg.id,
+      gasPackageId: editingOffer?.gasPackageId,
+      packageCode: pkg.packageCode,
+      packageName: pkg.packageName,
+      normalPrice: pkg.price,
+      promoPrice: Math.round(offerForm.promoPrice),
+      endsAt: ends.toISOString(),
+      claimLimit: limit,
+      claimedCount: editingOffer?.claimedCount ?? 0,
+      remainingClaims: limit > 0 ? Math.max(0, limit - (editingOffer?.claimedCount ?? 0)) : null,
+      blurb: offerForm.blurb.trim(),
+      isActive: offerForm.isActive,
+    })
+    setOfferSaving(false)
+    if (!res.ok) { toast(res.message, 'error'); return }
+    toast(res.message)
+    setOfferFormOpen(false)
+    setEditingOffer(null)
+  }
+  const toggleOffer = async (o: SpecialOffer) => {
+    const res = await saveSpecialOffer({ ...o, isActive: !o.isActive })
+    toast(res.message, res.ok ? 'success' : 'error')
+  }
+  const confirmDeleteOffer = async () => {
+    if (!deleteOfferTarget) return
+    const target = deleteOfferTarget
+    setDeleteOfferTarget(null)
+    const res = await deleteSpecialOffer(target.id)
+    toast(res.message, res.ok ? 'success' : 'error')
+  }
 
   return (
     <div className="space-y-3">
@@ -204,6 +307,91 @@ export function Paket() {
           </div>
         )}
       </Card>
+
+      <Card>
+        <SectionTitle
+          title="Special Offer"
+          subtitle="Promo terbatas satu paket yang tampil mencolok di Beranda dengan hitung mundur — satu promo aktif per event, promo tidak bisa digabung kupon (potongan terbesar yang dipakai)"
+          action={<Button onClick={openCreateOffer}><Plus size={15} /> Buat Promo</Button>}
+        />
+        {offers.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-gold-300 bg-gold-50/60 px-4 py-6 text-center">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-800 text-gold-300"><Sparkles size={22} /></span>
+            <p className="mt-3 font-display text-base font-bold text-slate-900">Belum ada promo untuk Event Ke-{event.eventNumber}</p>
+            <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+              Buat promo terbatas — misalnya paket Reguler 3 Foto turun harga selama akhir pekan, dengan atau tanpa batas jumlah klaim.
+            </p>
+            <div className="mt-4 flex justify-center">
+              <Button onClick={openCreateOffer}><Plus size={15} /> Buat Promo</Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {offers.map((o) => {
+              const pkg = offerPkg(o)
+              const live = isSpecialOfferLive(o)
+              return (
+                <div key={o.id} className={`rounded-2xl border bg-white p-3 sm:p-4 ${live ? 'border-gold-300 ring-1 ring-gold-200' : 'border-[var(--line)] opacity-75'}`}>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="break-words text-sm font-bold leading-snug text-slate-900">{o.title}</p>
+                    {live ? <Badge tone="green">Live di Beranda</Badge> : o.isActive ? <Badge tone="amber">Aktif tapi berakhir/habis</Badge> : <Badge tone="slate">Nonaktif</Badge>}
+                    {pkg && <Badge tone="slate">{pkg.packageName}</Badge>}
+                  </div>
+                  <p className="mt-1 break-words text-xs leading-relaxed text-slate-500">
+                    {pkg && <><span className="line-through">{rupiah(pkg.price)}</span>{' → '}</>}
+                    <strong className="font-display text-[13px] font-extrabold text-brand-700">{rupiah(o.promoPrice)}</strong>
+                    {pkg && ` · hemat ${rupiah(pkg.price - o.promoPrice)}`}
+                    {` · berakhir ${formatEndsAt(o.endsAt)}`}
+                    {o.claimLimit > 0 ? ` · klaim ${o.claimedCount}/${o.claimLimit} (sisa ${o.remainingClaims ?? 0})` : ` · klaim ${o.claimedCount} (tanpa batas jumlah)`}
+                  </p>
+                  {o.blurb && <p className="mt-0.5 break-words text-[11px] leading-relaxed text-slate-400">{o.blurb}</p>}
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-3">
+                    <Toggle checked={o.isActive} onChange={() => void toggleOffer(o)} label={o.isActive ? 'Aktif' : 'Nonaktif'} />
+                    <span className="flex-1" />
+                    <Button size="sm" variant="ghost" onClick={() => openEditOffer(o)}><Pencil size={13} /> Edit</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setDeleteOfferTarget(o)} className="text-rose-600 hover:text-rose-700"><Trash2 size={13} /> Hapus</Button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </Card>
+
+      <Modal open={offerFormOpen} onClose={() => { setOfferFormOpen(false); setEditingOffer(null) }} title={editingOffer ? `Edit Promo — ${editingOffer.title}` : 'Buat Special Offer'} width="max-w-xl">
+        <div className="space-y-3">
+          <Input label="Judul promo *" value={offerForm.title} onChange={(e) => setOfferForm({ ...offerForm, title: e.target.value })} placeholder="Contoh: Promo Akhir Pekan" hint="Tampil besar di kartu promo Beranda." />
+          <div>
+            <span className="label">Paket yang dipromosikan *</span>
+            <Select value={offerForm.packageId} onChange={(e) => setOfferForm({ ...offerForm, packageId: Number(e.target.value) })} className="w-full" aria-label="Paket promo">
+              {packages.filter((x) => x.isActive).map((x) => (
+                <option key={x.id} value={x.id}>{x.packageName} — {rupiah(x.price)}</option>
+              ))}
+            </Select>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input label="Harga promo (Rp) *" type="number" min={0} step={1000} value={offerForm.promoPrice} onChange={(e) => setOfferForm({ ...offerForm, promoPrice: Number(e.target.value) })} hint={(() => { const pkg = packages.find((x) => x.id === offerForm.packageId); return pkg ? `Harga normal ${rupiah(pkg.price)} — hemat ${rupiah(Math.max(0, pkg.price - offerForm.promoPrice))}` : '' })()} />
+            <Input label="Berakhir pada *" type="datetime-local" value={offerForm.endsAtLocal} onChange={(e) => setOfferForm({ ...offerForm, endsAtLocal: e.target.value })} hint="Hitung mundur Beranda menuju waktu ini." />
+          </div>
+          <Input label="Batas jumlah klaim (opsional)" type="number" min={1} step={1} value={offerForm.claimLimit} onChange={(e) => setOfferForm({ ...offerForm, claimLimit: e.target.value })} placeholder="Kosong = tanpa batas jumlah" hint="Bila diisi, sisa klaim tampil di Beranda dan server menolak klaim melewati batas." />
+          <Textarea label="Teks penarik singkat (opsional)" value={offerForm.blurb} onChange={(e) => setOfferForm({ ...offerForm, blurb: e.target.value })} placeholder="Contoh: Hanya akhir pekan ini — amankan harga hematnya sekarang!" className="min-h-[56px]" />
+          <Toggle checked={offerForm.isActive} onChange={(v) => setOfferForm({ ...offerForm, isActive: v })} label="Aktif (tampil di Beranda; promo aktif lain di event ini otomatis nonaktif)" />
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => { setOfferFormOpen(false); setEditingOffer(null) }}>Batal</Button>
+            <Button disabled={offerSaving} onClick={() => void saveOffer()}>{offerSaving ? 'Menyimpan…' : editingOffer ? 'Simpan Perubahan' : 'Buat Promo'}</Button>
+          </div>
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={!!deleteOfferTarget}
+        onClose={() => setDeleteOfferTarget(null)}
+        onConfirm={() => void confirmDeleteOffer()}
+        danger
+        title="Hapus promo ini?"
+        confirmLabel="Ya, hapus"
+        message={deleteOfferTarget ? `Promo "${deleteOfferTarget.title}" akan dihapus. Promo yang sudah diklaim peserta tidak bisa dihapus server — nonaktifkan saja agar riwayat keuangan tetap utuh.` : ''}
+      />
 
       <Modal open={formOpen} onClose={() => { setFormOpen(false); setEditing(null) }} title={editing ? `Edit Paket — ${editing.packageName}` : 'Tambah Paket Pendaftaran'} width="max-w-xl">
         <div className="space-y-3">

@@ -3,7 +3,7 @@ import type {
   Announcement, AppState, AppUser, AuditEntry, AutoGenerateJob, CatalogPackage, ContestEvent, CostItem,
   EventCoupon, EventPackage, EventTemplate, FaqItem, FulfillmentStatus, GeneratedDesign,
   HomeConfig, HomeSlide, ParticipantNotification, PaymentMethod, PaymentMethodItem, Prize, Registration,
-  RegistrationStatus, Role, StaffSession, StaffUser, Testimonial, TestimonialItem, TestimonialStatus, TestReport, Winner,
+  RegistrationStatus, Role, SpecialOffer, StaffSession, StaffUser, Testimonial, TestimonialItem, TestimonialStatus, TestReport, Winner,
 } from '../types'
 import { createSeedState, makeCatalogPackages, makePackages, makeTemplates } from '../data/seed'
 import { buildBackupJson, buildSectionCsv, type ExportSection } from '../lib/exportData'
@@ -42,7 +42,7 @@ const ALLOWED_STATUS_TRANSITIONS: Record<string, RegistrationStatus[]> = {
 }
 
 /** Hasil aksi yang bisa ditolak — UI WAJIB memeriksa `ok` sebelum toast sukses. */
-export interface ActionResult { ok: boolean; message: string }
+export interface ActionResult { ok: boolean; message: string; code?: string }
 
 /**
  * Validasi pendaftaran di klien — cermin `submitRegistrationInternal_`
@@ -283,6 +283,11 @@ interface StoreValue {
   /** Intake manual staf async (MA-13/14): seperti submitRegistrationAsync
    *  lewat aksi server submitManualRegistration + paymentMethodKind. */
   submitManualRegistrationAsync: (registration: AppState['registrations'][number], paymentMethodKind?: string, couponCode?: string) => Promise<ActionResult>
+  /** Buat/ubah Special Offer (Owner; mode GAS lewat aksi server khusus,
+   *  satu aktif per event ditegakkan server). */
+  saveSpecialOffer: (offer: SpecialOffer) => Promise<ActionResult>
+  /** Hapus Special Offer (Owner; server menolak bila sudah diklaim). */
+  deleteSpecialOffer: (id: string) => Promise<ActionResult>
   approveRegistration: (id: string, approverId?: string) => ActionResult | Promise<ActionResult>
   rejectRegistration: (id: string, reason: string) => ActionResult | Promise<ActionResult>
   setRegistrationStatus: (id: string, status: RegistrationStatus) => ActionResult | Promise<ActionResult>
@@ -547,6 +552,7 @@ const loadState = (): AppState => {
           announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
           homeSlides: Array.isArray(parsed.homeSlides) ? parsed.homeSlides : [],
+          specialOffers: Array.isArray(parsed.specialOffers) ? parsed.specialOffers : [],
           faqItems: Array.isArray(parsed.faqItems) ? parsed.faqItems : [],
           // Hotfix Beranda blank: `faqs` (yang dibaca Beranda live) tidak ada
           // di cache era ccab4ea (hanya `faqItems`); tanpa default ini
@@ -2128,6 +2134,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const mirror = await mirrorRegistrationToGas(registration, {
         reversePkgMap: buildReversePackageIdMap(state.events, state.eventPackages ?? []),
         couponCode: couponCode ?? '',
+        specialOfferId: registration.specialOfferId ?? '',
+        expectedPromoPrice: registration.specialOfferId
+          ? registration.originalAmount - (registration.promoDiscountAmount ?? 0)
+          : undefined,
         onError: (message) => setGasError(`Sinkronisasi pendaftaran ke Google Sheets gagal: ${message}`),
       })
       if (!mirror.ok) {
@@ -2142,7 +2152,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             } : c),
           }))
         }
-        return { ok: false, message: mirror.message ?? 'Pendaftaran gagal dikirim ke server.' }
+        return { ok: false, message: mirror.message ?? 'Pendaftaran gagal dikirim ke server.', code: mirror.code }
       }
       setState((s) => ({
         ...s,
@@ -2167,11 +2177,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const mirror = await mirrorManualRegistrationToGas(registration, {
         reversePkgMap: buildReversePackageIdMap(state.events, state.eventPackages ?? []),
         couponCode: couponCode ?? '',
+        specialOfferId: registration.specialOfferId ?? '',
+        expectedPromoPrice: registration.specialOfferId
+          ? registration.originalAmount - (registration.promoDiscountAmount ?? 0)
+          : undefined,
         paymentMethodKind: paymentMethodKind ?? '',
         onError: (message) => setGasError(`Sinkronisasi pendaftaran manual ke Google Sheets gagal: ${message}`),
       })
       if (!mirror.ok) {
-        return { ok: false, message: mirror.message ?? 'Pendaftaran manual gagal dikirim ke server.' }
+        return { ok: false, message: mirror.message ?? 'Pendaftaran manual gagal dikirim ke server.', code: mirror.code }
       }
       setState((s) => ({
         ...s,
@@ -2179,6 +2193,57 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         registrations: [...s.registrations, { ...applyServerPhotoIds(registration, mirror.serverPhotoIds), intakeSource: 'ADMIN_MANUAL' }],
       }))
       return { ok: true, message: 'Pendaftaran manual disimpan.' }
+    },
+
+    saveSpecialOffer: async (offer) => {
+      if (isGasEnabled()) {
+        try {
+          const reverse = buildReversePackageIdMap(state.events, state.eventPackages ?? [])
+          await gas('saveSpecialOffer', {
+            id: offer.id.startsWith('so-') ? '' : offer.id,
+            eventId: offer.eventId,
+            title: offer.title,
+            packageId: offer.gasPackageId ?? reverse.get(offer.packageId) ?? offer.packageId,
+            promoPrice: offer.promoPrice,
+            endsAt: offer.endsAt,
+            claimLimit: offer.claimLimit,
+            blurb: offer.blurb,
+            isActive: offer.isActive,
+          }, { withSession: true })
+          await gasRefresh()
+          return { ok: true, message: 'Promo tersimpan.' }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : 'Gagal menyimpan promo.'
+          setGasError(`Simpan promo gagal: ${message}`)
+          return { ok: false, message }
+        }
+      }
+      setState((s) => ({
+        ...s,
+        specialOffers: [
+          ...(s.specialOffers ?? [])
+            .filter((o) => o.id !== offer.id)
+            .map((o) => (offer.isActive && o.eventId === offer.eventId ? { ...o, isActive: false } : o)),
+          offer,
+        ],
+      }))
+      return { ok: true, message: 'Promo tersimpan.' }
+    },
+
+    deleteSpecialOffer: async (id) => {
+      if (isGasEnabled()) {
+        try {
+          await gas('deleteSpecialOffer', { id }, { withSession: true })
+          await gasRefresh()
+          return { ok: true, message: 'Promo dihapus.' }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : 'Gagal menghapus promo.'
+          setGasError(`Hapus promo gagal: ${message}`)
+          return { ok: false, message }
+        }
+      }
+      setState((s) => ({ ...s, specialOffers: (s.specialOffers ?? []).filter((o) => o.id !== id) }))
+      return { ok: true, message: 'Promo dihapus.' }
     },
 
     approveRegistration: (id, approverId) => {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, ChevronLeft, ChevronRight, Crown, Gift, ImagePlus, Landmark, Loader2, QrCode, ShieldCheck, Sparkles, Ticket, Trophy, UploadCloud, Wallet, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Lightbox, Modal, SectionTitle, useToast } from '../../components/ui'
@@ -10,6 +10,7 @@ import { catalogPackageCode } from '../../lib/gasMap'
 import { packageIconFor } from '../../lib/packageIcons'
 import { checkCooldown, classifyAge, couponDiscount, eventCouponClaimError, eventCouponDiscount, mainPrizes, normalizeHandle, readFileAsDataURL, rupiah, uid, validateWaNumber } from '../../lib/utils'
 import type { CatalogPackage, ContestEvent, Coupon, EventCoupon, EventPackage, RegistrationPhoto } from '../../types'
+import { activeSpecialOfferFor, resolvePromoCoupon, specialOfferDiscount } from '../../lib/specialOffer'
 
 interface PickedPhoto { id: string; name: string; size: number; dataUrl: string }
 
@@ -248,6 +249,7 @@ export function Daftar() {
   // guard hidrasi GAS mencegah seed lokal tampil saat memuat.
   const { state, gasEnabled, gasStatus, gasError, gasRefresh, submitRegistrationAsync, gasValidateCoupon, claimCoupon, claimEventCoupon } = useStore()
   const toast = useToast()
+  const [searchParams] = useSearchParams()
   const event = wizardEventFor(state.events, state.activeEventId)
   const photoInput = useRef<HTMLInputElement>(null)
   const proofInput = useRef<HTMLInputElement>(null)
@@ -270,8 +272,17 @@ export function Daftar() {
   // jatuh ke ps[1] = Reguler 3 Foto, sama seperti live dan seperti lt2.
   const [packageId, setPackageId] = useState<number>(() => {
     const ps = wizardPackagesFor(event, state.eventPackages ?? [])
+    // Tombol "Ambil Promo" Beranda: ?paket=<id>&promo=<id promo>.
+    const wanted = Number(searchParams.get('paket'))
+    if (wanted && ps.some((p) => p.id === wanted)) return wanted
     return (ps.find((p) => p.isFeatured) ?? ps[1] ?? ps[0])?.id ?? 0
   })
+  // Special Offer: menyala otomatis untuk paket terpilih yang sedang
+  // promo; pendaftar bisa mematikannya. promoGone = pesan server saat
+  // promo berakhir/habis di tengah pengisian (minta persetujuan harga
+  // normal — tidak pernah naik diam-diam).
+  const [promoOn, setPromoOn] = useState(true)
+  const [promoGone, setPromoGone] = useState('')
   const [detailPkg, setDetailPkg] = useState<EventPackage | null>(null)
   const [couponQuery, setCouponQuery] = useState('')
   const [coupon, setCoupon] = useState<Coupon | null>(null)
@@ -347,13 +358,23 @@ export function Daftar() {
     () => eventCouponDiscount(eventCoupon, pkg ? { id: catalogPkgId, price: pkg.price } : undefined),
     [eventCoupon, pkg, catalogPkgId],
   )
-  const discount = Math.min(pkg?.price ?? 0, legacyDiscount + eventDiscount)
+  const couponDiscountTotal = Math.min(pkg?.price ?? 0, legacyDiscount + eventDiscount)
+  const offer = event && pkg && promoOn
+    ? activeSpecialOfferFor(state.specialOffers, event.id, pkg.id)
+    : undefined
+  const promoDiscount = offer && pkg ? specialOfferDiscount(offer, pkg.price) : 0
+  // Aturan tumpuk: promo dan kupon TIDAK dijumlah — potongan lebih
+  // besar menang (seri → promo, kupon tetap bisa dipakai lain kali).
+  // Server menerapkan aturan yang sama saat submit.
+  const resolvedDiscount = resolvePromoCoupon(promoDiscount, couponDiscountTotal)
+  const discount = resolvedDiscount.discount
+  const discountSource = resolvedDiscount.source
   // Kupon yang diklaim tetapi tidak memberi potongan pada paket terpilih
   // (mis. paket diganti setelah klaim dan paket baru di luar cakupan
   // kupon) — ditandai jelas; server tetap penegak terakhir saat kirim.
   // m16: peringatan ini juga berlaku untuk kupon event, bukan hanya kupon
   // legacy (sebelumnya kupon event yang jadi 0 diam-diam lolos).
-  const couponNotice = pkg && discount === 0 && (coupon || eventCoupon)
+  const couponNotice = pkg && couponDiscountTotal === 0 && (coupon || eventCoupon)
     ? 'Kupon ini tidak memberi potongan untuk paket yang dipilih — paket ini di luar cakupan kupon. Ganti paket atau lepas kuponnya.' : ''
   const finalAmount = Math.max(0, (pkg?.price ?? 0) - discount)
   const needProof = finalAmount > 0
@@ -418,7 +439,7 @@ export function Daftar() {
     setDomicile(d.domicile ?? '')
     setHandle(d.handle ?? '')
     setWhatsapp(d.whatsapp ?? '')
-    if (d.packageId) setPackageId(d.packageId)
+    if (d.packageId && !searchParams.get('paket')) setPackageId(d.packageId)
     setCouponQuery(d.couponQuery ?? '')
     setEventCouponCode(d.eventCouponCode ?? '')
     if (d.paymentMethodId) setPaymentMethodId(d.paymentMethodId)
@@ -645,7 +666,9 @@ export function Daftar() {
       // C6/C7: validasi sudah lolos di atas SEBELUM foto diunggah; klaim
       // kupon event saat submit (bila ada yang sudah divalidasi).
       let claimedEventCouponId: string | undefined
-      if (eventCoupon) {
+      // Kupon hanya diklaim bila kupon yang menang atas promo — bila
+      // promo menang kupon tetap utuh untuk dipakai lain kali.
+      if (eventCoupon && discountSource === 'COUPON') {
         const claimed = await claimEventCoupon(eventCoupon.code, catalogPkgId)
         if (!claimed.ok) {
           setEventCoupon(null)
@@ -667,8 +690,11 @@ export function Daftar() {
         ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
         domicile: domicile.trim(), instagramHandle: `@${normalizeHandle(handle)}`,
         whatsappNumber: whatsapp.trim(), packageId,
-        couponId: legacyDiscount > 0 ? coupon?.id : undefined,
+        couponId: discountSource === 'COUPON' && legacyDiscount > 0 ? coupon?.id : undefined,
         eventCouponId: claimedEventCouponId ?? null,
+        specialOfferId: discountSource === 'PROMO' ? offer?.id : undefined,
+        specialOfferTitle: discountSource === 'PROMO' ? offer?.title : undefined,
+        promoDiscountAmount: discountSource === 'PROMO' ? promoDiscount : 0,
         originalAmount: pkg.price, discountAmount: discount, finalAmount,
         paymentMethod: selectedMethod?.methodType,
         paymentMethodId: selectedMethod?.id,
@@ -678,8 +704,14 @@ export function Daftar() {
         isTwin: isTwin || undefined,
         twinName: isTwin ? twinName.trim() : undefined,
         createdAt: new Date().toISOString(), photos: regPhotos,
-      }, eventCoupon?.code)
+      }, discountSource === 'COUPON' ? eventCoupon?.code : undefined)
       if (!res.ok) {
+        if (res.code === 'SPECIAL_OFFER_UNAVAILABLE') {
+          // Promo berakhir/habis/berubah harga: jangan diam-diam lanjut
+          // harga normal — minta persetujuan pendaftar dulu.
+          setPromoGone(res.message)
+          return
+        }
         // Klaim kupon dilepas store bila submit gagal (M6); di sini
         // cukup tampilkan pesan server dan reset kupon legacy.
         setCoupon(null)
@@ -779,6 +811,7 @@ export function Daftar() {
               // Ikon pilihan Owner (bila diatur) mengalahkan gaya bawaan per kode paket.
               const Icon = p.icon ? packageIconFor(p) : style.icon
               const active = packageId === p.id
+              const cardOffer = event ? activeSpecialOfferFor(state.specialOffers, event.id, p.id) : undefined
               const badge = p.isFeatured ? 'Paling dipilih' : p.id === cheapestId ? 'Paling hemat per foto' : undefined
               return (
                 <div
@@ -808,7 +841,15 @@ export function Daftar() {
                     </span>
                     <span className="mt-2 flex flex-wrap items-end justify-between gap-x-3 gap-y-1 sm:mt-3.5">
                       <span>
-                        <span className={`block font-display text-xl font-extrabold leading-none sm:text-[26px] ${gold ? 'text-gold-700' : 'text-brand-700'}`}>{rupiah(p.price)}</span>
+                        {cardOffer && cardOffer.promoPrice < p.price ? (
+                          <>
+                            <span className="block text-[11px] font-semibold text-slate-400 line-through decoration-gold-500 decoration-2">{rupiah(p.price)}</span>
+                            <span className={`block font-display text-xl font-extrabold leading-none sm:text-[26px] ${gold ? 'text-gold-700' : 'text-brand-700'}`}>{rupiah(cardOffer.promoPrice)}</span>
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-brand-800 px-2 py-0.5 text-[10px] font-extrabold text-gold-300"><Sparkles size={10} /> {cardOffer.title}</span>
+                          </>
+                        ) : (
+                          <span className={`block font-display text-xl font-extrabold leading-none sm:text-[26px] ${gold ? 'text-gold-700' : 'text-brand-700'}`}>{rupiah(p.price)}</span>
+                        )}
                         <span className="mt-0.5 block text-[10px] font-medium text-slate-500 sm:mt-1 sm:text-[11px]">≈ {rupiah(pricePerPhoto(p))} per foto</span>
                       </span>
                       <span className="flex items-center gap-1.5 pb-0.5" aria-label={`${p.photoQuota} foto`}>
@@ -839,6 +880,34 @@ export function Daftar() {
             return (
               <Card className="p-3 sm:p-5 [&_.mb-5]:mb-3">
                 <SectionTitle title="Pilih Paket Pendaftaran" subtitle="1 pendaftar = 1 nomor peserta untuk semua foto · sepasang anak kembar = 1 entri, harga tetap 1 paket" />
+                {offer && pkg && promoDiscount > 0 && (
+                  <div className="mb-3 rounded-2xl border border-gold-300 bg-brand-800 px-3.5 py-3 text-white">
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[#bd8a24]"
+                        checked={promoOn}
+                        onChange={(e) => setPromoOn(e.target.checked)}
+                        aria-label={`Pakai promo ${offer.title}`}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold">
+                          <Sparkles size={13} className="text-gold-300" /> {offer.title}
+                          <span className="rounded-full bg-gold-400 px-2 py-0.5 text-[10px] font-extrabold text-brand-900">Hemat {rupiah(promoDiscount)}</span>
+                        </span>
+                        <span className="mt-0.5 block break-words text-[11px] leading-relaxed text-brand-100">
+                          {pkg.packageName}: <span className="line-through">{rupiah(pkg.price)}</span> → <strong className="text-gold-300">{rupiah(offer.promoPrice)}</strong>
+                          {offer.claimLimit > 0 ? ` · sisa ${offer.remainingClaims ?? 0} klaim` : ''}. Promo tidak dapat digabung kupon — potongan terbesar yang dipakai.
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                )}
+                {!promoOn && event && pkg && activeSpecialOfferFor(state.specialOffers, event.id, pkg.id) && (
+                  <button type="button" onClick={() => setPromoOn(true)} className="app-press mb-3 w-full rounded-2xl border border-gold-300 bg-gold-50 px-3.5 py-2.5 text-left text-xs font-bold text-brand-800">
+                    Promo {activeSpecialOfferFor(state.specialOffers, event.id, pkg.id)?.title} tersedia untuk paket ini — ketuk untuk memakai harga promo.
+                  </button>
+                )}
                 <div className="space-y-4">
                   {groups.map((g) => (
                     <section key={g.label} aria-label={g.label}>
@@ -986,6 +1055,13 @@ export function Daftar() {
                   <p className="col-span-2 flex justify-between gap-2"><span className="shrink-0 text-slate-500">Nama</span><strong className="break-words text-right leading-snug">{displayChildName}</strong></p>
                   {isTwin && <p className="col-span-2 flex justify-between gap-2"><span className="shrink-0 text-slate-500">Mode</span><strong className="text-right leading-snug">Anak kembar — 1 entri · 1 nomor peserta</strong></p>}
                   <p className="flex justify-between gap-2"><span className="shrink-0 text-slate-500">Kategori</span><strong>{age?.category ?? '-'}</strong></p>
+                  <p className="flex justify-between gap-2"><span className="shrink-0 text-slate-500">Harga normal</span><strong>{rupiah(pkg.price)}</strong></p>
+                  {discount > 0 && (
+                    <p className="col-span-2 flex justify-between gap-2">
+                      <span className="shrink-0 text-slate-500">{discountSource === 'PROMO' ? `Promo ${offer?.title ?? ''}` : 'Potongan kupon'}</span>
+                      <strong className="text-emerald-600">−{rupiah(discount)}</strong>
+                    </p>
+                  )}
                   <p className="flex justify-between gap-2"><span className="shrink-0 text-slate-500">Total bayar</span><strong className="text-brand-600">{rupiah(finalAmount)}</strong></p>
                   <p className="col-span-2 flex justify-between gap-2"><span className="shrink-0 text-slate-500">Paket</span><strong className="break-words text-right leading-snug">{pkg.packageName} · {pkg.photoQuota} foto{isTwin ? ' · harga 1 paket untuk berdua' : ''}</strong></p>
                 </div>
@@ -1109,6 +1185,13 @@ export function Daftar() {
                   </p>
                 )}
                 {eventCouponError && <p className="mt-1.5 text-[10px] font-medium text-rose-600" role="alert">{eventCouponError}</p>}
+                {offer && promoDiscount > 0 && (coupon || eventCoupon) && (
+                  <p className="mt-2 rounded-lg bg-gold-50 px-2.5 py-2 text-[11px] leading-relaxed text-gold-900" role="note">
+                    {discountSource === 'PROMO'
+                      ? <>Promo <strong>{offer.title}</strong> (hemat {rupiah(promoDiscount)}) lebih besar dari kuponmu ({rupiah(couponDiscountTotal)}) — promo yang dipakai, kuponmu tetap bisa dipakai lain kali. Promo dan kupon tidak dapat digabung.</>
+                      : <>Kuponmu (hemat {rupiah(couponDiscountTotal)}) lebih besar dari promo <strong>{offer.title}</strong> ({rupiah(promoDiscount)}) — kupon yang dipakai. Promo dan kupon tidak dapat digabung.</>}
+                  </p>
+                )}
                 {errors.eventCoupon && <p className="mt-1.5 text-[11px] font-medium text-rose-600" role="alert">{errors.eventCoupon}</p>}
                 <div className="mt-2 flex items-center gap-2">
                   {needProof ? (
@@ -1157,6 +1240,19 @@ export function Daftar() {
           </div>
         </div>
       </div>
+
+      <Modal open={!!promoGone} onClose={() => setPromoGone('')} title="Promo sudah tidak tersedia">
+        <p className="break-words text-sm leading-relaxed text-slate-600">{promoGone}</p>
+        <p className="mt-2 break-words text-sm leading-relaxed text-slate-600">
+          Pendaftaranmu belum terkirim dan harga tidak berubah diam-diam. Kamu bisa lanjut dengan harga normal <strong className="text-slate-900">{pkg ? rupiah(pkg.price) : ''}</strong> (potongan kupon bila ada tetap berlaku), atau periksa lagi pilihan paketmu.
+        </p>
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-end">
+          <Button variant="ghost" onClick={() => setPromoGone('')}>Periksa lagi</Button>
+          <Button onClick={() => { setPromoOn(false); setPromoGone(''); toast('Promo dilepas — periksa total bayar sebelum mengirim lagi.', 'info') }}>
+            Lanjut harga normal
+          </Button>
+        </div>
+      </Modal>
 
       <Lightbox
         images={photos.map((p, i) => ({ src: p.dataUrl, alt: p.name, caption: `Foto ke-${i + 1} dari ${photos.length} · ${p.name}` }))}

@@ -329,6 +329,14 @@ export function Verifikasi() {
               <p><span className="text-slate-500">Paket:</span> {event?.packages.find((p) => p.id === detail.packageId)?.packageName ?? '-'}</p>
               <p><span className="text-slate-500">Metode bayar:</span> {detail.paymentMethodLabel ?? detail.paymentMethod ?? '-'}</p>
               <p><span className="text-slate-500">Tagihan:</span> {rupiah(detail.originalAmount)}{detail.discountAmount > 0 ? ` − diskon ${rupiah(detail.discountAmount)}` : ''} = <strong>{rupiah(detail.finalAmount)}</strong></p>
+              {detail.specialOfferId && (
+                <p className="col-span-2">
+                  <span className="inline-flex flex-wrap items-center gap-1.5 rounded-full bg-brand-800 px-2.5 py-1 text-[11px] font-bold text-gold-300">
+                    Special Offer: {detail.specialOfferTitle || 'Promo'}
+                    <span className="font-semibold text-brand-100">hemat {rupiah(detail.promoDiscountAmount ?? detail.discountAmount)}</span>
+                  </span>
+                </p>
+              )}
               <p className="col-span-2"><span className="text-slate-500">Interaksi IG:</span> {detail.likes ?? 0} like · {detail.comments ?? 0} komentar (total {totalEngagement(detail)})</p>
             </div>
             {/* MA-19: peringatan bila nama+IG sama sudah terdaftar di event ini. */}

@@ -10,6 +10,9 @@ import { GasHydrationGate, RequireStaff } from '../src/App'
 import { Accordion, AnimatedNumber, Button, Lightbox as UiLightbox, Modal, Select, ToastProvider } from '../src/components/ui'
 import { RoleSwitcher } from '../src/components/RoleSwitcher'
 import { isValidGoogleClientId, shouldShowGoogleLogin } from '../src/lib/googleLogin'
+import { activeSpecialOfferFor, isSpecialOfferLive, resolvePromoCoupon, specialOfferCountdown, specialOfferDiscount } from '../src/lib/specialOffer'
+import type { SpecialOffer } from '../src/types'
+import { SpecialOfferCard } from '../src/components/SpecialOfferCard'
 import { Login } from '../src/features/Login'
 import { Layout, RoleSwitch } from '../src/components/Layout'
 import { createSeedState, defaultLayout, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
@@ -7419,7 +7422,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v39'), 'CACHE sw.js belum naik ke v39')
+  assert.ok(sw.includes('laksha-tuah-v40'), 'CACHE sw.js belum naik ke v40')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9989,7 +9992,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v39'), 'CACHE sw.js belum naik ke v39')
+  assert.ok(sw.includes('laksha-tuah-v40'), 'CACHE sw.js belum naik ke v40')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10258,6 +10261,78 @@ test('login Google: validasi client ID + tombol hanya bila terkonfigurasi', () =
   assert.equal(shouldShowGoogleLogin('123456789012-abcdefghijklmnopqrstuvwx.apps.googleusercontent.com', false), false, 'mode lokal tidak ada login Google')
   assert.equal(shouldShowGoogleLogin(null, true), false)
   assert.equal(shouldShowGoogleLogin(undefined, true), false)
+})
+
+test('special offer: live hanya aktif, belum berakhir, klaim tersisa', () => {
+  const now = new Date('2026-12-12T12:00:00.000Z')
+  const offer = (patch: Partial<SpecialOffer>): SpecialOffer => ({
+    id: 'so-1', eventId: 1, title: 'Promo Akhir Pekan', packageId: 101,
+    promoPrice: 20000, endsAt: '2026-12-13T12:00:00.000Z', claimLimit: 5,
+    claimedCount: 2, remainingClaims: 3, blurb: 'Hemat!', isActive: true, ...patch,
+  })
+  assert.equal(isSpecialOfferLive(offer({}), now), true)
+  assert.equal(isSpecialOfferLive(offer({ isActive: false }), now), false, 'nonaktif tidak tampil')
+  assert.equal(isSpecialOfferLive(offer({ endsAt: '2026-12-12T11:59:59.000Z' }), now), false, 'kedaluwarsa tidak tampil')
+  assert.equal(isSpecialOfferLive(offer({ claimedCount: 5, remainingClaims: 0 }), now), false, 'habis klaim tidak tampil')
+  assert.equal(isSpecialOfferLive(offer({ claimLimit: 0, claimedCount: 99, remainingClaims: null }), now), true, 'tanpa batas jumlah tetap live')
+  assert.equal(activeSpecialOfferFor([offer({})], 1, 101, now)?.id, 'so-1')
+  assert.equal(activeSpecialOfferFor([offer({})], 1, 102, now), undefined, 'paket lain tidak dapat promo')
+  assert.equal(activeSpecialOfferFor([offer({})], 2, 101, now), undefined, 'event lain tidak dapat promo')
+  assert.equal(specialOfferDiscount(offer({}), 30000), 10000)
+  assert.equal(specialOfferDiscount(offer({ promoPrice: 35000 }), 30000), 0, 'promo di atas harga normal tidak memberi potongan')
+  const cd = specialOfferCountdown('2026-12-13T13:02:03.000Z', now)
+  assert.deepEqual([cd.days, cd.hours, cd.minutes, cd.seconds, cd.expired], [1, 1, 2, 3, false])
+  assert.equal(specialOfferCountdown('2026-12-12T11:00:00.000Z', now).expired, true)
+})
+
+test('special offer vs kupon: tidak ditumpuk, yang lebih besar menang', () => {
+  assert.deepEqual(resolvePromoCoupon(15000, 10000), { source: 'PROMO', discount: 15000 })
+  assert.deepEqual(resolvePromoCoupon(10000, 30000), { source: 'COUPON', discount: 30000 })
+  assert.deepEqual(resolvePromoCoupon(10000, 10000), { source: 'PROMO', discount: 10000 }, 'seri: promo (kupon tetap bisa dipakai lain kali)')
+  assert.deepEqual(resolvePromoCoupon(0, 0), { source: 'NONE', discount: 0 })
+})
+
+test('keuangan special offer: potongan promo mengurangi bersih/laba, tidak dobel', () => {
+  const s = demoState()
+  const reg = s.registrations.find((r) => r.eventId === 2 && r.status !== 'REJECTED')!
+  const before = buildFinance(s, 2)
+  const withPromo: AppState = {
+    ...s,
+    registrations: s.registrations.map((r) => r.id === reg.id
+      ? { ...r, originalAmount: 30000, discountAmount: 10000, finalAmount: 20000, specialOfferId: 'so-1', specialOfferTitle: 'Promo', promoDiscountAmount: 10000, couponId: undefined, eventCouponId: null }
+      : r),
+  }
+  const f = buildFinance(withPromo, 2)
+  assert.equal(f.promoDiscount, 10000, 'potongan promo tercatat terpisah')
+  assert.equal(f.grossIncome, before.grossIncome - reg.originalAmount + 30000, 'omzet kotor harga normal')
+  assert.equal(f.netIncome, f.grossIncome - f.couponCost - 10000, 'bersih memakai harga promo yang dibayar')
+  assert.equal(f.profitActual, f.grossIncome - f.couponCost - 10000 - f.cashPrizes - f.goodsCostActual)
+})
+
+test('special offer Beranda: kartu aktif tampil interaktif, kedaluwarsa hilang', () => {
+  const offer: SpecialOffer = {
+    id: 'so-uji', eventId: 1, title: 'Promo Akhir Pekan', packageId: 101,
+    promoPrice: 20000, endsAt: new Date(Date.now() + 2 * 86400000).toISOString(),
+    claimLimit: 10, claimedCount: 3, remainingClaims: 7,
+    blurb: 'Hanya akhir pekan ini!', isActive: true,
+  }
+  const html = renderToString(
+    <MemoryRouter><SpecialOfferCard offer={offer} packageName="Reguler 3 Foto" normalPrice={30000} /></MemoryRouter>,
+  )
+  assert.ok(html.includes('Special Offer'), 'label promo tampil')
+  assert.ok(html.includes('Promo Akhir Pekan'), 'judul promo tampil')
+  assert.ok(html.includes('Ambil Promo'), 'tombol Ambil Promo tampil')
+  assert.ok(html.includes('paket=101') && html.includes('promo=so-uji'), 'CTA membawa paket+promo terpilih')
+  assert.ok(html.includes('Sisa') && html.includes('7') && html.includes('10') && html.includes('klaim'), 'sisa klaim tampil')
+  assert.ok(html.includes('Hemat'), 'hemat tampil')
+  const expired = renderToString(
+    <MemoryRouter><SpecialOfferCard offer={{ ...offer, endsAt: new Date(Date.now() - 1000).toISOString() }} packageName="Reguler 3 Foto" normalPrice={30000} /></MemoryRouter>,
+  )
+  assert.equal(expired.includes('Ambil Promo'), false, 'promo kedaluwarsa tidak tampil')
+  const soldOut = renderToString(
+    <MemoryRouter><SpecialOfferCard offer={{ ...offer, claimedCount: 10, remainingClaims: 0 }} packageName="Reguler 3 Foto" normalPrice={30000} /></MemoryRouter>,
+  )
+  assert.equal(soldOut.includes('Ambil Promo'), false, 'promo habis klaim tidak tampil')
 })
 
 act(() => storeRenderer.unmount())

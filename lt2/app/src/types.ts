@@ -440,6 +440,12 @@ export interface Registration {
   eventCouponId?: string | null
   /** Label metode bayar yang tampil; 'Lainnya' bila tidak ada metode yang dipilih. */
   paymentMethodLabel?: string
+  /** Special Offer yang dipakai (id promo server); kosong bila kupon yang menang / tanpa promo. */
+  specialOfferId?: string
+  /** Judul promo saat dipakai (jejak tampil Admin/Owner + laporan). */
+  specialOfferTitle?: string
+  /** Potongan promo (harga normal − harga promo); 0/kosong bila bukan promo. */
+  promoDiscountAmount?: number
   /** Anak kembar didaftarkan sebagai SATU entri (SOP: satu paket, satu nomor, satu kuota foto). */
   isTwin?: boolean
   /** Nama anak kembar kedua (hanya bila isTwin). */
@@ -690,6 +696,31 @@ export interface AuditEntry {
   detail: string
 }
 
+/**
+ * Special Offer — promo terbatas satu paket per event, tampil di Beranda
+ * dengan hitung mundur. Satu promo aktif per event. `packageId` adalah id
+ * paket legacy/numerik lokal (hasil pemetaan gasMap); `gasPackageId`
+ * id paket di Sheet untuk aksi server. claimLimit 0 = tanpa batas
+ * jumlah; remainingClaims null = tanpa batas.
+ */
+export interface SpecialOffer {
+  id: string
+  eventId: number
+  title: string
+  packageId: number
+  gasPackageId?: string
+  packageCode?: string
+  packageName?: string
+  normalPrice?: number
+  promoPrice: number
+  endsAt: string
+  claimLimit: number
+  claimedCount: number
+  remainingClaims: number | null
+  blurb: string
+  isActive: boolean
+}
+
 export interface AppState {
   currentRole: Role
   currentUser: AppUser | null
@@ -712,6 +743,9 @@ export interface AppState {
   /** Notifikasi peserta dari perubahan status (untuk Cek Status). */
   notifications: ParticipantNotification[]
   homeSlides: HomeSlide[]
+  /** Special Offer (promo terbatas Beranda) — publik hanya yang live,
+   *  staf semua promo termasuk nonaktif/kedaluwarsa. */
+  specialOffers: SpecialOffer[]
   faqs: FaqItem[]
   /** Testimoni kiriman publik yang sudah disetujui Owner. */
   testimonials: TestimonialItem[]

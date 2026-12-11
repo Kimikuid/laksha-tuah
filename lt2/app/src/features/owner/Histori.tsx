@@ -27,6 +27,7 @@ export function Histori() {
       zonkOmzet: antiZonk.reduce((s, r) => s + r.finalAmount, 0),
       prizes: f.cashPrizes,
       couponCost: f.couponCost,
+      promoDiscount: f.promoDiscount,
       totalPrizeValue: f.totalPrizeValue,
       profitForecast: f.profitForecast,
       profitActual: f.profitActual,
@@ -73,6 +74,7 @@ export function Histori() {
                     <div className="mt-1 grid gap-x-4 gap-y-1 text-sm text-slate-700 sm:grid-cols-2">
                       <p>Omzet kotor: <strong>{rupiah(s.omzet)}</strong></p>
                       <p>Biaya kupon (ditebus): <strong className="text-rose-600">−{rupiah(s.couponCost)}</strong></p>
+                      <p>Potongan Special Offer: <strong className="text-rose-600">−{rupiah(s.promoDiscount)}</strong></p>
                       <p>Hadiah tunai: <strong className="text-amber-600">−{rupiah(s.prizes)}</strong></p>
                       <p>Total nilai hadiah: <strong>{rupiah(s.totalPrizeValue)}</strong></p>
                       <p>Laba prakiraan: <strong className={s.profitForecast >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{rupiah(s.profitForecast)}</strong></p>
