@@ -15,7 +15,8 @@
  * - Generate ulang manual (Generate Semua / batch) atas varian yang sama
  *   menimpa hasil edit dengan render default; auto-generate TIDAK menimpa
  *   (melewati varian yang sudah ada).
- * - Editor hanya untuk PARTICIPANT_FRAME dan WINNER_SINGLE_FRAME.
+ * - Editor untuk PARTICIPANT_FRAME, WINNER_SINGLE_FRAME, dan award
+ *   (E_CERTIFICATE + TROPHY_STICKER_* sejak Fase 3 Tahap A).
  * - Simpan dimatikan sementara PSD desain masih 'pending' (fase PSD
  *   latar belakang bisa menimpa hasil edit varian yang sama).
  *

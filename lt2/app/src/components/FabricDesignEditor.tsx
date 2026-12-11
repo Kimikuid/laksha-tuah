@@ -343,7 +343,14 @@ function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEdit
   // jadi semua hook di atas dan di bawah harus jalan di setiap render.
   const liveDesign = design ? ((state.generatedDesigns ?? []).find((d) => d.id === design.id) ?? design) : null
   const psdPending = liveDesign?.psdStatus === 'pending'
+  // Desain bawaan award dirutekan ke ProtoAwardEditor di atas; yang
+  // sampai ke editor legacy ini desain upload Owner — tetap bisa diedit
+  // di sini (master + mapping), bukan pesan "belum bisa diedit".
   const editableType = design?.templateType === 'PARTICIPANT_FRAME' || design?.templateType === 'WINNER_SINGLE_FRAME'
+    || (!!design && isAwardType(design.templateType))
+  // Sertifikat boleh tanpa foto (Fase 3) — gerbang foto di bawah hanya
+  // untuk tipe yang fotonya wajib.
+  const photoRequired = design?.templateType !== 'E_CERTIFICATE'
   const fit = edit.photoFit ?? defaultPhotoFit()
   const setFit = (patch: Partial<PhotoFit>) =>
     setEdit((prev) => ({ ...prev, photoFit: clampPhotoFit({ ...(prev.photoFit ?? defaultPhotoFit()), ...patch }, minZoomRef.current) }))
@@ -596,7 +603,7 @@ function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEdit
   return (
     <Modal open onClose={onClose} title={`Edit — ${design.title}`} fullScreen>
       {!editableType && (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Jenis aset ini belum bisa diedit — live-edit v1 hanya untuk Frame Peserta dan Poster Pemenang.</p>
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Jenis aset ini belum bisa diedit — live-edit hanya untuk Frame Peserta, Poster Pemenang, E-Sertifikat, dan Stiker Piala.</p>
       )}
       {editableType && !template && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Template tidak tersedia — pasang master di halaman Template dulu.</p>
@@ -607,13 +614,13 @@ function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEdit
       {editableType && template && !reg && (
         <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — pendaftaran atau foto aslinya tidak ditemukan (mungkin sudah dihapus).</p>
       )}
-      {editableType && template && reg && reg.photos.length === 0 && (
+      {editableType && template && reg && photoRequired && reg.photos.length === 0 && (
         <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — peserta ini tidak punya foto.</p>
       )}
-      {editableType && template && reg && reg.photos.length > 0 && selectedReady && !row && (
+      {editableType && template && reg && (selectedReady || !photoRequired) && !row && (
         <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">Desain ini tidak bisa diedit — pendaftaran atau foto aslinya tidak ditemukan (mungkin sudah dihapus).</p>
       )}
-      {editableType && template && reg && reg.photos.length > 0 && (row || !selectedReady) && (
+      {editableType && template && reg && (!photoRequired || reg.photos.length > 0) && (row || (photoRequired && !selectedReady)) && (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
           {/* Foto utama gagal: pesan jelas + tombol coba-lagi (bukan loading tanpa akhir). */}
           {selectedFailed && (

@@ -2091,6 +2091,67 @@ test('proto-award Fase 3: awardInputFromRow + routing generateType + dedupe + DP
   assert.ok(noPhotoRes.failed[0]?.includes('Tidak ada foto'), 'stiker tanpa foto gagal beralasan terlihat')
 })
 
+test('proto-award: hasil E-Sertifikat + Stiker Piala punya tombol Edit dan membuka editor award', async () => {
+  // Temuan uji live Fase 3 Tahap A 2026-12-11: baris hasil E-Sertifikat
+  // di Aset Semua tidak punya tombol Edit (gerbang hanya Frame Peserta +
+  // Poster Pemenang), jadi ProtoAwardEditor tidak bisa dibuka dari hasil
+  // generate. Sertifikat di sini hasil LAMA (tanpa protoAwardDoc) dan
+  // pesertanya tanpa foto — editor tetap harus terbuka.
+  const s = demoState()
+  const alya = s.registrations.find((r) => r.childFullName === 'Alya Putri')!
+  const winner = s.winners.find((w) => w.registrationId === alya.id)!
+  const certDesign: GeneratedDesign = {
+    id: 'gen_cert_lama', eventId: 2, registrationId: alya.id,
+    templateType: 'E_CERTIFICATE', variant: `cert-${alya.id}`,
+    title: 'Sertifikat Partisipasi — Alya Putri', pngKey: 'uji-cert-png', designId: 'sertifikat',
+    createdAt: '2026-03-10T00:00:00.000Z',
+  }
+  const stickerDesigns: GeneratedDesign[] = ([
+    ['TROPHY_STICKER_1_LEG', 'piala-1-kaki'],
+    ['TROPHY_STICKER_2_LEGS', 'piala-2-kaki'],
+    ['TROPHY_STICKER_4_LEGS', 'piala-4-kaki'],
+  ] as const).map(([templateType, designId]) => ({
+    id: `gen_${templateType.toLowerCase()}`, eventId: 2, registrationId: alya.id,
+    templateType, variant: `${winner.id}-stiker`,
+    title: `Best of the Best — Alya Putri`, pngKey: `uji-${templateType.toLowerCase()}-png`, designId,
+    createdAt: '2026-03-10T00:00:00.000Z',
+  }))
+  const state: AppState = {
+    ...s,
+    activeEventId: 2,
+    registrations: s.registrations.map((r) => (r.id === alya.id ? { ...r, photos: [] } : r)),
+    generatedDesigns: [certDesign, ...stickerDesigns],
+  }
+  let r: any
+  try {
+    remountWith(state)
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/admin/aset-semua']}>
+          <StoreProvider><ToastProvider><AsetSemua /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+        { createNodeMock: testNodeMock },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    const editButtons = r.root.findAllByType('button').filter((b: any) => flatText(b.props.children).trim() === 'Edit')
+    assert.equal(editButtons.length, 4, `hasil sertifikat + 3 stiker harus masing-masing punya tombol Edit (dapat ${editButtons.length})`)
+    // Klik Edit sertifikat (baris pertama) → editor award terbuka.
+    await act(async () => {
+      editButtons[0].props.onClick()
+      await new Promise((resolve) => setTimeout(resolve, 800))
+    })
+    const text = rootText(r.root)
+    assert.ok(text.includes('E-Sertifikat · mesin baru'), 'editor award sertifikat harus terbuka')
+    assert.ok(text.includes('Foto') && text.includes('Teks') && text.includes('Layer'), 'tab Foto/Teks/Layer editor award harus tampil')
+    assert.equal(text.includes('belum bisa diedit'), false, 'editor award tidak boleh menampilkan pesan belum bisa diedit')
+    assert.equal(text.includes('tidak punya foto'), false, 'sertifikat tanpa foto tetap bisa diedit')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
+})
+
 test('proto-poster: tab Foto punya kontrol Ganti foto eksplisit + foto pilihan ikut tersimpan', async () => {
   // Temuan uji live 2026-12-11: tab Foto editor poster hanya menampilkan
   // zoom/pas-kan/seret — strip foto hanya muncul bila foto >1 dan tanpa
