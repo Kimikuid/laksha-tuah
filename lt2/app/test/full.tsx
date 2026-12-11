@@ -13,10 +13,13 @@ import { isValidGoogleClientId, shouldShowGoogleLogin } from '../src/lib/googleL
 import { activeSpecialOfferFor, isSpecialOfferLive, resolvePromoCoupon, specialOfferCountdown, specialOfferDiscount } from '../src/lib/specialOffer'
 import { canWaPaymentReminder, canWaPrizeShipped, canWaWinnerCongrats, normalizeWaNumber, waPaymentReminder, waPrizeShipped, waWinnerCongrats } from '../src/lib/waMessages'
 import { frameShareAvailability, frameShareFileName, frameShareText } from '../src/lib/shareFrame'
+import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../src/lib/participantCertificate'
+import { PRIVACY_SECTIONS, TERMS_SECTIONS, LEGAL_CONTACT_WA } from '../src/lib/legalContent'
+import { Privasi, Syarat } from '../src/features/public/Legal'
 import type { SpecialOffer } from '../src/types'
 import { SpecialOfferCard } from '../src/components/SpecialOfferCard'
 import { Login } from '../src/features/Login'
-import { Layout, RoleSwitch } from '../src/components/Layout'
+import { Layout, NAV, RoleSwitch } from '../src/components/Layout'
 import { createSeedState, defaultLayout, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
 import {
   MAIN_AWARDS, REQUIREMENTS, CRITERIA, uid, rupiah, formatBiayaRibu, formatDate, ageInMonths, defaultHomeConfig,
@@ -80,7 +83,7 @@ import type { Announcement, AppState, ContestEvent, Coupon, EventTemplate, Gener
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
 import { Daftar, STEPS, PAYMENT_METHODS, wizardEventFor, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
-import { Status, ShareFrameSection, testimonialFormState, testimonialTokenFromSearch, WinnerTestimonialForm } from '../src/features/public/Status'
+import { Status, ShareFrameSection, ParticipantCertificateSection, testimonialFormState, testimonialTokenFromSearch, WinnerTestimonialForm } from '../src/features/public/Status'
 import { Galeri } from '../src/features/public/Galeri'
 import { Pemenang } from '../src/features/public/Pemenang'
 import { Testimoni, publicTestimonialStats } from '../src/features/public/Testimoni'
@@ -2072,7 +2075,7 @@ test('proto-award Fase 3: PSD sertifikat + stiker — teks Txt2, foto clip+mask'
 test('proto-award Fase 3: awardInputFromRow + routing generateType + dedupe + DPI stiker', async () => {
   const row: any = {
     key: 'cert-r1', registrationId: 'r1', variant: 'cert-r1', title: 'Sertifikat Partisipasi — Yaya',
-    values: { nama_anak: 'Yaya Putri', nomor_peserta: '#001', kategori: 'BABY', predikat_juara: 'Sertifikat Partisipasi', tema_event: 'Bebas', usia: 'Usia : 2 th', domisili: 'Domisili : Jakarta' },
+    values: { nama_anak: 'Yaya Putri', nomor_peserta: '#001', kategori: 'BABY', predikat_juara: 'Peserta', tema_event: 'Bebas', usia: 'Usia : 2 th', domisili: 'Domisili : Jakarta' },
     photos: [],
   }
   const input = awardInputFromRow('E_CERTIFICATE', row, { event: { announcementDate: '2027-01-09T00:00:00.000Z', eventNumber: 3 } as any })
@@ -7427,7 +7430,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v44'), 'CACHE sw.js belum naik ke v44')
+  assert.ok(sw.includes('laksha-tuah-v45'), 'CACHE sw.js belum naik ke v45')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9997,7 +10000,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v44'), 'CACHE sw.js belum naik ke v44')
+  assert.ok(sw.includes('laksha-tuah-v45'), 'CACHE sw.js belum naik ke v45')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10555,6 +10558,73 @@ test('label pengiriman: halaman Pengiriman menawarkan cetak label', () => {
   assert.ok(html.includes('Label Pengiriman'), 'seksi label pengiriman tidak tampil')
   assert.ok(html.includes('Cetak Label'), 'tombol cetak label tidak tampil')
 })
+
+test('e-sertifikat peserta: tersedia sesudah diposting, penjelasan sebelum diposting', () => {
+  for (const status of ['PUBLISHED', 'JUDGED', 'FULFILLED'] as const) {
+    assert.equal(participantCertificateAvailability(status).available, true, status)
+  }
+  for (const status of ['PENDING_VERIFY', 'REGISTERED', 'REJECTED'] as const) {
+    const a = participantCertificateAvailability(status)
+    assert.equal(a.available, false, status)
+    assert.ok(a.reason.length > 0, status)
+  }
+  assert.ok(/diposting/i.test(participantCertificateAvailability('REGISTERED').reason))
+  assert.equal(PARTICIPANT_CERTIFICATE_PREDICATE, 'Peserta')
+  assert.equal(participantCertificateFileName('Yaya Putri', 1), 'e-sertifikat-peserta-yaya-putri-001.png')
+})
+
+test('e-sertifikat peserta: seksi Cek Status aktif sesudah diposting, nonaktif sebelum diposting', () => {
+  const demo = demoState()
+  const published = demo.registrations.find((r) => r.status === 'PUBLISHED')!
+  const registered = demo.registrations.find((r) => r.status === 'REGISTERED')!
+  const mk = (reg: typeof published): StatusLookupResult => ({
+    registration: reg, eventTitle: 'Event Ke-3', eventNumber: 3, eventStatus: 'OPEN',
+    awardTitles: [], winnerInfo: null, notifications: [],
+    frameDesignId: 'pink', eventTheme: 'Bebas', eventIgHandle: '@lakshaphotocontest', packagePrice: 100000,
+  })
+  const htmlPosted = renderToString(
+    <MemoryRouter><StoreProvider><ToastProvider><ParticipantCertificateSection res={mk(published)} /></ToastProvider></StoreProvider></MemoryRouter>,
+  )
+  assert.ok(htmlPosted.includes('Unduh E-Sertifikat Peserta'), 'tombol e-sertifikat peserta tidak tampil sesudah diposting')
+  const htmlReg = renderToString(
+    <MemoryRouter><StoreProvider><ToastProvider><ParticipantCertificateSection res={mk(registered)} /></ToastProvider></StoreProvider></MemoryRouter>,
+  )
+  assert.ok(htmlReg.includes('Unduh E-Sertifikat Peserta'), 'tombol e-sertifikat peserta harus tetap terlihat sebelum diposting')
+  assert.ok(htmlReg.includes('disabled'), 'tombol e-sertifikat peserta harus nonaktif sebelum diposting')
+  assert.ok(/diposting/i.test(htmlReg), 'penjelasan belum diposting tidak tampil')
+})
+
+test('legal: isi privasi jujur soal data, penyimpanan, dan hak penghapusan', () => {
+  const teks = PRIVACY_SECTIONS.map((s) => [s.heading, ...s.paragraphs, ...(s.bullets ?? [])].join(' ')).join(' ')
+  for (const wajib of ['tanggal lahir', 'foto', 'WhatsApp', 'bukti pembayaran', 'alamat', 'Google Sheets', 'Telegram', 'Instagram', '@lakshaphotocontest', '085113742889', 'penghapusan']) {
+    assert.ok(teks.includes(wajib), `privasi tidak menyebut: ${wajib}`)
+  }
+  assert.ok(/tidak menjual/i.test(teks), 'privasi harus menyatakan data tidak dijual')
+  assert.equal(LEGAL_CONTACT_WA, '085113742889')
+})
+
+test('legal: syarat lomba jelas tanpa janji refund spesifik', () => {
+  const teks = TERMS_SECTIONS.map((s) => [s.heading, ...s.paragraphs, ...(s.bullets ?? [])].join(' ')).join(' ')
+  for (const wajib of ['Baby', 'Kids', 'foto asli', 'keputusan juri', 'hadiah']) {
+    assert.ok(teks.toLowerCase().includes(wajib.toLowerCase()), `syarat tidak menyebut: ${wajib}`)
+  }
+  assert.ok(/kebijakan panitia/i.test(teks), 'refund harus mengikuti kebijakan panitia')
+  assert.equal(/refund (pasti|100%|penuh)/i.test(teks), false, 'syarat tidak boleh menjanjikan refund spesifik')
+})
+
+test('legal: halaman privasi + syarat tampil dan tertaut di menu publik', () => {
+  const htmlPrivasi = renderToString(<MemoryRouter><StoreProvider><ToastProvider><Privasi /></ToastProvider></StoreProvider></MemoryRouter>)
+  assert.ok(htmlPrivasi.includes('Kebijakan Privasi'))
+  assert.ok(htmlPrivasi.includes('085113742889'))
+  assert.ok(htmlPrivasi.includes('/public/syarat'), 'tautan silang ke syarat tidak ada')
+  const htmlSyarat = renderToString(<MemoryRouter><StoreProvider><ToastProvider><Syarat /></ToastProvider></StoreProvider></MemoryRouter>)
+  assert.ok(htmlSyarat.includes('Syarat &amp; Ketentuan') || htmlSyarat.includes('Syarat & Ketentuan'))
+  assert.ok(htmlSyarat.includes('/public/privasi'), 'tautan silang ke privasi tidak ada')
+  const routes = NAV.PUBLIC.map((n) => n.to)
+  assert.ok(routes.includes('/public/privasi'), 'menu publik tidak memuat privasi')
+  assert.ok(routes.includes('/public/syarat'), 'menu publik tidak memuat syarat')
+})
+
 
 act(() => storeRenderer.unmount())
 

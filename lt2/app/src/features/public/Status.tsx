@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, Sparkles, Truck, XCircle } from 'lucide-react'
+import { Award, Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, Lightbox, Textarea, useToast, type LightboxImage } from '../../components/ui'
 import { resolveArtwork } from '../../lib/assetStore'
@@ -9,6 +9,7 @@ import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { isInstagramPostUrl, normalizePostUrl, readFileAsDataUrl, resizeImageToJpeg, uploadTestimonialMediaToGas, validateTestimonialMediaFile } from '../../lib/gas'
 import { eventIg, eventWa, formatBiayaRibu, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateTestimonial, validateWaNumber } from '../../lib/utils'
 import { frameShareAvailability, frameShareFileName, frameShareText, frameVariantFromDesignId } from '../../lib/shareFrame'
+import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../../lib/participantCertificate'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration } from '../../types'
 
@@ -504,6 +505,68 @@ export function ShareFrameSection({ res }: { res: StatusLookupResult }) {
   )
 }
 
+/**
+ * E-Sertifikat peserta (2026-12-12) — semua peserta yang fotonya
+ * sudah diposting bisa mengunduhnya dari Cek Status, tanpa menunggu
+ * pengumuman pemenang. Render di perangkat peserta memakai mesin
+ * sertifikat yang sama dengan Aset Admin/Owner (kategori
+ * E_CERTIFICATE, predikat "Peserta"); hasil generate Admin di browser
+ * ini dipakai bila ada. Belum diposting: tombol nonaktif + penjelasan.
+ */
+export function ParticipantCertificateSection({ res }: { res: StatusLookupResult }) {
+  const { state } = useStore()
+  const toast = useToast()
+  const r = res.registration
+  const [busy, setBusy] = useState(false)
+  if (!isApprovedStatus(r.status)) return null
+  const availability = participantCertificateAvailability(r.status)
+
+  const onDownload = async () => {
+    if (busy || !availability.available) return
+    setBusy(true)
+    try {
+      const generated = (state.generatedDesigns ?? []).find((d) => d.templateType === 'E_CERTIFICATE' && d.registrationId === r.id)
+      if (generated) {
+        const url = await resolveArtwork(generated.pngKey)
+        if (url) {
+          const a = document.createElement('a')
+          a.href = url
+          a.download = participantCertificateFileName(r.childFullName, r.participantNumber)
+          document.body.appendChild(a); a.click(); a.remove()
+          toast('E-Sertifikat peserta diunduh.')
+          return
+        }
+      }
+      // Foto sertifikat di-resolve dulu lewat proksi getPhoto — di mode
+      // GAS rawPhotoUrl kosong dan sertifikat akan tanpa foto.
+      const [resolvedReg] = await resolveRegistrationPhotos([r])
+      const photoUrl = resolvedReg?.photos[0]?.rawPhotoUrl ?? r.photos[0]?.rawPhotoUrl
+      const { downloadCertificate } = await import('../../lib/certificate')
+      const ok = await downloadCertificate(state, r, PARTICIPANT_CERTIFICATE_PREDICATE, photoUrl)
+      toast(ok ? 'E-Sertifikat peserta siap cetak (300 DPI) diunduh.' : 'Template sertifikat belum tersedia — hubungi panitia.', ok ? 'success' : 'error')
+    } catch {
+      toast('Gagal membuat e-sertifikat. Coba lagi sebentar.', 'error')
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="mt-2.5 rounded-xl border border-gold-200 bg-gold-50/60 px-3 py-3 sm:px-4">
+      <p className="flex items-center gap-1.5 text-[13px] font-bold text-brand-800 sm:text-sm"><Award size={15} /> E-Sertifikat Peserta</p>
+      <p className="mt-1 text-[12px] leading-relaxed text-slate-600 sm:text-[13px]">
+        {availability.available
+          ? 'Foto sudah diposting panitia — unduh e-sertifikat peserta Event Ke-' + res.eventNumber + ' sebagai kenang-kenangan.'
+          : availability.reason}
+      </p>
+      <div className="mt-2.5">
+        <Button size="sm" onClick={() => void onDownload()} disabled={busy || !availability.available}>
+          {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+          {busy ? 'Menyiapkan sertifikat…' : 'Unduh E-Sertifikat Peserta'}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 export function Status() {
   const { state, lookupStatus, resolveTestimonialToken } = useStore()
   const toast = useToast()
@@ -516,7 +579,6 @@ export function Status() {
    *  terlambat (lookup GAS bisa ~30 dtk) tidak boleh menimpa hasil
    *  pencarian terbaru. */
   const searchSeqRef = useRef(0)
-  const [downloadingId, setDownloadingId] = useState('')
   const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null)
   const [copiedId, setCopiedId] = useState('')
   // Magic link testimoni (?t=...): hasil resolve menggantikan pencarian
@@ -613,33 +675,6 @@ export function Status() {
     ?? state.events.find((e) => e.status === 'OPEN')
     ?? state.events[state.events.length - 1]
 
-  const onDownload = async (registration: Registration) => {
-    setDownloadingId(registration.id)
-    try {
-      const generated = (state.generatedDesigns ?? []).find((d) => d.templateType === 'E_CERTIFICATE' && d.registrationId === registration.id)
-      if (generated) {
-        const url = await resolveArtwork(generated.pngKey)
-        if (url) {
-          const a = document.createElement('a')
-          a.href = url
-          a.download = `e-sertifikat-${registration.childFullName.replace(/\s+/g, '-')}.png`
-          document.body.appendChild(a); a.click(); a.remove()
-          toast('E-Sertifikat dari template Owner diunduh.')
-          return
-        }
-      }
-      // C3: foto sertifikat di-resolve dulu lewat proksi getPhoto — di
-      // mode GAS rawPhotoUrl kosong dan sertifikat akan tanpa foto.
-      const [resolvedReg] = await resolveRegistrationPhotos([registration])
-      const photoUrl = resolvedReg?.photos[0]?.rawPhotoUrl ?? registration.photos[0]?.rawPhotoUrl
-      const { downloadCertificate } = await import('../../lib/certificate')
-      const ok = await downloadCertificate(state, registration, 'Sertifikat Partisipasi', photoUrl)
-      toast(ok ? 'E-Sertifikat siap cetak (300 DPI) diunduh.' : 'Template sertifikat belum tersedia.', ok ? 'success' : 'error')
-    } catch {
-      toast('Gagal membuat sertifikat.', 'error')
-    } finally { setDownloadingId('') }
-  }
-
   return (
     <div className="mx-auto max-w-4xl space-y-2.5">
       <OfflineBanner />
@@ -694,7 +729,6 @@ export function Status() {
           const r = res.registration
           const info = statusInfo[r.status]
           const Icon = info.icon
-          const certificateReleased = res.eventStatus === 'ANNOUNCED' || res.eventStatus === 'ARCHIVED'
           const current = activeStep(r.status)
           return (
             <Card key={r.id} className="p-3 sm:p-4">
@@ -742,21 +776,6 @@ export function Status() {
                       <span className="flex items-center gap-1"><MessageCircle size={13} className="text-brand-500" /> {r.comments ?? 0} komentar</span>
                       <span>· Total interaksi {totalEngagement(r)} (Best Popular)</span>
                     </p>
-                  )}
-                  {certificateReleased ? (
-                    // m25: tombol unduh hanya bila sertifikat memang bisa
-                    // dibuat (template E_CERTIFICATE / hasil generate ada).
-                    (state.events.find((e) => e.id === r.eventId)?.templates ?? []).some((t) => t.templateType === 'E_CERTIFICATE') ||
-                    (state.generatedDesigns ?? []).some((d) => d.templateType === 'E_CERTIFICATE' && d.registrationId === r.id) ? (
-                      <Button size="sm" className="mt-3 w-full" onClick={() => onDownload(r)} disabled={downloadingId === r.id}>
-                        {downloadingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                        {downloadingId === r.id ? 'Menyiapkan...' : 'Unduh E-Sertifikat (300 DPI)'}
-                      </Button>
-                    ) : (
-                      <p className="mt-3 text-[11px] text-slate-500">Template e-sertifikat belum tersedia — hubungi panitia.</p>
-                    )
-                  ) : (
-                    <p className="mt-3 text-[11px] text-slate-500">E-Sertifikat tersedia setelah pemenang diumumkan.</p>
                   )}
                 </div>
               )}
@@ -850,6 +869,7 @@ export function Status() {
               )}
 
               <ShareFrameSection res={res} />
+              <ParticipantCertificateSection res={res} />
             </Card>
           )
         })}

@@ -229,7 +229,7 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
         registrationId: reg.id,
         variant: `cert-${reg.id}`,
         title: `Sertifikat Partisipasi — ${reg.childFullName}`,
-        values: valuesOf(reg, state, 'Sertifikat Partisipasi'),
+        values: valuesOf(reg, state, 'Peserta'),
         photos: reg.photos[0] ? [reg.photos[0].rawPhotoUrl] : [],
       })),
       skipped,

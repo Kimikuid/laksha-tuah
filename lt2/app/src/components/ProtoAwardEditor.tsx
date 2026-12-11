@@ -143,7 +143,7 @@ export function ProtoAwardEditor({ design, onClose, onSaved }: ProtoAwardEditorP
   const awardType: AwardType = design && isAwardType(design.templateType) ? design.templateType : 'E_CERTIFICATE'
   const awardDef = AWARD_DEFS[awardType]
   const predicateDefault = winner?.awardTitle
-    ?? (awardType === 'E_CERTIFICATE' ? 'Sertifikat Partisipasi' : 'PESERTA ANTI ZONK')
+    ?? (awardType === 'E_CERTIFICATE' ? 'Peserta' : 'PESERTA ANTI ZONK')
   const predicateValue = edit.textOverrides?.predikat_juara ?? predicateDefault
 
   const fitCanvasToBox = useCallback(() => {

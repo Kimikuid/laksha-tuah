@@ -41,7 +41,7 @@ export const awardInputFromRow = (
 ): AwardInput => ({
   photoDataUrl: row.photos[0] || undefined,
   name: row.values['nama_anak']?.trim() || row.title,
-  predicate: row.values['predikat_juara']?.trim() || (type === 'E_CERTIFICATE' ? 'Sertifikat Partisipasi' : 'Pemenang'),
+  predicate: row.values['predikat_juara']?.trim() || (type === 'E_CERTIFICATE' ? 'Peserta' : 'Pemenang'),
   nomor: row.values['nomor_peserta'] ?? '',
   kategori: row.values['kategori'] ?? '',
   tema: row.values['tema_event'] ?? '',

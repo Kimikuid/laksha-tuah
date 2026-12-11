@@ -739,7 +739,7 @@ export function Daftar() {
         <Card className="text-center p-5 sm:p-8">
           <div className="rounded-2xl mx-auto flex h-16 w-13 items-center justify-center bg-brand-700 text-white sm:h-20 sm:w-16"><CheckCircle2 size={30} /></div>
           <h2 className="mt-4 font-display text-xl font-bold text-slate-900 sm:mt-5 sm:text-2xl">Pendaftaran Berhasil Dikirim</h2>
-          <p className="mt-1.5 break-words text-[13px] leading-relaxed text-slate-500 sm:text-sm">Terima kasih, {displayChildName}. Tunggu verifikasi admin; nomor peserta akan diterbitkan setelah disetujui{isTwin ? ' — satu nomor peserta untuk pasangan kembar ini' : ''}. E-Sertifikat peserta tersedia di halaman Cek Status setelah pemenang diumumkan.</p>
+          <p className="mt-1.5 break-words text-[13px] leading-relaxed text-slate-500 sm:text-sm">Terima kasih, {displayChildName}. Tunggu verifikasi admin; nomor peserta akan diterbitkan setelah disetujui{isTwin ? ' — satu nomor peserta untuk pasangan kembar ini' : ''}. E-Sertifikat peserta bisa diunduh di halaman Cek Status setelah foto diposting panitia.</p>
           <div className="mt-4 space-y-1.5 rounded-2xl bg-slate-50 p-3.5 text-left text-[13px] sm:mt-6 sm:space-y-2 sm:p-4 sm:text-sm">
             <p className="flex justify-between gap-3"><span className="shrink-0 text-slate-500">Nama</span><span className="break-words text-right font-semibold">{displayChildName}</span></p>
             <p className="flex justify-between"><span className="text-slate-500">Event</span><span className="font-semibold">Event Ke-{event.eventNumber}</span></p>
@@ -1207,7 +1207,11 @@ export function Daftar() {
 
               <label className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-slate-600">
                 <input type="checkbox" className="mt-0.5" checked={agreed} aria-invalid={!!errors.agreed} onChange={(e) => { setAgreed(e.target.checked); clearError('agreed') }} />
-                <span>Saya memastikan data dan foto sudah benar serta merupakan karya sendiri/original.</span>
+                <span>Saya memastikan data dan foto sudah benar serta merupakan karya sendiri/original, dan saya menyetujui{' '}
+                  <a href="#/public/syarat" target="_blank" rel="noreferrer" className="font-semibold text-brand-700 underline">Syarat &amp; Ketentuan</a>
+                  {' '}serta{' '}
+                  <a href="#/public/privasi" target="_blank" rel="noreferrer" className="font-semibold text-brand-700 underline">Kebijakan Privasi</a>
+                  {' '}(termasuk foto anak diposting ke Instagram @lakshaphotocontest).</span>
               </label>
               {errors.agreed && <p className="px-1 text-[11px] font-medium text-rose-600" role="alert">{errors.agreed}</p>}
             </div>

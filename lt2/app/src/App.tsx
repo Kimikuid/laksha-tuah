@@ -16,6 +16,7 @@ import { Status } from './features/public/Status'
 import { Galeri } from './features/public/Galeri'
 import { Pemenang } from './features/public/Pemenang'
 import { Testimoni } from './features/public/Testimoni'
+import { Privasi, Syarat } from './features/public/Legal'
 
 // Rute Admin/Owner dimuat lazy (percepatan muat 2026-12-11): pengunjung
 // publik tidak lagi mengunduh halaman staf + mesin desain
@@ -165,6 +166,8 @@ function RoleRoutes() {
         <Route path="galeri" element={<Galeri />} />
         <Route path="pemenang" element={<Pemenang />} />
         <Route path="testimoni" element={<Testimoni />} />
+        <Route path="privasi" element={<Privasi />} />
+        <Route path="syarat" element={<Syarat />} />
         <Route path="*" element={<Navigate to="beranda" replace />} />
       </Routes></Layout>} />
       <Route path="/admin/*" element={<RequireStaff role="ADMIN"><Layout><Suspense fallback={<RouteLoading />}><Routes>

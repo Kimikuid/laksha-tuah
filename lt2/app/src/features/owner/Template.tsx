@@ -464,7 +464,7 @@ export function Template() {
           url = await renderAwardPng(draft.templateType, {
             photoDataUrl: photoUrl,
             name: data.nama_anak,
-            predicate: data.predikat_juara || (draft.templateType === 'E_CERTIFICATE' ? 'Sertifikat Partisipasi' : 'Juara Umum'),
+            predicate: data.predikat_juara || (draft.templateType === 'E_CERTIFICATE' ? 'Peserta' : 'Juara Umum'),
             nomor: data.nomor_peserta ?? '',
             kategori: data.kategori ?? '',
             tema: data.tema_event ?? '',
@@ -1191,7 +1191,7 @@ export function Template() {
         const handle = await createProtoAward(document.createElement('canvas'), awardType, {
           photoDataUrl: firstPhoto?.rawPhotoUrl,
           name: reg.childFullName,
-          predicate: awardType === 'E_CERTIFICATE' ? 'Sertifikat Partisipasi' : 'Juara Umum',
+          predicate: awardType === 'E_CERTIFICATE' ? 'Peserta' : 'Juara Umum',
           nomor: `#${padNumber(reg.participantNumber ?? 0)}`,
           kategori: reg.category,
           tema: testEvent?.theme ?? '',

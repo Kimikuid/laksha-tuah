@@ -1,4 +1,4 @@
-import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Award, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical, Type, Wand2, FileText } from 'lucide-react'
+import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Award, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical, Type, Wand2, FileText, ShieldCheck, ScrollText } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
@@ -15,6 +15,8 @@ export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]>
     { to: '/public/galeri', label: 'Galeri Peserta', icon: <Images size={18} /> },
     { to: '/public/pemenang', label: 'Pemenang & Sertifikat', icon: <Trophy size={18} /> },
     { to: '/public/testimoni', label: 'Testimoni', icon: <Star size={18} /> },
+    { to: '/public/privasi', label: 'Kebijakan Privasi', icon: <ShieldCheck size={18} /> },
+    { to: '/public/syarat', label: 'Syarat & Ketentuan', icon: <ScrollText size={18} /> },
   ],
   ADMIN: [
     { to: '/admin/dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
@@ -124,6 +126,8 @@ const shortLabel: Record<string, string> = {
   Daftar: 'Daftar',
   'Cek Status': 'Status',
   Testimoni: 'Testimoni',
+  'Kebijakan Privasi': 'Privasi',
+  'Syarat & Ketentuan': 'Syarat',
   'Galeri Peserta': 'Galeri',
   'Pemenang & Sertifikat': 'Pemenang',
   Dashboard: 'Beranda',

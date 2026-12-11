@@ -762,6 +762,13 @@ export function Beranda() {
         )}
       </div>
 
+      <p className="pb-2 pt-1 text-center text-[11px] leading-relaxed text-slate-400">
+        Laksha Tuah Photo Contest ·{' '}
+        <Link to="/public/privasi" className="font-semibold text-brand-600 underline">Kebijakan Privasi</Link>
+        {' '}·{' '}
+        <Link to="/public/syarat" className="font-semibold text-brand-600 underline">Syarat &amp; Ketentuan</Link>
+      </p>
+
       <PackageDetailModal
         pkg={detailPkg}
         open={!!detailPkg}
