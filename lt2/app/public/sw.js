@@ -1,10 +1,27 @@
-const CACHE = 'laksha-tuah-v32'
+const CACHE = 'laksha-tuah-v33'
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-v2.svg']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+      .then(async (cache) => {
+        // Precache JS/CSS entry hasil build (daftar dari
+        // precache-manifest.json yang ditulis Vite) + shell, supaya
+        // kunjungan berikutnya tidak menunggu unduhan bundle. Gagal
+        // membaca manifest tidak boleh menggagalkan install — shell
+        // saja tetap dipasang, aset ter-cache runtime seperti dulu.
+        let assets = []
+        try {
+          const res = await fetch('./precache-manifest.json', { cache: 'no-store' })
+          if (res.ok) {
+            const manifest = await res.json()
+            if (Array.isArray(manifest.files)) {
+              assets = manifest.files.map((file) => './' + file)
+            }
+          }
+        } catch (e) { /* manifest tidak ada — shell saja */ }
+        await cache.addAll(SHELL.concat(assets))
+      })
       .then(() => self.skipWaiting()),
   )
 })
@@ -23,14 +40,24 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return
 
   if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
+    // Stale-while-revalidate (percepatan muat 2026-12-11): index.html
+    // dari cache tampil seketika (splash inline + bundle precache),
+    // salinan segar diambil di latar untuk kunjungan berikutnya.
+    // Bundle ber-hash yang dirujuk index lama tetap ada di cache,
+    // jadi pasangan index+bundle selalu konsisten.
+    const network = fetch(event.request)
+      .then((response) => {
+        if (response.ok) {
           const copy = response.clone()
           caches.open(CACHE).then((cache) => cache.put('./index.html', copy))
-          return response
-        })
-        .catch(() => caches.match('./index.html').then((cached) => cached || caches.match('./'))),
+        }
+        return response
+      })
+      .catch(() => null)
+    event.waitUntil(network)
+    event.respondWith(
+      caches.match('./index.html')
+        .then((cached) => cached || network.then((response) => response || caches.match('./'))),
     )
     return
   }

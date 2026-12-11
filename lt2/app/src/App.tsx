@@ -1,10 +1,11 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { Camera } from 'lucide-react'
 import { StoreProvider, useStore } from './store/store'
 import { isGasSessionValid } from './lib/gas'
 import { ToastProvider } from './components/ui'
+import { RefreshingPill } from './components/StatSkeleton'
 import { Layout, roleHome } from './components/Layout'
 import { Login } from './features/Login'
 import { Beranda } from './features/public/Beranda'
@@ -13,32 +14,36 @@ import { Status } from './features/public/Status'
 import { Galeri } from './features/public/Galeri'
 import { Pemenang } from './features/public/Pemenang'
 import { Testimoni } from './features/public/Testimoni'
-import { Dashboard as AdminDashboard } from './features/admin/Dashboard'
-import { Verifikasi } from './features/admin/Verifikasi'
-import { Manual } from './features/admin/Manual'
-import { AsetPeserta } from './features/admin/AsetPeserta'
-import { AsetPemenang } from './features/admin/AsetPemenang'
-import { AsetSemua } from './features/admin/AsetSemua'
-import { Publikasi } from './features/admin/Publikasi'
-import { Pengiriman } from './features/admin/Pengiriman'
-import { Dashboard as OwnerDashboard } from './features/owner/Dashboard'
-import { Event } from './features/owner/Event'
-import { Hadiah } from './features/owner/Hadiah'
-import { Paket } from './features/owner/Paket'
-import { Pembayaran } from './features/owner/Pembayaran'
-import { Kupon } from './features/owner/Kupon'
-import { Pengumuman } from './features/owner/Pengumuman'
-import { Konten } from './features/owner/Konten'
-import { Template } from './features/owner/Template'
-import { Font } from './features/owner/Font'
-import { Penjurian } from './features/owner/Penjurian'
-import { Histori } from './features/owner/Histori'
-import { Keuangan } from './features/owner/Keuangan'
-import { LaporanKeuangan } from './features/owner/LaporanKeuangan'
-import { Ekspor } from './features/owner/Ekspor'
-import { LaporanUji } from './features/owner/LaporanUji'
-import { Akun } from './features/owner/Akun'
-import { Setup } from './features/owner/Setup'
+
+// Rute Admin/Owner dimuat lazy (percepatan muat 2026-12-11): pengunjung
+// publik tidak lagi mengunduh halaman staf + mesin desain
+// (Fabric/ag-psd/JSZip) di bundle utama.
+const AdminDashboard = lazy(() => import('./features/admin/Dashboard').then((m) => ({ default: m.Dashboard })))
+const Verifikasi = lazy(() => import('./features/admin/Verifikasi').then((m) => ({ default: m.Verifikasi })))
+const Manual = lazy(() => import('./features/admin/Manual').then((m) => ({ default: m.Manual })))
+const AsetPeserta = lazy(() => import('./features/admin/AsetPeserta').then((m) => ({ default: m.AsetPeserta })))
+const AsetPemenang = lazy(() => import('./features/admin/AsetPemenang').then((m) => ({ default: m.AsetPemenang })))
+const AsetSemua = lazy(() => import('./features/admin/AsetSemua').then((m) => ({ default: m.AsetSemua })))
+const Publikasi = lazy(() => import('./features/admin/Publikasi').then((m) => ({ default: m.Publikasi })))
+const Pengiriman = lazy(() => import('./features/admin/Pengiriman').then((m) => ({ default: m.Pengiriman })))
+const OwnerDashboard = lazy(() => import('./features/owner/Dashboard').then((m) => ({ default: m.Dashboard })))
+const Event = lazy(() => import('./features/owner/Event').then((m) => ({ default: m.Event })))
+const Hadiah = lazy(() => import('./features/owner/Hadiah').then((m) => ({ default: m.Hadiah })))
+const Paket = lazy(() => import('./features/owner/Paket').then((m) => ({ default: m.Paket })))
+const Pembayaran = lazy(() => import('./features/owner/Pembayaran').then((m) => ({ default: m.Pembayaran })))
+const Kupon = lazy(() => import('./features/owner/Kupon').then((m) => ({ default: m.Kupon })))
+const Pengumuman = lazy(() => import('./features/owner/Pengumuman').then((m) => ({ default: m.Pengumuman })))
+const Konten = lazy(() => import('./features/owner/Konten').then((m) => ({ default: m.Konten })))
+const Template = lazy(() => import('./features/owner/Template').then((m) => ({ default: m.Template })))
+const Font = lazy(() => import('./features/owner/Font').then((m) => ({ default: m.Font })))
+const Penjurian = lazy(() => import('./features/owner/Penjurian').then((m) => ({ default: m.Penjurian })))
+const Histori = lazy(() => import('./features/owner/Histori').then((m) => ({ default: m.Histori })))
+const Keuangan = lazy(() => import('./features/owner/Keuangan').then((m) => ({ default: m.Keuangan })))
+const LaporanKeuangan = lazy(() => import('./features/owner/LaporanKeuangan').then((m) => ({ default: m.LaporanKeuangan })))
+const Ekspor = lazy(() => import('./features/owner/Ekspor').then((m) => ({ default: m.Ekspor })))
+const LaporanUji = lazy(() => import('./features/owner/LaporanUji').then((m) => ({ default: m.LaporanUji })))
+const Akun = lazy(() => import('./features/owner/Akun').then((m) => ({ default: m.Akun })))
+const Setup = lazy(() => import('./features/owner/Setup').then((m) => ({ default: m.Setup })))
 
 /**
  * Gerbang rute staf (perilaku ASLI live): area Admin/Owner hanya terbuka
@@ -73,9 +78,10 @@ export function RequireStaff({ role, children }: { role: 'ADMIN' | 'OWNER'; chil
 }
 
 /**
- * Gerbang hidrasi GAS level-aplikasi: dalam mode GAS, jangan pernah
- * menampilkan state lokal (seed/cache) sebelum hidrasi pertama selesai —
- * tampilkan layar loading sampai `gasStatus` menjadi `ready`/`error`.
+ * Gerbang hidrasi GAS level-aplikasi: dalam mode GAS, state lokal hanya
+ * boleh tampil sebelum hidrasi selesai bila cache-first layak (penanda
+ * hidrasi sukses cocok dengan sesi — lihat store); selain itu tampilkan
+ * layar loading sampai `gasStatus` menjadi `ready`/`error`.
  * Tanpa ini, Beranda dan halaman publik lain sempat menampilkan data seed
  * lokal sekilas saat load pertama (dulu Event Ke-3 demo; kini seed lokal
  * Event Ke-1 yang bisa berbeda dari data Sheets). Bila hidrasi gagal,
@@ -88,7 +94,7 @@ export function RequireStaff({ role, children }: { role: 'ADMIN' | 'OWNER'; chil
  * GAS/localStorage sudah ditangani StoreProvider.
  */
 export function GasHydrationGate({ children }: { children: ReactNode }) {
-  const { gasEnabled, gasStatus } = useStore()
+  const { gasEnabled, gasStatus, gasRefreshing } = useStore()
   if (gasEnabled && gasStatus === 'loading') {
     // Layar loading PERSIS artefak webapp (client/src/App.tsx):
     // ubin kamera marun + judul + "Memuat data dari server…".
@@ -103,7 +109,30 @@ export function GasHydrationGate({ children }: { children: ReactNode }) {
       </div>
     )
   }
-  return <>{children}</>
+  // Cache-first / hidrasi ulang: halaman tetap tampil, penanda kecil
+  // melayang di bawah (di atas nav bawah) selama data disegarkan di latar.
+  return (
+    <>
+      {children}
+      {gasEnabled && gasRefreshing && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex justify-center">
+          <RefreshingPill />
+        </div>
+      )}
+    </>
+  )
+}
+
+/** Penanda muat chunk rute staf (lazy) — tile kamera yang sama dengan splash. */
+function RouteLoading() {
+  return (
+    <div className="animate-fade flex min-h-[50dvh] flex-col items-center justify-center gap-3 p-6 text-center">
+      <span className="rounded-2xl flex h-16 w-[52px] items-center justify-center bg-brand-700 text-white shadow-[0_14px_28px_-10px_rgba(94,20,46,0.6)]">
+        <Camera size={26} />
+      </span>
+      <p className="text-sm text-slate-500">Memuat halaman…</p>
+    </div>
+  )
 }
 
 function RoleRoutes() {
@@ -122,7 +151,7 @@ function RoleRoutes() {
         <Route path="testimoni" element={<Testimoni />} />
         <Route path="*" element={<Navigate to="beranda" replace />} />
       </Routes></Layout>} />
-      <Route path="/admin/*" element={<RequireStaff role="ADMIN"><Layout><Routes>
+      <Route path="/admin/*" element={<RequireStaff role="ADMIN"><Layout><Suspense fallback={<RouteLoading />}><Routes>
         <Route path="dashboard" element={<AdminDashboard />} />
         <Route path="verifikasi" element={<Verifikasi />} />
         <Route path="manual" element={<Manual />} />
@@ -132,8 +161,8 @@ function RoleRoutes() {
         <Route path="publikasi" element={<Publikasi />} />
         <Route path="pengiriman" element={<Pengiriman />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
-      </Routes></Layout></RequireStaff>} />
-      <Route path="/owner/*" element={<RequireStaff role="OWNER"><Layout><Routes>
+      </Routes></Suspense></Layout></RequireStaff>} />
+      <Route path="/owner/*" element={<RequireStaff role="OWNER"><Layout><Suspense fallback={<RouteLoading />}><Routes>
         <Route path="dashboard" element={<OwnerDashboard />} />
         <Route path="event" element={<Event />} />
         <Route path="hadiah" element={<Hadiah />} />
@@ -153,7 +182,7 @@ function RoleRoutes() {
         <Route path="akun" element={<Akun />} />
         <Route path="setup" element={<Setup />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
-      </Routes></Layout></RequireStaff>} />
+      </Routes></Suspense></Layout></RequireStaff>} />
       <Route path="*" element={<Navigate to={roleHome[role]} replace />} />
     </Routes>
   )

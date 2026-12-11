@@ -4,7 +4,6 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select, useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { certificateLabel, getEvent, isTestEventTitle, padNumber, rupiah, winnerTrophyLabel } from '../../lib/utils'
-import { downloadCertificate } from '../../lib/certificate'
 import { fetchPhotoDataUrl } from '../../lib/gasPhoto'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration, Winner } from '../../types'
@@ -159,6 +158,7 @@ export function Pemenang() {
                       // C3: foto sertifikat di-resolve lewat getPhoto dari
                       // selectedPhotoId — selectedPhotoUrl kosong di GAS.
                       const url = photoUrl || (w.selectedPhotoId ? await fetchPhotoDataUrl(w.selectedPhotoId) ?? undefined : undefined)
+                      const { downloadCertificate } = await import('../../lib/certificate')
                       const ok = await downloadCertificate(state, reg, w.awardTitle, url)
                       toast(ok ? 'E-Sertifikat siap cetak (300 DPI) diunduh.' : 'Template sertifikat belum tersedia.', ok ? 'success' : 'error')
                     }}><Download size={14} /> E-Sertifikat</Button>}

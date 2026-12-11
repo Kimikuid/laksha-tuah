@@ -3273,6 +3273,240 @@ test('Gerbang hidrasi aplikasi: setelah hidrasi selesai konten aplikasi tampil',
 })
 
 
+test('Cache-first: state publik terhidrasi tampil tanpa splash, penanda memperbarui hilang setelah refresh', async () => {
+  const prevStored = memory.get('laksha-tuah-studio-v1')
+  const prevMarker = memory.get('laksha-tuah-hydrated-v1')
+  const cached = demoState()
+  cached.currentRole = 'PUBLIC'
+  cached.currentUser = null
+  cached.sessions = []
+  memory.set('laksha-tuah-studio-v1', JSON.stringify(cached))
+  memory.set('laksha-tuah-hydrated-v1', JSON.stringify({ role: 'PUBLIC', userId: null, at: '2026-12-11T00:00:00.000Z' }))
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  clearGasSession()
+  let resolveFetch: ((v: unknown) => void) | undefined
+  const actions: string[] = []
+  ;(globalThis as unknown as { fetch: unknown }).fetch = (_url: unknown, init: { body?: string }) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    actions.push(String(body.action))
+    return new Promise((resolve) => { resolveFetch = resolve })
+  }
+  const g = globalThis as unknown as Record<string, unknown>
+  const prevWindow = g.window
+  const prevRaf = g.requestAnimationFrame
+  const prevCancelRaf = g.cancelAnimationFrame
+  g.window = {
+    matchMedia: () => ({ matches: true, addListener() {}, removeListener() {} }),
+    setInterval: (fn: (...args: never[]) => void, ms?: number) => setInterval(fn, ms),
+    clearInterval: (id: unknown) => clearInterval(id as never),
+  }
+  g.requestAnimationFrame = (cb: (t: number) => void) => setTimeout(() => cb(Date.now()), 16) as unknown as number
+  g.cancelAnimationFrame = (id: number) => clearTimeout(id)
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let store2: ReturnType<typeof useStore> | undefined
+  const Capture2 = () => { store2 = useStore(); return null }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/public/beranda']}>
+          <StoreProvider><Capture2 /><ToastProvider><GasHydrationGate><Beranda /></GasHydrationGate></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    const during = textOf(r.toJSON())
+    assert.ok(during.includes('Event Ke-3'), 'cache publik harus langsung tampil sebelum hidrasi latar selesai')
+    assert.equal(during.includes('Memuat data dari server'), false, 'cache-first tidak boleh menampilkan splash penuh')
+    assert.ok(during.includes('Memperbarui data'), 'penanda memperbarui harus tampil selama hidrasi latar')
+    assert.deepEqual(actions, ['bootstrap'], 'hidrasi latar harus memakai satu aksi bootstrap')
+    await act(async () => {
+      resolveFetch?.({
+        json: async () => ({
+          ok: true, bootstrapVersion: 1, role: 'PUBLIC',
+          eventDetails: [GAS_GET_EVENT_REPLY],
+          gallery: { items: [] }, testimonials: { items: [] },
+          winners: { announced: false, winners: [] }, announcements: { items: [] },
+          announcedWinners: { events: [], winners: [] },
+        }),
+      })
+      await store2!.gasRefresh()
+    })
+    const after = textOf(r.toJSON())
+    assert.ok(after.includes('Event Ke-1'), 'state harus diganti atomik dengan hasil bootstrap')
+    assert.equal(after.includes('Memperbarui data'), false, 'penanda memperbarui harus hilang setelah hidrasi selesai')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    if (prevWindow === undefined) delete g.window
+    else g.window = prevWindow
+    if (prevRaf === undefined) delete g.requestAnimationFrame
+    else g.requestAnimationFrame = prevRaf
+    if (prevCancelRaf === undefined) delete g.cancelAnimationFrame
+    else g.cancelAnimationFrame = prevCancelRaf
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+    if (prevStored === undefined) memory.delete('laksha-tuah-studio-v1')
+    else memory.set('laksha-tuah-studio-v1', prevStored)
+    if (prevMarker === undefined) memory.delete('laksha-tuah-hydrated-v1')
+    else memory.set('laksha-tuah-hydrated-v1', prevMarker)
+  }
+})
+
+test('Cache-first: cache staf tanpa sesi GAS sah tidak ditampilkan (splash)', async () => {
+  const prevStored = memory.get('laksha-tuah-studio-v1')
+  const prevMarker = memory.get('laksha-tuah-hydrated-v1')
+  const cached = demoState()
+  cached.currentRole = 'OWNER'
+  cached.currentUser = { id: 'usr_owner', name: 'Owner Cache', email: 'owner@laksha.id', role: 'OWNER', isActive: true }
+  cached.sessions = [{ id: 'ses-cache', userId: 'usr_owner', createdAt: '2026-12-11T00:00:00.000Z' } as never]
+  memory.set('laksha-tuah-studio-v1', JSON.stringify(cached))
+  memory.set('laksha-tuah-hydrated-v1', JSON.stringify({ role: 'OWNER', userId: 'usr_owner', at: '2026-12-11T00:00:00.000Z' }))
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  clearGasSession()
+  ;(globalThis as unknown as { fetch: unknown }).fetch = () => new Promise(() => {})
+  const textOf = (node: any): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && typeof node === 'object' && 'children' in node) return textOf((node as any).children)
+    if (node && typeof node === 'object' && 'props' in node) return textOf(node.props.children)
+    return ''
+  }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/public/beranda']}>
+          <StoreProvider><ToastProvider><GasHydrationGate><Beranda /></GasHydrationGate></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+    })
+    const text = textOf(r.toJSON())
+    assert.ok(text.includes('Memuat data dari server'), 'cache staf tanpa sesi sah harus jatuh ke splash')
+    assert.equal(text.includes('Event Ke-3'), false, 'isi cache staf tidak boleh tampil ke publik')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+    if (prevStored === undefined) memory.delete('laksha-tuah-studio-v1')
+    else memory.set('laksha-tuah-studio-v1', prevStored)
+    if (prevMarker === undefined) memory.delete('laksha-tuah-hydrated-v1')
+    else memory.set('laksha-tuah-hydrated-v1', prevMarker)
+  }
+})
+
+test('loadGasState: bootstrap publik satu panggilan; bootstrap gagal fallback hidrasi lama paralel', async () => {
+  const actions: string[] = []
+  const bootstrap = {
+    ok: true, bootstrapVersion: 1, role: 'PUBLIC',
+    eventDetails: [GAS_GET_EVENT_REPLY],
+    gallery: { items: [] }, testimonials: { items: [] },
+    winners: { announced: false, winners: [] }, announcements: { items: [] },
+    announcedWinners: { events: [], winners: [] },
+  }
+  const first = withMockGasFetchByAction({
+    bootstrap: () => { actions.push('bootstrap'); return bootstrap },
+    getEvent: () => { actions.push('getEvent'); return GAS_GET_EVENT_REPLY },
+  }, false)
+  try {
+    const h = await loadGasState(null)
+    assert.equal(h.patch.events?.[0]?.id, 1)
+    assert.deepEqual(actions, ['bootstrap'], 'bootstrap sukses tidak boleh memanggil aksi hidrasi lama')
+  } finally {
+    first.restore()
+  }
+
+  // Fallback staf: bootstrap backend lama menolak, lalu getEvent dan
+  // listRegistrations per event harus START bersamaan (paralel), bukan serial.
+  const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
+  const prevUrl = proc?.env?.VITE_GAS_API_URL
+  const prevToken = proc?.env?.VITE_GAS_API_TOKEN
+  const prevFetch = (globalThis as unknown as { fetch?: unknown }).fetch
+  if (proc?.env) {
+    proc.env.VITE_GAS_API_URL = 'https://script.google.com/macros/s/UJI/exec'
+    proc.env.VITE_GAS_API_TOKEN = 'TOKEN-UJI'
+  }
+  setGasSession('SES-UJI')
+  const ev2 = { ...GAS_GET_EVENT_REPLY.event, id: 2, eventNumber: 2, title: 'Event Ke-2', status: 'ANNOUNCED' }
+  const started: string[] = []
+  const resolvers = new Map<string, (v: unknown) => void>()
+  const deferred = (key: string) => new Promise((resolve) => { resolvers.set(key, resolve) })
+  ;(globalThis as unknown as { fetch: unknown }).fetch = async (_url: unknown, init: { body?: string }) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    const action = String(body.action)
+    if (action === 'bootstrap') return { json: async () => ({ ok: false, error: 'Aksi tidak dikenal: bootstrap' }) }
+    if (action === 'listTable' && body.table === 'Events') return { json: async () => ({ ok: true, items: [GAS_GET_EVENT_REPLY.event, ev2] }) }
+    if (action === 'getEvent') {
+      const key = `getEvent:${String(body.eventId)}`
+      started.push(key)
+      return deferred(key)
+    }
+    if (action === 'listRegistrations') {
+      const key = `listRegistrations:${String(body.eventId)}`
+      started.push(key)
+      return deferred(key)
+    }
+    return { json: async () => ({ ok: true, items: [], winners: [], announced: false, events: [] }) }
+  }
+  try {
+    const pending = loadGasState('ADMIN')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.deepEqual(started, ['getEvent:1', 'getEvent:2'], 'getEvent per event harus paralel')
+    resolvers.get('getEvent:1')?.({ json: async () => GAS_GET_EVENT_REPLY })
+    resolvers.get('getEvent:2')?.({ json: async () => ({ ...GAS_GET_EVENT_REPLY, event: ev2 }) })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.deepEqual(
+      started.filter((s) => s.startsWith('listRegistrations')),
+      ['listRegistrations:1', 'listRegistrations:2'],
+      'listRegistrations per event harus paralel',
+    )
+    resolvers.get('listRegistrations:1')?.({ json: async () => ({ ok: true, items: [] }) })
+    resolvers.get('listRegistrations:2')?.({ json: async () => ({ ok: true, items: [] }) })
+    const h = await pending
+    assert.equal(h.patch.events?.length, 2, 'fallback hidrasi lama harus tetap menghasilkan state')
+  } finally {
+    if (proc?.env) {
+      if (prevUrl === undefined) delete proc.env.VITE_GAS_API_URL
+      else proc.env.VITE_GAS_API_URL = prevUrl
+      if (prevToken === undefined) delete proc.env.VITE_GAS_API_TOKEN
+      else proc.env.VITE_GAS_API_TOKEN = prevToken
+    }
+    ;(globalThis as unknown as { fetch: unknown }).fetch = prevFetch
+    clearGasSession()
+  }
+})
+
 test('REGRESI Beranda blank: cache lama tanpa kunci faqs + hidrasi GAS tetap merender Beranda (5 FAQ GAS)', async () => {
   // Simulasi cache HP user era ccab4ea: state seed live TANPA kunci `faqs`
   // (hanya `faqItems`); di main 722811b Beranda throw "Cannot read
@@ -7178,11 +7412,15 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v32'), 'CACHE sw.js belum naik ke v32')
+  assert.ok(sw.includes('laksha-tuah-v33'), 'CACHE sw.js belum naik ke v33')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
   assert.ok(sw.includes('/fonts/'), 'sw.js tidak punya cabang khusus font (network-first /fonts/)')
+  // Percepatan muat: precache JS/CSS entry dari manifest build +
+  // navigasi stale-while-revalidate.
+  assert.ok(sw.includes('precache-manifest.json'), 'sw.js tidak precache aset entry dari manifest build')
+  assert.ok(sw.includes("caches.match('./index.html')"), 'navigasi SWR: index cache harus disajikan dulu')
 })
 
 test('templateHasMaster: master bawaan dihitung siap walau tanpa photopea', () => {
@@ -8954,6 +9192,9 @@ test('Daftar (mode GAS): setelah hidrasi, wizard menampilkan 5 paket Event Ke-1 
 })
 
 test('Daftar (mode GAS): selama hidrasi berjalan tampil layar loading, bukan seed Event Ke-3', async () => {
+  // Kunjungan pertama: tanpa penanda cache-first, splash/loading wajib.
+  memory.delete('laksha-tuah-hydrated-v1')
+  clearGasSession()
   const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
   const prevUrl = proc?.env?.VITE_GAS_API_URL
   const prevToken = proc?.env?.VITE_GAS_API_TOKEN
@@ -9002,6 +9243,7 @@ test('Daftar (mode GAS): bila hidrasi gagal tampil layar error dengan tombol cob
   // tertinggal (mempengaruhi cabang loadGasState) dan kembalikan state ke
   // seed demo sebelum mount, agar provider baru mulai dari keadaan bersih.
   clearGasSession()
+  memory.delete('laksha-tuah-hydrated-v1')
   reset2()
   const proc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process
   const prevUrl = proc?.env?.VITE_GAS_API_URL

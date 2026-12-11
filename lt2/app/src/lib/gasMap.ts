@@ -1029,30 +1029,27 @@ interface GasEventDetail {
 }
 
 /**
- * Muat seluruh state dari GAS.
- * @param role peran staf yang sedang masuk (null/undefined = publik) —
- *   MA-1/OM-36: tabel OWNER-only (Users, CostItems, Coupons) HANYA
- *   dimuat bila role === 'OWNER'; Admin yang memanggil listTable
- *   OWNER-only ditolak server dan menggagalkan seluruh hidrasi.
+ * Sumber data hidrasi yang sudah diambil dari GAS — bentuk yang sama
+ * untuk aksi bootstrap satu panggilan maupun jalur lama banyak panggilan,
+ * supaya pemetaan ke state lokal hanya ada SATU (tidak bisa beda hasil).
  */
-export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<GasHydration> {
-  // Peta id Sheet dibangun ulang dari nol setiap hydrate supaya entri
-  // baris yang sudah dihapus di Sheet tidak tertinggal dan mirror tidak
-  // menargetkan id basi.
-  gasIdByTable.clear()
-  const hasSession = !!getGasSession()
-  // Staf: semua event lewat listTable; publik: hanya event OPEN (getEvent).
-  const eventRows: GasRow[] = hasSession
-    ? (await gas<{ items: GasRow[] }>('listTable', { table: 'Events' }, { withSession: true })).items ?? []
-    : []
-  const detailRows: GasEventDetail[] = []
-  if (eventRows.length > 0) {
-    for (const evRow of eventRows) {
-      detailRows.push(await gas<GasEventDetail>('getEvent', { eventId: toNum(evRow.id) }))
-    }
-  } else {
-    detailRows.push(await gas<GasEventDetail>('getEvent', {}))
-  }
+interface HydrationSource {
+  hasSession: boolean
+  eventDetails: GasEventDetail[]
+  gallery: { items?: GasRow[] }
+  testimonials: { items?: GasRow[] }
+  winners: { winners?: GasRow[]; announced?: boolean }
+  announcements: { items?: GasRow[] }
+  announcedWinners: { events?: GasRow[]; winners?: GasRow[] } | null
+  /** Item pendaftaran lengkap staf; null = bentuk tak terduga (baseline dipertahankan). */
+  staffRegistrations: GasRow[] | null
+  staffTables: Record<string, GasRow[] | undefined> | null
+  ownerTables: Record<string, GasRow[] | undefined> | null
+}
+
+function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null): GasHydration {
+  const hasSession = source.hasSession
+  const detailRows = source.eventDetails
 
   const events: ContestEvent[] = []
   const catalogPackages: CatalogPackage[] = []
@@ -1104,12 +1101,10 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
   // Bila GAS sudah berisi slide, yang dipakai tetap data GAS.
   if (homeSlides.length === 0 && eventId > 0) homeSlides.push(...makeHomeSlides(eventId))
 
-  const [gallery, listTestimonialsRes, winnersRes, listAnnouncementsRes] = await Promise.all([
-    gas<{ items: GasRow[] }>('listGallery', { eventId }),
-    gas<{ items: GasRow[] }>('listTestimonials', { eventId }),
-    gas<{ winners: GasRow[]; announced: boolean }>('listWinners', { eventId }),
-    gas<{ items: GasRow[] }>('listAnnouncements', { eventId }),
-  ])
+  const gallery = source.gallery
+  const listTestimonialsRes = source.testimonials
+  const winnersRes = source.winners
+  const listAnnouncementsRes = source.announcements
   // Baseline publik (hanya APPROVED / aktif / terlihat). Staf di bawah
   // menimpa ketiganya dengan isi listTable lengkap bila sesi staf ada.
   let testimonials = (listTestimonialsRes.items ?? []).map(mapGasTestimonialToLocal)
@@ -1127,9 +1122,9 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
   // tanpa sesi staf melihat halaman Pemenang kosong. Muat pemenang semua
   // event yang sudah diumumkan lewat aksi publik dan gabung ke state
   // (event + pemenang; dedupe terhadap baseline di atas).
-  if (!hasSession) {
-    try {
-      const ann = await gas<{ events: GasRow[]; winners: GasRow[] }>('listAnnouncedWinners', {})
+  if (!hasSession && source.announcedWinners) {
+    const ann = source.announcedWinners
+    {
       // Review 2026-12-10: event TEST yang sudah diumumkan (judul TEST)
       // TIDAK boleh masuk state publik — pemenang/judulnya bukan data
       // publik. Hanya event non-TEST yang digabung ke state.
@@ -1150,9 +1145,6 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
           knownWinnerIds.add(mapped.id)
         }
       }
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.warn('[gas] gagal memuat pemenang yang sudah diumumkan, memakai baseline publik:', e)
     }
   }
   let staffUsers: StaffUser[] = []
@@ -1163,35 +1155,24 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
     // Pendaftaran lengkap per event (listRegistrations menyaring per event).
     // Bila jawabannya tidak membawa `items` (bentuk tak terduga / mock),
     // baseline galeri publik dipertahankan — jangan timpa dengan kosong.
-    const allRegs: Registration[] = []
-    let regsShapeOk = true
-    for (const ev of events) {
-      const regs = await gas<{ items: GasRow[] }>(
-        'listRegistrations',
-        { eventId: ev.id },
-        { withSession: true },
+    if (Array.isArray(source.staffRegistrations)) {
+      registrations = source.staffRegistrations.map((r) =>
+        mapGasRegistrationToLocal(r, (r.photos as GasRow[] | undefined) ?? [], packageIdMap),
       )
-      if (!Array.isArray(regs.items)) { regsShapeOk = false; break }
-      for (const r of regs.items) {
-        allRegs.push(mapGasRegistrationToLocal(r, (r.photos as GasRow[] | undefined) ?? [], packageIdMap))
-      }
     }
-    if (regsShapeOk) registrations = allRegs
     // Tabel staf lengkap (semua status — termasuk slide tersembunyi,
     // testimoni PENDING, pengumuman/FAQ tidak aktif) — OC-9/OC-10/
     // OC-12/OC-13: lewat listTable, bukan aksi publik yang menyaring.
     // Templates ikut (A2). Kegagalan satu tabel di sini tidak boleh
     // meruntuhkan hidrasi — baseline publik di atas tetap dipakai; begitu
     // pula jawaban tanpa `items` (bentuk tak terduga) tidak menimpa baseline.
-    try {
-      const [winRows, slideRows, testiRows, annRows, faqRows, templateRows] = await Promise.all([
-        gas<{ items: GasRow[] }>('listTable', { table: 'Winners' }, { withSession: true }),
-        gas<{ items: GasRow[] }>('listTable', { table: 'HomeSlides' }, { withSession: true }),
-        gas<{ items: GasRow[] }>('listTable', { table: 'Testimonials' }, { withSession: true }),
-        gas<{ items: GasRow[] }>('listTable', { table: 'Announcements' }, { withSession: true }),
-        gas<{ items: GasRow[] }>('listTable', { table: 'FaqItems' }, { withSession: true }),
-        gas<{ items: GasRow[] }>('listTable', { table: 'Templates' }, { withSession: true }),
-      ])
+    if (source.staffTables) {
+      const winRows = { items: source.staffTables.Winners }
+      const slideRows = { items: source.staffTables.HomeSlides }
+      const testiRows = { items: source.staffTables.Testimonials }
+      const annRows = { items: source.staffTables.Announcements }
+      const faqRows = { items: source.staffTables.FaqItems }
+      const templateRows = { items: source.staffTables.Templates }
       if (Array.isArray(winRows.items)) {
         // Uji live 2026-12-05: baris Winners mentah tidak membawa nama/
         // nomor — gabung dari pendaftaran lengkap staf (allRegs) supaya
@@ -1220,20 +1201,15 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
         const mine = gasTemplates.filter((t) => t.eventId === ev.id)
         if (mine.length > 0) ev.templates = mine
       }
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.warn('[gas] gagal memuat tabel staf lengkap, memakai baseline publik:', e)
     }
     // MA-1/OM-36 — RBAC hidrasi: tabel OWNER-only (Users, CostItems,
     // Coupons) HANYA dimuat bila peran yang masuk adalah OWNER. Admin
     // yang memanggil listTable OWNER-only ditolak server dan menggagalkan
     // seluruh hidrasi — karena itu jangan pernah dipanggil untuk Admin.
-    if (role === 'OWNER') {
-      const [userRows, costRows, couponRows] = await Promise.all([
-        gas<{ items: GasRow[] }>('listTable', { table: 'Users' }, { withSession: true }),
-        gas<{ items: GasRow[] }>('listTable', { table: 'CostItems' }, { withSession: true }),
-        gas<{ items: GasRow[] }>('listTable', { table: 'Coupons' }, { withSession: true }),
-      ])
+    if (role === 'OWNER' && source.ownerTables) {
+      const userRows = { items: source.ownerTables.Users }
+      const costRows = { items: source.ownerTables.CostItems }
+      const couponRows = { items: source.ownerTables.Coupons }
       staffUsers = (userRows.items ?? []).map(mapGasStaffUserToLocal)
       costItems = (costRows.items ?? []).map(mapGasCostItemToLocal)
       eventCoupons = (couponRows.items ?? []).map(mapGasCouponToLocal)
@@ -1282,6 +1258,173 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
       coupons: [],
       activeEventId: eventId,
     },
+  }
+}
+
+/** Jalur hidrasi lama (banyak panggilan) — fallback bila backend belum
+ *  punya aksi bootstrap. Loop per-event diparalelkan (percepatan muat
+ *  2026-12-11): getEvent dan listRegistrations semua event start
+ *  bersamaan, urutan hasil tetap urutan event. */
+async function loadGasStateLegacy(
+  role: 'OWNER' | 'ADMIN' | null | undefined,
+  hasSession: boolean,
+): Promise<GasHydration> {
+  // Staf: semua event lewat listTable; publik: hanya event OPEN (getEvent).
+  const eventRows: GasRow[] = hasSession
+    ? (await gas<{ items: GasRow[] }>('listTable', { table: 'Events' }, { withSession: true })).items ?? []
+    : []
+  const detailRows: GasEventDetail[] = eventRows.length > 0
+    ? await Promise.all(eventRows.map((evRow) => gas<GasEventDetail>('getEvent', { eventId: toNum(evRow.id) })))
+    : [await gas<GasEventDetail>('getEvent', {})]
+  const openDetail = detailRows.find((d) => d.event?.status === 'OPEN') ?? detailRows[0]
+  const eventId = toNum(openDetail?.event?.id)
+  const [gallery, testimonials, winners, announcements] = await Promise.all([
+    gas<{ items: GasRow[] }>('listGallery', { eventId }),
+    gas<{ items: GasRow[] }>('listTestimonials', { eventId }),
+    gas<{ winners: GasRow[]; announced: boolean }>('listWinners', { eventId }),
+    gas<{ items: GasRow[] }>('listAnnouncements', { eventId }),
+  ])
+  let announcedWinners: HydrationSource['announcedWinners'] = null
+  if (!hasSession) {
+    try {
+      announcedWinners = await gas<{ events: GasRow[]; winners: GasRow[] }>('listAnnouncedWinners', {})
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.warn('[gas] gagal memuat pemenang yang sudah diumumkan, memakai baseline publik:', e)
+    }
+  }
+  let staffRegistrations: GasRow[] | null = null
+  let staffTables: HydrationSource['staffTables'] = null
+  let ownerTables: HydrationSource['ownerTables'] = null
+  if (hasSession) {
+    const perEvent = await Promise.all(detailRows.map((d) =>
+      gas<{ items: GasRow[] }>('listRegistrations', { eventId: toNum(d.event.id) }, { withSession: true }),
+    ))
+    // Bila ada jawaban tanpa `items` (bentuk tak terduga / mock), baseline
+    // galeri publik dipertahankan — jangan timpa dengan kosong.
+    if (perEvent.every((r) => Array.isArray(r.items))) {
+      staffRegistrations = perEvent.flatMap((r) => r.items ?? [])
+    }
+    try {
+      const [winRows, slideRows, testiRows, annRows, faqRows, templateRows] = await Promise.all([
+        gas<{ items: GasRow[] }>('listTable', { table: 'Winners' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'HomeSlides' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'Testimonials' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'Announcements' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'FaqItems' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'Templates' }, { withSession: true }),
+      ])
+      staffTables = {
+        Winners: winRows.items, HomeSlides: slideRows.items, Testimonials: testiRows.items,
+        Announcements: annRows.items, FaqItems: faqRows.items, Templates: templateRows.items,
+      }
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.warn('[gas] gagal memuat tabel staf lengkap, memakai baseline publik:', e)
+    }
+    // MA-1/OM-36 — RBAC hidrasi: tabel OWNER-only HANYA dimuat bila peran
+    // yang masuk OWNER (Admin ditolak server dan menggagalkan hidrasi).
+    if (role === 'OWNER') {
+      const [userRows, costRows, couponRows] = await Promise.all([
+        gas<{ items: GasRow[] }>('listTable', { table: 'Users' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'CostItems' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'Coupons' }, { withSession: true }),
+      ])
+      ownerTables = { Users: userRows.items, CostItems: costRows.items, Coupons: couponRows.items }
+    }
+  }
+  return buildHydration({
+    hasSession, eventDetails: detailRows, gallery, testimonials, winners, announcements,
+    announcedWinners, staffRegistrations, staffTables, ownerTables,
+  }, role)
+}
+
+interface GasBootstrapReply {
+  bootstrapVersion?: number
+  role?: string
+  eventDetails?: GasEventDetail[]
+  gallery?: { items?: GasRow[] }
+  testimonials?: { items?: GasRow[] }
+  winners?: { winners?: GasRow[]; announced?: boolean }
+  announcements?: { items?: GasRow[] }
+  announcedWinners?: { events?: GasRow[]; winners?: GasRow[] }
+  staff?: { registrations?: GasRow[]; tables?: Record<string, GasRow[]> }
+  ownerTables?: Record<string, GasRow[]>
+}
+
+/** Satu panggilan bootstrap (backend baru). Bentuk/peran jawaban divalidasi
+ *  ketat: peran harus sama persis dengan sesi yang dikirim — jawaban
+ *  publik untuk sesi staf (atau sebaliknya) ditolak, bukan diterima
+ *  diam-diam, supaya data staf tidak pernah tampil/sembunyi salah peran. */
+async function loadGasStateBootstrap(
+  role: 'OWNER' | 'ADMIN' | null | undefined,
+  hasSession: boolean,
+): Promise<GasHydration> {
+  const reply = await gas<GasBootstrapReply>('bootstrap', {}, { withSession: hasSession })
+  const expectedRole = hasSession ? role : 'PUBLIC'
+  if (!reply || reply.bootstrapVersion !== 1 || reply.role !== expectedRole) {
+    throw new Error('Bootstrap GAS tidak dikenal / peran tidak cocok.')
+  }
+  if (!Array.isArray(reply.eventDetails) || reply.eventDetails.length === 0 ||
+      reply.eventDetails.some((d) => !d || !d.event || d.event.id === undefined)) {
+    throw new Error('Bootstrap GAS tanpa detail event.')
+  }
+  if (!Array.isArray(reply.gallery?.items) || !Array.isArray(reply.testimonials?.items) ||
+      !Array.isArray(reply.winners?.winners) || !Array.isArray(reply.announcements?.items)) {
+    throw new Error('Bootstrap GAS tanpa baseline publik.')
+  }
+  let staffRegistrations: GasRow[] | null = null
+  let staffTables: HydrationSource['staffTables'] = null
+  let ownerTables: HydrationSource['ownerTables'] = null
+  if (hasSession) {
+    if (!Array.isArray(reply.staff?.registrations) || !reply.staff?.tables) {
+      throw new Error('Bootstrap GAS staf tidak lengkap.')
+    }
+    staffRegistrations = reply.staff.registrations
+    staffTables = reply.staff.tables
+    if (role === 'OWNER') {
+      if (!reply.ownerTables || !Array.isArray(reply.ownerTables.Users)) {
+        throw new Error('Bootstrap GAS Owner tidak lengkap.')
+      }
+      ownerTables = reply.ownerTables
+    }
+  }
+  return buildHydration({
+    hasSession,
+    eventDetails: reply.eventDetails,
+    gallery: reply.gallery,
+    testimonials: reply.testimonials,
+    winners: reply.winners,
+    announcements: reply.announcements,
+    announcedWinners: hasSession ? null : (reply.announcedWinners ?? null),
+    staffRegistrations, staffTables, ownerTables,
+  }, role)
+}
+
+/**
+ * Muat seluruh state dari GAS — bootstrap satu panggilan dulu; bila aksi
+ * belum ada / gagal (backend lama), fallback ke jalur hidrasi lama yang
+ * sudah diparalelkan, jadi frontend aman di-deploy sebelum backend.
+ * Pengecualian: sesi kedaluwarsa/tidak aktif TIDAK fallback (jalur lama
+ * akan gagal sama dan hanya memperlambat pesan login ulang).
+ * @param role peran staf yang sedang masuk (null/undefined = publik) —
+ *   MA-1/OM-36: tabel OWNER-only (Users, CostItems, Coupons) HANYA
+ *   dimuat bila role === 'OWNER'.
+ */
+export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<GasHydration> {
+  // Peta id Sheet dibangun ulang dari nol setiap hydrate supaya entri
+  // baris yang sudah dihapus di Sheet tidak tertinggal dan mirror tidak
+  // menargetkan id basi.
+  gasIdByTable.clear()
+  const hasSession = !!getGasSession()
+  try {
+    return await loadGasStateBootstrap(role, hasSession)
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    if (/sesi|kedaluwarsa|tidak aktif/i.test(message)) throw e
+    // eslint-disable-next-line no-console
+    console.warn('[gas] bootstrap gagal, fallback hidrasi lama:', e)
+    return loadGasStateLegacy(role, hasSession)
   }
 }
 

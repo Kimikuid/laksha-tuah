@@ -8,7 +8,7 @@ import type {
 import { createSeedState, makeCatalogPackages, makePackages, makeTemplates } from '../data/seed'
 import { buildBackupJson, buildSectionCsv, type ExportSection } from '../lib/exportData'
 import { hashPassword, hashRecoveryCode, randomPassword, randomRecoveryCode, randomSalt, verifyPassword } from '../lib/hash'
-import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, getGasSession, getTestimonialLink as getTestimonialLinkOnGas, isGasEnabled, isInstagramPostUrl, normalizePostUrl, regenerateTestimonialToken as regenerateTestimonialTokenOnGas, resolveTestimonialToken as resolveTestimonialTokenOnGas, setGasSession } from '../lib/gas'
+import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, getGasSession, getGasSessionExpiry, getTestimonialLink as getTestimonialLinkOnGas, isGasEnabled, isInstagramPostUrl, normalizePostUrl, regenerateTestimonialToken as regenerateTestimonialTokenOnGas, resolveTestimonialToken as resolveTestimonialTokenOnGas, setGasSession } from '../lib/gas'
 import {
   announcementToGasRow, applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap,
   catalogPackageCode, catalogPackageToGasRow, costItemToGasRow, createGasRow, eventCouponToGasRow, eventToGasRow,
@@ -20,7 +20,6 @@ import {
 import { deleteArtwork, removeGeneratedDesignMeta, saveArtwork } from '../lib/assetStore'
 import { readAssetAuditLog } from '../lib/assetAudit'
 import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KEY, type SetupProgress, type SetupServerFacts } from '../lib/setupWizard'
-import { autoGenerateParticipantFrame, autoGenerateWinnerPoster } from '../lib/autoGenerate'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
@@ -569,6 +568,63 @@ const loadState = (): AppState => {
   return createSeedState()
 }
 
+/**
+ * Penanda cache-first (percepatan muat 2026-12-11): state localStorage
+ * ditulis pada SETIAP perubahan (termasuk seed kunjungan pertama), jadi
+ * keberadaannya saja tidak membuktikan hidrasi GAS pernah sukses.
+ * Penanda ini hanya ditulis setelah hidrasi GAS berhasil, lengkap dengan
+ * peran + id pengguna saat itu. Render langsung dari cache HANYA bila
+ * penanda cocok persis dengan sesi saat ini:
+ *  - publik: penanda PUBLIC + tidak ada token sesi sama sekali + state
+ *    publik tanpa pengguna;
+ *  - staf: penanda peran staf + token sesi dengan expiry tercatat yang
+ *    belum lewat + pengguna/sesi lokal yang sama persis.
+ * Ragu sedikit saja → tidak layak → splash penuh seperti dulu. Dengan
+ * begitu data staf tidak pernah tampil ke publik/sesi kedaluwarsa.
+ */
+const HYDRATED_MARKER_KEY = 'laksha-tuah-hydrated-v1'
+interface HydratedMarker { role: 'PUBLIC' | 'ADMIN' | 'OWNER'; userId: string | null; at: string }
+
+const readHydratedMarker = (): HydratedMarker | null => {
+  try {
+    const raw = localStorage.getItem(HYDRATED_MARKER_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<HydratedMarker>
+    if (parsed.role !== 'PUBLIC' && parsed.role !== 'ADMIN' && parsed.role !== 'OWNER') return null
+    return { role: parsed.role, userId: parsed.userId ?? null, at: String(parsed.at ?? '') }
+  } catch {
+    return null
+  }
+}
+
+const writeHydratedMarker = (role: 'PUBLIC' | 'ADMIN' | 'OWNER', userId: string | null): void => {
+  try {
+    const marker: HydratedMarker = { role, userId, at: new Date().toISOString() }
+    localStorage.setItem(HYDRATED_MARKER_KEY, JSON.stringify(marker))
+  } catch {
+    // Penyimpanan tidak tersedia — kunjungan berikutnya splash lagi.
+  }
+}
+
+const clearHydratedMarker = (): void => {
+  try { localStorage.removeItem(HYDRATED_MARKER_KEY) } catch { /* abaikan */ }
+}
+
+const cacheFirstEligible = (state: AppState): boolean => {
+  if (!isGasEnabled()) return false
+  const marker = readHydratedMarker()
+  if (!marker) return false
+  if (marker.role === 'PUBLIC') {
+    return !getGasSession() && state.currentRole === 'PUBLIC' && !state.currentUser
+  }
+  const expiry = getGasSessionExpiry()
+  return !!getGasSession() && !!expiry && new Date(expiry).getTime() > Date.now() &&
+    state.currentRole === marker.role &&
+    state.currentUser?.id === marker.userId &&
+    state.currentUser?.role === marker.role &&
+    (state.sessions ?? []).some((ses) => ses.userId === marker.userId)
+}
+
 const audit = (s: AppState, action: string, detail: string): AuditEntry[] => [
   ...s.auditLog,
   { id: uid('log'), at: new Date().toISOString(), actor: s.currentUser?.name ?? 'Sistem', action, detail },
@@ -723,19 +779,31 @@ const toStatusLookupResult = (
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<AppState>(loadState)
+  // Cache-first: state awal + kelayakannya dihitung SEKALI. Bila layak,
+  // aplikasi langsung tampil dari cache (gasStatus 'ready' + penanda
+  // memperbarui) dan hidrasi GAS menyusul di latar; bila tidak, splash
+  // penuh seperti dulu sampai hidrasi pertama selesai.
+  const [initial] = useState(() => {
+    const loaded = loadState()
+    return { state: loaded, cacheFirst: cacheFirstEligible(loaded) }
+  })
+  const [state, setState] = useState<AppState>(initial.state)
   const [storageError, setStorageError] = useState('')
   // --- Backend Google Apps Script (opsional) ---
-  const [gasStatus, setGasStatus] = useState<'off' | 'loading' | 'ready' | 'error'>(isGasEnabled() ? 'loading' : 'off')
+  const [gasStatus, setGasStatus] = useState<'off' | 'loading' | 'ready' | 'error'>(
+    !isGasEnabled() ? 'off' : initial.cacheFirst ? 'ready' : 'loading',
+  )
   const [gasError, setGasError] = useState('')
   /** Hidrasi pertama sudah selesai (sukses) — refresh berikutnya tidak
    *  lagi memakai `gasStatus='loading'` (yang membuat GasHydrationGate
-   *  melepas seluruh halaman + animasi angka mulai dari 0). */
-  const hydratedOnceRef = useRef(false)
+   *  melepas seluruh halaman + animasi angka mulai dari 0). Cache-first
+   *  dihitung sudah terhidrasi: kegagalan hidrasi latar tidak boleh
+   *  mengosongkan layar yang sudah tampil dari cache. */
+  const hydratedOnceRef = useRef(initial.cacheFirst)
   /** Hidrasi yang sedang berjalan — panggilan gasRefresh bersamaan
    *  (mount + login) digabung ke janji yang sama, bukan dua hidrasi. */
   const gasRefreshInflightRef = useRef<Promise<void> | null>(null)
-  const [gasRefreshing, setGasRefreshing] = useState(false)
+  const [gasRefreshing, setGasRefreshing] = useState(initial.cacheFirst)
   // --- Wizard Setup Owner (2026-12-11) ---
   /** Progres wizard: mode lokal dibaca langsung dari localStorage (sinkron);
    *  mode GAS dimuat dari server lewat refreshSetupState (null = belum dimuat). */
@@ -830,9 +898,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return next
         })
         hydratedOnceRef.current = true
+        // Penanda cache-first: hanya hidrasi sukses yang boleh menulisnya,
+        // dengan peran persis yang baru dimuat dari server.
+        writeHydratedMarker(role ?? 'PUBLIC', role ? (state.currentUser?.id ?? null) : null)
         setGasStatus('ready')
         setGasError('')
       } catch (e) {
+        const message = e instanceof Error ? e.message : ''
+        if (/sesi|kedaluwarsa|tidak aktif/i.test(message) && getGasSession()) {
+          // Sesi ditolak server (dicabut/kedaluwarsa di server walau expiry
+          // lokal belum lewat): data staf dari cache TIDAK boleh tetap
+          // tampil. Bersihkan sesi + penanda dan turunkan state ke irisan
+          // publik; RequireStaff melempar rute staf ke login.
+          clearGasSession()
+          clearHydratedMarker()
+          setState((s) => ({
+            ...s,
+            currentRole: 'PUBLIC',
+            currentUser: null,
+            sessions: [],
+            registrations: s.registrations
+              .filter((r) => r.status === 'PUBLISHED' || r.status === 'JUDGED' || r.status === 'FULFILLED')
+              .map((r) => ({ ...r, whatsappNumber: '', birthDate: '', domicile: '', instagramHandle: '', paymentProofUrl: '', paymentProofPhotoId: undefined })),
+            winners: s.winners.map((w) => ({ ...w, shippingAddress: '', recipientName: undefined, recipientPhone: undefined, testimonialToken: undefined, postalCode: undefined, addressLine: undefined, districtCity: undefined, paymentAccount: '', trackingNumber: '' })),
+            testimonials: s.testimonials.filter((t) => t.status === 'APPROVED'),
+            costItems: [],
+            eventCoupons: [],
+            staffUsers: [],
+            users: [],
+          }))
+          setGasStatus('error')
+          setGasError(message)
+          return
+        }
         // Gagal hidrasi ULANG: angka lama (server, terakhir terverifikasi)
         // dipertahankan — jangan turunkan ke 'error'/'loading' karena itu
         // melepas halaman atau menampilkan layar error atas data yang
@@ -851,7 +949,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     })()
     gasRefreshInflightRef.current = run
     return run
-  }, [state.currentRole])
+  }, [state.currentRole, state.currentUser?.id])
 
   // Saat mode GAS aktif: sekali saat mount, ganti state lokal (seed/cache)
   // dengan data server — GAS adalah sumber kebenaran untuk slice yang ada
@@ -1350,15 +1448,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     actor: snapshot.currentUser?.name ?? snapshot.currentUser?.email ?? 'staf',
   })
 
-  /** Pemicu frame peserta — dipanggil setelah markPosted berhasil. */
+  /** Pemicu frame peserta — dipanggil setelah markPosted berhasil.
+   *  Mesin desain (Fabric/ag-psd/JSZip) dimuat dinamis supaya tidak ikut
+   *  bundle utama publik (percepatan muat 2026-12-11). */
   const triggerAutoGenerateParticipantFrame = (snapshot: AppState, registrationId: string) => {
-    void autoGenerateParticipantFrame(snapshot, registrationId, autoGenerateDeps(snapshot))
+    void import('../lib/autoGenerate')
+      .then((m) => m.autoGenerateParticipantFrame(snapshot, registrationId, autoGenerateDeps(snapshot)))
+      .catch(() => applyAutoGenerateJob({
+        key: `frame:${registrationId}`, templateType: 'PARTICIPANT_FRAME', status: 'failed',
+        message: 'Mesin desain gagal dimuat. Coba generate manual dari menu Aset.',
+        updatedAt: new Date().toISOString(),
+      }))
   }
 
   /** Pemicu poster pemenang — dipanggil setelah pemenang ditetapkan. */
   const triggerAutoGenerateWinnerPosters = (snapshot: AppState, winners: Winner[]) => {
     for (const w of winners) {
-      void autoGenerateWinnerPoster(snapshot, w, autoGenerateDeps(snapshot))
+      void import('../lib/autoGenerate')
+        .then((m) => m.autoGenerateWinnerPoster(snapshot, w, autoGenerateDeps(snapshot)))
+        .catch(() => applyAutoGenerateJob({
+          key: `poster:${w.id}`, templateType: 'WINNER_SINGLE_FRAME', status: 'failed',
+          message: 'Mesin desain gagal dimuat. Coba generate manual dari menu Aset.',
+          updatedAt: new Date().toISOString(),
+        }))
     }
   }
 
@@ -1391,7 +1503,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             expiresAt: string
             user: { id: string; name: string; email: string; role: 'OWNER' | 'ADMIN'; active: boolean; isPrimaryOwner: boolean }
           }>('staffLogin', { email: clean, password })
-          setGasSession(res.session)
+          setGasSession(res.session, res.expiresAt)
           const role = res.user.role
           setState((s) => ({
             ...s,
@@ -1514,6 +1626,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     signOut: () => {
       clearLiveSession()
+      clearHydratedMarker()
       if (isGasEnabled()) clearGasSession()
       setState((s) => ({
         ...s,
@@ -1567,9 +1680,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         try {
           const login = await gas<{
             session: string
+            expiresAt: string
             user: { id: string; name: string; email: string; role: 'OWNER' | 'ADMIN'; active: boolean }
           }>('staffLogin', { email: cleanEmail, password: newPassword })
-          setGasSession(login.session)
+          setGasSession(login.session, login.expiresAt)
           setState((s) => ({
             ...s,
             currentRole: login.user.role,
@@ -1661,6 +1775,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     logout: () => {
       clearLiveSession()
+      clearHydratedMarker()
       if (isGasEnabled()) clearGasSession()
       setState((s) => ({
         ...s,
@@ -4741,6 +4856,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     gasLogout: () => {
       clearGasSession()
+      clearHydratedMarker()
       setState((s) => ({ ...s, currentRole: 'PUBLIC', currentUser: null }))
     },
 

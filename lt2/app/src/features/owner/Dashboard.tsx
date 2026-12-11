@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, CalendarCog, Award, Ticket, ChartNoAxesCombined, Users, Gavel, Palette, Wallet, ShieldCheck, Package, CircleAlert, CircleCheck, RefreshCw, Wand2, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, SectionTitle, StatCard } from '../../components/ui'
-import { RefreshingPill, StatCardSkeleton } from '../../components/StatSkeleton'
+import { StatCardSkeleton } from '../../components/StatSkeleton'
 import { computeSetupStatus, defaultSetupProgress } from '../../lib/setupWizard'
 import { formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
 import type { AppState } from '../../types'
@@ -93,7 +93,7 @@ export function Dashboard() {
   return (
     <div className="space-y-3">
       <Card>
-        <SectionTitle dense title="Owner Control Center" subtitle="Ringkasan seluruh siklus lomba Laksha Tuah" action={<span className="flex items-center gap-2">{gasRefreshing && <RefreshingPill />}<Badge tone="amber">{state.events.length} seri event</Badge></span>} />
+        <SectionTitle dense title="Owner Control Center" subtitle="Ringkasan seluruh siklus lomba Laksha Tuah" action={<span className="flex items-center gap-2"><Badge tone="amber">{state.events.length} seri event</Badge></span>} />
         {(pending > 0 || openEvent?.status === 'CLOSED_JUDGING') && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2.5 sm:mb-5 sm:px-4 sm:py-3">
             <span className="flex items-center gap-2 text-sm font-semibold text-brand-900">

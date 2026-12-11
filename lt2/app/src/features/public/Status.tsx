@@ -3,7 +3,6 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, Lightbox, Textarea, useToast, type LightboxImage } from '../../components/ui'
-import { downloadCertificate } from '../../lib/certificate'
 import { resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
 import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
@@ -490,6 +489,7 @@ export function Status() {
       // mode GAS rawPhotoUrl kosong dan sertifikat akan tanpa foto.
       const [resolvedReg] = await resolveRegistrationPhotos([registration])
       const photoUrl = resolvedReg?.photos[0]?.rawPhotoUrl ?? registration.photos[0]?.rawPhotoUrl
+      const { downloadCertificate } = await import('../../lib/certificate')
       const ok = await downloadCertificate(state, registration, 'Sertifikat Partisipasi', photoUrl)
       toast(ok ? 'E-Sertifikat siap cetak (300 DPI) diunduh.' : 'Template sertifikat belum tersedia.', ok ? 'success' : 'error')
     } catch {

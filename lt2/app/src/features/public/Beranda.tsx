@@ -3,7 +3,6 @@ import { Award, Baby, Banknote, CalendarDays, Camera, CheckCircle2, ChevronLeft,
 import { Link } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, Badge, Card, SectionTitle } from '../../components/ui'
-import { RefreshingPill } from '../../components/StatSkeleton'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { categoryRangeLabel, certificateLabel, ctaForStatus, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
@@ -207,7 +206,7 @@ function HeroCarousel({ slides }: { slides: { src: string; alt: string }[] }) {
 }
 
 export function Beranda() {
-  const { state, gasRefreshing } = useStore()
+  const { state } = useStore()
   const [detailPkg, setDetailPkg] = useState<EventPackage | null>(null)
   const [tab, setTab] = useState<TabId>('info')
   const [syaratMode, setSyaratMode] = useState<'syarat' | 'kriteria'>('syarat')
@@ -362,7 +361,6 @@ export function Beranda() {
                 <p className="font-display text-base font-extrabold leading-none text-brand-700 md:text-xl">{rupiah(totalPrizeCash(prizes))}</p>
                 <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Total hadiah uang tunai</p>
               </div>
-              {gasRefreshing && (<div className="col-span-3"><RefreshingPill /></div>)}
             </div>
             )}
           </div>
