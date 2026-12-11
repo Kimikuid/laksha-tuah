@@ -459,3 +459,18 @@ button { touch-action: manipulation; }
     scroll-behavior: auto !important;
   }
 }
+
+/* ===== Cetak Laporan Keuangan =====
+   Saat print, hanya dokumen laporan (.report-doc) yang tercetak:
+   sidebar/header/bilah-bawah disembunyikan lewat print:hidden di Layout
+   dan kontrol layar di halaman. @page A4; warna marun kop dipertahankan
+   lewat print-color-adjust. */
+@page { size: A4; margin: 12mm; }
+@media print {
+  html, body { background: #fff !important; }
+  .report-doc { border: none !important; box-shadow: none !important; border-radius: 0 !important; padding: 0 !important; }
+  .report-doc, .report-doc * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .report-table { page-break-inside: auto; }
+  .report-table thead { display: table-header-group; }
+  .report-table tr { page-break-inside: avoid; }
+}

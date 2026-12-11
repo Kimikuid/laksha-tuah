@@ -31,6 +31,9 @@ import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withD
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
 import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
 import { buildFinance, costItemTotal } from '../src/lib/finance'
+import { buildLaporanCsv, buildLaporanData, laporanFileBase } from '../src/lib/laporanKeuangan'
+import { buildLaporanWorkbook } from '../src/lib/laporanExcel'
+import ExcelJS from 'exceljs'
 import { buildSectionCsv } from '../src/lib/exportData'
 import { buildRows, buildRowsDetailed, effectiveTemplate, generateType, loadRenderSetup, templateHasMaster } from '../src/lib/assetGenerator'
 import { clampPhotoFit, defaultPhotoFit, buildEditRow, saveEditedDesign, resolveEditDefaults, dragFitDelta, renderDesignPreview } from '../src/lib/designEdit'
@@ -74,6 +77,7 @@ import { Font } from '../src/features/owner/Font'
 import { Penjurian, buildPublishSelections, readSavedSelections, restoreSelections, slimSelections, writeSavedSelections } from '../src/features/owner/Penjurian'
 import { Histori } from '../src/features/owner/Histori'
 import { Keuangan } from '../src/features/owner/Keuangan'
+import { LaporanKeuangan } from '../src/features/owner/LaporanKeuangan'
 import { Akun } from '../src/features/owner/Akun'
 import { Hadiah } from '../src/features/owner/Hadiah'
 import { Paket } from '../src/features/owner/Paket'
@@ -5640,6 +5644,61 @@ test('keuangan: panel P&L dan buku biaya modal tampil', () => {
   // 'Dikecualikan dari P&L' — catatan kupon live: 'tidak dihitung lagi'.
   for (const marker of ['Untung / Rugi Event', 'Buku Biaya Modal', 'Piala Best of the Best', 'Tren Omzet', 'tidak dihitung lagi']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Keuangan`)
+  }
+})
+
+test('laporan: total laporan sama dengan buildFinance (satu definisi)', () => {
+  const s = demoState()
+  const data = buildLaporanData(s, 3)
+  const f = buildFinance(s, 3)
+  assert.equal(data.finance.grossIncome, f.grossIncome)
+  assert.equal(data.finance.couponCost, f.couponCost)
+  assert.equal(data.finance.cashPrizes, f.cashPrizes)
+  assert.equal(data.finance.goodsCostForecast, f.goodsCostForecast)
+  assert.equal(data.finance.goodsCostActual, f.goodsCostActual)
+  assert.equal(data.finance.profitForecast, f.profitForecast)
+  assert.equal(data.finance.profitActual, f.profitActual)
+  // Transaksi = yang disetujui saja, TANPA batas 40; biaya & pemenang
+  // mengikuti cakupan event yang sama.
+  assert.equal(data.transactions.length, f.approved.length)
+  assert.ok(data.transactions.every((t) => t.total > 0))
+  assert.equal(data.costRows.length, s.costItems.filter((c) => c.eventId === 3).length)
+  assert.equal(data.winnerRows.length, s.winners.filter((w) => w.eventId === 3).length)
+  assert.equal(data.plannedCost + data.realizedCost, data.allCost)
+  assert.equal(laporanFileBase(3), 'laporan-keuangan-event-3')
+  assert.equal(laporanFileBase(0), 'laporan-keuangan-semua-event')
+})
+
+test('laporan: CSV memuat semua transaksi dalam cakupan + header', () => {
+  const s = demoState()
+  const csv = buildLaporanCsv(s, 3)
+  const lines = csv.split('\n')
+  assert.ok(lines[0].includes('Nama Anak'))
+  assert.equal(lines.length - 1, s.registrations.filter((r) => r.eventId === 3).length)
+  assert.ok(csv.includes('Cinta Aulia'))
+})
+
+test('laporan: workbook Excel berisi 4 sheet + nilai ringkasan benar', async () => {
+  const s = demoState()
+  const data = buildLaporanData(s, 2)
+  const wb = buildLaporanWorkbook(ExcelJS, data)
+  assert.deepEqual(wb.worksheets.map((ws) => ws.name), ['Ringkasan', 'Transaksi', 'Biaya Modal', 'Hadiah'])
+  const ringkasan = wb.getWorksheet('Ringkasan')!
+  let laba: number | undefined
+  ringkasan.eachRow((row) => {
+    if (String(row.getCell(1).value) === 'Laba (Prakiraan)') laba = Number(row.getCell(2).value)
+  })
+  assert.equal(laba, data.finance.profitForecast)
+  const transaksi = wb.getWorksheet('Transaksi')!
+  assert.equal(transaksi.rowCount, data.transactions.length + 2)
+  const hadiah = wb.getWorksheet('Hadiah')!
+  assert.equal(hadiah.rowCount, data.winnerRows.length + 2)
+})
+
+test('laporan keuangan: halaman menampilkan kop, ringkasan, tombol cetak & excel', () => {
+  const html = renderOwner(LaporanKeuangan, '/owner/laporan-keuangan')
+  for (const marker of ['Laporan Keuangan', 'Laksha Tuah Photo Contest', 'Cetak / Simpan PDF', 'Unduh Excel', 'Unduh CSV', 'Disusun oleh', 'Disetujui', 'report-doc']) {
+    assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Laporan Keuangan`)
   }
 })
 

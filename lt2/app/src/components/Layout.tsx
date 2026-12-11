@@ -1,4 +1,4 @@
-import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Award, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical, Type, Wand2 } from 'lucide-react'
+import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Award, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical, Type, Wand2, FileText } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
@@ -39,6 +39,7 @@ export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]>
     { to: '/owner/penjurian', label: 'Panel Penjurian', icon: <Gavel size={18} /> },
     { to: '/owner/histori', label: 'Histori Event', icon: <ChartNoAxesCombined size={18} /> },
     { to: '/owner/keuangan', label: 'Keuangan', icon: <Wallet size={18} /> },
+    { to: '/owner/laporan-keuangan', label: 'Laporan Keuangan', icon: <FileText size={18} /> },
     { to: '/owner/ekspor', label: 'Ekspor & Cadangan', icon: <Download size={18} /> },
     { to: '/owner/laporan-uji', label: 'Laporan Uji', icon: <FlaskConical size={18} /> },
     { to: '/owner/akun', label: 'Akun & Audit', icon: <Users size={18} /> },
@@ -139,6 +140,7 @@ const shortLabel: Record<string, string> = {
   'Panel Penjurian': 'Juri',
   'Histori & Keuangan': 'Histori',
   Keuangan: 'Uang',
+  'Laporan Keuangan': 'Laporan',
   'Ekspor & Cadangan': 'Ekspor',
   'Akun & Audit': 'Akun',
 }
@@ -233,10 +235,10 @@ export function Layout({ children }: { children: ReactNode }) {
   const isFitPage = location.pathname === '/public/daftar'
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-[var(--canvas)]">
+    <div className="flex h-dvh overflow-hidden bg-[var(--canvas)] print:block print:h-auto print:overflow-visible">
       <a href="#main" className="absolute left-0 top-0 h-px w-px overflow-hidden whitespace-nowrap [clip-path:inset(50%)] focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:h-auto focus:w-auto focus:rounded-lg focus:bg-brand-500 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:[clip-path:none]">Lewati navigasi</a>
       {mobileOpen && <div className="animate-fade fixed inset-0 z-30 bg-slate-900/40 lg:hidden" onClick={() => setMobileOpen(false)} />}
-      <aside className={`fixed z-40 flex h-full w-[260px] flex-col border-r border-[var(--line)] bg-white text-slate-600 shadow-[16px_0_40px_-24px_rgba(101,45,63,0.35)] transition-transform duration-300 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:shadow-none ${mobileOpen ? 'translate-x-0' : '-translate-x-full max-lg:hidden'}`}>
+      <aside className={`fixed z-40 flex h-full w-[260px] flex-col border-r border-[var(--line)] bg-white text-slate-600 shadow-[16px_0_40px_-24px_rgba(101,45,63,0.35)] transition-transform duration-300 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:shadow-none print:hidden ${mobileOpen ? 'translate-x-0' : '-translate-x-full max-lg:hidden'}`}>
         <div className="flex items-center justify-between px-5 py-5">
           <div className="flex items-center gap-3">
             <div className="rounded-xl flex h-11 w-11 items-center justify-center bg-brand-700 text-white">
@@ -278,8 +280,8 @@ export function Layout({ children }: { children: ReactNode }) {
         {renderSessionBlock(true)}
       </aside>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--line)] bg-white/95 px-3 sm:px-4 md:px-7">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col print:block">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--line)] bg-white/95 px-3 sm:px-4 md:px-7 print:hidden">
           {role === 'PUBLIC' ? (
             <>
               <Link to="/public/beranda" className="app-press flex items-center gap-2.5 rounded-xl" aria-label="Ke Beranda Laksha Tuah Photo Contest">
@@ -356,17 +358,17 @@ export function Layout({ children }: { children: ReactNode }) {
           )}
         </header>
         {storageError && (
-          <div role="alert" className="mx-3 mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 lg:mx-7">
+          <div role="alert" className="mx-3 mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 lg:mx-7 print:hidden">
             {storageError}
           </div>
         )}
-        <main key={location.pathname} id="main" className={`animate-page min-h-0 flex-1 ${isFitPage ? 'overflow-hidden' : 'fit-scroll overflow-y-auto p-2.5 pb-3 md:p-6'}`}>{children}</main>
+        <main key={location.pathname} id="main" className={`animate-page min-h-0 flex-1 print:overflow-visible print:p-0 ${isFitPage ? 'overflow-hidden' : 'fit-scroll overflow-y-auto p-2.5 pb-3 md:p-6'}`}>{children}</main>
 
       {/* Bilah bawah menempati ruang layout sendiri di bawah <main> (bukan
           fixed overlay): area konten menyusut sebesar tinggi navbar, jadi
           konten — termasuk tombol di baris terakhir — tidak pernah tertutup
           navbar di lebar layar berapa pun. */}
-      <nav className="nav-glass shrink-0 px-2 pb-[env(safe-area-inset-bottom,0px)] pt-1 lg:hidden" aria-label="Navigasi utama">
+      <nav className="nav-glass shrink-0 px-2 pb-[env(safe-area-inset-bottom,0px)] pt-1 lg:hidden print:hidden" aria-label="Navigasi utama">
         <div className="mx-auto flex max-w-md items-center justify-around">
           {pinnedNav.map((item) => {
             const primary = role === 'PUBLIC' && item.label === 'Daftar' && location.pathname === item.to
@@ -410,7 +412,7 @@ export function Layout({ children }: { children: ReactNode }) {
       </div>
 
       {sheetOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu lainnya">
+        <div className="fixed inset-0 z-40 lg:hidden print:hidden" role="dialog" aria-modal="true" aria-label="Menu lainnya">
           <div className="animate-fade absolute inset-0 bg-brand-900/50" onClick={() => setSheetOpen(false)} />
           <div className="animate-sheet absolute inset-x-0 bottom-0 max-h-[100dvh] rounded-t-3xl bg-white px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-2">
             <div className="mx-auto h-1 w-10 rounded-full bg-slate-200" aria-hidden="true" />

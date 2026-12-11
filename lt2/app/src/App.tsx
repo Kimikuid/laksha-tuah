@@ -34,6 +34,7 @@ import { Font } from './features/owner/Font'
 import { Penjurian } from './features/owner/Penjurian'
 import { Histori } from './features/owner/Histori'
 import { Keuangan } from './features/owner/Keuangan'
+import { LaporanKeuangan } from './features/owner/LaporanKeuangan'
 import { Ekspor } from './features/owner/Ekspor'
 import { LaporanUji } from './features/owner/LaporanUji'
 import { Akun } from './features/owner/Akun'
@@ -146,6 +147,7 @@ function RoleRoutes() {
         <Route path="penjurian" element={<Penjurian />} />
         <Route path="histori" element={<Histori />} />
         <Route path="keuangan" element={<Keuangan />} />
+        <Route path="laporan-keuangan" element={<LaporanKeuangan />} />
         <Route path="ekspor" element={<Ekspor />} />
         <Route path="laporan-uji" element={<LaporanUji />} />
         <Route path="akun" element={<Akun />} />
