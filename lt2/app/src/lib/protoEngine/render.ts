@@ -458,3 +458,163 @@ export const renderAwardPng = async (
     handle.dispose()
   }
 }
+
+// ---- Grid 20 Golden Ticket + Voucher (Fase 3 Tahap B) ----
+import {
+  GRID_DEFS, applyGridLayerOrder, buildProtoGrid, clampGridPhoto, fitGridPhoto,
+  setGridPhoto, type GridInput, type GridType, type ProtoGridDoc, type ProtoGridHandle,
+} from './gridDesign'
+
+export type GridArtworkLoader = (
+  type: GridType,
+  loadImage: (source: PhotoSource) => Promise<fabric.Image>,
+) => Promise<Record<string, fabric.Image>>
+
+/** Muat artwork raster grid dari situs (public/templates/proto/). */
+export const loadGridArtwork: GridArtworkLoader = async (type, loadImage) => {
+  let base = '/'
+  try {
+    const env = (import.meta as unknown as { env?: { BASE_URL?: unknown } }).env
+    if (env && typeof env.BASE_URL === 'string' && env.BASE_URL) base = env.BASE_URL
+  } catch { /* bukan Vite */ }
+  const out: Record<string, fabric.Image> = {}
+  await Promise.all(GRID_DEFS[type].artwork.map(async (def) => {
+    let url = artworkDataUrlCache.get(def.file)
+    if (!url) {
+      const res = await fetch(`${base}templates/proto/${def.file}`)
+      if (!res.ok) throw new Error(`Artwork ${def.file} tidak dapat dimuat (${res.status}).`)
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      let bin = ''
+      const CHUNK = 0x8000
+      for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+      url = `data:image/png;base64,${btoa(bin)}`
+      artworkDataUrlCache.set(def.file, url)
+    }
+    out[def.key] = await loadImage(url)
+  }))
+  return out
+}
+
+export interface CreateProtoGridOpts {
+  loadImage?: (source: PhotoSource) => Promise<fabric.Image>
+  loadArtwork?: GridArtworkLoader
+  doc?: ProtoGridDoc
+}
+
+/** PhotoFit → transform foto satu sel grid. */
+export const gridPhotoFitToTransform = (
+  type: GridType, index: number, fit: PhotoFit, imgWidth: number, imgHeight: number,
+): { scale: number; left: number; top: number } => {
+  const box = GRID_DEFS[type].cells[index]
+  const f = clampPhotoFit(fit ?? defaultPhotoFit(), 0.05)
+  const cover = Math.max(box.w / imgWidth, box.h / imgHeight)
+  const scale = cover * f.zoom
+  const iw = imgWidth * scale
+  const ih = imgHeight * scale
+  return {
+    scale,
+    left: box.x + (box.w - iw) / 2 + f.dx * box.w,
+    top: box.y + (box.h - ih) / 2 + f.dy * box.h,
+  }
+}
+
+/** Transform foto satu sel grid → PhotoFit. */
+export const gridTransformToPhotoFit = (
+  type: GridType, index: number, photo: fabric.Image, minZoom = 1,
+): PhotoFit => {
+  const box = GRID_DEFS[type].cells[index]
+  const imgWidth = photo.width ?? 0
+  const imgHeight = photo.height ?? 0
+  if (!imgWidth || !imgHeight) return defaultPhotoFit()
+  const cover = Math.max(box.w / imgWidth, box.h / imgHeight)
+  const scale = photo.scaleX ?? 1
+  const cx = (photo.left ?? 0) + (imgWidth * scale) / 2
+  const cy = (photo.top ?? 0) + (imgHeight * scale) / 2
+  return clampPhotoFit({
+    dx: (cx - (box.x + box.w / 2)) / box.w,
+    dy: (cy - (box.y + box.h / 2)) / box.h,
+    zoom: Math.round((scale / cover) * 1000) / 1000,
+  }, minZoom)
+}
+
+export interface CreateProtoGridResult {
+  handle: ProtoGridHandle
+  /** Indeks sel (0-based) yang fotonya gagal dimuat / URL kosong. */
+  failedCells: number[]
+}
+
+/**
+ * Bangun dokumen grid lengkap: artwork + objek + foto per sel + doc.
+ * Foto sel yang gagal dimuat TIDAK menggagalkan grid — selnya kosong
+ * dan indeksnya dilaporkan (pola failedIndexes mesin lama).
+ */
+export const createProtoGrid = async (
+  canvasEl: HTMLCanvasElement | fabric.Canvas,
+  type: GridType,
+  input: GridInput,
+  opts: CreateProtoGridOpts = {},
+): Promise<CreateProtoGridResult> => {
+  const def = GRID_DEFS[type]
+  const loadImage = opts.loadImage ?? loadPhotoImage
+  const canvas = (canvasEl as fabric.Canvas).getObjects
+    ? (canvasEl as fabric.Canvas)
+    : new fabric.Canvas(canvasEl as HTMLCanvasElement, {
+      width: def.width, height: def.height,
+      preserveObjectStacking: true, selection: false,
+      stopContextMenu: true, targetFindTolerance: 14,
+    })
+  const artwork = await (opts.loadArtwork ?? loadGridArtwork)(type, loadImage)
+  const handle = buildProtoGrid(canvas, type, input, artwork, opts.doc)
+  const failedCells: number[] = []
+  const urls = input.photoDataUrls ?? []
+  await Promise.all(urls.slice(0, 20).map(async (url, index) => {
+    if (!url) { failedCells.push(index); return }
+    try {
+      const img = await loadImage(url)
+      setGridPhoto(handle, index, img, input.photoIds?.[index] ?? `sel-${index + 1}`)
+      const fit = input.photoFits?.[index] ?? opts.doc?.photoFits?.[index]
+      if (fit) {
+        const t = gridPhotoFitToTransform(type, index, fit, img.width ?? 0, img.height ?? 0)
+        img.set({ scaleX: t.scale, scaleY: t.scale, left: t.left, top: t.top })
+        img.setCoords()
+        clampGridPhoto(handle, index)
+      } else {
+        fitGridPhoto(handle, index)
+      }
+    } catch {
+      failedCells.push(index)
+    }
+  }))
+  failedCells.sort((a, b) => a - b)
+  applyGridLayerOrder(handle)
+  canvas.requestRenderAll()
+  return { handle, failedCells }
+}
+
+/** Ekspor PNG grid tepat 1080×1350. */
+export const exportGridPng = (h: ProtoGridHandle, createCanvas?: CreateCanvas): string => {
+  h.canvas.discardActiveObject()
+  h.canvas.requestRenderAll()
+  const zoom = h.canvas.getZoom() || 1
+  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / zoom)
+  const exact = exactExportCanvas(el, createCanvas ?? ((w, hh) => {
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = hh
+    return c as unknown as CanvasLike
+  }), h.def.width, h.def.height)
+  return (exact as unknown as { toDataURL: (type?: string) => string }).toDataURL('image/png')
+}
+
+/** Render PNG grid tanpa menampilkan kanvas (preview/unduh AsetPemenang). */
+export const renderGridPng = async (
+  type: GridType, input: GridInput, opts: CreateProtoGridOpts = {},
+): Promise<{ dataUrl: string; failedCells: number[] }> => {
+  const el = document.createElement('canvas')
+  const { handle, failedCells } = await createProtoGrid(el, type, input, opts)
+  try {
+    return { dataUrl: exportGridPng(handle), failedCells }
+  } finally {
+    handle.dispose()
+  }
+}

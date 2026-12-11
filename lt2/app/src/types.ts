@@ -225,6 +225,7 @@ export interface PhotoFit {
 import type { ProtoFrameDoc } from './lib/protoEngine/layerModel'
 import type { ProtoPosterDoc } from './lib/protoEngine/posterDesign'
 import type { ProtoAwardDoc } from './lib/protoEngine/awardDesign'
+import type { ProtoGridDoc } from './lib/protoEngine/gridDesign'
 
 export interface DesignEdit {
   /** Id foto peserta yang dipakai render (bila beda dari default varian). */
@@ -238,6 +239,7 @@ export interface DesignEdit {
     nama_anak?: string
     nomor_peserta?: string
     predikat_juara?: string
+    tema_event?: string
   }
   /**
    * Dokumen layer mesin prototipe (Frame Peserta): urutan layer, teks,
@@ -249,6 +251,8 @@ export interface DesignEdit {
   protoPosterDoc?: ProtoPosterDoc
   /** Dokumen layer E-Sertifikat/Stiker mesin prototipe (Fase 3). */
   protoAwardDoc?: ProtoAwardDoc
+  /** Dokumen layer Grid 20 mesin prototipe (Fase 3 Tahap B). */
+  protoGridDoc?: ProtoGridDoc
 }
 
 /** Status pekerjaan auto-generate aset (latar belakang, per pendaftaran /

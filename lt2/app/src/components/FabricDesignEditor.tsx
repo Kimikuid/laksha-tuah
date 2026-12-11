@@ -18,6 +18,8 @@ import { ProtoFrameEditor } from './ProtoFrameEditor'
 import { ProtoPosterEditor } from './ProtoPosterEditor'
 import { ProtoAwardEditor } from './ProtoAwardEditor'
 import { isAwardType } from '../lib/protoEngine/awardDesign'
+import { ProtoGridEditor } from './ProtoGridEditor'
+import { isGridType } from '../lib/protoEngine/gridDesign'
 
 interface FabricDesignEditorProps {
   /** Desain yang diedit; null = editor tertutup. */
@@ -68,6 +70,22 @@ export function FabricDesignEditor(props: FabricDesignEditorProps) {
       ?? (template ? designForTemplate(template) : undefined)
     if (!design || designEngine(design) === 'proto') {
       return <ProtoAwardEditor {...props} />
+    }
+    return <FabricDesignEditorLegacy {...props} />
+  }
+  // Fase 3 Tahap B: Grid 20 desain bawaan → editor mesin prototipe;
+  // desain hasil upload tetap editor lama (belum bisa diedit di sana —
+  // editor legacy mengasumsikan satu pendaftaran).
+  if (props.design && isGridType(props.design.templateType)) {
+    const type = props.design.templateType
+    const event = getEvent(state.events, props.design.eventId)
+    const template = effectiveTemplate(event, type)
+    const editDefaults = resolveEditDefaults(state, props.design)
+    const designId = editDefaults.designId ?? props.design.designId
+    const design = designById(type, designId, template?.layoutConfig)
+      ?? (template ? designForTemplate(template) : undefined)
+    if (!design || designEngine(design) === 'proto') {
+      return <ProtoGridEditor {...props} />
     }
     return <FabricDesignEditorLegacy {...props} />
   }
@@ -603,7 +621,7 @@ function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEdit
   return (
     <Modal open onClose={onClose} title={`Edit — ${design.title}`} fullScreen>
       {!editableType && (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Jenis aset ini belum bisa diedit — live-edit hanya untuk Frame Peserta, Poster Pemenang, E-Sertifikat, dan Stiker Piala.</p>
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Jenis aset ini belum bisa diedit — live-edit hanya untuk Frame Peserta, Poster Pemenang, E-Sertifikat, Stiker Piala, dan Grid 20 desain bawaan (Grid 20 desain upload belum bisa diedit).</p>
       )}
       {editableType && !template && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Template tidak tersedia — pasang master di halaman Template dulu.</p>

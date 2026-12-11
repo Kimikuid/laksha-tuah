@@ -21,6 +21,7 @@ import { psdFontFor } from './fonts'
 import type { FontEntry } from '../fonts'
 import { POSTER_W, POSTER_H, POSTER_PHOTO, POSTER_BG, posterUnitObjs, type ProtoPosterHandle } from './posterDesign'
 import { awardUnitObjs, type ProtoAwardHandle } from './awardDesign'
+import { gridPhotoLayerName, gridUnitObjs, type ProtoGridHandle } from './gridDesign'
 
 /** Kanvas 2D minimal yang dipakai writer (HTMLCanvasElement / stub test). */
 export interface CanvasLike {
@@ -663,6 +664,124 @@ export const buildAwardPsd = (h: ProtoAwardHandle, opts: BuildProtoPsdOpts = {})
     const fotoLayer = layers[fotoIdx + 1]
     fotoLayer.mask = makeAwardMask(h, createCanvas)
     fotoLayer.clipping = true
+  }
+  if (active) canvas.setActiveObject(active)
+  canvas.requestRenderAll()
+  const children = layers
+  children.forEach((l, i) => { if (l.text) l.text.index = i })
+  children.forEach((l) => { if (l.text) l.engineData = synthesizeTxt2(l.text) })
+  return writePsd({
+    width: W, height: H,
+    canvas: composite as unknown as HTMLCanvasElement, children,
+  }, {}) as ArrayBuffer
+}
+
+/** Mask persegi sel grid (foto siku-siku seperti master). */
+export const makeGridMask = (h: ProtoGridHandle, index: number, createCanvas: CreateCanvas): Layer['mask'] => {
+  const cell = h.def.cells[index]
+  const maskCanvas = createCanvas(cell.w, cell.h)
+  const mctx = maskCanvas.getContext('2d')
+  if (mctx) {
+    ;(mctx as unknown as { fillStyle: string }).fillStyle = '#ffffff'
+    mctx.fillRect(0, 0, cell.w, cell.h)
+  }
+  return {
+    canvas: maskCanvas as unknown as HTMLCanvasElement,
+    top: cell.y, left: cell.x, bottom: cell.y + cell.h, right: cell.x + cell.w,
+    defaultColor: 0,
+  }
+}
+
+/**
+ * Bangun PSD Grid 20 mesin prototipe (Fase 3 Tahap B): children mengikuti
+ * layerOrder (cermin master), teks hidup + Txt2, tiap foto sel utuh
+ * bernama master (foto, foto_2..foto_20) + mask persegi sel + clipping
+ * ke foto_N_clip tepat di bawahnya. Sel kosong tanpa layer foto.
+ * JANGAN klaim editable di Photopea/Procraft dari read-back.
+ */
+export const buildGridPsd = (h: ProtoGridHandle, opts: BuildProtoPsdOpts = {}): ArrayBuffer => {
+  const createCanvas = opts.createCanvas ?? defaultCreateCanvas
+  const { width: W, height: H } = h.def
+  const canvas = h.canvas
+  const active = canvas.getActiveObject()
+  canvas.discardActiveObject()
+  canvas.renderAll()
+  const composite = exactExportCanvas(
+    (canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / (canvas.getZoom() || 1)),
+    createCanvas, W, H,
+  )
+  const layers: Layer[] = []
+  const pushLayer = (name: string, objs: fabric.Object[], textObj: fabric.Object | null, hidden = false): number => {
+    const single = objs.length === 1 ? objs[0] : null
+    const isPhoto = !!single && h.photos.includes(single as fabric.Image)
+    const menuHidden = objs.filter((o) => (o as ProtoObject).__hiddenByMenu || o.visible === false)
+    const savedVis = menuHidden.map((o) => o.visible)
+    menuHidden.forEach((o) => { o.visible = true })
+    let savedClip: fabric.Object['clipPath'] = undefined
+    let el: CanvasLike
+    try {
+      if (isPhoto && single) {
+        savedClip = single.clipPath
+        single.clipPath = undefined
+      }
+      el = renderLayerCanvas(h, objs, undefined, createCanvas, { width: W, height: H })
+    } finally {
+      if (isPhoto && single) single.clipPath = savedClip
+      menuHidden.forEach((o, i) => { o.visible = savedVis[i] })
+    }
+    const t = trimLayer(el, createCanvas)
+    if (!t) return -1
+    const layer = { name, left: t.left, top: t.top, canvas: t.canvas } as Layer
+    if (hidden) layer.hidden = true
+    if (textObj) {
+      layer.text = textDataFor(
+        textObj,
+        { left: t.left, top: t.top, width: t.canvas.width, height: t.canvas.height },
+        0, opts.fontEntries,
+      ) as unknown as Layer['text']
+    }
+    layers.push(layer)
+    return layers.length - 1
+  }
+  const bgCanvas = createCanvas(W, H)
+  const bgCtx = bgCanvas.getContext('2d')
+  if (bgCtx) {
+    ;(bgCtx as unknown as { fillStyle: string }).fillStyle = h.def.bg
+    bgCtx.fillRect(0, 0, W, H)
+  }
+  for (const key of h.layerOrder) {
+    const unitHidden = h.hiddenUnits.has(key)
+    if (key === 'bg_base' && !h.artwork.bg_base) {
+      layers.push({ name: 'bg_base', left: 0, top: 0, canvas: bgCanvas as unknown as HTMLCanvasElement, hidden: unitHidden } as Layer)
+      continue
+    }
+    if (key === 'photo') {
+      h.photos.forEach((photo, index) => {
+        if (!photo) return
+        const cell = h.def.cells[index]
+        const baseCanvas = createCanvas(cell.w, cell.h)
+        const bctx = baseCanvas.getContext('2d')
+        if (bctx) {
+          ;(bctx as unknown as { fillStyle: string }).fillStyle = h.def.bg
+          bctx.fillRect(0, 0, cell.w, cell.h)
+        }
+        layers.push({
+          name: `${gridPhotoLayerName(index)}_clip`, left: cell.x, top: cell.y,
+          canvas: baseCanvas as unknown as HTMLCanvasElement, hidden: unitHidden,
+        } as Layer)
+        const fotoIdx = pushLayer(gridPhotoLayerName(index), [photo], null, unitHidden)
+        if (fotoIdx >= 0) {
+          layers[fotoIdx].mask = makeGridMask(h, index, createCanvas)
+          layers[fotoIdx].clipping = true
+        }
+      })
+      continue
+    }
+    for (const o of gridUnitObjs(h, key)) {
+      const name = (o as ProtoObject).__kind ?? key
+      const isText = h.def.texts.some((t) => t.key === name)
+      pushLayer(name, [o], isText ? o : null, unitHidden)
+    }
   }
   if (active) canvas.setActiveObject(active)
   canvas.requestRenderAll()

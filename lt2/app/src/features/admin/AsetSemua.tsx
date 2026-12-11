@@ -11,6 +11,7 @@ import { buildRowsDetailed, downloadAllZip, downloadTypeZip, effectiveTemplate, 
 import { designBadgeLabel, designLabelForTemplate, designsForType, isBundledAssetKey } from '../../assets/masterPsd'
 import { getEvent } from '../../lib/utils'
 import { isAwardType } from '../../lib/protoEngine/awardDesign'
+import { isGridType } from '../../lib/protoEngine/gridDesign'
 import type { GeneratedDesign, TemplateType } from '../../types'
 
 const TYPES = Object.keys(TEMPLATE_LABELS) as TemplateType[]
@@ -235,7 +236,7 @@ export function AsetSemua() {
                   PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
                 </Badge>
                 {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
-                {(design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME' || isAwardType(design.templateType)) && (
+                {(design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME' || isAwardType(design.templateType) || isGridType(design.templateType)) && (
                   <Button size="sm" variant="ghost" onClick={() => setEditingDesign(design)}><Pencil size={13} /> Edit</Button>
                 )}
                 <Button size="sm" variant="ghost" onClick={() => download(design, 'pngKey')}><Download size={13} /> PNG</Button>

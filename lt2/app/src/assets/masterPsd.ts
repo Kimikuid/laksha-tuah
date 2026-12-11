@@ -87,6 +87,8 @@ export function loadMasterPsdBytes(): Promise<ArrayBuffer> {
  *  — dipakai gerbang "punya master bawaan" (templateHasMaster) dan fallback
  *  bila baris template belum memilih desain. */
 export const BUNDLED_MASTER_FILES: Record<TemplateType, string> = {
+  // Grid 20 (Fase 3 Tahap B): sama — gerbang saja, mesin prototipe
+  // memakai artwork ekstraksi di public/templates/proto/, bukan master ini.
   // Poster Pemenang (Fase 2): sama — gerbang saja, mesin prototipe
   // memakai artwork ekstraksi di public/templates/proto/, bukan master ini.
   // Frame Peserta: entri dipertahankan sebagai GERBANG saja
@@ -191,8 +193,8 @@ export const TEMPLATE_DESIGNS: Record<TemplateType, TemplateDesign[]> = {
     { id: 'pink', name: 'Pink', file: 'master-frame-peserta-pink.psd', engine: 'proto' },
   ],
   WINNER_SINGLE_FRAME: [{ id: 'pemenang', name: 'Pemenang', file: 'master-winner-single-frame.psd', engine: 'proto' }],
-  GRID_20_GOLDEN_TICKET: [{ id: 'golden-ticket', name: 'Golden Ticket', file: 'master-grid-20-golden-ticket.psd' }],
-  GRID_20_VOUCHER: [{ id: 'voucher', name: 'Voucher', file: 'master-grid-20-voucher.psd' }],
+  GRID_20_GOLDEN_TICKET: [{ id: 'golden-ticket', name: 'Golden Ticket', file: 'master-grid-20-golden-ticket.psd', engine: 'proto' }],
+  GRID_20_VOUCHER: [{ id: 'voucher', name: 'Voucher', file: 'master-grid-20-voucher.psd', engine: 'proto' }],
   E_CERTIFICATE: [{ id: 'sertifikat', name: 'Sertifikat', file: 'master-e-certificate.psd', engine: 'proto' }],
   TROPHY_STICKER_1_LEG: [{ id: 'piala-1-kaki', name: 'Piala 1 Kaki', file: 'master-trophy-sticker-1-leg.psd', engine: 'proto' }],
   TROPHY_STICKER_2_LEGS: [{ id: 'piala-2-kaki', name: 'Piala 2 Kaki', file: 'master-trophy-sticker-2-legs.psd', engine: 'proto' }],

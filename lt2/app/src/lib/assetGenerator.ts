@@ -7,7 +7,9 @@ import { generateFrameRows } from './protoEngine/generateFrame'
 import { generatePosterRows } from './protoEngine/generatePoster'
 import { generateAwardRows } from './protoEngine/generateAward'
 import { isAwardType } from './protoEngine/awardDesign'
-import type { AwardArtworkLoader, PosterArtworkLoader } from './protoEngine/render'
+import { generateGridRows } from './protoEngine/generateGrid'
+import { isGridType } from './protoEngine/gridDesign'
+import type { AwardArtworkLoader, GridArtworkLoader, PosterArtworkLoader } from './protoEngine/render'
 import { BUNDLED_MASTER_FILES, bundledAssetKeyForFile, defaultMappingForLayers, designEngine, designForTemplate, designLabelFor, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { defaultLayout, dims } from '../data/seed'
 import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
@@ -143,6 +145,41 @@ const perWinner = (
   photos: [],
 })
 
+export interface GridWinnerEntry {
+  winner: Winner
+  reg: Registration
+  photoId: string
+}
+
+/**
+ * Entri pemenang Grid 20 dalam urutan sel (maks 20, grup sesuai tipe):
+ * foto terpilih pemenang (A7: foto terpilih hilang = entri dilewati,
+ * bukan jatuh ke foto lain), pendaftaran/foto hilang dilewati.
+ * Dipakai buildRowsDetailed + editor grid + designEdit supaya urutan
+ * sel selalu sama persis dengan baris generate.
+ */
+export const gridWinnerEntries = (
+  state: AppState, eventId: number, type: TemplateType,
+): { entries: GridWinnerEntry[]; skipped: SkippedRow[] } => {
+  const group = type === 'GRID_20_GOLDEN_TICKET' ? 'GOLDEN_TICKET' : 'VOUCHER_EXTRA'
+  const entries: GridWinnerEntry[] = []
+  const skipped: SkippedRow[] = []
+  for (const winner of state.winners.filter((w) => w.eventId === eventId && w.awardGroup === group).slice(0, 20)) {
+    const reg = state.registrations.find((r) => r.id === winner.registrationId)
+    if (!reg) { skipped.push({ title: winner.awardTitle, reason: `Pendaftaran pemenang '${winner.awardTitle}' tidak ditemukan.` }); continue }
+    if (winner.selectedPhotoId) {
+      const chosen = reg.photos.find((p) => p.id === winner.selectedPhotoId)
+      if (!chosen) { skipped.push({ title: winner.awardTitle, reason: `'${winner.awardTitle} — ${reg.childFullName}': foto terpilih tidak ditemukan (sudah dihapus?).` }); continue }
+      entries.push({ winner, reg, photoId: chosen.id })
+    } else if (reg.photos[0]) {
+      entries.push({ winner, reg, photoId: reg.photos[0].id })
+    } else {
+      skipped.push({ title: winner.awardTitle, reason: `'${winner.awardTitle} — ${reg.childFullName}': pemenang tidak punya foto.` })
+    }
+  }
+  return { entries, skipped }
+}
+
 export const buildRowsDetailed = (state: AppState, eventId: number, type: TemplateType): BuildRowsResult => {
   const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
   const winners = state.winners.filter((w) => w.eventId === eventId)
@@ -209,17 +246,17 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
     return { rows, skipped }
   }
   if (type === 'GRID_20_GOLDEN_TICKET' || type === 'GRID_20_VOUCHER') {
-    const group = type === 'GRID_20_GOLDEN_TICKET' ? 'GOLDEN_TICKET' : 'VOUCHER_EXTRA'
-    const photos: string[] = []
-    for (const w of winners.filter((w) => w.awardGroup === group).slice(0, 20)) {
-      const photo = winnerPhoto(w)
-      if ('skip' in photo) skipped.push({ title: w.awardTitle, reason: photo.skip })
-      else photos.push(photo.url)
-    }
+    const { entries, skipped: gridSkipped } = gridWinnerEntries(state, eventId, type)
+    skipped.push(...gridSkipped)
+    // Keberadaan foto dari record (rawPhotoUrl bisa '' hasil hidrasi GAS).
+    const photos = entries.map((e) => e.reg.photos.find((p) => p.id === e.photoId)?.rawPhotoUrl ?? '')
     if (!photos.length) return { rows: [], skipped }
     return {
       rows: [{
-        key: `event-${eventId}`, title: type === 'GRID_20_GOLDEN_TICKET' ? '20 Golden Ticket' : '20 Juara Tambahan',
+        // variant per event: dedupe store kuncinya templateType+
+        // registrationId+variant TANPA eventId — tanpa variant, grid
+        // dua event saling menimpa.
+        key: `event-${eventId}`, variant: `grid-${eventId}`, title: type === 'GRID_20_GOLDEN_TICKET' ? '20 Golden Ticket' : '20 Juara Tambahan',
         values: {
           nama_anak: '', nomor_peserta: '', kategori: 'ALL',
           predikat_juara: type === 'GRID_20_GOLDEN_TICKET' ? '20 GOLDEN TICKET' : '20 JUARA TAMBAHAN',
@@ -324,6 +361,8 @@ export interface GenerateTypeOptions {
   loadArtwork?: PosterArtworkLoader
   /** Loader artwork sertifikat/stiker (default dari situs) — seam test Fase 3. */
   loadAwardArtwork?: AwardArtworkLoader
+  /** Loader artwork Grid 20 (default dari situs) — seam test Fase 3. */
+  loadGridArtwork?: GridArtworkLoader
 }
 
 const buildPsdValues = (row: AssetRow, mapping: Record<string, string>): { values: Record<string, string>; missingTokens: string[] } => {
@@ -478,6 +517,15 @@ export const generateType = async (
     const activeDesign = designForTemplate(template)
     if (activeDesign && designEngine(activeDesign) === 'proto') {
       return generateAwardRows(template, rows, onSave, onProgress, opts)
+    }
+  }
+  // Fase 3 Tahap B (2026-12-11): Grid 20 desain bawaan memakai mesin
+  // prototipe (generateGridRows). Desain hasil upload tetap jalur lama
+  // di bawah (master + mapping foto_2..foto_20).
+  if (isGridType(template.templateType)) {
+    const activeDesign = designForTemplate(template)
+    if (activeDesign && designEngine(activeDesign) === 'proto') {
+      return generateGridRows(template, rows, onSave, onProgress, opts)
     }
   }
   const actor = opts.actor ?? 'staf'

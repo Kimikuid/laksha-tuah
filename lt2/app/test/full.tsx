@@ -53,6 +53,9 @@ import { posterInputFromRow } from '../src/lib/protoEngine/generatePoster'
 import { AWARD_DEFS, awardTextLayout, buildProtoAward, certNomor, setAwardPhoto, fitAwardPhoto, titleCaseCategory } from '../src/lib/protoEngine/awardDesign'
 import { buildAwardPsd } from '../src/lib/protoEngine/psdWriter'
 import { awardInputFromRow, formatTanggalSertifikat } from '../src/lib/protoEngine/generateAward'
+import { GRID_DEFS, buildProtoGrid, gridCellRect, setGridPhoto, fitGridPhoto } from '../src/lib/protoEngine/gridDesign'
+import { buildGridPsd } from '../src/lib/protoEngine/psdWriter'
+import { gridInputFromRow } from '../src/lib/protoEngine/generateGrid'
 import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderStack, unitObjs } from '../src/lib/protoEngine/layerModel'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
@@ -2146,6 +2149,129 @@ test('proto-award: hasil E-Sertifikat + Stiker Piala punya tombol Edit dan membu
     assert.ok(text.includes('Foto') && text.includes('Teks') && text.includes('Layer'), 'tab Foto/Teks/Layer editor award harus tampil')
     assert.equal(text.includes('belum bisa diedit'), false, 'editor award tidak boleh menampilkan pesan belum bisa diedit')
     assert.equal(text.includes('tidak punya foto'), false, 'sertifikat tanpa foto tetap bisa diedit')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
+})
+
+test('proto-grid Fase 3: geometri sel + teks kedua grid dari master', () => {
+  for (const type of ['GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER'] as const) {
+    const def = GRID_DEFS[type]
+    assert.deepEqual([def.width, def.height], [1080, 1350], `${type} ukuran master`)
+    assert.equal(def.cells.length, 20, `${type} 20 sel`)
+    assert.deepEqual(def.cells.map((c) => c.x), Array.from({ length: 20 }, (_, i) => [70, 315, 560, 805][i % 4]))
+  }
+  assert.deepEqual(gridCellRect('GRID_20_GOLDEN_TICKET', 0), { x: 70, y: 280, w: 205, h: 178 })
+  assert.deepEqual(gridCellRect('GRID_20_GOLDEN_TICKET', 19), { x: 805, y: 1136, w: 205, h: 178 })
+  assert.deepEqual(gridCellRect('GRID_20_VOUCHER', 0), { x: 70, y: 310, w: 205, h: 170 })
+  assert.deepEqual(gridCellRect('GRID_20_VOUCHER', 19), { x: 805, y: 1134, w: 205, h: 170 })
+  const measure = (text: string, size: number) => text.length * size * 0.46
+  const judulDef = GRID_DEFS.GRID_20_GOLDEN_TICKET.texts.find((t) => t.key === 'judul_grid')!
+  const panjang = awardTextLayout(judulDef, '20 GOLDEN TICKET PEMENANG TERBAIK', measure)
+  assert.ok(panjang.fontSize < 64, 'judul grid panjang mengecil')
+  assert.ok(measure(panjang.lines[0], panjang.fontSize) <= judulDef.maxWidth)
+  assert.ok(GRID_DEFS.GRID_20_VOUCHER.texts.some((t) => t.key === 'label_voucher'), 'voucher punya label pill')
+  assert.equal(GRID_DEFS.GRID_20_GOLDEN_TICKET.texts.some((t) => t.key === 'label_voucher'), false)
+})
+
+test('proto-grid Fase 3: PSD grid — teks Txt2, foto per sel clip+mask, sel kosong tanpa layer foto', async () => {
+  for (const type of ['GRID_20_GOLDEN_TICKET', 'GRID_20_VOUCHER'] as const) {
+    const def = GRID_DEFS[type]
+    const canvas = new fabricModule.fabric.Canvas(null, { width: def.width, height: def.height })
+    const h = buildProtoGrid(canvas, type, {
+      title: type === 'GRID_20_GOLDEN_TICKET' ? '20 GOLDEN TICKET' : '20 JUARA TAMBAHAN',
+      tema: 'Bebas', eventLabel: 'Event Ke-3',
+    })
+    for (let i = 0; i < 3; i++) {
+      const img = await loadPhotoImage(svgPhoto('#7C1D3E', `Anak ${i + 1}`))
+      setGridPhoto(h, i, img, `photo-${i + 1}`)
+      fitGridPhoto(h, i)
+    }
+    const psd = readPsd(buildGridPsd(h), { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
+    assert.deepEqual([psd.width, psd.height], [1080, 1350])
+    const names = psd.children.map((l: any) => l.name)
+    for (const fotoName of ['foto', 'foto_2', 'foto_3']) {
+      const idx = names.indexOf(fotoName)
+      assert.ok(idx > 0, `${type} layer ${fotoName} ada`)
+      assert.equal(names[idx - 1], `${fotoName}_clip`, `${type} clip tepat di bawah ${fotoName}`)
+      assert.equal(psd.children[idx].clipping, true)
+      assert.ok(psd.children[idx].mask, `${type} ${fotoName} punya mask`)
+    }
+    assert.equal(names.includes('foto_4'), false, `${type} sel kosong tidak menulis layer foto contoh`)
+    const textLayers = psd.children.filter((l: any) => l.text)
+    assert.ok(textLayers.length >= 3, `${type} layer teks`)
+    for (const l of textLayers) assert.ok(l.engineData, `${type} teks ${l.name} Txt2`)
+    assert.ok(psd.children.find((l: any) => l.name === 'subjudul_grid').text.text.includes('EVENT KE-3'), 'subjudul dari event nyata, bukan beku Event Ke-1')
+    h.dispose()
+  }
+})
+
+test('proto-grid Fase 3: gridInputFromRow + routing generateType + dedupe variant + foto sel gagal warning', async () => {
+  const input = gridInputFromRow('GRID_20_VOUCHER', {
+    key: 'event-3', variant: 'grid-3', title: '20 Juara Tambahan',
+    values: { predikat_juara: '20 JUARA TAMBAHAN', tema_event: 'Bebas' },
+    photos: ['data:image/svg+xml,x'],
+  } as any, { event: { eventNumber: 3 } as any })
+  assert.equal(input.title, '20 JUARA TAMBAHAN')
+  assert.equal(input.eventLabel, 'Event Ke-3')
+  assert.equal(input.photoDataUrls.length, 1)
+
+  resetDemo()
+  const event = store.state.events.find((e) => e.id === 2)!
+  const template = effectiveTemplate(event, 'GRID_20_GOLDEN_TICKET')!
+  const row: any = {
+    key: 'event-2', variant: 'grid-2', title: '20 Golden Ticket',
+    values: { predikat_juara: '20 GOLDEN TICKET', tema_event: 'Bebas', nama_anak: '', nomor_peserta: '', kategori: 'ALL', usia: '', domisili: '', biaya_daftar: '' },
+    photos: [svgPhoto('#7C1D3E', 'Alya'), '', svgPhoto('#BD8A24', 'Bima')],
+  }
+  const saved: GeneratedDesign[] = []
+  const res = await generateType(template, [row], (d) => { saved.push(d); act(() => store.saveGeneratedDesign(d)) }, () => {}, {
+    actor: 'penguji', event, loadGridArtwork: async () => ({}),
+  } as any)
+  assert.equal(res.files.length, 1, `grid PNG harus jadi (gagal: ${res.failed.join('; ')})`)
+  assert.equal(saved[0].designId, 'golden-ticket')
+  assert.equal(saved[0].variant, 'grid-2', 'variant grid per event untuk dedupe')
+  assert.ok(res.warnings.some((w) => w.includes('sel 2')), 'foto sel kosong/gagal jadi warning terlihat, bukan gagal total')
+  await new Promise((r) => setTimeout(r, 80))
+  const designs = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'GRID_20_GOLDEN_TICKET' && d.variant === 'grid-2')
+  assert.equal(designs.length, 1, 'dedupe: satu grid per event+tipe')
+  // Baris grid dari buildRowsDetailed membawa variant per event.
+  const gridRows = buildRowsDetailed(store.state, 2, 'GRID_20_GOLDEN_TICKET').rows
+  if (gridRows.length) assert.equal(gridRows[0].variant, 'grid-2')
+})
+
+test('proto-grid: hasil Grid 20 lama punya tombol Edit dan membuka editor grid', async () => {
+  const s = demoState()
+  const gridDesign: GeneratedDesign = {
+    id: 'gen_grid_lama', eventId: 2,
+    templateType: 'GRID_20_GOLDEN_TICKET',
+    title: '20 Golden Ticket', pngKey: 'uji-grid-png', designId: 'golden-ticket',
+    createdAt: '2026-03-10T00:00:00.000Z',
+  }
+  const state: AppState = { ...s, activeEventId: 2, generatedDesigns: [gridDesign] }
+  let r: any
+  try {
+    remountWith(state)
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/admin/aset-semua']}>
+          <StoreProvider><ToastProvider><AsetSemua /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+        { createNodeMock: testNodeMock },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    const editButtons = r.root.findAllByType('button').filter((b: any) => flatText(b.props.children).trim() === 'Edit')
+    assert.equal(editButtons.length, 1, `hasil grid lama harus punya tombol Edit (dapat ${editButtons.length})`)
+    await act(async () => {
+      editButtons[0].props.onClick()
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    })
+    const text = rootText(r.root)
+    assert.ok(text.includes('Grid 20 · mesin baru'), 'editor grid harus terbuka')
+    assert.ok(text.includes('Foto') && text.includes('Teks') && text.includes('Layer'), 'tab Foto/Teks/Layer editor grid harus tampil')
+    assert.equal(text.includes('belum bisa diedit'), false)
   } finally {
     if (r) act(() => { r.unmount() })
     resetDemo()
@@ -6925,7 +7051,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v30'), 'CACHE sw.js belum naik ke v30')
+  assert.ok(sw.includes('laksha-tuah-v31'), 'CACHE sw.js belum naik ke v31')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).

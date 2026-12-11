@@ -24,10 +24,14 @@ const text = (
  */
 export const defaultLayout = (type: TemplateType): LayoutConfig => {
   if (type.startsWith('GRID_20')) {
+    // Mesin prototipe (Fase 3 Tahap B): area sel 60,270/300,960×1054/1014
+    // di kanvas 1080×1350 → % x:5.6, y:20/22.2, w:88.9, h:78.1/75.1.
+    // Posisi teks diatur mesin (gridDesign.ts); texts hanya penanda token.
+    const voucher = type === 'GRID_20_VOUCHER'
     return {
-      photoBox: { x: 5, y: 12, width: 90, height: 80, shape: 'RECT' },
-      gridArea: { x: 5, y: 12, width: 90, height: 80, shape: 'RECT' },
-      texts: [text('t_theme', 'tema_event', 5, 3, 90, 5), text('t_title', 'predikat_juara', 5, 94, 90, 4)],
+      photoBox: { x: 5.6, y: voucher ? 22.2 : 20, width: 88.9, height: voucher ? 75.1 : 78.1, shape: 'RECT' },
+      gridArea: { x: 5.6, y: voucher ? 22.2 : 20, width: 88.9, height: voucher ? 75.1 : 78.1, shape: 'RECT' },
+      texts: [text('t_title', 'predikat_juara', 5, 4.6, 90, 5), text('t_theme', 'tema_event', 5, voucher ? 13.9 : 11, 90, 5)],
     }
   }
   if (type === 'PARTICIPANT_FRAME') {

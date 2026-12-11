@@ -10,11 +10,12 @@ import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../li
 import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderGrid20Detailed, renderTemplateDetailed, withDpi } from '../../lib/canvasEngine'
 import { designEngine, designForTemplate } from '../../assets/masterPsd'
 import { isAwardType, type AwardType } from '../../lib/protoEngine/awardDesign'
-import { renderAwardPng } from '../../lib/protoEngine/render'
+import { renderAwardPng, renderGridPng } from '../../lib/protoEngine/render'
+import { GRID_DEFS } from '../../lib/protoEngine/gridDesign'
 import { formatTanggalSertifikat } from '../../lib/protoEngine/generateAward'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { resolveArtwork } from '../../lib/assetStore'
-import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster } from '../../lib/assetGenerator'
+import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, gridWinnerEntries, templateHasMaster } from '../../lib/assetGenerator'
 import { designBadgeLabel } from '../../assets/masterPsd'
 import type { GeneratedDesign, Registration, Winner } from '../../types'
 
@@ -211,6 +212,36 @@ export function AsetPemenang() {
       else failedNames.push(regOf(w)?.childFullName ?? w.awardTitle)
     }
     if (!urls.length) { toast('Belum ada pemenang pada kategori ini atau semua fotonya gagal dimuat.', 'info'); return false }
+    // Fase 3 Tahap B: desain bawaan grid → mesin prototipe. Urutan sel
+    // dari gridWinnerEntries (sumber sama dengan generate): foto terpilih
+    // yang hilang TIDAK diam-diam diganti foto pertama — selnya kosong +
+    // dilaporkan. Posisi sel dipertahankan (string kosong), tidak dipadatkan.
+    const activeDesign = designForTemplate(template)
+    if (activeDesign && designEngine(activeDesign) === 'proto') {
+      const gridType = template.templateType === 'GRID_20_VOUCHER' ? 'GRID_20_VOUCHER' as const : 'GRID_20_GOLDEN_TICKET' as const
+      const { entries, skipped } = gridWinnerEntries(state, eventId, gridType)
+      const cellUrls: string[] = []
+      const skippedNames: string[] = skipped.map((sk) => sk.reason)
+      for (const entry of entries) {
+        const photo = entry.reg.photos.find((ph) => ph.id === entry.photoId)
+        const url = await resolvePhotoUrl(photo)
+        if (!url) skippedNames.push(`${entry.reg.childFullName} (foto gagal dimuat)`)
+        cellUrls.push(url ?? '')
+      }
+      const { dataUrl, failedCells } = await renderGridPng(gridType, {
+        photoDataUrls: cellUrls,
+        title: GRID_DEFS[gridType].defaultTitle,
+        tema: event?.theme ?? '',
+        eventLabel: event ? `Event Ke-${event.eventNumber}` : undefined,
+        layerFonts: template.layoutConfig?.layerFonts,
+      })
+      if (failedCells.length || skippedNames.length) {
+        setSummary(`Grid ${group === 'GOLDEN_TICKET' ? 'Golden Ticket' : 'Voucher'}: sel kosong ${failedCells.map((i) => i + 1).join(', ')}.${skippedNames.length ? ` Dilewati: ${skippedNames.join('; ')}.` : ''}`)
+        toast('Sebagian sel grid kosong — lihat ringkasan.', 'error')
+      }
+      downloadDataUrl(dataUrl, `grid-20-${group.toLowerCase()}-event-${event?.eventNumber}.png`)
+      return true
+    }
     const { dataUrl, failedIndexes } = await renderGrid20Detailed(template, urls, group === 'GOLDEN_TICKET' ? '20 GOLDEN TICKET' : '20 JUARA TAMBAHAN', event?.theme ?? '')
     if (failedIndexes.length) {
       setSummary(`Grid ${group === 'GOLDEN_TICKET' ? 'Golden Ticket' : 'Voucher'}: ${failedIndexes.length} foto gagal dimuat (posisi ${failedIndexes.map((i) => i + 1).join(', ')}) — selnya kosong di gambar.${failedNames.length ? ` Foto tidak ditemukan: ${failedNames.join(', ')}.` : ''}`)
