@@ -1040,6 +1040,9 @@ export const buildReversePackageIdMap = (
 export interface GasHydration {
   patch: Partial<AppState>
   packageIdMap: Map<string, number>
+  /** Peran efektif yang dimuat server (bootstrap); penanda cache-first
+   *  memakai ini, bukan peran pemanggil yang bisa basi sesudah login. */
+  role?: 'OWNER' | 'ADMIN' | 'PUBLIC'
 }
 
 interface GasEventDetail {
@@ -1406,8 +1409,18 @@ async function loadGasStateBootstrap(
   hasSession: boolean,
 ): Promise<GasHydration> {
   const reply = await gas<GasBootstrapReply>('bootstrap', {}, { withSession: hasSession })
-  const expectedRole = hasSession ? role : 'PUBLIC'
-  if (!reply || reply.bootstrapVersion !== 1 || reply.role !== expectedRole) {
+  // Peran pemanggil bisa BASI: signIn memanggil gasRefresh dari closure
+  // render sebelum login (currentRole masih PUBLIC → role null) padahal
+  // sesi Owner baru terpasang. Menolak bootstrap OWNER karenanya membuat
+  // fallback lama melewatkan tabel Owner (Coupons/CostItems/Users) —
+  // daftar kupon kosong padahal kupon valid di server (bug 2026-12-12).
+  // Peran jawaban diturunkan server DARI SESI, jadi itulah kebenaran;
+  // peran pemanggil hanya divalidasi bila memang diberikan.
+  const replyRole = reply?.role === 'OWNER' || reply?.role === 'ADMIN' ? reply.role : null
+  const effectiveRole = hasSession ? (role ?? replyRole) : null
+  if (!reply || reply.bootstrapVersion !== 1 ||
+      (hasSession ? !replyRole || (role !== null && role !== undefined && reply.role !== role)
+                  : reply.role !== 'PUBLIC')) {
     throw new Error('Bootstrap GAS tidak dikenal / peran tidak cocok.')
   }
   if (!Array.isArray(reply.eventDetails) || reply.eventDetails.length === 0 ||
@@ -1427,23 +1440,26 @@ async function loadGasStateBootstrap(
     }
     staffRegistrations = reply.staff.registrations
     staffTables = reply.staff.tables
-    if (role === 'OWNER') {
+    if (effectiveRole === 'OWNER') {
       if (!reply.ownerTables || !Array.isArray(reply.ownerTables.Users)) {
         throw new Error('Bootstrap GAS Owner tidak lengkap.')
       }
       ownerTables = reply.ownerTables
     }
   }
-  return buildHydration({
-    hasSession,
-    eventDetails: reply.eventDetails,
-    gallery: reply.gallery,
-    testimonials: reply.testimonials,
-    winners: reply.winners,
-    announcements: reply.announcements,
-    announcedWinners: hasSession ? null : (reply.announcedWinners ?? null),
-    staffRegistrations, staffTables, ownerTables,
-  }, role)
+  return {
+    ...buildHydration({
+      hasSession,
+      eventDetails: reply.eventDetails,
+      gallery: reply.gallery,
+      testimonials: reply.testimonials,
+      winners: reply.winners,
+      announcements: reply.announcements,
+      announcedWinners: hasSession ? null : (reply.announcedWinners ?? null),
+      staffRegistrations, staffTables, ownerTables,
+    }, effectiveRole),
+    role: effectiveRole ?? 'PUBLIC',
+  }
 }
 
 /**

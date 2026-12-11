@@ -7422,7 +7422,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v41'), 'CACHE sw.js belum naik ke v41')
+  assert.ok(sw.includes('laksha-tuah-v42'), 'CACHE sw.js belum naik ke v42')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9992,7 +9992,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v41'), 'CACHE sw.js belum naik ke v41')
+  assert.ok(sw.includes('laksha-tuah-v42'), 'CACHE sw.js belum naik ke v42')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10371,6 +10371,41 @@ test('kupon: kupon server (eventCoupons) tampil di halaman Kupon & Voucher', asy
   } finally {
     if (r) act(() => { r.unmount() })
     resetDemo()
+  }
+})
+
+test('kupon: hidrasi sesudah login Owner memuat tabel Owner walau peran pemanggil basi', async () => {
+  // Regresi 2026-12-12 (lanjutan): signIn/signInWithGoogle memanggil
+  // gasRefresh() dari closure render SEBELUM login — currentRole masih
+  // PUBLIC sehingga loadGasState(null) padahal sesi Owner baru terpasang.
+  // Bootstrap menjawab role OWNER, validasi peran menolaknya, fallback
+  // hidrasi lama melewatkan tabel Owner (Users/CostItems/Coupons) →
+  // daftar kupon kosong + Dashboard Kupon Aktif 0 padahal kupon valid di
+  // server. Peran dari sesi server adalah kebenaran: bootstrap OWNER
+  // harus diterima dan kuponnya masuk state.
+  const bootstrap = {
+    ok: true, bootstrapVersion: 1, role: 'OWNER',
+    eventDetails: [GAS_GET_EVENT_REPLY],
+    gallery: { items: [] }, testimonials: { items: [] },
+    winners: { announced: false, winners: [] }, announcements: { items: [] },
+    staff: { registrations: [], tables: {} },
+    ownerTables: {
+      Users: [], CostItems: [],
+      Coupons: [{
+        id: 'ecpn_uji_login', eventId: 1, kind: 'Voucher', code: 'UJI-LOGIN',
+        discountType: 'fixed', discountValue: 10000, appliesToPackageIds: '',
+        limit: 5, usedCount: 0, expiresAt: '', status: 'ACTIVE',
+        lockedByRegistrationId: '', lockedAt: '', createdAt: '',
+      }],
+    },
+  }
+  const { restore } = withMockGasFetchByAction({ bootstrap: () => bootstrap }, true)
+  try {
+    const h = await loadGasState(null)
+    assert.equal(h.patch.eventCoupons?.length, 1, 'kupon Owner harus terhidrasi sesudah login')
+    assert.equal(h.patch.eventCoupons?.[0]?.code, 'UJI-LOGIN')
+  } finally {
+    restore()
   }
 })
 

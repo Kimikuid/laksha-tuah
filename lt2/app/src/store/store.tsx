@@ -452,7 +452,7 @@ interface StoreValue {
   /** Pesan sinkronisasi GAS terakhir yang gagal (kosong bila tidak ada). */
   gasError: string
   /** Muat ulang seluruh state dari GAS (publik + staf bila ada sesi). */
-  gasRefresh: () => Promise<void>
+  gasRefresh: (roleOverride?: 'OWNER' | 'ADMIN') => Promise<void>
   /** Login staf lewat GAS (staffLogin) — menggantikan loginStaff lokal saat mode GAS. */
   gasLogin: (email: string, password: string) => Promise<{ ok: boolean; message: string; role?: Role }>
   /** Status auth publik (OM-16/C1): apakah Owner sudah ada — dipakai
@@ -861,7 +861,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /** Muat ulang state dari GAS dan terapkan ke state lokal. Peran staf
    *  diteruskan supaya hidrasi OWNER-only (Users/CostItems/Coupons) hanya
    *  dimuat untuk Owner (MA-1/OM-36). */
-  const gasRefresh = useCallback(async () => {
+  const gasRefresh = useCallback(async (roleOverride?: 'OWNER' | 'ADMIN') => {
     if (!isGasEnabled()) return
     // Temuan review 2026-12-10 (angka berubah-ubah saat load): mount +
     // login memanggil gasRefresh bersamaan → dua hidrasi berurutan, tiap
@@ -879,7 +879,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     let run!: Promise<void>
     run = (async () => {
       try {
-        const role = state.currentRole === 'OWNER' ? 'OWNER' : state.currentRole === 'ADMIN' ? 'ADMIN' : null
+        // roleOverride dari login: closure ini bisa berasal dari render
+        // sebelum login (currentRole masih PUBLIC) — tanpa override,
+        // hidrasi sesudah login melewatkan tabel Owner (bug kupon
+        // 2026-12-12). gasMap juga menerima peran dari sesi server.
+        const role = roleOverride ?? (state.currentRole === 'OWNER' ? 'OWNER' : state.currentRole === 'ADMIN' ? 'ADMIN' : null)
         const hydrated = await loadGasState(role)
         setState((s) => {
           let next = applyGasHydration(s, hydrated)
@@ -913,7 +917,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         hydratedOnceRef.current = true
         // Penanda cache-first: hanya hidrasi sukses yang boleh menulisnya,
         // dengan peran persis yang baru dimuat dari server.
-        writeHydratedMarker(role ?? 'PUBLIC', role ? (state.currentUser?.id ?? null) : null)
+        writeHydratedMarker(hydrated.role ?? role ?? 'PUBLIC', (hydrated.role ?? role) && (hydrated.role ?? role) !== 'PUBLIC' ? (state.currentUser?.id ?? null) : null)
         setGasStatus('ready')
         setGasError('')
       } catch (e) {
@@ -1526,7 +1530,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             sessions: [...(s.sessions ?? []), { id: uid('ses'), userId: res.user.id, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString() }],
           }))
           persistLiveSession({ token: res.session, userId: res.user.id, name: res.user.name, email: res.user.email, role })
-          void gasRefresh()
+          void gasRefresh(role)
           return { ok: true, message: `Selamat datang, ${res.user.name}.` }
         } catch (e) {
           return { ok: false, message: e instanceof Error ? e.message : 'Login gagal.' }
@@ -1571,7 +1575,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           sessions: [...(s.sessions ?? []), { id: uid('ses'), userId: res.user.id, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString() }],
         }))
         persistLiveSession({ token: res.session, userId: res.user.id, name: res.user.name, email: res.user.email, role })
-        void gasRefresh()
+        void gasRefresh(role)
         return { ok: true, message: `Selamat datang, ${res.user.name}.` }
       } catch (e) {
         return { ok: false, message: e instanceof Error ? e.message : 'Login Google gagal.' }
@@ -1621,7 +1625,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             sessions: [...(s.sessions ?? []), { id: uid('ses'), userId: login.user.id, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString() }],
           }))
           persistLiveSession({ token: login.session, userId: login.user.id, name: login.user.name, email: login.user.email, role: login.user.role })
-          void gasRefresh()
+          void gasRefresh(login.user.role)
         } catch {
           return { ok: false, message: 'Akun Owner dibuat, tetapi login otomatis gagal. Silakan masuk dengan kata sandi baru.' }
         }
@@ -1751,7 +1755,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             sessions: [...(s.sessions ?? []), { id: uid('ses'), userId: login.user.id, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString() }],
           }))
           persistLiveSession({ token: login.session, userId: login.user.id, name: login.user.name, email: login.user.email, role: login.user.role })
-          void gasRefresh()
+          void gasRefresh(login.user.role)
         } catch {
           return { ok: true, message: 'Password berhasil direset. Silakan masuk dengan kata sandi baru.' }
         }
