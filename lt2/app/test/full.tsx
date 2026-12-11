@@ -1973,6 +1973,65 @@ test('proto-poster Fase 2: generateType poster bawaan mesin prototipe + dedupe',
   assert.equal(designs.length, 1, 'dedupe: satu desain per varian poster')
 })
 
+test('proto-poster: tab Foto punya kontrol Ganti foto eksplisit + foto pilihan ikut tersimpan', async () => {
+  // Temuan uji live 2026-12-11: tab Foto editor poster hanya menampilkan
+  // zoom/pas-kan/seret — strip foto hanya muncul bila foto >1 dan tanpa
+  // label, jadi tidak ada kontrol ganti foto yang eksplisit. User minta
+  // tombol ganti/pilih foto (2026-12-11 17:55).
+  await withMasterFetch(async () => {
+    resetDemo()
+    const alya = store.state.registrations.find((r) => r.childFullName === 'Alya Putri')!
+    const winner = store.state.winners.find((w) => w.registrationId === alya.id)!
+    assert.ok(alya.photos.length >= 2, 'fixture: pemenang punya lebih dari satu foto')
+    const design: GeneratedDesign = {
+      id: 'gen_poster_uji', eventId: 2, registrationId: alya.id,
+      templateType: 'WINNER_SINGLE_FRAME', variant: `${winner.id}-poster`,
+      title: 'Best of the Best — Alya Putri', pngKey: 'uji-poster-png', designId: 'pemenang',
+      createdAt: '2026-03-10T00:00:00.000Z',
+    }
+    act(() => store.saveGeneratedDesign(design))
+    memory.set('laksha-tuah-studio-v1', JSON.stringify(store.state))
+    let innerStore: ReturnType<typeof useStore> | undefined
+    const CaptureInner = () => { innerStore = useStore(); return null }
+    let r: any
+    try {
+      await act(async () => {
+        r = TR.create(
+          <MemoryRouter initialEntries={['/admin/aset-semua']}>
+            <StoreProvider><CaptureInner /><ToastProvider><FabricDesignEditor design={design} onClose={() => {}} /></ToastProvider></StoreProvider>
+          </MemoryRouter>,
+          { createNodeMock: testNodeMock },
+        )
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      })
+      const text = rootText(r.root)
+      assert.ok(text.includes('Ganti foto'), 'tab Foto harus punya kontrol Ganti foto eksplisit')
+      const pick2 = r.root.findAllByType('button').find((b: any) => b.props['aria-label'] === 'Pilih foto 2')
+      assert.ok(pick2, 'tombol Pilih foto 2 harus ada di strip foto')
+      await act(async () => {
+        pick2.props.onClick()
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      })
+      const pick2After = r.root.findAllByType('button').find((b: any) => b.props['aria-label'] === 'Pilih foto 2')
+      assert.equal(pick2After.props['aria-pressed'], true, 'foto 2 harus terpilih setelah diklik')
+      const saveBtn = r.root.findAllByType('button').find((b: any) => flatText(b.props.children).includes('Simpan hasil edit'))
+      assert.ok(saveBtn, 'tombol Simpan harus ada')
+      await act(async () => {
+        await saveBtn.props.onClick()
+        await new Promise((resolve) => setTimeout(resolve, 800))
+      })
+      const replaced = (innerStore!.state.generatedDesigns ?? []).filter(
+        (d) => d.templateType === 'WINNER_SINGLE_FRAME' && d.variant === design.variant,
+      )
+      assert.equal(replaced.length, 1, 'varian poster yang sama harus tinggal satu desain')
+      assert.equal(replaced[0].edit?.photoId, alya.photos[1].id, 'foto pilihan harus ikut tersimpan di edit')
+    } finally {
+      if (r) act(() => { r.unmount() })
+      resetDemo()
+    }
+  })
+})
+
 test('proto-engine: panel info — PSD: teks info Txt2 + round-trip impor', async () => {
   const photoUrl = svgPhoto('#7C1D3E', 'Yaya')
   const canvas = new fabricModule.fabric.Canvas(null, { width: 1254, height: 1254 })

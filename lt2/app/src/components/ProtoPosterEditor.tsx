@@ -222,6 +222,14 @@ export function ProtoPosterEditor({ design, onClose, onSaved }: ProtoPosterEdito
     if (id) void loadPhoto(id, () => aliveRef.current)
   }
 
+  /** Ganti foto poster dari foto pendaftaran pemenang (pola editor frame):
+   *  foto baru tampil di arch dengan cover-fit awal (efek kanvas
+   *  setPosterPhoto + fitPosterPhoto), ikut tersimpan lewat edit.photoId. */
+  const choosePhoto = (photoId: string) => {
+    if (photoId === edit.photoId) return
+    setEdit((prev) => ({ ...prev, photoId }))
+  }
+
   const setTextOverride = (key: 'nama_anak' | 'predikat_juara', value: string) => {
     const h = handleRef.current
     if (h) {
@@ -369,20 +377,48 @@ export function ProtoPosterEditor({ design, onClose, onSaved }: ProtoPosterEdito
           <div className="max-h-[24dvh] shrink-0 overflow-y-auto overscroll-contain">
             {tab === 'foto' && (
               <div className="space-y-3 p-1">
-                {reg.photos.length > 1 && (
+                <div>
+                  <p className="mb-2 text-xs font-semibold text-slate-600">
+                    Ganti foto
+                    <span className="ml-1 font-normal text-slate-400">
+                      {reg.photos.length > 1
+                        ? `— pilih dari ${reg.photos.length} foto pendaftaran pemenang`
+                        : '— pemenang ini hanya punya 1 foto pendaftaran'}
+                    </span>
+                  </p>
+                  {/* Strip horizontal satu baris (pola editor frame): semua
+                      foto terjangkau satu geseran, kanvas tetap dominan.
+                      Foto belum ter-resolve: ketuk untuk coba lagi, bukan
+                      dipilih diam-diam. */}
                   <div className="flex gap-2 overflow-x-auto pb-1">
-                    {reg.photos.map((p) => (
-                      <button
-                        key={p.id} type="button" onClick={() => setEdit((prev) => ({ ...prev, photoId: p.id }))}
-                        className={`relative h-16 w-14 shrink-0 overflow-hidden rounded-lg border-2 ${selectedPhoto?.id === p.id ? 'border-brand-600' : 'border-transparent'}`}
-                        aria-label="Pilih foto ini"
-                      >
-                        <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-full w-full object-cover" eager />
-                        {loadingIds.has(p.id) && <Loader2 size={14} className="absolute inset-0 m-auto animate-spin text-white" />}
-                      </button>
-                    ))}
+                    {reg.photos.map((p) => {
+                      const resolved = !!p.rawPhotoUrl
+                      const failed = failedIds.has(p.id)
+                      const loading = loadingIds.has(p.id)
+                      const selected = selectedPhoto?.id === p.id
+                      return (
+                        <button
+                          key={p.id} type="button"
+                          disabled={loading}
+                          aria-label={`Pilih foto ${p.photoIndex}`}
+                          aria-pressed={selected}
+                          onClick={() => { if (resolved) choosePhoto(p.id); else retryPhoto(p.id) }}
+                          className={`relative h-16 w-14 shrink-0 overflow-hidden rounded-lg border-2 ${selected ? 'border-brand-600' : 'border-transparent'} ${resolved ? '' : 'opacity-80'}`}
+                          title={resolved ? `Foto ${p.photoIndex}` : failed ? `Foto ${p.photoIndex} gagal dimuat — ketuk untuk coba lagi` : `Foto ${p.photoIndex} masih dimuat…`}
+                        >
+                          {resolved ? (
+                            <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-full w-full object-cover" eager />
+                          ) : (
+                            <span className="flex h-full w-full flex-col items-center justify-center bg-slate-100 text-[10px] font-medium text-slate-500">
+                              {loading ? 'Memuat…' : failed ? 'Gagal' : 'Memuat…'}
+                            </span>
+                          )}
+                          {loading && <Loader2 size={14} className="absolute inset-0 m-auto animate-spin text-white" />}
+                        </button>
+                      )
+                    })}
                   </div>
-                )}
+                </div>
                 <label className="block">
                   <span className="text-[11px] font-semibold text-slate-600">Zoom foto — {zoom}% (seret foto di kanvas untuk geser)</span>
                   <div className="mt-1 flex items-center gap-2">
