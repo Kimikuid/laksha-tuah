@@ -62,8 +62,9 @@ export const defaultLayout = (type: TemplateType): LayoutConfig => {
     }
   }
   if (type === 'E_CERTIFICATE') {
+    // Mesin prototipe (Fase 3): foto 1062,242,356×356 di 2480×3508.
     return {
-      photoBox: { x: 38, y: 30, width: 24, height: 30, shape: 'RECT' },
+      photoBox: { x: 42.8, y: 6.9, width: 14.4, height: 10.1, shape: 'RECT' },
       texts: [
         text('t_title', 'predikat_juara', 10, 10, 80, 6),
         text('t_name', 'nama_anak', 10, 66, 80, 7),
@@ -73,8 +74,14 @@ export const defaultLayout = (type: TemplateType): LayoutConfig => {
     }
   }
   if (type.startsWith('TROPHY_STICKER')) {
+    // Mesin prototipe (Fase 3): foto lingkaran per varian kaki.
+    const box = type === 'TROPHY_STICKER_1_LEG'
+      ? { x: 11.7, y: 78.1, width: 16.7, height: 12.5, shape: 'RECT' as const }
+      : type === 'TROPHY_STICKER_2_LEGS'
+        ? { x: 52.9, y: 52.5, width: 10.8, height: 21.7, shape: 'RECT' as const }
+        : { x: 54.7, y: 52.5, width: 7.2, height: 21.7, shape: 'RECT' as const }
     return {
-      photoBox: { x: 50, y: 42, width: 30, height: 38, shape: 'RECT' },
+      photoBox: box,
       texts: [
         text('t_title', 'predikat_juara', 5, 12, 90, 7),
         text('t_name', 'nama_anak', 5, 30, 90, 6),

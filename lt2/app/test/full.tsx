@@ -50,6 +50,9 @@ import { frameInputFromRow } from '../src/lib/protoEngine/generateFrame'
 import { POSTER_W, POSTER_H, POSTER_PHOTO, POSTER_ARC_DEF, buildProtoPoster, posterArcLetters, pointInPosterArch, posterNameLayout, setPosterPhoto, fitPosterPhoto } from '../src/lib/protoEngine/posterDesign'
 import { buildPosterPsd } from '../src/lib/protoEngine/psdWriter'
 import { posterInputFromRow } from '../src/lib/protoEngine/generatePoster'
+import { AWARD_DEFS, awardTextLayout, buildProtoAward, certNomor, setAwardPhoto, fitAwardPhoto, titleCaseCategory } from '../src/lib/protoEngine/awardDesign'
+import { buildAwardPsd } from '../src/lib/protoEngine/psdWriter'
+import { awardInputFromRow, formatTanggalSertifikat } from '../src/lib/protoEngine/generateAward'
 import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderStack, unitObjs } from '../src/lib/protoEngine/layerModel'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
@@ -1973,6 +1976,121 @@ test('proto-poster Fase 2: generateType poster bawaan mesin prototipe + dedupe',
   assert.equal(designs.length, 1, 'dedupe: satu desain per varian poster')
 })
 
+
+test('proto-award Fase 3: geometri sertifikat + stiker dari master', () => {
+  assert.deepEqual([AWARD_DEFS.E_CERTIFICATE.width, AWARD_DEFS.E_CERTIFICATE.height], [2480, 3508])
+  assert.deepEqual(AWARD_DEFS.E_CERTIFICATE.photo, { x: 1062, y: 242, w: 356, h: 356, shape: 'roundedRect', radius: 36 })
+  assert.equal(AWARD_DEFS.E_CERTIFICATE.photoRequired, false, 'sertifikat boleh tanpa foto')
+  assert.deepEqual([AWARD_DEFS.TROPHY_STICKER_1_LEG.width, AWARD_DEFS.TROPHY_STICKER_1_LEG.height], [1200, 1600])
+  assert.deepEqual([AWARD_DEFS.TROPHY_STICKER_2_LEGS.width, AWARD_DEFS.TROPHY_STICKER_2_LEGS.height], [2400, 1200])
+  assert.deepEqual([AWARD_DEFS.TROPHY_STICKER_4_LEGS.width, AWARD_DEFS.TROPHY_STICKER_4_LEGS.height], [3600, 1200])
+  for (const t of ['TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS'] as const) {
+    assert.equal(AWARD_DEFS[t].photo.shape, 'circle', `${t} foto lingkaran`)
+    assert.equal(AWARD_DEFS[t].photoRequired, true)
+  }
+  // Pemetaan data master: nomor sertifikat tanpa #, kategori Title Case.
+  assert.equal(certNomor('#008'), '008')
+  assert.equal(titleCaseCategory('KIDS'), 'Kids')
+  assert.equal(titleCaseCategory('BABY'), 'Baby')
+  assert.equal(formatTanggalSertifikat('2027-01-09T00:00:00.000Z'), '9 Januari 2027')
+  assert.equal(formatTanggalSertifikat(undefined), '')
+})
+
+test('proto-award Fase 3: nama/predikat panjang mengecil muat', () => {
+  const measure = (text: string, size: number) => text.length * size * 0.46
+  const cert = AWARD_DEFS.E_CERTIFICATE
+  const namaDef = cert.texts.find((t) => t.key === 'nama_anak')!
+  const pendek = awardTextLayout(namaDef, 'Yaya Putri', measure)
+  assert.equal(pendek.fontSize, 180)
+  const panjang = awardTextLayout(namaDef, 'Alexandria Putri Maharani Kusumawardhani Sekar Ayu', measure)
+  assert.ok(panjang.fontSize < 180, 'nama panjang sertifikat mengecil')
+  assert.ok(measure(panjang.lines[0], panjang.fontSize) <= namaDef.maxWidth)
+  const temaDef = cert.texts.find((t) => t.key === 'tema_event')!
+  const tema = awardTextLayout(temaDef, 'Sadar Kamera', measure)
+  assert.equal(tema.lines.length, 2, 'tema dua kata dua baris seperti master')
+  const stiker = AWARD_DEFS.TROPHY_STICKER_4_LEGS
+  const predDef = stiker.texts.find((t) => t.key === 'predikat_juara')!
+  const pred = awardTextLayout(predDef, 'PESERTA ANTI ZONK TERBAIK', measure)
+  assert.ok(measure(pred.lines[0], pred.fontSize) <= predDef.maxWidth, 'predikat anti zonk muat pill 4 kaki')
+  assert.ok(pred.fontSize < 52)
+})
+
+test('proto-award Fase 3: PSD sertifikat + stiker — teks Txt2, foto clip+mask', async () => {
+  for (const type of ['E_CERTIFICATE', 'TROPHY_STICKER_1_LEG', 'TROPHY_STICKER_2_LEGS', 'TROPHY_STICKER_4_LEGS'] as const) {
+    const def = AWARD_DEFS[type]
+    const canvas = new fabricModule.fabric.Canvas(null, { width: def.width, height: def.height })
+    const h = buildProtoAward(canvas, type, {
+      name: 'Kalandra M. Ryu Shankara', predicate: 'Juara Umum', nomor: '#007',
+      kategori: 'KIDS', tema: 'Bebas', usia: 'Usia : 4 th', domisili: 'Domisili : Jakarta',
+      tanggal: '9 Januari 2027', eventLabel: 'Event Ke-1',
+    })
+    const img = await loadPhotoImage(svgPhoto('#7C1D3E', 'Kalandra'))
+    setAwardPhoto(h, img, 'photo-1')
+    fitAwardPhoto(h)
+    const psd = readPsd(buildAwardPsd(h), { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
+    assert.equal(psd.width, def.width, `${type} lebar PSD`)
+    assert.equal(psd.height, def.height, `${type} tinggi PSD`)
+    const names = psd.children.map((l: any) => l.name)
+    const fotoIdx = names.indexOf('foto')
+    assert.ok(fotoIdx > 0, `${type} layer foto ada`)
+    assert.equal(names[fotoIdx - 1], 'foto_clip', `${type} clip tepat di bawah foto`)
+    assert.equal(psd.children[fotoIdx].clipping, true)
+    assert.ok(psd.children[fotoIdx].mask, `${type} foto punya mask`)
+    const textLayers = psd.children.filter((l: any) => l.text)
+    assert.ok(textLayers.length >= 12, `${type} layer teks >=12 (dapat ${textLayers.length})`)
+    for (const l of textLayers) assert.ok(l.engineData, `${type} layer teks ${l.name} harus Txt2`)
+    const nama = psd.children.find((l: any) => l.name === 'nama_anak')
+    assert.ok(nama.text.text.includes('Kalandra'))
+    if (type === 'E_CERTIFICATE') {
+      assert.equal(psd.children.find((l: any) => l.name === 'nomor_peserta').text.text, '007', 'nomor sertifikat tanpa #')
+      assert.equal(psd.children.find((l: any) => l.name === 'kategori').text.text, 'Kids')
+      assert.equal(psd.children.find((l: any) => l.name === 'tanggal').text.text, '9 Januari 2027')
+      assert.ok(psd.children.find((l: any) => l.name === 'footer').text.text.includes('Event Ke-1'))
+    }
+    h.dispose()
+  }
+})
+
+test('proto-award Fase 3: awardInputFromRow + routing generateType + dedupe + DPI stiker', async () => {
+  const row: any = {
+    key: 'cert-r1', registrationId: 'r1', variant: 'cert-r1', title: 'Sertifikat Partisipasi — Yaya',
+    values: { nama_anak: 'Yaya Putri', nomor_peserta: '#001', kategori: 'BABY', predikat_juara: 'Sertifikat Partisipasi', tema_event: 'Bebas', usia: 'Usia : 2 th', domisili: 'Domisili : Jakarta' },
+    photos: [],
+  }
+  const input = awardInputFromRow('E_CERTIFICATE', row, { event: { announcementDate: '2027-01-09T00:00:00.000Z', eventNumber: 3 } as any })
+  assert.equal(input.tanggal, '9 Januari 2027')
+  assert.equal(input.eventLabel, 'Event Ke-3')
+  assert.equal(input.photoDataUrl, undefined, 'sertifikat tanpa foto tetap jalan')
+
+  resetDemo()
+  const event = store.state.events.find((e) => e.id === 2)!
+  const loadAwardArtwork = async () => ({})
+  // Sertifikat: baris approved event 2, desain bawaan proto.
+  const certTemplate = effectiveTemplate(event, 'E_CERTIFICATE')!
+  const certRows = buildRowsDetailed(store.state, 2, 'E_CERTIFICATE').rows
+  assert.ok(certRows.length >= 1, 'event 2 punya baris sertifikat')
+  const savedCert: GeneratedDesign[] = []
+  const certRes = await generateType(certTemplate, [certRows[0]], (d) => { savedCert.push(d); act(() => store.saveGeneratedDesign(d)) }, () => {}, { actor: 'penguji', event, loadAwardArtwork })
+  assert.equal(certRes.files.length, 1, `sertifikat PNG harus jadi (gagal: ${certRes.failed.join('; ')})`)
+  assert.equal(savedCert[0].designId, 'sertifikat')
+  await new Promise((r) => setTimeout(r, 80))
+  const certDesigns = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'E_CERTIFICATE' && d.variant === certRows[0].variant)
+  assert.equal(certDesigns.length, 1, 'dedupe: satu sertifikat per varian')
+
+  // Stiker: PNG ber-DPI 300; baris tanpa foto gagal beralasan.
+  const stickerTemplate = effectiveTemplate(event, 'TROPHY_STICKER_1_LEG')!
+  const stickerRow: any = { ...row, key: 'w1-stiker', variant: 'w1-stiker', title: 'Juara Umum — Yaya', values: { ...row.values, predikat_juara: 'Juara Umum' }, photos: [svgPhoto('#7C1D3E', 'Yaya')] }
+  const stickerRes = await generateType(stickerTemplate, [stickerRow], (d) => { act(() => store.saveGeneratedDesign(d)) }, () => {}, { actor: 'penguji', event, loadAwardArtwork })
+  assert.equal(stickerRes.files.length, 1, `stiker PNG harus jadi (gagal: ${stickerRes.failed.join('; ')})`)
+  // Kanvas stub menghasilkan data URL bukan PNG asli, jadi metadata DPI
+  // dibuktikan pada PNG asli 1x1 lewat withDpi yang sama dipakai generate.
+  const png1x1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII='
+  assert.equal(readPngDpi(withDpi(png1x1, 300)), 300, 'stiker PNG metadata 300 DPI')
+  const noPhotoRes = await generateType(stickerTemplate, [{ ...stickerRow, photos: [] }], () => {}, () => {}, { actor: 'penguji', event, loadAwardArtwork })
+  assert.equal(noPhotoRes.files.length, 0)
+  assert.ok(noPhotoRes.failed[0]?.includes('Tidak ada foto'), 'stiker tanpa foto gagal beralasan terlihat')
+})
+
 test('proto-poster: tab Foto punya kontrol Ganti foto eksplisit + foto pilihan ikut tersimpan', async () => {
   // Temuan uji live 2026-12-11: tab Foto editor poster hanya menampilkan
   // zoom/pas-kan/seret — strip foto hanya muncul bila foto >1 dan tanpa
@@ -2210,7 +2328,7 @@ const withPhotoFetch = async (
     if (u.includes('master-frame-peserta-pink.psd')) return { ok: true, arrayBuffer: async () => pinkBytes }
     if (u.includes('master-winner-single-frame.psd')) return { ok: true, arrayBuffer: async () => winnerMasterBytes }
     // Fase 2: artwork poster mesin prototipe dari public/templates/proto/.
-    const proto = u.match(/templates\/proto\/(poster-[a-z_]+\.png)/)
+    const proto = u.match(/templates\/proto\/([a-z0-9_-]+\.png)/)
     if (proto) {
       const bytes = readFileSync(`public/templates/proto/${proto[1]}`)
       return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }
@@ -3155,12 +3273,16 @@ test('A12: splitZipParts memecah ZIP melewati batas file', () => {
 })
 
 test('downloadCertificate menghasilkan unduhan sertifikat cetak', async () => {
-  const s = demoState()
-  const reg = s.registrations.find((r) => r.status === 'REGISTERED')!
-  graphics.length = 0
-  const ok = await downloadCertificate(s, reg, 'Sertifikat Partisipasi')
-  assert.equal(ok, true)
-  assert.ok(graphics.includes('click'))
+  // Fase 3: sertifikat bawaan dirender mesin prototipe (artwork dari
+  // public/templates/proto/) — fetch di-stub seperti master/poster.
+  await withMasterFetch(async () => {
+    const s = demoState()
+    const reg = s.registrations.find((r) => r.status === 'REGISTERED')!
+    graphics.length = 0
+    const ok = await downloadCertificate(s, reg, 'Sertifikat Partisipasi')
+    assert.equal(ok, true)
+    assert.ok(graphics.includes('click'))
+  })
 })
 
 test('downloadDataUrl memicu klik anchor dengan nama file', () => {
@@ -6742,7 +6864,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v29'), 'CACHE sw.js belum naik ke v29')
+  assert.ok(sw.includes('laksha-tuah-v30'), 'CACHE sw.js belum naik ke v30')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -7204,7 +7326,7 @@ const stubMasterFetch = () => {
     if (u.includes('master-frame-peserta-pink.psd')) return { ok: true, arrayBuffer: async () => pinkBytes }
     if (u.includes('master-winner-single-frame.psd')) return { ok: true, arrayBuffer: async () => winnerMasterBytes }
     // Fase 2: artwork poster mesin prototipe dari public/templates/proto/.
-    const proto = u.match(/templates\/proto\/(poster-[a-z_]+\.png)/)
+    const proto = u.match(/templates\/proto\/([a-z0-9_-]+\.png)/)
     if (proto) {
       const bytes = readFileSync(`public/templates/proto/${proto[1]}`)
       return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }

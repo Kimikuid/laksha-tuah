@@ -224,6 +224,7 @@ export interface PhotoFit {
 /** Penyesuaian live-edit satu hasil generate (disimpan di desain). */
 import type { ProtoFrameDoc } from './lib/protoEngine/layerModel'
 import type { ProtoPosterDoc } from './lib/protoEngine/posterDesign'
+import type { ProtoAwardDoc } from './lib/protoEngine/awardDesign'
 
 export interface DesignEdit {
   /** Id foto peserta yang dipakai render (bila beda dari default varian). */
@@ -246,6 +247,8 @@ export interface DesignEdit {
   protoDoc?: ProtoFrameDoc
   /** Dokumen layer Poster Pemenang mesin prototipe (Fase 2). */
   protoPosterDoc?: ProtoPosterDoc
+  /** Dokumen layer E-Sertifikat/Stiker mesin prototipe (Fase 3). */
+  protoAwardDoc?: ProtoAwardDoc
 }
 
 /** Status pekerjaan auto-generate aset (latar belakang, per pendaftaran /

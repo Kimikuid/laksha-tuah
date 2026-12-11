@@ -319,3 +319,142 @@ export const renderPosterPng = async (
     handle.dispose()
   }
 }
+
+// ---- E-Sertifikat + Stiker Piala (Fase 3 Tahap A) ----
+import {
+  AWARD_DEFS, applyAwardLayerOrder, buildProtoAward, clampAwardPhoto, fitAwardPhoto,
+  setAwardPhoto, type AwardInput, type AwardType, type ProtoAwardDoc, type ProtoAwardHandle,
+} from './awardDesign'
+
+export type AwardArtworkLoader = (
+  type: AwardType,
+  loadImage: (source: PhotoSource) => Promise<fabric.Image>,
+) => Promise<Record<string, fabric.Image>>
+
+/** Muat artwork raster award dari situs (public/templates/proto/). */
+export const loadAwardArtwork: AwardArtworkLoader = async (type, loadImage) => {
+  let base = '/'
+  try {
+    const env = (import.meta as unknown as { env?: { BASE_URL?: unknown } }).env
+    if (env && typeof env.BASE_URL === 'string' && env.BASE_URL) base = env.BASE_URL
+  } catch { /* bukan Vite */ }
+  const out: Record<string, fabric.Image> = {}
+  await Promise.all(AWARD_DEFS[type].artwork.map(async (def) => {
+    let url = artworkDataUrlCache.get(def.file)
+    if (!url) {
+      const res = await fetch(`${base}templates/proto/${def.file}`)
+      if (!res.ok) throw new Error(`Artwork ${def.file} tidak dapat dimuat (${res.status}).`)
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      let bin = ''
+      const CHUNK = 0x8000
+      for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+      url = `data:image/png;base64,${btoa(bin)}`
+      artworkDataUrlCache.set(def.file, url)
+    }
+    out[def.key] = await loadImage(url)
+  }))
+  return out
+}
+
+export interface CreateProtoAwardOpts {
+  loadImage?: (source: PhotoSource) => Promise<fabric.Image>
+  loadArtwork?: AwardArtworkLoader
+  doc?: ProtoAwardDoc
+}
+
+/** PhotoFit → transform foto award (kotak foto tipe tsb). */
+export const awardPhotoFitToTransform = (
+  type: AwardType, fit: PhotoFit, imgWidth: number, imgHeight: number,
+): { scale: number; left: number; top: number } => {
+  const box = AWARD_DEFS[type].photo
+  const f = clampPhotoFit(fit ?? defaultPhotoFit(), 0.05)
+  const cover = Math.max(box.w / imgWidth, box.h / imgHeight)
+  const scale = cover * f.zoom
+  const iw = imgWidth * scale
+  const ih = imgHeight * scale
+  return {
+    scale,
+    left: box.x + (box.w - iw) / 2 + f.dx * box.w,
+    top: box.y + (box.h - ih) / 2 + f.dy * box.h,
+  }
+}
+
+/** Transform foto award → PhotoFit. */
+export const awardTransformToPhotoFit = (type: AwardType, photo: fabric.Image, minZoom = 1): PhotoFit => {
+  const box = AWARD_DEFS[type].photo
+  const imgWidth = photo.width ?? 0
+  const imgHeight = photo.height ?? 0
+  if (!imgWidth || !imgHeight) return defaultPhotoFit()
+  const cover = Math.max(box.w / imgWidth, box.h / imgHeight)
+  const scale = photo.scaleX ?? 1
+  const cx = (photo.left ?? 0) + (imgWidth * scale) / 2
+  const cy = (photo.top ?? 0) + (imgHeight * scale) / 2
+  return clampPhotoFit({
+    dx: (cx - (box.x + box.w / 2)) / box.w,
+    dy: (cy - (box.y + box.h / 2)) / box.h,
+    zoom: Math.round((scale / cover) * 1000) / 1000,
+  }, minZoom)
+}
+
+/** Bangun dokumen award lengkap: artwork + objek + foto + doc tersimpan. */
+export const createProtoAward = async (
+  canvasEl: HTMLCanvasElement | fabric.Canvas,
+  type: AwardType,
+  input: AwardInput,
+  opts: CreateProtoAwardOpts = {},
+): Promise<ProtoAwardHandle> => {
+  const def = AWARD_DEFS[type]
+  const loadImage = opts.loadImage ?? loadPhotoImage
+  const canvas = (canvasEl as fabric.Canvas).getObjects
+    ? (canvasEl as fabric.Canvas)
+    : new fabric.Canvas(canvasEl as HTMLCanvasElement, {
+      width: def.width, height: def.height,
+      preserveObjectStacking: true, selection: false,
+      stopContextMenu: true, targetFindTolerance: 14,
+    })
+  const artwork = await (opts.loadArtwork ?? loadAwardArtwork)(type, loadImage)
+  const handle = buildProtoAward(canvas, type, input, artwork, opts.doc)
+  if (input.photoDataUrl) {
+    const img = await loadImage(input.photoDataUrl)
+    setAwardPhoto(handle, img, input.photoId ?? 'foto')
+    if (input.photoFit) {
+      const t = awardPhotoFitToTransform(type, input.photoFit, img.width ?? 0, img.height ?? 0)
+      img.set({ scaleX: t.scale, scaleY: t.scale, left: t.left, top: t.top })
+      img.setCoords()
+      clampAwardPhoto(handle)
+    } else {
+      fitAwardPhoto(handle)
+    }
+    applyAwardLayerOrder(handle)
+  }
+  canvas.requestRenderAll()
+  return handle
+}
+
+/** Ekspor PNG award tepat ukuran master tipe tsb. */
+export const exportAwardPng = (h: ProtoAwardHandle, createCanvas?: CreateCanvas): string => {
+  h.canvas.discardActiveObject()
+  h.canvas.requestRenderAll()
+  const zoom = h.canvas.getZoom() || 1
+  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / zoom)
+  const exact = exactExportCanvas(el, createCanvas ?? ((w, hh) => {
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = hh
+    return c as unknown as CanvasLike
+  }), h.def.width, h.def.height)
+  return (exact as unknown as { toDataURL: (type?: string) => string }).toDataURL('image/png')
+}
+
+/** Render PNG award tanpa menampilkan kanvas (preview/ZIP/sertifikat publik). */
+export const renderAwardPng = async (
+  type: AwardType, input: AwardInput, opts: CreateProtoAwardOpts = {},
+): Promise<string> => {
+  const el = document.createElement('canvas')
+  const handle = await createProtoAward(el, type, input, opts)
+  try {
+    return exportAwardPng(handle)
+  } finally {
+    handle.dispose()
+  }
+}

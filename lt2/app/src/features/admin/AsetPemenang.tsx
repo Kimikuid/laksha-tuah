@@ -7,10 +7,14 @@ import { PhotoImg } from '../../components/PhotoImg'
 import { GeneratedThumb } from '../../components/GeneratedThumb'
 import { FabricDesignEditor } from '../../components/FabricDesignEditor'
 import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../lib/utils'
-import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderGrid20Detailed, renderTemplateDetailed } from '../../lib/canvasEngine'
+import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate, renderGrid20Detailed, renderTemplateDetailed, withDpi } from '../../lib/canvasEngine'
+import { designEngine, designForTemplate } from '../../assets/masterPsd'
+import { isAwardType, type AwardType } from '../../lib/protoEngine/awardDesign'
+import { renderAwardPng } from '../../lib/protoEngine/render'
+import { formatTanggalSertifikat } from '../../lib/protoEngine/generateAward'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { resolveArtwork } from '../../lib/assetStore'
-import { buildRowsDetailed, downloadTypeZip, generateType, templateHasMaster } from '../../lib/assetGenerator'
+import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, templateHasMaster } from '../../lib/assetGenerator'
 import { designBadgeLabel } from '../../assets/masterPsd'
 import type { GeneratedDesign, Registration, Winner } from '../../types'
 
@@ -31,7 +35,7 @@ export function AsetPemenang() {
     return event?.packages.find((p) => p.id === r.packageId)?.includesTrophy === true
   })
 
-  const tpl = (type: Parameters<typeof renderTemplateDetailed>[0]['template']['templateType']) => event?.templates.find((t) => t.templateType === type)
+  const tpl = (type: Parameters<typeof renderTemplateDetailed>[0]['template']['templateType']) => effectiveTemplate(event, type)
   const regOf = (w: Winner) => state.registrations.find((r) => r.id === w.registrationId)
   // C3: foto pemenang sebagai OBJEK (bukan URL mentah) agar render memakai
   // PhotoImg / proksi getPhoto; URL di-resolve saat generate/unduh.
@@ -52,6 +56,8 @@ export function AsetPemenang() {
       kategori: w.categoryScope === 'ALL' ? (reg?.category ?? '') : w.categoryScope,
       predikat_juara: w.awardTitle,
       tema_event: event?.theme ?? '',
+      usia: reg?.ageDisplay ? `Usia : ${reg.ageDisplay}` : '',
+      domisili: reg?.domicile ? `Domisili : ${reg.domicile}` : '',
     }
   }
 
@@ -99,7 +105,7 @@ export function AsetPemenang() {
       toast('Tidak ada yang bisa dibuat.', 'info')
       return false
     }
-    const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, () => {}, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf' })
+    const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, () => {}, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf', event: event ?? null })
     if (files.length) await downloadTypeZip(type, files)
     const parts = [
       `${files.length}/${rows.length} berhasil`,
@@ -118,6 +124,8 @@ export function AsetPemenang() {
     kategori: reg.category,
     predikat_juara: 'PESERTA ANTI ZONK',
     tema_event: event?.theme ?? '',
+    usia: reg.ageDisplay ? `Usia : ${reg.ageDisplay}` : '',
+    domisili: reg.domicile ? `Domisili : ${reg.domicile}` : '',
   })
 
   // A8: stiker dirender per item dengan try/catch — satu stiker gagal
@@ -136,6 +144,28 @@ export function AsetPemenang() {
     try {
       const photoUrl = await resolvePhotoUrl(photo)
       if (!photoUrl) { failed.push(`Stiker ${trophyType} — ${name}: foto tidak ditemukan.`); return }
+      // Fase 3: desain bawaan stiker → mesin prototipe; upload → jalur lama.
+      const activeDesign = designForTemplate(template)
+      if (isAwardType(template.templateType) && activeDesign && designEngine(activeDesign) === 'proto') {
+        const png = await renderAwardPng(template.templateType as AwardType, {
+          photoDataUrl: photoUrl,
+          name: data.nama_anak ?? name,
+          predicate: data.predikat_juara ?? '',
+          nomor: data.nomor_peserta ?? '',
+          kategori: data.kategori ?? '',
+          tema: data.tema_event ?? '',
+          usia: data.usia ?? '',
+          domisili: data.domisili ?? '',
+          tanggal: formatTanggalSertifikat(event?.announcementDate),
+          eventLabel: event ? `Event Ke-${event.eventNumber}` : undefined,
+          layerFonts: template.layoutConfig?.layerFonts,
+        })
+        files.push({
+          name: `stiker-${trophyType}-${name.replace(/\s+/g, '-')}.png`,
+          dataUrl: withDpi(png, 300),
+        })
+        return
+      }
       const r = await renderTemplateDetailed({ template, photoUrl, data, dpi: 300 })
       if (r.photoFailed) { failed.push(`Stiker ${trophyType} — ${name}: foto gagal dimuat.`); return }
       files.push({

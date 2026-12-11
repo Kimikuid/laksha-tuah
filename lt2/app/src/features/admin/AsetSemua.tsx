@@ -79,7 +79,7 @@ export function AsetSemua() {
       // A11: actor diteruskan agar generatedBy berisi nama pelaku.
       const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
         setDone(d); setTotal(t); setLabel(`${TEMPLATE_LABELS[type]} · ${title}`)
-      }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf' })
+      }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf', event: event ?? null })
       const zipEntries = await Promise.all(files.map(async (f) => ({ name: f.name, blob: await dataUrlToBlob(f.dataUrl) })))
       setZips((prev) => ({ ...prev, [type]: zipEntries }))
       const parts = [
@@ -114,7 +114,7 @@ export function AsetSemua() {
       try {
         const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
           setDone(d); setTotal(t); setLabel(`${TEMPLATE_LABELS[item.type]} · ${title}`)
-        }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf' })
+        }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf', event: event ?? null })
         const zipEntries = await Promise.all(files.map(async (f) => ({ name: f.name, blob: await dataUrlToBlob(f.dataUrl) })))
         setZips((prev) => ({ ...prev, [item.type]: zipEntries }))
         notes.push(`${TEMPLATE_LABELS[item.type]}: ${files.length}/${rows.length}${failed.length ? ` (gagal ${failed.length})` : ''}${skipped.length ? ` (dilewati ${skipped.length})` : ''}${warnings.length ? ` (peringatan ${warnings.length})` : ''}`)

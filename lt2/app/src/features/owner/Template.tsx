@@ -12,8 +12,10 @@ import { generateDesign, readPsdLayers, renderPsdPng, renderPsdPngFromParsedDeta
 import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKeyForFile, bundledDesignByFile, bundledMasterFile, bundledMasterFileForTemplate, customDesignIdFromName, defaultDesignForType, designById, designEngine, designForTemplate, designLabelFor, designsForType, isBundledAssetKey, loadBundledMasterBytes, visibleDesignsForType } from '../../assets/masterPsd'
 import { gasDeleteMaster, gasUploadMaster } from '../../lib/gas'
 import { loadFontRegistry } from '../../lib/fonts'
-import { renderFramePng, createProtoFrame, exportProtoPng, renderPosterPng, createProtoPoster, exportPosterPng } from '../../lib/protoEngine/render'
-import { buildProtoPsd, buildPosterPsd } from '../../lib/protoEngine/psdWriter'
+import { renderFramePng, createProtoFrame, exportProtoPng, renderPosterPng, createProtoPoster, exportPosterPng, renderAwardPng, createProtoAward, exportAwardPng } from '../../lib/protoEngine/render'
+import { AWARD_DEFS, awardTextUnits, isAwardType } from '../../lib/protoEngine/awardDesign'
+import { formatTanggalSertifikat } from '../../lib/protoEngine/generateAward'
+import { buildProtoPsd, buildPosterPsd, buildAwardPsd } from '../../lib/protoEngine/psdWriter'
 import { makeFrameInfo } from '../../lib/protoEngine/frameInfo'
 import { defaultLayout } from '../../data/seed'
 import type { CustomDesign, EventPackage, EventTemplate, Registration, TextKey } from '../../types'
@@ -380,6 +382,22 @@ export function Template() {
             domisili: data.domisili ?? '',
             layerFonts: draft.layoutConfig?.layerFonts,
           })
+        } else if (isAwardType(draft.templateType) && frameDesign && designEngine(frameDesign) === 'proto') {
+          // E-Sertifikat + Stiker Piala (Fase 3): preview mesin baru.
+          const previewEvent = state.events.find((e) => e.id === eventId)
+          url = await renderAwardPng(draft.templateType, {
+            photoDataUrl: photoUrl,
+            name: data.nama_anak,
+            predicate: data.predikat_juara || (draft.templateType === 'E_CERTIFICATE' ? 'Sertifikat Partisipasi' : 'Juara Umum'),
+            nomor: data.nomor_peserta ?? '',
+            kategori: data.kategori ?? '',
+            tema: data.tema_event ?? '',
+            usia: data.usia ?? '',
+            domisili: data.domisili ?? '',
+            tanggal: formatTanggalSertifikat(previewEvent?.announcementDate),
+            eventLabel: previewEvent ? `Event Ke-${previewEvent.eventNumber}` : undefined,
+            layerFonts: draft.layoutConfig?.layerFonts,
+          })
         } else if (draft.templateType === 'PARTICIPANT_FRAME' && frameDesign?.custom) {
           // Preview desain Frame Peserta hasil upload (§B10): render dari
           // master PSD-nya (jalur lama) — byte dari situs bila sudah
@@ -639,7 +657,7 @@ export function Template() {
     const design = designById(type, designId, draft.layoutConfig)
     if (!design) return
     if (draft.layoutConfig?.hiddenDesigns?.includes(designId)) { toast('Desain ini sedang disembunyikan — pulihkan dulu di Kelola Desain.', 'error'); return }
-    if ((type === 'PARTICIPANT_FRAME' || type === 'WINNER_SINGLE_FRAME') && !design.custom) {
+    if (!design.custom && designEngine(design) === 'proto') {
       const next: EventTemplate = {
         ...draft,
         layoutConfig: { ...draft.layoutConfig, designId },
@@ -805,7 +823,7 @@ export function Template() {
     // Frame Peserta + Poster Pemenang bawaan (mesin prototipe): tanpa
     // master — jangan pasang apa pun. Desain upload tetap dipasang.
     if (type === 'PARTICIPANT_FRAME') return
-    if (type === 'WINNER_SINGLE_FRAME' && designForTemplate(draft) && designEngine(designForTemplate(draft)!) === 'proto') return
+    if (designForTemplate(draft) && designEngine(designForTemplate(draft)!) === 'proto') return
     if (draft !== loadedDraftRef.current) return
     if (draft.eventId !== eventId || draft.templateType !== type) return
     const key = `${eventId}:${type}`
@@ -857,7 +875,7 @@ export function Template() {
   // photopea/mapping (tidak ada master; layoutConfig membawa designId,
   // layerFonts per unit, dan photoBox 1254×1254).
   const save = async () => {
-    if (type === 'PARTICIPANT_FRAME' || (type === 'WINNER_SINGLE_FRAME' && designForTemplate(draft) && designEngine(designForTemplate(draft)!) === 'proto')) {
+    if (type === 'PARTICIPANT_FRAME' || (designForTemplate(draft) && designEngine(designForTemplate(draft)!) === 'proto')) {
       const next: EventTemplate = { ...draft, updatedAt: new Date().toISOString() }
       setDraft(next)
       const res = await saveTemplate(next)
@@ -998,6 +1016,56 @@ export function Template() {
       } finally { setBusy(false) }
       return
     }
+    // E-Sertifikat + Stiker Piala bawaan (Fase 3): uji mesin baru tanpa
+    // master. Sertifikat boleh tanpa foto; stiker wajib foto.
+    if (isAwardType(type) && frameDesign && designEngine(frameDesign) === 'proto') {
+      const awardType = type
+      const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
+      const withPhoto = approved.filter((r) => r.photos.length).length
+      const blocker = testOneBlocker(true, approved.length, AWARD_DEFS[awardType].photoRequired ? withPhoto : approved.length)
+      if (blocker) { toast(blocker, 'error'); return }
+      const registration = (AWARD_DEFS[awardType].photoRequired ? approved.find((r) => r.photos.length) : approved[0])!
+      await save()
+      setBusy(true); setStatus('Menguji generate 1 peserta (mesin prototipe)...')
+      try {
+        const [resolvedReg] = await resolveRegistrationPhotos([registration])
+        const reg = resolvedReg ?? registration
+        const firstPhoto = reg.photos[0]
+        if (AWARD_DEFS[awardType].photoRequired && !firstPhoto?.rawPhotoUrl) throw new Error('Foto peserta tidak bisa dimuat.')
+        const testEvent = state.events.find((e) => e.id === eventId) ?? null
+        const handle = await createProtoAward(document.createElement('canvas'), awardType, {
+          photoDataUrl: firstPhoto?.rawPhotoUrl,
+          name: reg.childFullName,
+          predicate: awardType === 'E_CERTIFICATE' ? 'Sertifikat Partisipasi' : 'Juara Umum',
+          nomor: `#${padNumber(reg.participantNumber ?? 0)}`,
+          kategori: reg.category,
+          tema: testEvent?.theme ?? '',
+          usia: reg.ageDisplay ? `Usia : ${reg.ageDisplay}` : '',
+          domisili: reg.domicile ? `Domisili : ${reg.domicile}` : '',
+          tanggal: formatTanggalSertifikat(testEvent?.announcementDate),
+          eventLabel: testEvent ? `Event Ke-${testEvent.eventNumber}` : undefined,
+          layerFonts: draft.layoutConfig?.layerFonts,
+        })
+        let pngDataUrl: string
+        let psdBytes: ArrayBuffer
+        try {
+          pngDataUrl = exportAwardPng(handle)
+          psdBytes = buildAwardPsd(handle)
+        } finally {
+          handle.dispose()
+        }
+        const safeName = registration.childFullName.replace(/[^a-z0-9]+/gi, '-')
+        setPreview(pngDataUrl)
+        downloadDataUrl(pngDataUrl, `uji-${awardType.toLowerCase()}-${safeName}.png`)
+        downloadDataUrl(bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop'), `uji-${awardType.toLowerCase()}-${safeName}.psd`)
+        setStatus(`Uji selesai — unduhan PNG & PSD untuk ${registration.childFullName} sudah dimulai.`)
+        toast('Uji generate selesai — unduhan PNG & PSD dimulai.')
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : 'Gagal menguji generate.')
+        toast('Gagal menguji generate.', 'error')
+      } finally { setBusy(false) }
+      return
+    }
     const key = draft.photopea?.assetKey ?? draft.artworkKey
     const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
     const withPhoto = approved.filter((r) => r.photos.length).length
@@ -1123,7 +1191,7 @@ export function Template() {
                 <span className="mt-1 block text-[10px] leading-relaxed text-slate-500">Dipilih sekali per event — preview, uji & generate memakai desain ini.</span>
               </label>
             )}
-            {type === 'PARTICIPANT_FRAME' || (type === 'WINNER_SINGLE_FRAME' && isProtoActive) ? (
+            {type === 'PARTICIPANT_FRAME' || isProtoActive ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
                 {activeDesign?.custom ? (
                   <>
@@ -1135,7 +1203,9 @@ export function Template() {
                   <>
                     <p className="text-[11px] leading-relaxed text-slate-500">{type === 'WINNER_SINGLE_FRAME'
                       ? 'Mesin prototipe — poster dibuat dari kode (kanvas 1080×1350, foto arch, predikat melengkung, artwork dari master lama), tanpa master PSD dan tanpa pemetaan token. Font diatur per unit teks di bawah.'
-                      : 'Mesin prototipe — frame dibuat dari kode (kanvas 1254×1254, persegi, sama dengan template Pink), tanpa master PSD dan tanpa pemetaan token. Varian Maroon/Pink adalah definisi warna; font diatur per unit teks di bawah.'}</p>
+                      : isAwardType(type)
+                        ? `Mesin prototipe — dibuat dari kode (kanvas ${AWARD_DEFS[type].width}×${AWARD_DEFS[type].height}, artwork dari master lama), tanpa master PSD dan tanpa pemetaan token. Font diatur per unit teks di bawah.`
+                        : 'Mesin prototipe — frame dibuat dari kode (kanvas 1254×1254, persegi, sama dengan template Pink), tanpa master PSD dan tanpa pemetaan token. Varian Maroon/Pink adalah definisi warna; font diatur per unit teks di bawah.'}</p>
                     <p className="mt-1 text-xs text-slate-500">{draft.canvasWidth} × {draft.canvasHeight} px · mesin baru</p>
                   </>
                 )}
@@ -1286,6 +1356,23 @@ export function Template() {
                 ] as const).map(([unit, label]) => (
                   <label key={unit} className="block">
                     <span className="text-[11px] font-semibold text-slate-600">{label}</span>
+                    <Select className="mt-1 w-full" value={draft.layoutConfig?.layerFonts?.[unit] ?? ''} onChange={(e) => setLayerFont(unit, e.target.value)}>
+                      <option value="">Font default mesin</option>
+                      {fontFamilies.map((f) => <option key={f} value={f}>{f}</option>)}
+                    </Select>
+                  </label>
+                ))}
+              </div>
+            </Fold>
+          )}
+
+          {isAwardType(type) && isProtoActive && (
+            <Fold title="Font per Unit Teks" summary={`${awardTextUnits(type).length} unit teks`}>
+              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (Cinzel/EB Garamond/Montserrat/Dancing Script).</p>
+              <div className="mt-3 space-y-2">
+                {awardTextUnits(type).map((unit) => (
+                  <label key={unit} className="block">
+                    <span className="text-[11px] font-semibold text-slate-600">{unit.replace(/_/g, ' ')}</span>
                     <Select className="mt-1 w-full" value={draft.layoutConfig?.layerFonts?.[unit] ?? ''} onChange={(e) => setLayerFont(unit, e.target.value)}>
                       <option value="">Font default mesin</option>
                       {fontFamilies.map((f) => <option key={f} value={f}>{f}</option>)}

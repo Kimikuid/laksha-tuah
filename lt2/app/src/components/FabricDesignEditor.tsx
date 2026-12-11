@@ -16,6 +16,8 @@ import { fetchPhotoDataUrlTimed, PHOTO_LOAD_TIMEOUT_MS } from '../lib/gasPhoto'
 import type { AppState, DesignEdit, EventTemplate, GeneratedDesign, PhotoFit, Registration } from '../types'
 import { ProtoFrameEditor } from './ProtoFrameEditor'
 import { ProtoPosterEditor } from './ProtoPosterEditor'
+import { ProtoAwardEditor } from './ProtoAwardEditor'
+import { isAwardType } from '../lib/protoEngine/awardDesign'
 
 interface FabricDesignEditorProps {
   /** Desain yang diedit; null = editor tertutup. */
@@ -51,6 +53,21 @@ export function FabricDesignEditor(props: FabricDesignEditorProps) {
       ?? (template ? designForTemplate(template) : undefined)
     if (!design || designEngine(design) === 'proto') {
       return <ProtoPosterEditor {...props} />
+    }
+    return <FabricDesignEditorLegacy {...props} />
+  }
+  // Fase 3 Tahap A: E-Sertifikat + Stiker Piala desain bawaan → editor
+  // mesin prototipe; desain hasil upload tetap editor lama.
+  if (props.design && isAwardType(props.design.templateType)) {
+    const type = props.design.templateType
+    const event = getEvent(state.events, props.design.eventId)
+    const template = effectiveTemplate(event, type)
+    const editDefaults = resolveEditDefaults(state, props.design)
+    const designId = editDefaults.designId ?? props.design.designId
+    const design = designById(type, designId, template?.layoutConfig)
+      ?? (template ? designForTemplate(template) : undefined)
+    if (!design || designEngine(design) === 'proto') {
+      return <ProtoAwardEditor {...props} />
     }
     return <FabricDesignEditorLegacy {...props} />
   }

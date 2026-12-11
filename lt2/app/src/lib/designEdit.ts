@@ -40,6 +40,8 @@ import type { AssetRow } from './assetGenerator'
 import { buildRowsDetailed, effectiveTemplate, generateType, loadRenderSetup, renderRowPng, templateHasMaster } from './assetGenerator'
 import { generateFrameRows } from './protoEngine/generateFrame'
 import { generatePosterRows } from './protoEngine/generatePoster'
+import { generateAwardRows } from './protoEngine/generateAward'
+import { isAwardType } from './protoEngine/awardDesign'
 import { designEngine, designForTemplate } from '../assets/masterPsd'
 import { clampPhotoFit, defaultPhotoFit, fittedPhotoRect, minZoomForFit } from './psdEngine'
 import { resolveRegistrationPhotos } from './gasPhoto'
@@ -151,6 +153,12 @@ const defaultPhotoIdOf = (state: AppState, design: GeneratedDesign, reg: Registr
     const winner = state.winners.find((w) => `${w.id}-poster` === design.variant)
     return winner?.selectedPhotoId ?? reg.photos[0]?.id
   }
+  // Stiker pemenang: varian `${winner.id}-stiker` → foto terpilih pemenang;
+  // stiker Anti Zonk + sertifikat → foto pertama pendaftaran.
+  if (design.templateType.startsWith('TROPHY_STICKER')) {
+    const winner = state.winners.find((w) => `${w.id}-stiker` === design.variant)
+    return winner?.selectedPhotoId ?? reg.photos[0]?.id
+  }
   // Frame peserta: varian `${reg.id}-foto-${i}` → foto ke-i.
   const match = /-foto-(\d+)$/.exec(design.variant ?? '')
   const index = match ? Number(match[1]) - 1 : 0
@@ -169,6 +177,7 @@ export const resolveEditDefaults = (state: AppState, design: GeneratedDesign): D
     // edit editor tidak memutasi desain tersimpan sebelum Simpan.
     protoDoc: design.edit?.protoDoc ? JSON.parse(JSON.stringify(design.edit.protoDoc)) as DesignEdit['protoDoc'] : undefined,
     protoPosterDoc: design.edit?.protoPosterDoc ? JSON.parse(JSON.stringify(design.edit.protoPosterDoc)) as DesignEdit['protoPosterDoc'] : undefined,
+    protoAwardDoc: design.edit?.protoAwardDoc ? JSON.parse(JSON.stringify(design.edit.protoAwardDoc)) as DesignEdit['protoAwardDoc'] : undefined,
   }
 }
 
@@ -187,7 +196,9 @@ export const buildEditRow = (state: AppState, design: GeneratedDesign, edit: Des
   if (!base) return null
   const chosenId = edit.photoId ?? defaultPhotoIdOf(state, design, reg)
   const chosen = reg.photos.find((p) => p.id === chosenId) ?? reg.photos[0]
-  if (!chosen?.rawPhotoUrl) return null
+  // Sertifikat boleh tanpa foto (Fase 3): baris tetap dibangun dengan
+  // photos kosong. Tipe lain wajib foto ter-resolve.
+  if (!chosen?.rawPhotoUrl && design.templateType !== 'E_CERTIFICATE') return null
   const values = { ...base.values }
   const overrides = edit.textOverrides ?? {}
   if (overrides.nama_anak?.trim()) values['nama_anak'] = overrides.nama_anak.trim()
@@ -198,7 +209,7 @@ export const buildEditRow = (state: AppState, design: GeneratedDesign, edit: Des
   }
   return {
     ...base,
-    photos: [chosen.rawPhotoUrl],
+    photos: chosen?.rawPhotoUrl ? [chosen.rawPhotoUrl] : [],
     ...(edit.photoFit ? { photoFit: clampPhotoFit(edit.photoFit, minZoom) } : {}),
     values,
   }
@@ -238,8 +249,9 @@ export const saveEditedDesign = async (
   // gerbang master hanya untuk 14 jenis lain.
   const isFrame = design.templateType === 'PARTICIPANT_FRAME'
   const isPoster = design.templateType === 'WINNER_SINGLE_FRAME'
+  const isAward = isAwardType(design.templateType)
   const activeDesign0 = template ? designForTemplate(template) : undefined
-  const isProto = (isFrame || isPoster) && (!activeDesign0 || designEngine(activeDesign0) === 'proto')
+  const isProto = (isFrame || isPoster || isAward) && (!activeDesign0 || designEngine(activeDesign0) === 'proto')
   if (!template || (!isProto && !templateHasMaster(template))) return { ok: false, message: 'Master template belum tersedia.' }
   // A1: foto di-resolve dulu (mode GAS: rawPhotoUrl kosong).
   const [resolved] = await resolveRegistrationPhotos([reg])
@@ -264,6 +276,7 @@ export const saveEditedDesign = async (
     ...(edit.textOverrides ? { textOverrides: edit.textOverrides } : {}),
     ...(edit.protoDoc ? { protoDoc: edit.protoDoc } : {}),
     ...(edit.protoPosterDoc ? { protoPosterDoc: edit.protoPosterDoc } : {}),
+    ...(edit.protoAwardDoc ? { protoAwardDoc: edit.protoAwardDoc } : {}),
   }
   // Frame Peserta: simpan lewat mesin prototipe BILA desain efektifnya
   // bawaan (Maroon/Pink). Desain hasil upload master PSD disimpan lewat
@@ -271,6 +284,19 @@ export const saveEditedDesign = async (
   // jadi menyimpan desain master lewat generateFrameRows akan diam-diam
   // me-render ulang sebagai frame prototipe (§B10/D5).
   const editDesign = designForTemplate(templateForEdit)
+  if (isAward && (!editDesign || designEngine(editDesign) === 'proto')) {
+    const { files, failed } = await generateAwardRows(
+      templateForEdit, [row], deps.saveDesign, () => {},
+      { actor: deps.actor, edit: normalizedEdit, event: event ?? null },
+    )
+    if (!files.length) return { ok: false, message: failed[0] ?? 'Render gagal — desain tidak berubah.' }
+    recordAssetEvent({
+      actor: deps.actor, action: 'EDIT_DESAIN', templateType: design.templateType,
+      registrationId: design.registrationId, title: design.title, result: 'sukses',
+      detail: `Edit disimpan (varian ${design.variant ?? '-'})${edit.designId && edit.designId !== design.designId ? `, desain ${edit.designId}` : ''}.`,
+    })
+    return { ok: true, message: 'Hasil edit tersimpan.' }
+  }
   if (isPoster && (!editDesign || designEngine(editDesign) === 'proto')) {
     const { files, failed } = await generatePosterRows(
       templateForEdit, [row], deps.saveDesign, () => {},

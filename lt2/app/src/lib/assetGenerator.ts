@@ -5,7 +5,9 @@ import { downloadZip, withDpi } from './canvasEngine'
 import { generatePsd, loadMasterPsd, photoBoxOf, readPsdLayers, renderPsdPngFromParsedDetailed, type PsdRenderDetail } from './psdEngine'
 import { generateFrameRows } from './protoEngine/generateFrame'
 import { generatePosterRows } from './protoEngine/generatePoster'
-import type { PosterArtworkLoader } from './protoEngine/render'
+import { generateAwardRows } from './protoEngine/generateAward'
+import { isAwardType } from './protoEngine/awardDesign'
+import type { AwardArtworkLoader, PosterArtworkLoader } from './protoEngine/render'
 import { BUNDLED_MASTER_FILES, bundledAssetKeyForFile, defaultMappingForLayers, designEngine, designForTemplate, designLabelFor, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { defaultLayout, dims } from '../data/seed'
 import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
@@ -320,6 +322,8 @@ export interface GenerateTypeOptions {
   event?: ContestEvent | null
   /** Loader artwork poster (default dari situs) — seam test Fase 2. */
   loadArtwork?: PosterArtworkLoader
+  /** Loader artwork sertifikat/stiker (default dari situs) — seam test Fase 3. */
+  loadAwardArtwork?: AwardArtworkLoader
 }
 
 const buildPsdValues = (row: AssetRow, mapping: Record<string, string>): { values: Record<string, string>; missingTokens: string[] } => {
@@ -465,6 +469,15 @@ export const generateType = async (
     const activeDesign = designForTemplate(template)
     if (activeDesign && designEngine(activeDesign) === 'proto') {
       return generatePosterRows(template, rows, onSave, onProgress, opts)
+    }
+  }
+  // Fase 3 Tahap A (2026-12-11): E-Sertifikat + Stiker Piala desain
+  // bawaan memakai mesin prototipe (generateAwardRows). Desain hasil
+  // upload tetap jalur lama di bawah (master + mapping).
+  if (isAwardType(template.templateType)) {
+    const activeDesign = designForTemplate(template)
+    if (activeDesign && designEngine(activeDesign) === 'proto') {
+      return generateAwardRows(template, rows, onSave, onProgress, opts)
     }
   }
   const actor = opts.actor ?? 'staf'

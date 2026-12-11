@@ -20,6 +20,7 @@ import { synthesizeTxt2 } from './txt2'
 import { psdFontFor } from './fonts'
 import type { FontEntry } from '../fonts'
 import { POSTER_W, POSTER_H, POSTER_PHOTO, POSTER_BG, posterUnitObjs, type ProtoPosterHandle } from './posterDesign'
+import { awardUnitObjs, type ProtoAwardHandle } from './awardDesign'
 
 /** Kanvas 2D minimal yang dipakai writer (HTMLCanvasElement / stub test). */
 export interface CanvasLike {
@@ -529,6 +530,147 @@ export const buildPosterPsd = (h: ProtoPosterHandle, opts: BuildProtoPsdOpts = {
   children.forEach((l) => { if (l.text) l.engineData = synthesizeTxt2(l.text) })
   return writePsd({
     width: POSTER_W, height: POSTER_H,
+    canvas: composite as unknown as HTMLCanvasElement, children,
+  }, {}) as ArrayBuffer
+}
+
+
+/** Path bentuk foto award (lingkaran stiker / rounded-rect sertifikat). */
+const awardPhotoPath = (
+  ctx: NonNullable<ReturnType<CanvasLike['getContext']>>,
+  shape: 'circle' | 'roundedRect', x: number, y: number, w: number, h: number, radius = 0,
+): void => {
+  ctx.beginPath()
+  if (shape === 'circle') {
+    ctx.arc(x + w / 2, y + h / 2, w / 2, 0, Math.PI * 2)
+  } else {
+    const r = Math.min(radius, w / 2, h / 2)
+    ctx.moveTo(x + r, y)
+    ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r)
+    ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r)
+    ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r)
+    ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r)
+  }
+  ctx.closePath()
+}
+
+export const makeAwardMask = (h: ProtoAwardHandle, createCanvas: CreateCanvas): Layer['mask'] => {
+  const p = h.def.photo
+  const maskCanvas = createCanvas(p.w, p.h)
+  const mctx = maskCanvas.getContext('2d')
+  if (mctx) {
+    ;(mctx as unknown as { fillStyle: string }).fillStyle = '#000000'
+    mctx.fillRect(0, 0, p.w, p.h)
+    ;(mctx as unknown as { fillStyle: string }).fillStyle = '#ffffff'
+    awardPhotoPath(mctx, p.shape, 0, 0, p.w, p.h, p.radius ?? 0)
+    mctx.fill()
+  }
+  return {
+    canvas: maskCanvas as unknown as HTMLCanvasElement,
+    top: p.y, left: p.x, bottom: p.y + p.h, right: p.x + p.w,
+    defaultColor: 0,
+  }
+}
+
+/**
+ * Bangun PSD award mesin prototipe (Fase 3 Tahap A): children mengikuti
+ * layerOrder (cermin master), nama layer = nama master, teks hidup +
+ * Txt2, foto utuh + mask bentuk foto + clipping ke foto_clip tepat di
+ * bawahnya. JANGAN klaim editable di Photopea/Procraft dari read-back.
+ */
+export const buildAwardPsd = (h: ProtoAwardHandle, opts: BuildProtoPsdOpts = {}): ArrayBuffer => {
+  const createCanvas = opts.createCanvas ?? defaultCreateCanvas
+  const { width: W, height: H } = h.def
+  const canvas = h.canvas
+  const active = canvas.getActiveObject()
+  canvas.discardActiveObject()
+  canvas.renderAll()
+  const composite = exactExportCanvas(
+    (canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / (canvas.getZoom() || 1)),
+    createCanvas, W, H,
+  )
+  const layers: Layer[] = []
+  const pushLayer = (name: string, objs: fabric.Object[], textObj: fabric.Object | null, hidden = false) => {
+    const single = objs.length === 1 ? objs[0] : null
+    const isPhoto = !!single && single === h.photo
+    const menuHidden = objs.filter((o) => (o as ProtoObject).__hiddenByMenu || o.visible === false)
+    const savedVis = menuHidden.map((o) => o.visible)
+    menuHidden.forEach((o) => { o.visible = true })
+    let savedClip: fabric.Object['clipPath'] = undefined
+    let el: CanvasLike
+    try {
+      if (isPhoto && single) {
+        savedClip = single.clipPath
+        single.clipPath = undefined
+      }
+      el = renderLayerCanvas(h, objs, undefined, createCanvas, { width: W, height: H })
+    } finally {
+      if (isPhoto && single) single.clipPath = savedClip
+      menuHidden.forEach((o, i) => { o.visible = savedVis[i] })
+    }
+    const t = trimLayer(el, createCanvas)
+    if (!t) return
+    const layer = { name, left: t.left, top: t.top, canvas: t.canvas } as Layer
+    if (hidden) layer.hidden = true
+    if (textObj) {
+      layer.text = textDataFor(
+        textObj,
+        { left: t.left, top: t.top, width: t.canvas.width, height: t.canvas.height },
+        0, opts.fontEntries,
+      ) as unknown as Layer['text']
+    }
+    layers.push(layer)
+  }
+  const bgCanvas = createCanvas(W, H)
+  const bgCtx = bgCanvas.getContext('2d')
+  if (bgCtx) {
+    ;(bgCtx as unknown as { fillStyle: string }).fillStyle = h.def.bg
+    bgCtx.fillRect(0, 0, W, H)
+  }
+  let fotoIdx = -1
+  for (const key of h.layerOrder) {
+    const unitHidden = h.hiddenUnits.has(key)
+    if (key === 'bg_base' && !h.artwork.bg_base) {
+      layers.push({ name: 'bg_base', left: 0, top: 0, canvas: bgCanvas as unknown as HTMLCanvasElement, hidden: unitHidden } as Layer)
+      continue
+    }
+    if (key === 'photo') {
+      if (h.photo) { fotoIdx = layers.length; pushLayer('foto', [h.photo], null, unitHidden) }
+      continue
+    }
+    for (const o of awardUnitObjs(h, key)) {
+      const name = (o as ProtoObject).__kind ?? key
+      const isText = h.def.texts.some((t) => t.key === name)
+      // Teks kosong (mis. tanggal/usia belum ada) tidak ditulis sebagai
+      // layer kosong — trimLayer memang membuangnya.
+      pushLayer(name, [o], isText ? o : null, unitHidden)
+    }
+  }
+  if (h.photo && fotoIdx >= 0) {
+    const p = h.def.photo
+    const baseCanvas = createCanvas(p.w, p.h)
+    const bctx = baseCanvas.getContext('2d')
+    if (bctx) {
+      ;(bctx as unknown as { fillStyle: string }).fillStyle = h.def.bg
+      awardPhotoPath(bctx, p.shape, 0, 0, p.w, p.h, p.radius ?? 0)
+      bctx.fill()
+    }
+    layers.splice(fotoIdx, 0, {
+      name: 'foto_clip', left: p.x, top: p.y,
+      canvas: baseCanvas as unknown as HTMLCanvasElement,
+      hidden: h.hiddenUnits.has('photo'),
+    } as Layer)
+    const fotoLayer = layers[fotoIdx + 1]
+    fotoLayer.mask = makeAwardMask(h, createCanvas)
+    fotoLayer.clipping = true
+  }
+  if (active) canvas.setActiveObject(active)
+  canvas.requestRenderAll()
+  const children = layers
+  children.forEach((l, i) => { if (l.text) l.text.index = i })
+  children.forEach((l) => { if (l.text) l.engineData = synthesizeTxt2(l.text) })
+  return writePsd({
+    width: W, height: H,
     canvas: composite as unknown as HTMLCanvasElement, children,
   }, {}) as ArrayBuffer
 }
