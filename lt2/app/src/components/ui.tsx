@@ -572,27 +572,34 @@ export const Tabs = ({ tabs, active, onChange }: { tabs: { id: string; label: st
 )
 
 type ToastKind = 'success' | 'error' | 'info'
-interface ToastItem { id: number; kind: ToastKind; message: string }
-const ToastContext = createContext<(message: string, kind?: ToastKind) => void>(() => {})
+interface ToastItem { id: number; kind: ToastKind; message: string; onClick?: () => void }
+const ToastContext = createContext<(message: string, kind?: ToastKind, onClick?: () => void) => void>(() => {})
 
 export const ToastProvider = ({ children }: { children: ReactNode }) => {
   const [items, setItems] = useState<ToastItem[]>([])
-  const show = useCallback((message: string, kind: ToastKind = 'success') => {
+  const show = useCallback((message: string, kind: ToastKind = 'success', onClick?: () => void) => {
     const id = Date.now() + Math.random()
-    setItems((prev) => [...prev, { id, kind, message }])
-    setTimeout(() => setItems((prev) => prev.filter((i) => i.id !== id)), 3500)
+    setItems((prev) => [...prev, { id, kind, message, onClick }])
+    setTimeout(() => setItems((prev) => prev.filter((i) => i.id !== id)), onClick ? 8000 : 3500)
   }, [])
   return (
     <ToastContext.Provider value={show}>
       {children}
       <div aria-live="polite" className="fixed bottom-[calc(var(--nav-h)+1rem+env(safe-area-inset-bottom,0px))] right-4 z-[60] flex w-[min(360px,90vw)] flex-col gap-2 sm:bottom-5 sm:right-5 print:hidden">
         {items.map((item) => (
-          <div key={item.id} className="animate-in flex items-start gap-3 rounded-xl bg-brand-900 px-4 py-3 text-sm text-white shadow-xl">
+          <div
+            key={item.id}
+            role={item.onClick ? 'button' : undefined}
+            tabIndex={item.onClick ? 0 : undefined}
+            onClick={item.onClick ? () => { item.onClick?.(); setItems((prev) => prev.filter((i) => i.id !== item.id)) } : undefined}
+            onKeyDown={item.onClick ? (e) => { if (e.key === 'Enter') { item.onClick?.(); setItems((prev) => prev.filter((i) => i.id !== item.id)) } } : undefined}
+            className={`animate-in flex items-start gap-3 rounded-xl bg-brand-900 px-4 py-3 text-sm text-white shadow-xl ${item.onClick ? 'cursor-pointer' : ''}`}
+          >
             {item.kind === 'success' && <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-400" />}
             {item.kind === 'error' && <XCircle size={18} className="mt-0.5 shrink-0 text-rose-400" />}
             {item.kind === 'info' && <Info size={18} className="mt-0.5 shrink-0 text-blue-400" />}
             <span className="flex-1">{item.message}</span>
-            <button aria-label="Tutup notifikasi" onClick={() => setItems((prev) => prev.filter((i) => i.id !== item.id))} className="text-slate-400 hover:text-white"><X size={14} /></button>
+            <button aria-label="Tutup notifikasi" onClick={(e) => { e.stopPropagation(); setItems((prev) => prev.filter((i) => i.id !== item.id)) }} className="text-slate-400 hover:text-white"><X size={14} /></button>
           </div>
         ))}
       </div>

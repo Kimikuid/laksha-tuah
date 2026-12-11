@@ -8,6 +8,7 @@ import { prefetchContextFromNavigator, scheduleHeavyChunkPrefetch } from './lib/
 import { ToastProvider } from './components/ui'
 import { RefreshingPill } from './components/StatSkeleton'
 import { Layout, roleHome } from './components/Layout'
+import { AttentionWatcher } from './components/attention'
 import { Login } from './features/Login'
 import { Beranda } from './features/public/Beranda'
 import { Daftar } from './features/public/Daftar'
@@ -208,6 +209,7 @@ export default function App() {
     <StoreProvider>
       <ToastProvider>
         <HashRouter>
+          <AttentionWatcher />
           <GasHydrationGate>
             <RoleRoutes />
           </GasHydrationGate>

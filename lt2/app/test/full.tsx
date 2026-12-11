@@ -42,6 +42,7 @@ import * as designEditLib from '../src/lib/designEdit'
 import { GeneratedThumb } from '../src/components/GeneratedThumb'
 import { FabricDesignEditor } from '../src/components/FabricDesignEditor'
 import { groupGeneratedDesigns, filterGeneratedGroups, defaultOpenGroupKeys } from '../src/lib/generatedGroups'
+import { computeAttention, attentionByRoute, diffAttention, shouldAutoRefreshStaff, unseenAnnouncements, STAFF_AUTO_REFRESH_MS } from '../src/lib/attention'
 import { GeneratedResults } from '../src/components/GeneratedResults'
 import * as fabricModule from 'fabric'
 import { buildProtoFrame, applyFrameVariant, setFramePhoto, fitFramePhoto, minZoomPctFor, setPhotoZoomPct, photoZoomPct, fitTextToOneLine } from '../src/lib/protoEngine/frameDesign'
@@ -69,7 +70,7 @@ import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundl
 import { computeSetupStatus, defaultSetupProgress, isPlaceholderPaymentInfo, normalizeSetupProgress, resolveHasRecoveryCode, resolveSetupEvent, SETUP_STEPS, type SetupProgress, type SetupServerFacts } from '../src/lib/setupWizard'
 import { Setup } from '../src/features/owner/Setup'
 import { downloadCertificate } from '../src/lib/certificate'
-import type { AppState, ContestEvent, Coupon, EventTemplate, GeneratedDesign, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
+import type { Announcement, AppState, ContestEvent, Coupon, EventTemplate, GeneratedDesign, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
 import { Daftar, STEPS, PAYMENT_METHODS, wizardEventFor, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
@@ -7417,7 +7418,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v36'), 'CACHE sw.js belum naik ke v36')
+  assert.ok(sw.includes('laksha-tuah-v37'), 'CACHE sw.js belum naik ke v37')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9987,7 +9988,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v36'), 'CACHE sw.js belum naik ke v36')
+  assert.ok(sw.includes('laksha-tuah-v37'), 'CACHE sw.js belum naik ke v37')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10135,6 +10136,113 @@ test('editor blank: pendaftaran tidak ditemukan menampilkan pesan + coba lagi, b
     if (r) act(() => { r.unmount() })
     resetDemo()
   }
+})
+
+// --- Notifikasi realtime semua menu (permintaan user 2026-12-11) ----------
+// Badge perhatian di tiap menu yang punya hal menunggu tindakan (bukan
+// hanya Verifikasi admin), toast hanya untuk penambahan baru, dan
+// penyegaran berkala staf agar badge berubah tanpa reload/pindah menu.
+
+test('perhatian: hitungan per menu/peran, TEST dikecualikan, nol tidak tampil', () => {
+  const s = createSeedState()
+  const ev = s.events.find((e) => e.status === 'OPEN') ?? s.events[0]
+  const testEv = { ...ev, id: 999, eventNumber: 99, title: 'Event Ke-99 — TEST (Data Dummy)' }
+  s.events = [ev, testEv]
+  const reg = (id: string, eventId: number, status: Registration['status']) =>
+    ({ id, eventId, status } as Registration)
+  s.registrations = [
+    reg('r1', ev.id, 'PENDING_VERIFY'), reg('r2', ev.id, 'PENDING_VERIFY'),
+    reg('r3', ev.id, 'PUBLISHED'), reg('r4', testEv.id, 'PENDING_VERIFY'),
+  ]
+  const win = (id: string, eventId: number, fulfillmentStatus: Winner['fulfillmentStatus']) =>
+    ({ id, eventId, fulfillmentStatus } as Winner)
+  s.winners = [win('w1', ev.id, 'PENDING'), win('w2', ev.id, 'COMPLETED'), win('w3', testEv.id, 'PENDING')]
+  s.testimonials = [
+    { id: 't1', status: 'PENDING' }, { id: 't2', status: 'APPROVED' },
+  ] as AppState['testimonials']
+  s.costItems = [
+    { id: 1, eventId: ev.id, unitCost: 0 }, { id: 2, eventId: ev.id, unitCost: 5000 },
+    { id: 3, eventId: testEv.id, unitCost: 0 },
+  ] as AppState['costItems']
+  s.paymentMethods = []
+  s.generatedDesigns = [
+    { id: 'g1', eventId: ev.id, templateType: 'PARTICIPANT_FRAME', psdStatus: 'failed' },
+    { id: 'g2', eventId: ev.id, templateType: 'WINNER_SINGLE_FRAME', psdStatus: 'failed' },
+    { id: 'g3', eventId: ev.id, templateType: 'PARTICIPANT_FRAME', psdStatus: 'ready' },
+  ] as AppState['generatedDesigns']
+  s.autoGenerateJobs = {
+    'frame:r1': { key: 'frame:r1', templateType: 'PARTICIPANT_FRAME', status: 'failed', message: '', updatedAt: '' },
+    'poster:w1': { key: 'poster:w1', templateType: 'WINNER_SINGLE_FRAME', status: 'ready', message: '', updatedAt: '' },
+  }
+
+  const admin = attentionByRoute(computeAttention(s, { sessionRole: 'ADMIN' }))
+  assert.equal(admin['/admin/verifikasi']?.count, 2, 'verifikasi: 2 menunggu (TEST tidak dihitung)')
+  assert.equal(admin['/admin/pengiriman']?.count, 1, 'pengiriman: 1 belum selesai')
+  assert.equal(admin['/admin/aset']?.count, 2, 'aset peserta: 1 PSD gagal + 1 job frame gagal')
+  assert.equal(admin['/admin/pemenang']?.count, 1, 'aset pemenang: 1 PSD gagal')
+  assert.equal(admin['/owner/konten'], undefined, 'Admin tidak dapat badge moderasi testimoni (Owner-only)')
+  assert.equal(admin['/owner/keuangan'], undefined, 'Admin tidak dapat badge keuangan')
+
+  const owner = attentionByRoute(computeAttention(s, {
+    sessionRole: 'OWNER', setupRemaining: 4, ownerHasRecoveryCode: false,
+  }))
+  assert.equal(owner['/admin/verifikasi']?.count, 2, 'Owner juga melihat perhatian admin')
+  assert.equal(owner['/owner/setup']?.count, 4, 'wizard: langkah belum selesai')
+  assert.equal(owner['/owner/konten']?.count, 1, 'testimoni menunggu moderasi')
+  assert.equal(owner['/owner/keuangan']?.count, 1, 'harga modal Rp0 (TEST tidak dihitung)')
+  assert.equal(owner['/owner/akun']?.count, 1, 'kode pemulihan belum ada')
+  assert.equal(owner['/owner/pembayaran']?.count, 1, 'belum ada metode pembayaran aktif')
+
+  const publik = computeAttention(s, { sessionRole: null })
+  assert.equal(publik.length, 0, 'publik tanpa pengumuman baru: tidak ada badge staf yang bocor')
+
+  const bersih = createSeedState()
+  bersih.registrations = []; bersih.winners = []; bersih.testimonials = []
+  bersih.costItems = []; bersih.generatedDesigns = []; bersih.autoGenerateJobs = {}
+  bersih.paymentMethods = [{ id: 1, eventId: bersih.events[0].id, isActive: true }] as AppState['paymentMethods']
+  const nol = computeAttention(bersih, { sessionRole: 'OWNER', setupRemaining: 0, ownerHasRecoveryCode: true })
+  assert.equal(nol.length, 0, 'semua beres = tidak ada badge sama sekali')
+})
+
+test('perhatian: toast hanya penambahan baru sejak data terakhir', () => {
+  const item = (route: string, count: number) => ({ route, count, toastLabel: 'hal menunggu' })
+  assert.deepEqual(diffAttention([item('/a', 2)], [item('/a', 2)]), [], 'tetap = tidak toast')
+  assert.deepEqual(diffAttention([item('/a', 3)], [item('/a', 1)]), [], 'berkurang = tidak toast')
+  const naik = diffAttention([item('/a', 2)], [item('/a', 5), item('/b', 1)])
+  assert.equal(naik.length, 2)
+  assert.equal(naik.find((d) => d.route === '/a')?.delta, 3, 'delta penambahan saja')
+  assert.equal(naik.find((d) => d.route === '/b')?.delta, 1, 'menu baru muncul = penambahan penuh')
+})
+
+test('perhatian: penyegaran berkala hanya staf, terlihat, bukan hemat-data', () => {
+  const base = { sessionRole: 'ADMIN' as const, gasEnabled: true, visible: true, saveData: false, refreshing: false }
+  assert.equal(shouldAutoRefreshStaff(base), true)
+  assert.equal(shouldAutoRefreshStaff({ ...base, sessionRole: null }), false, 'publik tidak refresh berkala')
+  assert.equal(shouldAutoRefreshStaff({ ...base, visible: false }), false, 'tab tersembunyi berhenti')
+  assert.equal(shouldAutoRefreshStaff({ ...base, saveData: true }), false, 'hemat-data berhenti')
+  assert.equal(shouldAutoRefreshStaff({ ...base, refreshing: true }), false, 'tidak tumpang tindih')
+  assert.equal(shouldAutoRefreshStaff({ ...base, gasEnabled: false }), false, 'mode lokal tidak')
+  assert.ok(STAFF_AUTO_REFRESH_MS >= 30_000 && STAFF_AUTO_REFRESH_MS <= 120_000, 'interval wajar kuota GAS')
+})
+
+test('perhatian: pengumuman publik baru = aktif, dalam jendela, belum dilihat', () => {
+  const s = createSeedState()
+  const now = new Date('2026-12-11T12:00:00.000Z')
+  const ann = (id: string, patch: Partial<Announcement>): Announcement => ({
+    id, title: id, body: '', kind: 'INFO', startsAt: '2026-12-01T00:00:00.000Z',
+    isActive: true, createdAt: '2026-12-01T00:00:00.000Z', ...patch,
+  } as Announcement)
+  s.announcements = [
+    ann('baru', {}),
+    ann('sudah-dilihat', {}),
+    ann('nonaktif', { isActive: false }),
+    ann('belum-mulai', { startsAt: '2026-12-20T00:00:00.000Z' }),
+    ann('sudah-berakhir', { endsAt: '2026-12-05T00:00:00.000Z' }),
+  ]
+  const unseen = unseenAnnouncements(s, ['sudah-dilihat'], now)
+  assert.deepEqual(unseen.map((a) => a.id), ['baru'])
+  const publik = attentionByRoute(computeAttention(s, { sessionRole: null, unseenAnnouncementCount: unseen.length }))
+  assert.equal(publik['/public/beranda']?.count, 1, 'badge pengumuman baru di Beranda publik')
 })
 
 act(() => storeRenderer.unmount())

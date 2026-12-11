@@ -1,0 +1,161 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { useStore } from '../store/store'
+import { isGasEnabled } from '../lib/gas'
+import {
+  attentionByRoute, computeAttention, diffAttention, shouldAutoRefreshStaff,
+  unseenAnnouncements, STAFF_AUTO_REFRESH_MS, type AttentionItem,
+} from '../lib/attention'
+import { computeSetupStatus, defaultSetupProgress } from '../lib/setupWizard'
+import { useToast } from './ui'
+
+const SEEN_ANNOUNCEMENTS_KEY = 'laksha-seen-announcements-v1'
+
+function readSeenAnnouncements(): string[] {
+  try {
+    const raw = localStorage.getItem(SEEN_ANNOUNCEMENTS_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : []
+  } catch { return [] }
+}
+
+/**
+ * Perhatian per menu dari state saat ini (badge navigasi). Wizard setup
+ * dihitung dari fakta/progres yang sama dengan Dashboard; pengumuman
+ * publik yang belum dilihat ditandai terlihat begitu Beranda dibuka.
+ */
+export function useAttentionItems(): AttentionItem[] {
+  const { state, session, setupProgress, setupProgressLoaded, setupFacts, ownerHasRecoveryCode, refreshSetupState } = useStore()
+  const location = useLocation()
+  const [seenAnnouncements, setSeenAnnouncements] = useState<string[]>(readSeenAnnouncements)
+
+  // Fakta wizard (kode pemulihan + progres) dimuat sekali per sesi Owner
+  // supaya badge Setup/Akun benar di menu mana pun, bukan hanya Dashboard.
+  useEffect(() => {
+    if (session?.role === 'OWNER') void refreshSetupState()
+  }, [session?.role, refreshSetupState])
+
+  const unseen = useMemo(
+    () => (session ? [] : unseenAnnouncements(state, seenAnnouncements)),
+    [state, session, seenAnnouncements],
+  )
+
+  // Membuka Beranda = pengumuman yang tampil dianggap sudah dilihat.
+  useEffect(() => {
+    if (session || location.pathname !== '/public/beranda' || unseen.length === 0) return
+    const next = [...new Set([...seenAnnouncements, ...unseen.map((a) => a.id)])].slice(-100)
+    try { localStorage.setItem(SEEN_ANNOUNCEMENTS_KEY, JSON.stringify(next)) } catch { /* abaikan */ }
+    setSeenAnnouncements(next)
+  }, [session, location.pathname, unseen, seenAnnouncements])
+
+  return useMemo(() => {
+    let setupRemaining: number | null = null
+    if (session?.role === 'OWNER' && setupProgressLoaded) {
+      const facts = setupFacts ?? {
+        hasRecoveryCode: ownerHasRecoveryCode,
+        lastExportAt: state.lastExportAt ?? null,
+        lastTelegramBackupAt: null,
+      }
+      const status = computeSetupStatus(state, facts, setupProgress ?? defaultSetupProgress())
+      setupRemaining = status.steps.filter((s) => !s.done && !s.skipped).length
+    }
+    return computeAttention(state, {
+      sessionRole: session?.role ?? null,
+      setupRemaining,
+      ownerHasRecoveryCode,
+      unseenAnnouncementCount: unseen.length,
+    })
+  }, [state, session, setupProgress, setupProgressLoaded, setupFacts, ownerHasRecoveryCode, unseen.length])
+}
+
+/** Badge angka kecil menu; nol tidak dirender sama sekali. */
+export function NavBadge({ count, className = '' }: { count: number; className?: string }) {
+  if (count <= 0) return null
+  return (
+    <span
+      aria-label={`${count} perlu perhatian`}
+      className={`animate-pop flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-brand-700 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-white ${className}`}
+    >
+      {count > 99 ? '99+' : count}
+    </span>
+  )
+}
+
+/**
+ * Realtime dalam aplikasi (staf):
+ * - Penyegaran latar berkala 60 detik selama tab terlihat (berhenti saat
+ *   tersembunyi/hemat-data; kembali terlihat langsung segarkan bila sudah
+ *   lewat interval). Kegagalan diam-diam: gasRefresh mempertahankan data
+ *   lama, badge lama tetap.
+ * - Toast sekali untuk PENAMBAHAN perhatian sejak data terakhir, bisa
+ *   diketuk menuju menunya. Data pertama hanya baseline (tanpa toast),
+ *   dan penambahan di menu yang sedang dibuka tidak di-toast.
+ */
+export function AttentionWatcher() {
+  const { session, gasStatus, gasRefreshing, gasRefresh } = useStore()
+  const items = useAttentionItems()
+  const toast = useToast()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const prevRef = useRef<AttentionItem[] | null>(null)
+  const sessionRoleRef = useRef(session?.role ?? null)
+  const lastRefreshRef = useRef(Date.now())
+
+  // Baseline ulang tiap sesi berubah (login/logout/ganti akun).
+  useEffect(() => {
+    if (sessionRoleRef.current !== (session?.role ?? null)) {
+      sessionRoleRef.current = session?.role ?? null
+      prevRef.current = null
+    }
+  }, [session?.role])
+
+  useEffect(() => {
+    if (!session || gasStatus !== 'ready') return
+    if (prevRef.current === null) {
+      prevRef.current = items
+      return
+    }
+    const increases = diffAttention(prevRef.current, items)
+      .filter((d) => !location.pathname.startsWith(d.route))
+    prevRef.current = items
+    if (increases.length === 0) return
+    if (increases.length === 1) {
+      const d = increases[0]
+      toast(`${d.delta} ${d.toastLabel} — ketuk untuk membuka`, 'info', () => navigate(d.route))
+    } else {
+      const total = increases.reduce((sum, d) => sum + d.delta, 0)
+      const first = increases[0]
+      toast(`${total} hal baru perlu perhatian — ketuk untuk membuka`, 'info', () => navigate(first.route))
+    }
+  }, [items, session, gasStatus, location.pathname, toast, navigate])
+
+  useEffect(() => {
+    if (!session) return
+    const tick = () => {
+      const ctx = {
+        sessionRole: session.role,
+        gasEnabled: isGasEnabled(),
+        visible: document.visibilityState === 'visible',
+        saveData: Boolean((navigator as { connection?: { saveData?: boolean } }).connection?.saveData),
+        refreshing: gasRefreshing,
+      }
+      if (!shouldAutoRefreshStaff(ctx)) return
+      lastRefreshRef.current = Date.now()
+      void gasRefresh()
+    }
+    const timer = setInterval(tick, STAFF_AUTO_REFRESH_MS)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible'
+        && Date.now() - lastRefreshRef.current >= STAFF_AUTO_REFRESH_MS) tick()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [session, gasRefreshing, gasRefresh])
+
+  return null
+}
+
+export { attentionByRoute }

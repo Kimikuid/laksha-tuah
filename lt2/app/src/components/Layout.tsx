@@ -3,6 +3,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
 import { Badge } from './ui'
+import { NavBadge, useAttentionItems } from './attention'
+import { attentionByRoute } from '../lib/attention'
 import type { Role } from '../types'
 
 export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]> = {
@@ -70,11 +72,14 @@ const roleLabel: Record<Role, string> = { PUBLIC: 'Publik', ADMIN: 'Admin', OWNE
  * server), Admin melihat Publik + Admin, dan tanpa sesi komponen ini tidak
  * dirender. Ruang aktif mengikuti rute yang sedang dibuka.
  */
-export function RoleSwitch({ current, sessionRole, onNavigate, compact = false }: {
+export function RoleSwitch({ current, sessionRole, onNavigate, compact = false, attentionTotals }: {
   current: Role
   sessionRole: 'ADMIN' | 'OWNER'
   onNavigate?: () => void
   compact?: boolean
+  /** Total perhatian per ruang — badge di tab ruang lain supaya Owner
+   *  di Ruang Owner tetap tahu ada pendaftaran menunggu di Ruang Admin. */
+  attentionTotals?: Partial<Record<Role, number>>
 }) {
   const navigate = useNavigate()
   const options: { role: Role; label: string; icon: ReactNode }[] = [
@@ -97,9 +102,10 @@ export function RoleSwitch({ current, sessionRole, onNavigate, compact = false }
               role="tab"
               aria-selected={active}
               onClick={() => { onNavigate?.(); navigate(roleHome[o.role]) }}
-              className={`app-press flex items-center justify-center gap-1 rounded-lg px-2 ${compact ? 'py-1.5' : 'py-2'} text-[11px] font-bold transition-colors duration-200 ${active ? 'bg-brand-700 text-white shadow-[0_6px_14px_-6px_rgba(94,20,46,0.6)]' : 'text-slate-500 hover:bg-white hover:text-brand-700'}`}
+              className={`app-press relative flex items-center justify-center gap-1 rounded-lg px-2 ${compact ? 'py-1.5' : 'py-2'} text-[11px] font-bold transition-colors duration-200 ${active ? 'bg-brand-700 text-white shadow-[0_6px_14px_-6px_rgba(94,20,46,0.6)]' : 'text-slate-500 hover:bg-white hover:text-brand-700'}`}
             >
               {o.icon} {o.label}
+              {!active && <NavBadge count={attentionTotals?.[o.role] ?? 0} className="absolute -right-1 -top-1" />}
             </button>
           )
         })}
@@ -168,9 +174,16 @@ export function Layout({ children }: { children: ReactNode }) {
   const pinnedNav = nav.filter((n) => BOTTOM_PINNED[role].includes(n.to))
   const overflowNav = nav.filter((n) => !BOTTOM_PINNED[role].includes(n.to))
   const overflowActive = overflowNav.some((n) => location.pathname.startsWith(n.to))
-  const pendingCount = openEvent
-    ? state.registrations.filter((r) => r.eventId === openEvent.id && r.status === 'PENDING_VERIFY').length
-    : 0
+  // Badge perhatian semua menu (2026-12-11): dihitung dari state untuk
+  // peran sesi; menu tanpa perhatian tidak menampilkan badge.
+  const attentionItems = useAttentionItems()
+  const attention = attentionByRoute(attentionItems)
+  const attentionCount = (route: string) => attention[route]?.count ?? 0
+  const overflowAttention = overflowNav.reduce((sum, n) => sum + attentionCount(n.to), 0)
+  const attentionTotals: Partial<Record<Role, number>> = {
+    ADMIN: attentionItems.filter((i) => i.route.startsWith('/admin')).reduce((s, i) => s + i.count, 0),
+    OWNER: attentionItems.filter((i) => i.route.startsWith('/owner')).reduce((s, i) => s + i.count, 0),
+  }
 
   useEffect(() => { setSheetOpen(false) }, [location.pathname])
   useEffect(() => { setEventMenu(false) }, [location.pathname])
@@ -209,7 +222,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <p className="px-2 pt-0.5 text-[11px] font-semibold text-slate-600">{session.role === 'OWNER' ? 'Owner' : 'Admin'}</p>
           {withSwitch && (
             <div className={compact ? 'mt-2' : 'mt-2.5'}>
-              <RoleSwitch current={role} sessionRole={session.role} compact={compact} onNavigate={() => { setMobileOpen(false); setSheetOpen(false) }} />
+              <RoleSwitch current={role} sessionRole={session.role} compact={compact} attentionTotals={attentionTotals} onNavigate={() => { setMobileOpen(false); setSheetOpen(false) }} />
             </div>
           )}
           <button onClick={doSignOut} className={`${compact ? 'mt-1.5' : 'mt-2'} flex w-full items-center justify-center gap-1 rounded-lg bg-[var(--surface-alt)] px-2 py-2 text-[11px] font-semibold text-slate-600 transition hover:bg-rose-50 hover:text-rose-600`}>
@@ -272,7 +285,8 @@ export function Layout({ children }: { children: ReactNode }) {
               onClick={() => setMobileOpen(false)}
               className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors duration-200 ${isActive ? 'bg-brand-50 font-semibold text-brand-700 shadow-[inset_0_0_0_1px_var(--color-brand-100)]' : 'text-slate-600 hover:bg-brand-50/60 hover:text-slate-900'}`}
             >
-              {item.icon}{item.label}
+              {item.icon}<span className="flex-1">{item.label}</span>
+              <NavBadge count={attentionCount(item.to)} />
             </NavLink>
           ))}
         </nav>
@@ -297,8 +311,9 @@ export function Layout({ children }: { children: ReactNode }) {
                 </span>
                 <Badge tone={openEvent?.status === 'OPEN' ? 'green' : 'amber'}>Event Ke-{openEvent?.eventNumber ?? '-'}</Badge>
                 {session ? (
-                  <Link to={roleHome[session.role]} className="app-press inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-brand-800 sm:px-3" aria-label={`Kembali ke Ruang ${session.role === 'OWNER' ? 'Owner' : 'Admin'}`}>
+                  <Link to={roleHome[session.role]} className="app-press relative inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-brand-800 sm:px-3" aria-label={`Kembali ke Ruang ${session.role === 'OWNER' ? 'Owner' : 'Admin'}`}>
                     {session.role === 'OWNER' ? <Crown size={12} /> : <Users size={12} />} Ruang {session.role === 'OWNER' ? 'Owner' : 'Admin'}
+                    <NavBadge count={(attentionTotals.ADMIN ?? 0) + (attentionTotals.OWNER ?? 0)} className="absolute -right-1.5 -top-1.5" />
                   </Link>
                 ) : (
                   <Link to="/login" className="app-press inline-flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700">
@@ -372,7 +387,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <div className="mx-auto flex max-w-md items-center justify-around">
           {pinnedNav.map((item) => {
             const primary = role === 'PUBLIC' && item.label === 'Daftar' && location.pathname === item.to
-            const showBadge = item.to === '/admin/verifikasi' && pendingCount > 0
+            const badgeCount = attentionCount(item.to)
             return (
               <NavLink
                 key={item.to}
@@ -383,9 +398,7 @@ export function Layout({ children }: { children: ReactNode }) {
                   <>
                     <span className={`relative flex h-7 w-10 items-center justify-center rounded-full transition-colors duration-300 ${primary || isActive ? 'bg-brand-700 text-white shadow-[0_6px_14px_-6px_rgba(94,20,46,0.6)]' : 'text-slate-400'}`}>
                       {item.icon}
-                      {showBadge && (
-                        <span className="animate-pop absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-gold-500 px-1 text-[9px] font-bold text-white">{pendingCount > 99 ? '99+' : pendingCount}</span>
-                      )}
+                      <NavBadge count={badgeCount} className="absolute -right-0.5 -top-0.5" />
                     </span>
                     <span className={`max-w-full truncate text-[10px] font-semibold transition-colors duration-300 ${isActive || primary ? 'text-brand-700' : 'text-slate-500'}`}>{shortLabel[item.label] ?? item.label}</span>
                   </>
@@ -401,8 +414,9 @@ export function Layout({ children }: { children: ReactNode }) {
               aria-expanded={sheetOpen}
               className="app-press flex min-w-0 flex-1 flex-col items-center gap-0.5 py-1"
             >
-              <span className={`flex h-7 w-10 items-center justify-center rounded-full transition-colors duration-300 ${overflowActive ? 'bg-brand-700 text-white' : 'text-slate-400'}`}>
+              <span className={`relative flex h-7 w-10 items-center justify-center rounded-full transition-colors duration-300 ${overflowActive ? 'bg-brand-700 text-white' : 'text-slate-400'}`}>
                 <LayoutGrid size={19} />
+                <NavBadge count={overflowAttention} className="absolute -right-0.5 -top-0.5" />
               </span>
               <span className={`text-[10px] font-semibold transition-colors duration-300 ${overflowActive ? 'text-brand-700' : 'text-slate-500'}`}>Lainnya</span>
             </button>
@@ -423,7 +437,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <div className="mt-2.5 grid grid-cols-3 gap-1.5">
               {overflowNav.map((item) => {
                 const isActive = location.pathname.startsWith(item.to)
-                const showBadge = item.to === '/admin/verifikasi' && pendingCount > 0
+                const badgeCount = attentionCount(item.to)
                 return (
                   <NavLink
                     key={item.to}
@@ -433,9 +447,7 @@ export function Layout({ children }: { children: ReactNode }) {
                   >
                     <span className={`rounded-lg flex h-8 w-8 items-center justify-center transition-colors duration-200 ${isActive ? 'bg-brand-700 text-white' : 'bg-brand-50 text-brand-600'}`}>{item.icon}</span>
                     <span className="text-[11px] font-semibold leading-tight">{shortLabel[item.label] ?? item.label}</span>
-                    {showBadge && (
-                      <span className="absolute right-2 top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-gold-500 px-1 text-[9px] font-bold text-white">{pendingCount > 99 ? '99+' : pendingCount}</span>
-                    )}
+                    <NavBadge count={badgeCount} className="absolute right-2 top-2" />
                   </NavLink>
                 )
               })}
