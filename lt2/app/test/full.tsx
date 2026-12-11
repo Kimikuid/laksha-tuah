@@ -11,6 +11,8 @@ import { Accordion, AnimatedNumber, Button, Lightbox as UiLightbox, Modal, Selec
 import { RoleSwitcher } from '../src/components/RoleSwitcher'
 import { isValidGoogleClientId, shouldShowGoogleLogin } from '../src/lib/googleLogin'
 import { activeSpecialOfferFor, isSpecialOfferLive, resolvePromoCoupon, specialOfferCountdown, specialOfferDiscount } from '../src/lib/specialOffer'
+import { canWaPaymentReminder, canWaPrizeShipped, canWaWinnerCongrats, normalizeWaNumber, waPaymentReminder, waPrizeShipped, waWinnerCongrats } from '../src/lib/waMessages'
+import { frameShareAvailability, frameShareFileName, frameShareText } from '../src/lib/shareFrame'
 import type { SpecialOffer } from '../src/types'
 import { SpecialOfferCard } from '../src/components/SpecialOfferCard'
 import { Login } from '../src/features/Login'
@@ -78,7 +80,7 @@ import type { Announcement, AppState, ContestEvent, Coupon, EventTemplate, Gener
 import { Beranda } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
 import { Daftar, STEPS, PAYMENT_METHODS, wizardEventFor, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
-import { Status, testimonialFormState, testimonialTokenFromSearch, WinnerTestimonialForm } from '../src/features/public/Status'
+import { Status, ShareFrameSection, testimonialFormState, testimonialTokenFromSearch, WinnerTestimonialForm } from '../src/features/public/Status'
 import { Galeri } from '../src/features/public/Galeri'
 import { Pemenang } from '../src/features/public/Pemenang'
 import { Testimoni, publicTestimonialStats } from '../src/features/public/Testimoni'
@@ -5895,6 +5897,7 @@ const magicLookupResult = (testimonialStatus: string): StatusLookupResult => {
       addressSubmitted: true, addressLocked: true, addressSubmittedAt: null, address: null,
     },
     notifications: [],
+    frameDesignId: 'pink', eventTheme: 'Bebas', eventIgHandle: '@lakshaphotocontest', packagePrice: 30000,
   }
 }
 
@@ -7422,7 +7425,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v42'), 'CACHE sw.js belum naik ke v42')
+  assert.ok(sw.includes('laksha-tuah-v43'), 'CACHE sw.js belum naik ke v43')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9992,7 +9995,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v42'), 'CACHE sw.js belum naik ke v42')
+  assert.ok(sw.includes('laksha-tuah-v43'), 'CACHE sw.js belum naik ke v43')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10407,6 +10410,98 @@ test('kupon: hidrasi sesudah login Owner memuat tabel Owner walau peran pemanggi
   } finally {
     restore()
   }
+})
+
+test('wa baru: normalisasi nomor Indonesia ke 62', () => {
+  assert.equal(normalizeWaNumber('081234567890'), '6281234567890')
+  assert.equal(normalizeWaNumber('+62 812-3456-7890'), '6281234567890')
+  assert.equal(normalizeWaNumber('81234567890'), '6281234567890')
+  assert.equal(normalizeWaNumber('6281234567890'), '6281234567890')
+})
+
+test('wa baru: ucapan selamat pemenang + ketersediaan tombol', () => {
+  const belumAlamat = waWinnerCongrats({ eventNumber: 1, childName: 'Yaya', awardTitle: 'Best of the Best', addressSubmitted: false })
+  assert.ok(belumAlamat.includes('Yaya') && belumAlamat.includes('Best of the Best') && belumAlamat.includes('Event Ke-1'))
+  assert.ok(belumAlamat.includes('Laksha Tuah Photo Contest'))
+  assert.ok(/alamat/i.test(belumAlamat), 'langkah berikutnya: isi alamat')
+  const sudahAlamat = waWinnerCongrats({ eventNumber: 1, childName: 'Yaya', awardTitle: 'Best of the Best', addressSubmitted: true })
+  assert.ok(!/lengkapi alamat/i.test(sudahAlamat), 'alamat sudah terisi tidak diminta lagi')
+  assert.equal(canWaWinnerCongrats('PENDING'), true)
+  assert.equal(canWaWinnerCongrats('SHIPPED'), true)
+  assert.equal(canWaWinnerCongrats('COMPLETED'), false)
+})
+
+test('wa baru: hadiah dikirim + resi hanya saat SHIPPED dan resi terisi', () => {
+  const teks = waPrizeShipped({ eventNumber: 1, childName: 'Yaya', awardTitle: 'Best of the Best', trackingNumber: 'JNE1234567890' })
+  assert.ok(teks.includes('JNE1234567890') && teks.includes('Yaya') && teks.includes('Laksha Tuah Photo Contest'))
+  assert.equal(canWaPrizeShipped('SHIPPED', 'JNE123'), true)
+  assert.equal(canWaPrizeShipped('SHIPPED', ''), false)
+  assert.equal(canWaPrizeShipped('SHIPPED', '   '), false)
+  assert.equal(canWaPrizeShipped('TRANSFERRED', 'JNE123'), false)
+  assert.equal(canWaPrizeShipped('COMPLETED', 'JNE123'), false)
+})
+
+test('wa baru: pengingat pembayaran hanya menunggu verifikasi tanpa bukti', () => {
+  const teks = waPaymentReminder({ eventNumber: 1, childName: 'Yaya', packageName: 'Reguler 3 Foto', amount: 30000 })
+  assert.ok(teks.includes('Yaya') && teks.includes('Reguler 3 Foto') && teks.includes('Rp 30.000'))
+  assert.ok(/bukti/i.test(teks) && teks.includes('Laksha Tuah Photo Contest'))
+  assert.equal(canWaPaymentReminder('PENDING_VERIFY', undefined), true)
+  assert.equal(canWaPaymentReminder('PENDING_VERIFY', ''), true)
+  assert.equal(canWaPaymentReminder('PENDING_VERIFY', 'pho_bukti'), false)
+  assert.equal(canWaPaymentReminder('REGISTERED', undefined), false)
+  assert.equal(canWaPaymentReminder('REJECTED', undefined), false)
+})
+
+test('bagikan frame: ketersediaan mengikuti status posting + desain bawaan', () => {
+  assert.equal(frameShareAvailability({ status: 'PUBLISHED', designId: 'pink', photoCount: 3 }).available, true)
+  assert.equal(frameShareAvailability({ status: 'JUDGED', designId: 'maroon', photoCount: 1 }).available, true)
+  assert.equal(frameShareAvailability({ status: 'FULFILLED', designId: '', photoCount: 1 }).available, true, 'desain kosong = bawaan maroon')
+  const belum = frameShareAvailability({ status: 'REGISTERED', designId: 'pink', photoCount: 3 })
+  assert.equal(belum.available, false)
+  assert.ok(/diposting/i.test(belum.reason))
+  assert.equal(frameShareAvailability({ status: 'PENDING_VERIFY', designId: 'pink', photoCount: 3 }).available, false)
+  assert.equal(frameShareAvailability({ status: 'REJECTED', designId: 'pink', photoCount: 3 }).available, false)
+  const custom = frameShareAvailability({ status: 'PUBLISHED', designId: 'desain-owner-1', photoCount: 3 })
+  assert.equal(custom.available, false)
+  assert.ok(custom.reason.length > 0)
+  assert.equal(frameShareAvailability({ status: 'PUBLISHED', designId: 'pink', photoCount: 0 }).available, false)
+})
+
+test('bagikan frame: teks ajakan + nama file', () => {
+  const teks = frameShareText({ childName: 'Yaya', eventNumber: 1 })
+  assert.ok(teks.includes('Yaya') && teks.includes('Event Ke-1'))
+  assert.ok(teks.includes('@lakshaphotocontest'))
+  assert.ok(teks.includes('https://kimikuid.github.io/laksha-tuah/'))
+  assert.equal(frameShareFileName('Yaya Putri', 1), 'frame-yaya-putri-001.png')
+})
+
+test('bagikan frame: seksi tampil aktif sesudah diposting, penjelasan sebelum diposting', () => {
+  const demo = demoState()
+  const published = demo.registrations.find((r) => r.status === 'PUBLISHED')!
+  const registered = demo.registrations.find((r) => r.status === 'REGISTERED')!
+  const mk = (reg: typeof published): StatusLookupResult => ({
+    registration: reg, eventTitle: 'Event Ke-3', eventNumber: 3, eventStatus: 'OPEN',
+    awardTitles: [], winnerInfo: null, notifications: [],
+    frameDesignId: 'pink', eventTheme: 'Bebas', eventIgHandle: '@lakshaphotocontest', packagePrice: 100000,
+  })
+  const htmlPosted = renderToString(
+    <MemoryRouter><StoreProvider><ToastProvider><ShareFrameSection res={mk(published)} /></ToastProvider></StoreProvider></MemoryRouter>,
+  )
+  assert.ok(htmlPosted.includes('Bagikan Frame'), 'tombol Bagikan Frame tidak tampil sesudah diposting')
+  assert.ok(htmlPosted.includes('Salin teks ajakan'))
+  const htmlReg = renderToString(
+    <MemoryRouter><StoreProvider><ToastProvider><ShareFrameSection res={mk(registered)} /></ToastProvider></StoreProvider></MemoryRouter>,
+  )
+  assert.ok(htmlReg.includes('setelah foto diposting'), 'penjelasan belum diposting tidak tampil')
+  assert.equal(htmlReg.includes('Salin teks ajakan'), false)
+})
+
+test('wa baru: Pengiriman menampilkan WA Selamat + WA Resi untuk pemenang SHIPPED', () => {
+  resetDemo()
+  const html = renderPublic('/admin/pengiriman', Pengiriman)
+  assert.ok(html.includes('WA Selamat'), 'tombol WA Selamat tidak tampil')
+  assert.ok(html.includes('WA Resi'), 'tombol WA Resi tidak tampil untuk SHIPPED + resi')
+  assert.ok(html.includes('wa.me/62'), 'tautan wa.me format 62 tidak terbentuk')
 })
 
 act(() => storeRenderer.unmount())

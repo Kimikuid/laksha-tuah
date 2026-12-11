@@ -227,6 +227,13 @@ export interface StatusLookupResult {
   winnerInfo: WinnerInfo | null
   notifications: { id: string; kind: string; title: string; message: string; createdAt: string }[]
   testimonialToken?: string
+  /** Bagikan frame: varian desain Frame Peserta event dari server
+   *  ('' = bawaan maroon; id lain = desain unggahan Owner). */
+  frameDesignId: string
+  /** Tema + IG event + harga paket untuk panel info frame peserta. */
+  eventTheme: string
+  eventIgHandle: string
+  packagePrice: number
 }
 
 interface StoreValue {
@@ -731,7 +738,7 @@ const toStatusLookupResult = (
   // event itu tidak ada di state lokal (hidrasi publik hanya memuat event
   // OPEN + yang sudah diumumkan; nomor dobel antar event jadi ambigu
   // bila judulnya hilang dan nomor jatuh ke 0).
-  serverEvent?: { title?: string; number?: number },
+  serverEvent?: { title?: string; number?: number; frameDesignId?: string; theme?: string; igHandle?: string; packagePrice?: number },
 ): StatusLookupResult => {
   const event = s.events.find((e) => e.id === r.eventId)
   const regWinners = s.winners.filter((w) => w.registrationId === r.id)
@@ -788,6 +795,17 @@ const toStatusLookupResult = (
     notifications: (s.notifications ?? [])
       .filter((n) => n.registrationId === r.id)
       .map((n) => ({ id: n.id, kind: 'status', title: 'Status pendaftaran', message: n.message, createdAt: n.createdAt })),
+    // Bagikan frame: utamakan kiriman server; mode lokal dari template
+    // event di state (designId pilihan Owner).
+    frameDesignId: serverEvent?.frameDesignId
+      ?? event?.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')?.layoutConfig?.designId
+      ?? '',
+    eventTheme: serverEvent?.theme ?? event?.theme ?? '',
+    eventIgHandle: serverEvent?.igHandle ?? event?.igHandle ?? '',
+    packagePrice: serverEvent?.packagePrice
+      ?? event?.packages.find((p) => p.id === r.packageId)?.price
+      ?? r.originalAmount
+      ?? 0,
   }
 }
 
@@ -2702,6 +2720,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const serverEventByReg = new Map(rawRegs.map((r) => [String(r.id), {
           title: typeof r.eventTitle === 'string' ? r.eventTitle : undefined,
           number: typeof r.eventNumber === 'number' ? r.eventNumber : undefined,
+          frameDesignId: typeof r.frameDesignId === 'string' ? r.frameDesignId : undefined,
+          theme: typeof r.eventTheme === 'string' ? r.eventTheme : undefined,
+          igHandle: typeof r.eventIgHandle === 'string' ? r.eventIgHandle : undefined,
+          packagePrice: typeof r.packagePrice === 'number' ? r.packagePrice : undefined,
         }]))
         regs = rawRegs.map((r) =>
           mapGasRegistrationToLocal(r, (r.photos as Record<string, unknown>[] | undefined) ?? [], pkgIdMap),
@@ -2737,6 +2759,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const serverEvent = {
         title: typeof raw.eventTitle === 'string' ? raw.eventTitle : undefined,
         number: typeof raw.eventNumber === 'number' ? raw.eventNumber : undefined,
+        frameDesignId: typeof raw.frameDesignId === 'string' ? raw.frameDesignId : undefined,
+        theme: typeof raw.eventTheme === 'string' ? raw.eventTheme : undefined,
+        igHandle: typeof raw.eventIgHandle === 'string' ? raw.eventIgHandle : undefined,
+        packagePrice: typeof raw.packagePrice === 'number' ? raw.packagePrice : undefined,
       }
       return { ...toStatusLookupResult(reg, serverInfo, state, serverEvent), testimonialToken: t }
     },

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Sparkles, Truck, XCircle } from 'lucide-react'
+import { Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, Lightbox, Textarea, useToast, type LightboxImage } from '../../components/ui'
 import { resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
 import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { isInstagramPostUrl, normalizePostUrl, readFileAsDataUrl, resizeImageToJpeg, uploadTestimonialMediaToGas, validateTestimonialMediaFile } from '../../lib/gas'
-import { eventIg, eventWa, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateTestimonial, validateWaNumber } from '../../lib/utils'
+import { eventIg, eventWa, formatBiayaRibu, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateTestimonial, validateWaNumber } from '../../lib/utils'
+import { frameShareAvailability, frameShareFileName, frameShareText, frameVariantFromDesignId } from '../../lib/shareFrame'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration } from '../../types'
 
@@ -361,6 +362,148 @@ export function WinnerTestimonialForm({ res, testimonialToken, onRefresh }: { re
   )
 }
 
+/**
+ * Bagikan frame peserta (2026-12-12) — hanya untuk pendaftaran yang
+ * sudah disetujui; tombol aktif sesudah foto diposting panitia.
+ * Gambar frame dirender ulang di perangkat peserta memakai mesin
+ * prototipe yang sama dengan generate Admin (hasil generate Admin
+ * hanya ada di browser Admin, tidak di server): foto peserta sendiri
+ * dari lookup ini + varian desain event dari server. Bagikan memakai
+ * Web Share API dengan file (di HP bisa langsung ke IG Story/
+ * WhatsApp); bila tidak didukung, PNG diunduh dan teks ajakan siap
+ * disalin.
+ */
+export function ShareFrameSection({ res }: { res: StatusLookupResult }) {
+  const { state } = useStore()
+  const toast = useToast()
+  const r = res.registration
+  const [photoIdx, setPhotoIdx] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  if (!isApprovedStatus(r.status)) return null
+  const availability = frameShareAvailability({
+    status: r.status, designId: res.frameDesignId, photoCount: r.photos.length,
+  })
+  const shareText = frameShareText({ childName: r.childFullName, eventNumber: res.eventNumber })
+
+  const renderFramePng = async (): Promise<Blob> => {
+    const photo = r.photos[Math.min(photoIdx, r.photos.length - 1)]
+    const [resolved] = await resolvePhotoUrls([photo])
+    if (!resolved?.rawPhotoUrl) throw new Error('Foto belum bisa dimuat. Coba lagi sebentar.')
+    const [{ createProtoFrame, exportProtoPng }, { makeFrameInfo }] = await Promise.all([
+      import('../../lib/protoEngine/render'),
+      import('../../lib/protoEngine/frameInfo'),
+    ])
+    const event = state.events.find((e) => e.id === r.eventId)
+    const handle = await createProtoFrame(document.createElement('canvas'), {
+      photoDataUrl: resolved.rawPhotoUrl,
+      name: r.childFullName,
+      sub: r.participantNumber ? `#${padNumber(r.participantNumber)} • ${r.category}` : `Event Ke-${res.eventNumber}`,
+      variant: frameVariantFromDesignId(res.frameDesignId),
+      info: makeFrameInfo(
+        res.eventTheme,
+        (state.prizes ?? []).filter((p) => p.eventId === r.eventId),
+        formatBiayaRibu(res.packagePrice),
+        event ? { ...event, igHandle: res.eventIgHandle || event.igHandle } : null,
+        r.ageDisplay ? `Usia : ${r.ageDisplay}` : '',
+        r.domicile ? `Domisili : ${r.domicile}` : '',
+      ),
+    })
+    try {
+      const dataUrl = exportProtoPng(handle)
+      const blob = await (await fetch(dataUrl)).blob()
+      return blob
+    } finally {
+      handle.dispose()
+    }
+  }
+
+  const downloadBlob = (blob: Blob) => {
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = frameShareFileName(r.childFullName, r.participantNumber)
+    document.body.appendChild(a); a.click(); a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 4000)
+  }
+
+  const onShare = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const blob = await renderFramePng()
+      const file = new File([blob], frameShareFileName(r.childFullName, r.participantNumber), { type: 'image/png' })
+      const nav = navigator as Navigator & {
+        canShare?: (data: { files?: File[] }) => boolean
+        share?: (data: { files?: File[]; text?: string; title?: string }) => Promise<void>
+      }
+      if (nav.share && nav.canShare?.({ files: [file] })) {
+        await nav.share({ files: [file], text: shareText, title: 'Frame Laksha Tuah Photo Contest' })
+      } else {
+        downloadBlob(blob)
+        toast('Frame diunduh — bagikan ke IG Story/WhatsApp, teks ajakannya bisa disalin di bawah.')
+      }
+    } catch (e) {
+      // Pengguna membatalkan lembar bagikan bukan error.
+      if (!(e instanceof DOMException && e.name === 'AbortError')) {
+        toast(e instanceof Error ? e.message : 'Gagal membuat frame. Coba lagi sebentar.', 'error')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onCopyText = async () => {
+    try {
+      await navigator.clipboard.writeText(shareText)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+      toast('Teks ajakan tersalin.')
+    } catch {
+      toast('Tidak bisa menyalin otomatis di perangkat ini.', 'error')
+    }
+  }
+
+  return (
+    <div className="mt-2.5 rounded-xl border border-brand-200 bg-brand-50/60 px-3 py-3 sm:px-4">
+      <p className="flex items-center gap-1.5 text-[13px] font-bold text-brand-800 sm:text-sm"><Share2 size={15} /> Bagikan Frame Peserta</p>
+      {availability.available ? (
+        <>
+          <p className="mt-1 text-[12px] leading-relaxed text-slate-600 sm:text-[13px]">
+            Foto sudah diposting panitia — bagikan frame-nya ke IG Story atau WhatsApp dan ajak keluarga memberi like &amp; komentar!
+          </p>
+          {r.photos.length > 1 && (
+            <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Pilih foto untuk frame">
+              {r.photos.map((p, i) => (
+                <button
+                  key={p.id}
+                  onClick={() => setPhotoIdx(i)}
+                  aria-label={`Pakai foto ${p.photoIndex} untuk frame`}
+                  aria-pressed={photoIdx === i}
+                  className={`app-press overflow-hidden rounded-lg border-2 ${photoIdx === i ? 'border-brand-600' : 'border-transparent opacity-70'}`}
+                >
+                  <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-12 w-10 object-cover" />
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => void onShare()} disabled={busy}>
+              {busy ? <Loader2 size={14} className="animate-spin" /> : <Share2 size={14} />}
+              {busy ? 'Menyiapkan frame…' : 'Bagikan Frame'}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void onCopyText()}>
+              {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Teks tersalin' : 'Salin teks ajakan'}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <p className="mt-1 text-[12px] leading-relaxed text-slate-500 sm:text-[13px]">{availability.reason}</p>
+      )}
+    </div>
+  )
+}
+
 export function Status() {
   const { state, lookupStatus, resolveTestimonialToken } = useStore()
   const toast = useToast()
@@ -705,6 +848,8 @@ export function Status() {
                   })}
                 </div>
               )}
+
+              <ShareFrameSection res={res} />
             </Card>
           )
         })}

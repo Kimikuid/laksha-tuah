@@ -700,10 +700,15 @@ export const couponValueLabel = (coupon: Coupon): string => {
   return `Potongan ${rupiah(coupon.discountValue)}`
 }
 
-/** Nomor WA peserta → tautan wa.me (format internasional 62…). */
-export const participantWaLink = (whatsappNumber: string, text: string): string => {
-  let digits = whatsappNumber.replace(/\D/g, '')
-  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`
-  else if (digits.startsWith('8')) digits = `62${digits}`
-  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+/** Normalisasi nomor WA Indonesia ke format internasional 62…:
+ *  08… → 628…, 8… → 628…, +62…/62… tetap. */
+export const normalizeWaNumber = (whatsappNumber: string): string => {
+  const digits = whatsappNumber.replace(/\D/g, '')
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`
+  if (digits.startsWith('8')) return `62${digits}`
+  return digits
 }
+
+/** Nomor WA peserta → tautan wa.me (format internasional 62…). */
+export const participantWaLink = (whatsappNumber: string, text: string): string =>
+  `https://wa.me/${normalizeWaNumber(whatsappNumber)}?text=${encodeURIComponent(text)}`

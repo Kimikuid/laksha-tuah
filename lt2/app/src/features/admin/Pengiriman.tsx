@@ -5,6 +5,7 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTi
 import { PhotoImg } from '../../components/PhotoImg'
 import { isGasEnabled } from '../../lib/gas'
 import { formatDate, getEvent, participantWaLink, validateWinnerAddress, winnerTrophyLabel } from '../../lib/utils'
+import { canWaPrizeShipped, canWaWinnerCongrats, waPrizeShipped, waWinnerCongrats } from '../../lib/waMessages'
 import type { FulfillmentStatus, Winner } from '../../types'
 
 const statuses: FulfillmentStatus[] = ['PENDING', 'TRANSFERRED', 'SHIPPED', 'COMPLETED']
@@ -40,6 +41,46 @@ function waAddressRequest(eventNumber: number, w: Winner, childName: string): st
  *  (sekali ketuk), tidak mengirim otomatis. Linknya rahasia per pemenang. */
 export function waTestimonialRequest(eventNumber: number, w: Winner, childName: string, link: string): string {
   return `Halo, selamat dari Laksha Tuah Photo Contest! ${childName} terpilih sebagai pemenang "${w.awardTitle}" pada Event Ke-${eventNumber}, dan hadiahnya sudah kami kirim. Bila berkenan, kirim testimoni Anda (foto/video + cerita + link postingan Instagram) lewat link khusus ini: ${link} Link ini hanya untuk pemenang, jangan dibagikan. Terima kasih!`
+}
+
+/** Tombol WA tambahan per pemenang (2026-12-12): ucapan selamat
+ *  (selama belum COMPLETED) dan hadiah dikirim + resi (SHIPPED +
+ *  resi terisi). Satu-ketuk wa.me prefilled — Admin yang menekan
+ *  kirim. Tombol minta alamat + testimoni tetap seperti sebelumnya. */
+function WinnerWaButtons({ w, whatsappNumber, childName, eventNumber, addressSubmitted }: {
+  w: Winner
+  whatsappNumber: string
+  childName: string
+  eventNumber: number
+  addressSubmitted: boolean
+}) {
+  const cls = 'btn border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100'
+  return (
+    <>
+      {canWaWinnerCongrats(w.fulfillmentStatus) && (
+        <a
+          className={cls}
+          href={participantWaLink(whatsappNumber, waWinnerCongrats({ eventNumber, childName, awardTitle: w.awardTitle, addressSubmitted }))}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Kirim WA ucapan selamat ke ${childName}`}
+        >
+          <Send size={13} /> WA Selamat
+        </a>
+      )}
+      {canWaPrizeShipped(w.fulfillmentStatus, w.trackingNumber) && (
+        <a
+          className={cls}
+          href={participantWaLink(whatsappNumber, waPrizeShipped({ eventNumber, childName, awardTitle: w.awardTitle, trackingNumber: w.trackingNumber }))}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Kirim WA nomor resi ke ${childName}`}
+        >
+          <Truck size={13} /> WA Resi
+        </a>
+      )}
+    </>
+  )
 }
 
 export function Pengiriman() {
@@ -308,6 +349,9 @@ export function Pengiriman() {
                           <Send size={13} /> Kirim WA
                         </a>
                       )}
+                      {reg?.whatsappNumber && (
+                        <WinnerWaButtons w={w} whatsappNumber={reg.whatsappNumber} childName={reg.childFullName} eventNumber={event?.eventNumber ?? 0} addressSubmitted={addr.label !== 'Alamat belum diisi'} />
+                      )}
                       {/* Magic link testimoni: hanya untuk pemenang COMPLETED. */}
                       {w.fulfillmentStatus === 'COMPLETED' && (
                         <>
@@ -365,6 +409,9 @@ export function Pengiriman() {
                             >
                               <Send size={13} /> Kirim WA
                             </a>
+                          )}
+                          {reg?.whatsappNumber && (
+                            <WinnerWaButtons w={w} whatsappNumber={reg.whatsappNumber} childName={reg.childFullName} eventNumber={event?.eventNumber ?? 0} addressSubmitted={addr.label !== 'Alamat belum diisi'} />
                           )}
                           {/* Magic link testimoni: hanya untuk pemenang COMPLETED. */}
                           {w.fulfillmentStatus === 'COMPLETED' && (

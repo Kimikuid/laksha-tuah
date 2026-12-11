@@ -8,6 +8,7 @@ import { PhotoImg } from '../../components/PhotoImg'
 import { fetchPhotoDataUrl, resolvePhotoUrls } from '../../lib/gasPhoto'
 import { autoGenerateJobBadge, frameJobKey } from '../../lib/autoGenerate'
 import { formatDate, getEvent, isApprovedStatus, normalizeHandle, padNumber, participantWaLink, rupiah, SOP_STATUS_LABELS, totalEngagement } from '../../lib/utils'
+import { canWaPaymentReminder, waPaymentReminder } from '../../lib/waMessages'
 import type { Registration } from '../../types'
 
 const STATUS_TABS = [
@@ -361,6 +362,24 @@ export function Verifikasi() {
               >
                 <Send size={13} /> Kirim WA
               </a>
+              {/* Pengingat pembayaran (2026-12-12): hanya menunggu
+                  verifikasi yang belum punya bukti bayar. */}
+              {canWaPaymentReminder(detail.status, detail.paymentProofPhotoId) && (
+                <a
+                  className="btn border border-emerald-300 bg-white px-3 py-2 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+                  href={participantWaLink(detail.whatsappNumber, waPaymentReminder({
+                    eventNumber: event?.eventNumber ?? 0,
+                    childName: detail.childFullName,
+                    packageName: event?.packages.find((p) => p.id === detail.packageId)?.packageName ?? detail.packageName ?? '',
+                    amount: detail.finalAmount,
+                  }))}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Kirim WA pengingat pembayaran ke ${detail.childFullName}`}
+                >
+                  <Send size={13} /> WA Ingatkan Bayar
+                </a>
+              )}
             </div>
             <div>
               <p className="label">Foto Peserta ({detail.photos.length}) — ketuk untuk melihat besar</p>
