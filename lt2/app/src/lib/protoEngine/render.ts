@@ -618,3 +618,96 @@ export const renderGridPng = async (
     handle.dispose()
   }
 }
+
+// ---- Banner/slide 7 tipe (Fase 3 Tahap C) ----
+import {
+  BANNER_DEFS, applyBannerLayerOrder, buildProtoBanner,
+  type BannerInput, type BannerType, type ProtoBannerDoc, type ProtoBannerHandle,
+} from './bannerDesign'
+
+export type BannerArtworkLoader = (
+  type: BannerType,
+  loadImage: (source: PhotoSource) => Promise<fabric.Image>,
+) => Promise<Record<string, fabric.Image>>
+
+/** Muat artwork raster banner/slide dari situs (public/templates/proto/). */
+export const loadBannerArtwork: BannerArtworkLoader = async (type, loadImage) => {
+  let base = '/'
+  try {
+    const env = (import.meta as unknown as { env?: { BASE_URL?: unknown } }).env
+    if (env && typeof env.BASE_URL === 'string' && env.BASE_URL) base = env.BASE_URL
+  } catch { /* bukan Vite */ }
+  const out: Record<string, fabric.Image> = {}
+  await Promise.all(BANNER_DEFS[type].artwork.map(async (def) => {
+    let url = artworkDataUrlCache.get(def.file)
+    if (!url) {
+      const res = await fetch(`${base}templates/proto/${def.file}`)
+      if (!res.ok) throw new Error(`Artwork ${def.file} tidak dapat dimuat (${res.status}).`)
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      let bin = ''
+      const CHUNK = 0x8000
+      for (let i = 0; i < bytes.length; i += CHUNK) bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+      url = `data:image/png;base64,${btoa(bin)}`
+      artworkDataUrlCache.set(def.file, url)
+    }
+    out[def.key] = await loadImage(url)
+  }))
+  return out
+}
+
+export interface CreateProtoBannerOpts {
+  loadImage?: (source: PhotoSource) => Promise<fabric.Image>
+  loadArtwork?: BannerArtworkLoader
+  doc?: ProtoBannerDoc
+}
+
+/** Bangun dokumen banner/slide lengkap: artwork + teks + doc. */
+export const createProtoBanner = async (
+  canvasEl: HTMLCanvasElement | fabric.Canvas,
+  type: BannerType,
+  input: BannerInput,
+  opts: CreateProtoBannerOpts = {},
+): Promise<ProtoBannerHandle> => {
+  const def = BANNER_DEFS[type]
+  const loadImage = opts.loadImage ?? loadPhotoImage
+  const canvas = (canvasEl as fabric.Canvas).getObjects
+    ? (canvasEl as fabric.Canvas)
+    : new fabric.Canvas(canvasEl as HTMLCanvasElement, {
+      width: def.width, height: def.height,
+      preserveObjectStacking: true, selection: false,
+      stopContextMenu: true, targetFindTolerance: 14,
+    })
+  const artwork = await (opts.loadArtwork ?? loadBannerArtwork)(type, loadImage)
+  const handle = buildProtoBanner(canvas, type, input, artwork, opts.doc)
+  applyBannerLayerOrder(handle)
+  canvas.requestRenderAll()
+  return handle
+}
+
+/** Ekspor PNG banner/slide tepat 1080×1350. */
+export const exportBannerPng = (h: ProtoBannerHandle, createCanvas?: CreateCanvas): string => {
+  h.canvas.discardActiveObject()
+  h.canvas.requestRenderAll()
+  const zoom = h.canvas.getZoom() || 1
+  const el = (h.canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / zoom)
+  const exact = exactExportCanvas(el, createCanvas ?? ((w, hh) => {
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = hh
+    return c as unknown as CanvasLike
+  }), h.def.width, h.def.height)
+  return (exact as unknown as { toDataURL: (type?: string) => string }).toDataURL('image/png')
+}
+
+/** Render PNG banner/slide tanpa menampilkan kanvas (preview Designer). */
+export const renderBannerPng = async (
+  type: BannerType, input: BannerInput, opts: CreateProtoBannerOpts = {},
+): Promise<string> => {
+  const el = document.createElement('canvas')
+  const handle = await createProtoBanner(el, type, input, opts)
+  try {
+    return exportBannerPng(handle)
+  } finally {
+    handle.dispose()
+  }
+}

@@ -12,6 +12,7 @@ import { designBadgeLabel, designLabelForTemplate, designsForType, isBundledAsse
 import { getEvent } from '../../lib/utils'
 import { isAwardType } from '../../lib/protoEngine/awardDesign'
 import { isGridType } from '../../lib/protoEngine/gridDesign'
+import { isBannerType } from '../../lib/protoEngine/bannerDesign'
 import type { GeneratedDesign, TemplateType } from '../../types'
 
 const TYPES = Object.keys(TEMPLATE_LABELS) as TemplateType[]
@@ -81,7 +82,7 @@ export function AsetSemua() {
       // A11: actor diteruskan agar generatedBy berisi nama pelaku.
       const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
         setDone(d); setTotal(t); setLabel(`${TEMPLATE_LABELS[type]} · ${title}`)
-      }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf', event: event ?? null })
+      }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf', event: event ?? null, prizes: state.prizes.filter((p) => p.eventId === eventId) })
       const zipEntries = await Promise.all(files.map(async (f) => ({ name: f.name, blob: await dataUrlToBlob(f.dataUrl) })))
       setZips((prev) => ({ ...prev, [type]: zipEntries }))
       const parts = [
@@ -116,7 +117,7 @@ export function AsetSemua() {
       try {
         const { files, failed, warnings } = await generateType(template, rows, saveGeneratedDesign, (d, t, title) => {
           setDone(d); setTotal(t); setLabel(`${TEMPLATE_LABELS[item.type]} · ${title}`)
-        }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf', event: event ?? null })
+        }, { actor: state.currentUser?.name ?? state.currentUser?.email ?? 'staf', event: event ?? null, prizes: state.prizes.filter((p) => p.eventId === eventId) })
         const zipEntries = await Promise.all(files.map(async (f) => ({ name: f.name, blob: await dataUrlToBlob(f.dataUrl) })))
         setZips((prev) => ({ ...prev, [item.type]: zipEntries }))
         notes.push(`${TEMPLATE_LABELS[item.type]}: ${files.length}/${rows.length}${failed.length ? ` (gagal ${failed.length})` : ''}${skipped.length ? ` (dilewati ${skipped.length})` : ''}${warnings.length ? ` (peringatan ${warnings.length})` : ''}`)
@@ -236,7 +237,7 @@ export function AsetSemua() {
                   PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
                 </Badge>
                 {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
-                {(design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME' || isAwardType(design.templateType) || isGridType(design.templateType)) && (
+                {(design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME' || isAwardType(design.templateType) || isGridType(design.templateType) || isBannerType(design.templateType)) && (
                   <Button size="sm" variant="ghost" onClick={() => setEditingDesign(design)}><Pencil size={13} /> Edit</Button>
                 )}
                 <Button size="sm" variant="ghost" onClick={() => download(design, 'pngKey')}><Download size={13} /> PNG</Button>

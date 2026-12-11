@@ -20,6 +20,8 @@ import { ProtoAwardEditor } from './ProtoAwardEditor'
 import { isAwardType } from '../lib/protoEngine/awardDesign'
 import { ProtoGridEditor } from './ProtoGridEditor'
 import { isGridType } from '../lib/protoEngine/gridDesign'
+import { ProtoBannerEditor } from './ProtoBannerEditor'
+import { isBannerType } from '../lib/protoEngine/bannerDesign'
 
 interface FabricDesignEditorProps {
   /** Desain yang diedit; null = editor tertutup. */
@@ -86,6 +88,21 @@ export function FabricDesignEditor(props: FabricDesignEditorProps) {
       ?? (template ? designForTemplate(template) : undefined)
     if (!design || designEngine(design) === 'proto') {
       return <ProtoGridEditor {...props} />
+    }
+    return <FabricDesignEditorLegacy {...props} />
+  }
+  // Fase 3 Tahap C: banner/slide desain bawaan → editor mesin
+  // prototipe; desain hasil upload tetap editor lama.
+  if (props.design && isBannerType(props.design.templateType)) {
+    const type = props.design.templateType
+    const event = getEvent(state.events, props.design.eventId)
+    const template = effectiveTemplate(event, type)
+    const editDefaults = resolveEditDefaults(state, props.design)
+    const designId = editDefaults.designId ?? props.design.designId
+    const design = designById(type, designId, template?.layoutConfig)
+      ?? (template ? designForTemplate(template) : undefined)
+    if (!design || designEngine(design) === 'proto') {
+      return <ProtoBannerEditor {...props} />
     }
     return <FabricDesignEditorLegacy {...props} />
   }
@@ -366,9 +383,10 @@ function FabricDesignEditorLegacy({ design, onClose, onSaved }: FabricDesignEdit
   // di sini (master + mapping), bukan pesan "belum bisa diedit".
   const editableType = design?.templateType === 'PARTICIPANT_FRAME' || design?.templateType === 'WINNER_SINGLE_FRAME'
     || (!!design && isAwardType(design.templateType))
+    || (!!design && isBannerType(design.templateType))
   // Sertifikat boleh tanpa foto (Fase 3) — gerbang foto di bawah hanya
   // untuk tipe yang fotonya wajib.
-  const photoRequired = design?.templateType !== 'E_CERTIFICATE'
+  const photoRequired = design?.templateType !== 'E_CERTIFICATE' && !(design && isBannerType(design.templateType))
   const fit = edit.photoFit ?? defaultPhotoFit()
   const setFit = (patch: Partial<PhotoFit>) =>
     setEdit((prev) => ({ ...prev, photoFit: clampPhotoFit({ ...(prev.photoFit ?? defaultPhotoFit()), ...patch }, minZoomRef.current) }))

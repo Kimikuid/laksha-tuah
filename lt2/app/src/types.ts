@@ -226,6 +226,7 @@ import type { ProtoFrameDoc } from './lib/protoEngine/layerModel'
 import type { ProtoPosterDoc } from './lib/protoEngine/posterDesign'
 import type { ProtoAwardDoc } from './lib/protoEngine/awardDesign'
 import type { ProtoGridDoc } from './lib/protoEngine/gridDesign'
+import type { ProtoBannerDoc } from './lib/protoEngine/bannerDesign'
 
 export interface DesignEdit {
   /** Id foto peserta yang dipakai render (bila beda dari default varian). */
@@ -253,6 +254,8 @@ export interface DesignEdit {
   protoAwardDoc?: ProtoAwardDoc
   /** Dokumen layer Grid 20 mesin prototipe (Fase 3 Tahap B). */
   protoGridDoc?: ProtoGridDoc
+  /** Dokumen layer banner/slide mesin prototipe (Fase 3 Tahap C). */
+  protoBannerDoc?: ProtoBannerDoc
 }
 
 /** Status pekerjaan auto-generate aset (latar belakang, per pendaftaran /

@@ -22,6 +22,7 @@ import type { FontEntry } from '../fonts'
 import { POSTER_W, POSTER_H, POSTER_PHOTO, POSTER_BG, posterUnitObjs, type ProtoPosterHandle } from './posterDesign'
 import { awardUnitObjs, type ProtoAwardHandle } from './awardDesign'
 import { gridPhotoLayerName, gridUnitObjs, type ProtoGridHandle } from './gridDesign'
+import { bannerUnitObjs, type ProtoBannerHandle } from './bannerDesign'
 
 /** Kanvas 2D minimal yang dipakai writer (HTMLCanvasElement / stub test). */
 export interface CanvasLike {
@@ -797,4 +798,74 @@ export const buildGridPsd = (h: ProtoGridHandle, opts: BuildProtoPsdOpts = {}): 
 /** Susun ulang kanvas mengikuti layerOrder (dipakai impor + editor). */
 export const applyLayerOrder = (h: ProtoFrameHandle): void => {
   reorderStack(h)
+}
+
+/**
+ * Bangun PSD banner/slide mesin prototipe (Fase 3 Tahap C): children
+ * mengikuti layerOrder (cermin master), teks hidup + Txt2, tanpa foto.
+ * JANGAN klaim editable di Photopea/Procraft dari read-back.
+ */
+export const buildBannerPsd = (h: ProtoBannerHandle, opts: BuildProtoPsdOpts = {}): ArrayBuffer => {
+  const createCanvas = opts.createCanvas ?? defaultCreateCanvas
+  const { width: W, height: H } = h.def
+  const canvas = h.canvas
+  const active = canvas.getActiveObject()
+  canvas.discardActiveObject()
+  canvas.renderAll()
+  const composite = exactExportCanvas(
+    (canvas as unknown as { toCanvasElement: (m: number) => CanvasLike }).toCanvasElement(1 / (canvas.getZoom() || 1)),
+    createCanvas, W, H,
+  )
+  const layers: Layer[] = []
+  const pushLayer = (name: string, objs: fabric.Object[], textObj: fabric.Object | null, hidden = false) => {
+    const menuHidden = objs.filter((o) => (o as ProtoObject).__hiddenByMenu || o.visible === false)
+    const savedVis = menuHidden.map((o) => o.visible)
+    menuHidden.forEach((o) => { o.visible = true })
+    let el: CanvasLike
+    try {
+      el = renderLayerCanvas(h, objs, undefined, createCanvas, { width: W, height: H })
+    } finally {
+      menuHidden.forEach((o, i) => { o.visible = savedVis[i] })
+    }
+    const t = trimLayer(el, createCanvas)
+    if (!t) return
+    const layer = { name, left: t.left, top: t.top, canvas: t.canvas } as Layer
+    if (hidden) layer.hidden = true
+    if (textObj) {
+      layer.text = textDataFor(
+        textObj,
+        { left: t.left, top: t.top, width: t.canvas.width, height: t.canvas.height },
+        0, opts.fontEntries,
+      ) as unknown as Layer['text']
+    }
+    layers.push(layer)
+  }
+  const bgCanvas = createCanvas(W, H)
+  const bgCtx = bgCanvas.getContext('2d')
+  if (bgCtx) {
+    ;(bgCtx as unknown as { fillStyle: string }).fillStyle = h.def.bg
+    bgCtx.fillRect(0, 0, W, H)
+  }
+  for (const key of h.layerOrder) {
+    const unitHidden = h.hiddenUnits.has(key)
+    if (key === 'bg_base' && !h.artwork.bg_base) {
+      layers.push({ name: 'bg_base', left: 0, top: 0, canvas: bgCanvas as unknown as HTMLCanvasElement, hidden: unitHidden } as Layer)
+      continue
+    }
+    for (const o of bannerUnitObjs(h, key)) {
+      const name = (o as ProtoObject).__kind ?? key
+      const isText = h.def.texts.some((t) => t.key === name)
+      // Teks kosong (mis. tanggal pengumuman belum ada) tidak ditulis.
+      pushLayer(name, [o], isText ? o : null, unitHidden)
+    }
+  }
+  if (active) canvas.setActiveObject(active)
+  canvas.requestRenderAll()
+  const children = layers
+  children.forEach((l, i) => { if (l.text) l.text.index = i })
+  children.forEach((l) => { if (l.text) l.engineData = synthesizeTxt2(l.text) })
+  return writePsd({
+    width: W, height: H,
+    canvas: composite as unknown as HTMLCanvasElement, children,
+  }, {}) as ArrayBuffer
 }

@@ -6,16 +6,17 @@ import { useToast } from '../../components/ui'
 import { saveArtwork } from '../../lib/assetStore'
 import { resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { loadMasterBytes, loadRenderSetup } from '../../lib/assetGenerator'
-import { bytesToDataUrl, downloadDataUrl, formatBiayaRibu, isApprovedStatus, padNumber, uid } from '../../lib/utils'
+import { bytesToDataUrl, downloadDataUrl, eventIg, formatBiayaRibu, isApprovedStatus, padNumber, rupiah, totalPrizeCash, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { generateDesign, readPsdLayers, renderPsdPng, renderPsdPngFromParsedDetailed, type PsdLayer } from '../../lib/psdEngine'
 import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKeyForFile, bundledDesignByFile, bundledMasterFile, bundledMasterFileForTemplate, customDesignIdFromName, defaultDesignForType, designById, designEngine, designForTemplate, designLabelFor, designsForType, isBundledAssetKey, loadBundledMasterBytes, visibleDesignsForType } from '../../assets/masterPsd'
 import { gasDeleteMaster, gasUploadMaster } from '../../lib/gas'
 import { loadFontRegistry } from '../../lib/fonts'
-import { renderFramePng, createProtoFrame, exportProtoPng, renderPosterPng, createProtoPoster, exportPosterPng, renderAwardPng, createProtoAward, exportAwardPng, renderGridPng, createProtoGrid, exportGridPng } from '../../lib/protoEngine/render'
+import { renderFramePng, createProtoFrame, exportProtoPng, renderPosterPng, createProtoPoster, exportPosterPng, renderAwardPng, createProtoAward, exportAwardPng, renderGridPng, createProtoGrid, exportGridPng, renderBannerPng, createProtoBanner, exportBannerPng } from '../../lib/protoEngine/render'
 import { AWARD_DEFS, awardTextUnits, isAwardType } from '../../lib/protoEngine/awardDesign'
 import { formatTanggalSertifikat } from '../../lib/protoEngine/generateAward'
-import { buildProtoPsd, buildPosterPsd, buildAwardPsd, buildGridPsd } from '../../lib/protoEngine/psdWriter'
+import { buildProtoPsd, buildPosterPsd, buildAwardPsd, buildGridPsd, buildBannerPsd } from '../../lib/protoEngine/psdWriter'
+import { bannerTextUnits, isBannerType, type BannerInput } from '../../lib/protoEngine/bannerDesign'
 import { GRID_DEFS, gridTextUnits, isGridType } from '../../lib/protoEngine/gridDesign'
 import { makeFrameInfo } from '../../lib/protoEngine/frameInfo'
 import { defaultLayout } from '../../data/seed'
@@ -413,6 +414,27 @@ export function Template() {
             eventLabel: previewEvent ? `Event Ke-${previewEvent.eventNumber}` : undefined,
             layerFonts: draft.layoutConfig?.layerFonts,
           })).dataUrl
+        } else if (isBannerType(draft.templateType) && frameDesign && designEngine(frameDesign) === 'proto') {
+          // Banner/slide (Fase 3 Tahap C): preview mesin baru — data
+          // event asli (tema/hadiah/harga/tanggal/IG), tanpa foto.
+          const previewEvent = state.events.find((e) => e.id === eventId)
+          const previewPrizes = state.prizes.filter((p) => p.eventId === eventId)
+          const previewCash = previewPrizes.length ? totalPrizeCash(previewPrizes) : 0
+          const previewHarga = (trophyType: string) =>
+            previewEvent?.packages.find((p) => p.trophyType === trophyType && p.isActive !== false)?.price
+          const ph1 = previewHarga('1_LEG')
+          const ph2 = previewHarga('2_LEGS')
+          const bannerInput: BannerInput = {
+            tema: data.tema_event ?? '',
+            eventLabel: previewEvent ? `Event Ke-${previewEvent.eventNumber}` : undefined,
+            tanggal: formatTanggalSertifikat(previewEvent?.announcementDate),
+            ...(previewCash > 0 ? { hadiahNilai: rupiah(previewCash) } : {}),
+            ...(ph1 ? { harga1: rupiah(ph1) } : {}),
+            ...(ph2 ? { harga2: rupiah(ph2) } : {}),
+            ig: eventIg(previewEvent),
+            layerFonts: draft.layoutConfig?.layerFonts,
+          }
+          url = await renderBannerPng(draft.templateType, bannerInput)
         } else if (draft.templateType === 'PARTICIPANT_FRAME' && frameDesign?.custom) {
           // Preview desain Frame Peserta hasil upload (§B10): render dari
           // master PSD-nya (jalur lama) — byte dari situs bila sudah
@@ -1124,6 +1146,50 @@ export function Template() {
       } finally { setBusy(false) }
       return
     }
+    // Banner/slide bawaan (Fase 3 Tahap C): uji mesin baru tanpa
+    // master dan tanpa peserta — data event asli.
+    if (isBannerType(type) && frameDesign && designEngine(frameDesign) === 'proto') {
+      const bannerType = type
+      await save()
+      setBusy(true); setStatus('Menguji generate banner/slide (mesin prototipe)...')
+      try {
+        const testEvent = state.events.find((e) => e.id === eventId) ?? null
+        const testPrizes = state.prizes.filter((p) => p.eventId === eventId)
+        const testCash = testPrizes.length ? totalPrizeCash(testPrizes) : 0
+        const testHarga = (trophyType: string) =>
+          testEvent?.packages.find((p) => p.trophyType === trophyType && p.isActive !== false)?.price
+        const th1 = testHarga('1_LEG')
+        const th2 = testHarga('2_LEGS')
+        const handle = await createProtoBanner(document.createElement('canvas'), bannerType, {
+          tema: testEvent?.theme ?? '',
+          eventLabel: testEvent ? `Event Ke-${testEvent.eventNumber}` : undefined,
+          tanggal: formatTanggalSertifikat(testEvent?.announcementDate),
+          ...(testCash > 0 ? { hadiahNilai: rupiah(testCash) } : {}),
+          ...(th1 ? { harga1: rupiah(th1) } : {}),
+          ...(th2 ? { harga2: rupiah(th2) } : {}),
+          ig: eventIg(testEvent),
+          layerFonts: draft.layoutConfig?.layerFonts,
+        })
+        let pngDataUrl: string
+        let psdBytes: ArrayBuffer
+        try {
+          pngDataUrl = exportBannerPng(handle)
+          psdBytes = buildBannerPsd(handle)
+        } finally {
+          handle.dispose()
+        }
+        const base = `uji-${bannerType.toLowerCase().replace(/_/g, '-')}`
+        setPreview(pngDataUrl)
+        downloadDataUrl(pngDataUrl, `${base}.png`)
+        downloadDataUrl(bytesToDataUrl(psdBytes, 'image/vnd.adobe.photoshop'), `${base}.psd`)
+        setStatus('Uji banner/slide selesai — unduhan PNG & PSD sudah dimulai.')
+        toast('Uji generate banner/slide selesai — unduhan PNG & PSD dimulai.')
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : 'Gagal menguji generate banner/slide.')
+        toast('Gagal menguji generate banner/slide.', 'error')
+      } finally { setBusy(false) }
+      return
+    }
     const key = draft.photopea?.assetKey ?? draft.artworkKey
     const approved = state.registrations.filter((r) => r.eventId === eventId && isApprovedStatus(r.status))
     const withPhoto = approved.filter((r) => r.photos.length).length
@@ -1265,6 +1331,8 @@ export function Template() {
                         ? 'Mesin prototipe — grid dibuat dari kode (kanvas 1080×1350, 20 sel foto, artwork dari master lama), tanpa master PSD dan tanpa pemetaan token. Font diatur per unit teks di bawah.'
                         : isAwardType(type)
                           ? `Mesin prototipe — dibuat dari kode (kanvas ${AWARD_DEFS[type].width}×${AWARD_DEFS[type].height}, artwork dari master lama), tanpa master PSD dan tanpa pemetaan token. Font diatur per unit teks di bawah.`
+                          : isBannerType(type)
+                            ? 'Mesin prototipe — banner/slide dibuat dari kode (kanvas 1080×1350, artwork dari master lama, data event asli), tanpa master PSD dan tanpa pemetaan token. Font diatur per unit teks di bawah.'
                         : 'Mesin prototipe — frame dibuat dari kode (kanvas 1254×1254, persegi, sama dengan template Pink), tanpa master PSD dan tanpa pemetaan token. Varian Maroon/Pink adalah definisi warna; font diatur per unit teks di bawah.'}</p>
                     <p className="mt-1 text-xs text-slate-500">{draft.canvasWidth} × {draft.canvasHeight} px · mesin baru</p>
                   </>
@@ -1448,6 +1516,23 @@ export function Template() {
               <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks grid — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (judul/label: Cinzel; tema: EB Garamond; subjudul: Montserrat).</p>
               <div className="mt-3 space-y-2">
                 {gridTextUnits(type).map((unit) => (
+                  <label key={unit} className="block">
+                    <span className="text-[11px] font-semibold text-slate-600">{unit.replace(/_/g, ' ')}</span>
+                    <Select className="mt-1 w-full" value={draft.layoutConfig?.layerFonts?.[unit] ?? ''} onChange={(e) => setLayerFont(unit, e.target.value)}>
+                      <option value="">Font default mesin</option>
+                      {fontFamilies.map((f) => <option key={f} value={f}>{f}</option>)}
+                    </Select>
+                  </label>
+                ))}
+              </div>
+            </Fold>
+          )}
+
+          {isBannerType(type) && isProtoActive && (
+            <Fold title="Font per Unit Teks" summary={`${bannerTextUnits(type).length} unit teks`}>
+              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (Cinzel/EB Garamond/Montserrat/Dancing Script).</p>
+              <div className="mt-3 space-y-2">
+                {bannerTextUnits(type).map((unit) => (
                   <label key={unit} className="block">
                     <span className="text-[11px] font-semibold text-slate-600">{unit.replace(/_/g, ' ')}</span>
                     <Select className="mt-1 w-full" value={draft.layoutConfig?.layerFonts?.[unit] ?? ''} onChange={(e) => setLayerFont(unit, e.target.value)}>

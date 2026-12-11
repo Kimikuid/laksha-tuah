@@ -9,7 +9,9 @@ import { generateAwardRows } from './protoEngine/generateAward'
 import { isAwardType } from './protoEngine/awardDesign'
 import { generateGridRows } from './protoEngine/generateGrid'
 import { isGridType } from './protoEngine/gridDesign'
-import type { AwardArtworkLoader, GridArtworkLoader, PosterArtworkLoader } from './protoEngine/render'
+import { generateBannerRows } from './protoEngine/generateBanner'
+import { isBannerType } from './protoEngine/bannerDesign'
+import type { AwardArtworkLoader, BannerArtworkLoader, GridArtworkLoader, PosterArtworkLoader } from './protoEngine/render'
 import { BUNDLED_MASTER_FILES, bundledAssetKeyForFile, defaultMappingForLayers, designEngine, designForTemplate, designLabelFor, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { defaultLayout, dims } from '../data/seed'
 import { bytesToDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, uid } from './utils'
@@ -295,6 +297,27 @@ export const buildRowsDetailed = (state: AppState, eventId: number, type: Templa
     }
     return { rows, skipped }
   }
+  if (isBannerType(type)) {
+    // Banner/slide (Fase 3 Tahap C): satu desain per event, tanpa foto
+    // peserta. Sebelumnya tipe ini tidak punya baris sama sekali
+    // (kartu Aset Semua selalu 0 aset) — kini bisa digenerate manual
+    // seperti grid. variant per event: dedupe store kuncinya
+    // templateType+registrationId+variant TANPA eventId.
+    const event = getEvent(state.events, eventId)
+    return {
+      rows: [{
+        key: `event-${eventId}`, variant: `banner-${eventId}`, title: TEMPLATE_LABELS[type],
+        values: {
+          nama_anak: '', nomor_peserta: '', kategori: 'ALL',
+          predikat_juara: TEMPLATE_LABELS[type],
+          tema_event: event?.theme ?? '',
+          usia: '', domisili: '', biaya_daftar: '',
+        },
+        photos: [],
+      }],
+      skipped,
+    }
+  }
   return { rows: [], skipped }
 }
 
@@ -363,6 +386,8 @@ export interface GenerateTypeOptions {
   loadAwardArtwork?: AwardArtworkLoader
   /** Loader artwork Grid 20 (default dari situs) — seam test Fase 3. */
   loadGridArtwork?: GridArtworkLoader
+  /** Loader artwork banner/slide (default dari situs) — seam test Fase 3. */
+  loadBannerArtwork?: BannerArtworkLoader
 }
 
 const buildPsdValues = (row: AssetRow, mapping: Record<string, string>): { values: Record<string, string>; missingTokens: string[] } => {
@@ -526,6 +551,15 @@ export const generateType = async (
     const activeDesign = designForTemplate(template)
     if (activeDesign && designEngine(activeDesign) === 'proto') {
       return generateGridRows(template, rows, onSave, onProgress, opts)
+    }
+  }
+  // Fase 3 Tahap C (2026-12-11): banner/slide desain bawaan memakai
+  // mesin prototipe (generateBannerRows) — 15/15 tipe bawaan kini di
+  // mesin baru. Desain hasil upload tetap jalur lama di bawah.
+  if (isBannerType(template.templateType)) {
+    const activeDesign = designForTemplate(template)
+    if (activeDesign && designEngine(activeDesign) === 'proto') {
+      return generateBannerRows(template, rows, onSave, onProgress, opts)
     }
   }
   const actor = opts.actor ?? 'staf'

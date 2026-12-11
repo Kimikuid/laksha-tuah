@@ -93,80 +93,15 @@ export const defaultLayout = (type: TemplateType): LayoutConfig => {
       ],
     }
   }
-  if (type === 'TEASER_OPENING') {
+  if (type === 'TEASER_OPENING' || type === 'MAIN_BANNER' || type === 'TERMS_SLIDE'
+    || type === 'CRITERIA_SLIDE' || type === 'ANTI_ZONK_POSTER' || type === 'GIVEAWAY_POSTER'
+    || type === 'CLOSE_BANNER') {
+    // Mesin prototipe (Fase 3 Tahap C): banner/slide 1080×1350 tanpa
+    // slot foto peserta — photoBox hanya penanda area artwork, posisi
+    // teks diatur mesin (bannerDesign.ts); texts penanda token tema.
     return {
-      photoBox: { x: 30, y: 52, width: 40, height: 32, shape: 'RECT' },
-      texts: [
-        text('t_title', 'predikat_juara', 8, 8, 84, 6),
-        text('t_theme', 'tema_event', 8, 30, 84, 9),
-        text('t_cat', 'kategori', 8, 90, 84, 4),
-      ],
-    }
-  }
-  if (type === 'MAIN_BANNER') {
-    return {
-      photoBox: { x: 5, y: 20, width: 90, height: 52, shape: 'RECT' },
-      texts: [
-        text('t_theme', 'tema_event', 5, 6, 90, 7),
-        text('t_title', 'predikat_juara', 5, 78, 90, 6),
-        text('t_cat', 'kategori', 5, 90, 90, 4),
-      ],
-    }
-  }
-  if (type === 'TERMS_SLIDE') {
-    return {
-      photoBox: { x: 78, y: 4, width: 18, height: 14, shape: 'RECT' },
-      texts: [
-        text('t_title', 'predikat_juara', 6, 6, 66, 6, 'left'),
-        text('t_theme', 'tema_event', 6, 20, 88, 4, 'left'),
-        text('t_name', 'nama_anak', 6, 34, 88, 4, 'left'),
-        text('t_cat', 'kategori', 6, 48, 88, 4, 'left'),
-        text('t_num', 'nomor_peserta', 6, 62, 88, 4, 'left'),
-      ],
-    }
-  }
-  if (type === 'CRITERIA_SLIDE') {
-    return {
-      photoBox: { x: 4, y: 4, width: 18, height: 14, shape: 'RECT' },
-      texts: [
-        text('t_theme', 'tema_event', 6, 24, 88, 4, 'right'),
-        text('t_name', 'nama_anak', 6, 38, 88, 4, 'right'),
-        text('t_cat', 'kategori', 6, 52, 88, 4, 'right'),
-        text('t_num', 'nomor_peserta', 6, 66, 88, 4, 'right'),
-        text('t_title', 'predikat_juara', 28, 84, 66, 6, 'right'),
-      ],
-    }
-  }
-  if (type === 'ANTI_ZONK_POSTER') {
-    return {
-      photoBox: { x: 4, y: 18, width: 44, height: 62, shape: 'RECT' },
-      texts: [
-        text('t_title', 'predikat_juara', 52, 14, 44, 6, 'left'),
-        text('t_theme', 'tema_event', 52, 34, 44, 5, 'left'),
-        text('t_cat', 'kategori', 52, 52, 44, 4, 'left'),
-        text('t_name', 'nama_anak', 4, 86, 92, 4),
-      ],
-    }
-  }
-  if (type === 'GIVEAWAY_POSTER') {
-    return {
-      photoBox: { x: 52, y: 18, width: 44, height: 62, shape: 'RECT' },
-      texts: [
-        text('t_title', 'predikat_juara', 4, 14, 44, 6, 'right'),
-        text('t_theme', 'tema_event', 4, 34, 44, 5, 'right'),
-        text('t_cat', 'kategori', 4, 52, 44, 4, 'right'),
-        text('t_name', 'nama_anak', 4, 86, 92, 4),
-      ],
-    }
-  }
-  if (type === 'CLOSE_BANNER') {
-    return {
-      photoBox: { x: 5, y: 56, width: 90, height: 38, shape: 'RECT' },
-      texts: [
-        text('t_title', 'predikat_juara', 8, 10, 84, 8),
-        text('t_theme', 'tema_event', 8, 28, 84, 5),
-        text('t_cat', 'kategori', 8, 40, 84, 4),
-      ],
+      photoBox: { x: 5, y: 5, width: 90, height: 90, shape: 'RECT' },
+      texts: [text('t_theme', 'tema_event', 5, 50, 90, 8)],
     }
   }
   return {

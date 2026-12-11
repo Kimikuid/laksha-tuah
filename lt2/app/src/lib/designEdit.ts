@@ -45,6 +45,8 @@ import { generateAwardRows } from './protoEngine/generateAward'
 import { isAwardType } from './protoEngine/awardDesign'
 import { generateGridRows } from './protoEngine/generateGrid'
 import { isGridType } from './protoEngine/gridDesign'
+import { generateBannerRows } from './protoEngine/generateBanner'
+import { isBannerType } from './protoEngine/bannerDesign'
 import { designEngine, designForTemplate } from '../assets/masterPsd'
 import { clampPhotoFit, defaultPhotoFit, fittedPhotoRect, minZoomForFit } from './psdEngine'
 import { resolveRegistrationPhotos } from './gasPhoto'
@@ -182,6 +184,7 @@ export const resolveEditDefaults = (state: AppState, design: GeneratedDesign): D
     protoPosterDoc: design.edit?.protoPosterDoc ? JSON.parse(JSON.stringify(design.edit.protoPosterDoc)) as DesignEdit['protoPosterDoc'] : undefined,
     protoAwardDoc: design.edit?.protoAwardDoc ? JSON.parse(JSON.stringify(design.edit.protoAwardDoc)) as DesignEdit['protoAwardDoc'] : undefined,
     protoGridDoc: design.edit?.protoGridDoc ? JSON.parse(JSON.stringify(design.edit.protoGridDoc)) as DesignEdit['protoGridDoc'] : undefined,
+    protoBannerDoc: design.edit?.protoBannerDoc ? JSON.parse(JSON.stringify(design.edit.protoBannerDoc)) as DesignEdit['protoBannerDoc'] : undefined,
   }
 }
 
@@ -198,6 +201,18 @@ export const buildEditRow = (state: AppState, design: GeneratedDesign, edit: Des
   // tanpa variant dicari by key event-{id}. Foto per sel mengikuti
   // protoGridDoc.photoIds bila ada (ganti foto editor), selain itu foto
   // terpilih pemenang. Pemanggil me-resolve foto semua pendaftaran dulu.
+  // Banner/slide tidak punya pendaftaran pemilik: satu baris per event
+  // (variant banner-{eventId}), tanpa foto. Override tema saja.
+  if (isBannerType(design.templateType)) {
+    const { rows } = buildRowsDetailed(state, design.eventId, design.templateType)
+    const base = rows.find((r) => r.variant === design.variant)
+      ?? rows.find((r) => r.key === `event-${design.eventId}`)
+      ?? rows[0]
+    if (!base) return null
+    const values = { ...base.values }
+    if (edit.textOverrides?.tema_event?.trim()) values['tema_event'] = edit.textOverrides.tema_event.trim()
+    return { ...base, variant: base.variant ?? `banner-${design.eventId}`, photos: [], values }
+  }
   if (isGridType(design.templateType)) {
     const { rows } = buildRowsDetailed(state, design.eventId, design.templateType)
     const base = rows.find((r) => r.variant === design.variant)
@@ -277,8 +292,9 @@ export const saveEditedDesign = async (
   minZoom = 1,
 ): Promise<{ ok: boolean; message: string }> => {
   const isGrid = isGridType(design.templateType)
+  const isBanner = isBannerType(design.templateType)
   const reg = registrationOfDesign(state, design)
-  if (!reg && !isGrid) return { ok: false, message: 'Pendaftaran pemilik desain tidak ditemukan.' }
+  if (!reg && !isGrid && !isBanner) return { ok: false, message: 'Pendaftaran pemilik desain tidak ditemukan.' }
   const event = getEvent(state.events, design.eventId)
   const template = effectiveTemplate(event, design.templateType)
   // Frame Peserta (mesin prototipe, Fase 1) tidak butuh master PSD —
@@ -287,13 +303,13 @@ export const saveEditedDesign = async (
   const isPoster = design.templateType === 'WINNER_SINGLE_FRAME'
   const isAward = isAwardType(design.templateType)
   const activeDesign0 = template ? designForTemplate(template) : undefined
-  const isProto = (isFrame || isPoster || isAward || isGrid) && (!activeDesign0 || designEngine(activeDesign0) === 'proto')
+  const isProto = (isFrame || isPoster || isAward || isGrid || isBanner) && (!activeDesign0 || designEngine(activeDesign0) === 'proto')
   if (!template || (!isProto && !templateHasMaster(template))) return { ok: false, message: 'Master template belum tersedia.' }
   // A1: foto di-resolve dulu (mode GAS: rawPhotoUrl kosong). Grid:
   // semua pendaftaran pemenang grup; tipe lain: pendaftaran pemilik.
   const regsToResolve = isGrid
     ? gridWinnerEntries(state, design.eventId, design.templateType).entries.map((e) => e.reg)
-    : [reg!]
+    : isBanner ? [] : [reg!]
   const resolvedRegs = await resolveRegistrationPhotos(regsToResolve)
   const resolvedById = new Map(resolvedRegs.map((r) => [r.id, r]))
   const resolvedState: AppState = {
@@ -319,6 +335,7 @@ export const saveEditedDesign = async (
     ...(edit.protoPosterDoc ? { protoPosterDoc: edit.protoPosterDoc } : {}),
     ...(edit.protoAwardDoc ? { protoAwardDoc: edit.protoAwardDoc } : {}),
     ...(edit.protoGridDoc ? { protoGridDoc: edit.protoGridDoc } : {}),
+    ...(edit.protoBannerDoc ? { protoBannerDoc: edit.protoBannerDoc } : {}),
   }
   // Frame Peserta: simpan lewat mesin prototipe BILA desain efektifnya
   // bawaan (Maroon/Pink). Desain hasil upload master PSD disimpan lewat
@@ -326,6 +343,22 @@ export const saveEditedDesign = async (
   // jadi menyimpan desain master lewat generateFrameRows akan diam-diam
   // me-render ulang sebagai frame prototipe (§B10/D5).
   const editDesign = designForTemplate(templateForEdit)
+  if (isBanner && (!editDesign || designEngine(editDesign) === 'proto')) {
+    const { files, failed } = await generateBannerRows(
+      templateForEdit, [row], deps.saveDesign, () => {},
+      {
+        actor: deps.actor, edit: normalizedEdit, event: event ?? null,
+        prizes: state.prizes.filter((p) => p.eventId === design.eventId),
+      },
+    )
+    if (!files.length) return { ok: false, message: failed[0] ?? 'Render gagal — desain tidak berubah.' }
+    recordAssetEvent({
+      actor: deps.actor, action: 'EDIT_DESAIN', templateType: design.templateType,
+      registrationId: design.registrationId, title: design.title, result: 'sukses',
+      detail: `Edit disimpan (varian ${design.variant ?? '-'})${edit.designId && edit.designId !== design.designId ? `, desain ${edit.designId}` : ''}.`,
+    })
+    return { ok: true, message: 'Hasil edit tersimpan.' }
+  }
   if (isGrid && (!editDesign || designEngine(editDesign) === 'proto')) {
     const { files, failed } = await generateGridRows(
       templateForEdit, [row], deps.saveDesign, () => {},

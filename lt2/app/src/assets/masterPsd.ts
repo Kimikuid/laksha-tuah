@@ -199,13 +199,13 @@ export const TEMPLATE_DESIGNS: Record<TemplateType, TemplateDesign[]> = {
   TROPHY_STICKER_1_LEG: [{ id: 'piala-1-kaki', name: 'Piala 1 Kaki', file: 'master-trophy-sticker-1-leg.psd', engine: 'proto' }],
   TROPHY_STICKER_2_LEGS: [{ id: 'piala-2-kaki', name: 'Piala 2 Kaki', file: 'master-trophy-sticker-2-legs.psd', engine: 'proto' }],
   TROPHY_STICKER_4_LEGS: [{ id: 'piala-4-kaki', name: 'Piala 4 Kaki', file: 'master-trophy-sticker-4-legs.psd', engine: 'proto' }],
-  TEASER_OPENING: [{ id: 'teaser', name: 'Teaser', file: 'master-teaser-opening.psd' }],
-  MAIN_BANNER: [{ id: 'banner', name: 'Banner', file: 'master-main-banner.psd' }],
-  TERMS_SLIDE: [{ id: 'syarat', name: 'Syarat', file: 'master-terms-slide.psd' }],
-  CRITERIA_SLIDE: [{ id: 'kriteria', name: 'Kriteria', file: 'master-criteria-slide.psd' }],
-  ANTI_ZONK_POSTER: [{ id: 'anti-zonk', name: 'Anti Zonk', file: 'master-anti-zonk-poster.psd' }],
-  GIVEAWAY_POSTER: [{ id: 'giveaway', name: 'Giveaway', file: 'master-giveaway-poster.psd' }],
-  CLOSE_BANNER: [{ id: 'penutup', name: 'Penutup', file: 'master-close-banner.psd' }],
+  TEASER_OPENING: [{ id: 'teaser', name: 'Teaser', file: 'master-teaser-opening.psd', engine: 'proto' }],
+  MAIN_BANNER: [{ id: 'banner', name: 'Banner', file: 'master-main-banner.psd', engine: 'proto' }],
+  TERMS_SLIDE: [{ id: 'syarat', name: 'Syarat', file: 'master-terms-slide.psd', engine: 'proto' }],
+  CRITERIA_SLIDE: [{ id: 'kriteria', name: 'Kriteria', file: 'master-criteria-slide.psd', engine: 'proto' }],
+  ANTI_ZONK_POSTER: [{ id: 'anti-zonk', name: 'Anti Zonk', file: 'master-anti-zonk-poster.psd', engine: 'proto' }],
+  GIVEAWAY_POSTER: [{ id: 'giveaway', name: 'Giveaway', file: 'master-giveaway-poster.psd', engine: 'proto' }],
+  CLOSE_BANNER: [{ id: 'penutup', name: 'Penutup', file: 'master-close-banner.psd', engine: 'proto' }],
 }
 
 /** Semua varian sebuah kategori (termasuk yang disembunyikan): desain bawaan

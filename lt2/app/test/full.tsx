@@ -56,6 +56,9 @@ import { awardInputFromRow, formatTanggalSertifikat } from '../src/lib/protoEngi
 import { GRID_DEFS, buildProtoGrid, gridCellRect, setGridPhoto, fitGridPhoto } from '../src/lib/protoEngine/gridDesign'
 import { buildGridPsd } from '../src/lib/protoEngine/psdWriter'
 import { gridInputFromRow } from '../src/lib/protoEngine/generateGrid'
+import { BANNER_DEFS, BANNER_TYPES, bannerTextLayout, buildProtoBanner } from '../src/lib/protoEngine/bannerDesign'
+import { buildBannerPsd } from '../src/lib/protoEngine/psdWriter'
+import { bannerInputFromRow } from '../src/lib/protoEngine/generateBanner'
 import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderStack, unitObjs } from '../src/lib/protoEngine/layerModel'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
@@ -2271,6 +2274,130 @@ test('proto-grid: hasil Grid 20 lama punya tombol Edit dan membuka editor grid',
     const text = rootText(r.root)
     assert.ok(text.includes('Grid 20 · mesin baru'), 'editor grid harus terbuka')
     assert.ok(text.includes('Foto') && text.includes('Teks') && text.includes('Layer'), 'tab Foto/Teks/Layer editor grid harus tampil')
+    assert.equal(text.includes('belum bisa diedit'), false)
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
+})
+
+test('proto-banner Fase 3: geometri + teks 7 banner/slide dari master', () => {
+  assert.equal(BANNER_TYPES.length, 7)
+  for (const type of BANNER_TYPES) {
+    const def = BANNER_DEFS[type]
+    assert.deepEqual([def.width, def.height], [1080, 1350], `${type} ukuran master`)
+    assert.ok(def.texts.some((t) => t.key === 'tema_event'), `${type} punya tema_event`)
+    assert.ok(def.artwork.some((a) => a.key === 'bg_base'), `${type} punya bg_base`)
+    // Semua unit order terdefinisi labelnya + tidak ada unit yatim.
+    for (const unit of def.order) assert.ok(def.unitLabels[unit], `${type} label unit ${unit}`)
+    const units = new Set([...def.artwork.map((a) => a.unit), ...def.texts.map((t) => t.unit)])
+    for (const unit of units) assert.ok(def.order.includes(unit), `${type} unit ${unit} ada di order`)
+  }
+  // Tema script besar: 2 kata pecah seimbang, 1 kata satu baris.
+  const measure = (text: string, size: number) => text.length * size * 0.4
+  const temaDef = BANNER_DEFS.TEASER_OPENING.texts.find((t) => t.key === 'tema_event')!
+  assert.deepEqual(bannerTextLayout(temaDef, 'Sadar Kamera', measure).lines, ['Sadar', 'Kamera'])
+  assert.deepEqual(bannerTextLayout(temaDef, 'Bebas', measure).lines, ['Bebas'])
+  const panjang = bannerTextLayout(temaDef, 'Festival Anak Ceria Nusantara Sekali', measure)
+  assert.ok(panjang.fontSize < temaDef.size, 'tema panjang mengecil')
+  // Baris eksplisit syarat dipertahankan (bukan digabung satu baris).
+  const syaratDef = BANNER_DEFS.TERMS_SLIDE.texts.find((t) => t.key === 'syarat_1')!
+  assert.equal(bannerTextLayout(syaratDef, syaratDef.value({}), measure).lines.length, 2)
+  assert.equal(BANNER_DEFS.TERMS_SLIDE.texts.filter((t) => t.key.startsWith('syarat_')).length, 8)
+  assert.equal(BANNER_DEFS.CRITERIA_SLIDE.texts.filter((t) => t.key.endsWith('_bobot')).length, 5)
+})
+
+test('proto-banner Fase 3: PSD banner — teks Txt2 semua tipe, data event nyata', async () => {
+  for (const type of BANNER_TYPES) {
+    const def = BANNER_DEFS[type]
+    const canvas = new fabricModule.fabric.Canvas(null, { width: def.width, height: def.height })
+    const h = buildProtoBanner(canvas, type, {
+      tema: 'Bebas', eventLabel: 'Event Ke-3', tanggal: '9 Januari 2027',
+      hadiahNilai: 'Rp 850.000', harga1: 'Rp 100.000', harga2: 'Rp 185.000', ig: '@lakshaphotocontest',
+    })
+    const psd = readPsd(buildBannerPsd(h), { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
+    assert.deepEqual([psd.width, psd.height], [1080, 1350], `${type} ukuran PSD`)
+    const textLayers = psd.children.filter((l: any) => l.text)
+    assert.equal(textLayers.length, def.texts.length, `${type} semua teks jadi layer teks`)
+    for (const l of textLayers) assert.ok(l.engineData, `${type} teks ${l.name} Txt2`)
+    const byName = Object.fromEntries(psd.children.map((l: any) => [l.name, l]))
+    assert.equal(byName['tema_event'].text.text, 'Bebas', `${type} tema dari data`)
+    if (type === 'MAIN_BANNER') {
+      assert.ok(byName['footer'].text.text.includes('EVENT KE-3'), 'footer event nyata, bukan beku Event Ke-1')
+      assert.equal(byName['hadiah_nilai'].text.text, 'Rp 850.000')
+    }
+    if (type === 'CLOSE_BANNER') assert.equal(byName['pengumuman_tanggal'].text.text, '9 Januari 2027')
+    if (type === 'GIVEAWAY_POSTER') assert.ok(byName['langkah_1'].text.text.includes('@lakshaphotocontest'))
+    if (type === 'CRITERIA_SLIDE') assert.ok(byName['kriteria_4_desc'].text.text.includes('Bebas'))
+    h.dispose()
+  }
+})
+
+test('proto-banner Fase 3: bannerInputFromRow + baris per event + routing generateType + dedupe', async () => {
+  resetDemo()
+  const event = store.state.events.find((e) => e.id === 2)!
+  const prizes = store.state.prizes.filter((p) => p.eventId === 2)
+  const input = bannerInputFromRow('MAIN_BANNER', {
+    key: 'event-2', variant: 'banner-2', title: 'Banner Utama',
+    values: { tema_event: event.theme }, photos: [],
+  } as any, { event, prizes } as any)
+  assert.equal(input.tema, event.theme)
+  assert.equal(input.eventLabel, `Event Ke-${event.eventNumber}`)
+  assert.ok(input.ig?.startsWith('@'))
+
+  // Baris banner: satu per event untuk ketujuh tipe (dulu selalu 0).
+  for (const type of BANNER_TYPES) {
+    const { rows } = buildRowsDetailed(store.state, 2, type)
+    assert.equal(rows.length, 1, `${type} satu baris per event`)
+    assert.equal(rows[0].variant, 'banner-2')
+    assert.equal(rows[0].photos.length, 0)
+  }
+
+  const template = effectiveTemplate(event, 'TEASER_OPENING')!
+  const row = buildRowsDetailed(store.state, 2, 'TEASER_OPENING').rows[0]
+  const saved: GeneratedDesign[] = []
+  const res = await generateType(template, [row], (d) => { saved.push(d); act(() => store.saveGeneratedDesign(d)) }, () => {}, {
+    actor: 'penguji', event, prizes, loadBannerArtwork: async () => ({}),
+  } as any)
+  assert.equal(res.files.length, 1, `banner PNG harus jadi (gagal: ${res.failed.join('; ')})`)
+  assert.equal(saved[0].designId, 'teaser')
+  assert.equal(saved[0].variant, 'banner-2')
+  await new Promise((r) => setTimeout(r, 80))
+  const designs = (store.state.generatedDesigns ?? []).filter((d) => d.templateType === 'TEASER_OPENING' && d.variant === 'banner-2')
+  assert.equal(designs.length, 1, 'dedupe: satu banner per event+tipe')
+  assert.equal(designs[0].psdStatus, 'ready', 'PSD banner menyusul jadi')
+})
+
+test('proto-banner: hasil banner lama punya tombol Edit dan membuka editor banner', async () => {
+  const s = demoState()
+  const bannerDesign: GeneratedDesign = {
+    id: 'gen_banner_lama', eventId: 2,
+    templateType: 'MAIN_BANNER', variant: 'banner-2',
+    title: 'Banner Utama', pngKey: 'uji-banner-png', designId: 'banner',
+    createdAt: '2026-03-10T00:00:00.000Z',
+  }
+  const state: AppState = { ...s, activeEventId: 2, generatedDesigns: [bannerDesign] }
+  let r: any
+  try {
+    remountWith(state)
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/admin/aset-semua']}>
+          <StoreProvider><ToastProvider><AsetSemua /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+        { createNodeMock: testNodeMock },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    const editButtons = r.root.findAllByType('button').filter((b: any) => flatText(b.props.children).trim() === 'Edit')
+    assert.equal(editButtons.length, 1, `hasil banner lama harus punya tombol Edit (dapat ${editButtons.length})`)
+    await act(async () => {
+      editButtons[0].props.onClick()
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    })
+    const text = rootText(r.root)
+    assert.ok(text.includes('Banner Utama · mesin baru'), 'editor banner harus terbuka')
+    assert.ok(text.includes('Teks') && text.includes('Layer'), 'tab Teks/Layer editor banner harus tampil')
     assert.equal(text.includes('belum bisa diedit'), false)
   } finally {
     if (r) act(() => { r.unmount() })
@@ -7051,7 +7178,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v31'), 'CACHE sw.js belum naik ke v31')
+  assert.ok(sw.includes('laksha-tuah-v32'), 'CACHE sw.js belum naik ke v32')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
