@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Crown, KeyRound, LogOut, Pencil, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
 import { useStore, type RecoveryResult, type StaffUserInput } from '../../store/store'
+import { resolveHasRecoveryCode } from '../../lib/setupWizard'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, RecoveryCodeDisplay, SectionTitle, Select, useToast } from '../../components/ui'
 import { formatDate } from '../../lib/utils'
 import type { AppUser, Role } from '../../types'
@@ -23,7 +24,7 @@ import type { AppUser, Role } from '../../types'
  *    terakhir tidak dapat dihapus (ditegakkan server).
  */
 export function Akun() {
-  const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword, listSessions, revokeSession, gasLogout } = useStore()
+  const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword, listSessions, revokeSession, gasLogout, ownerHasRecoveryCode, refreshSetupState } = useStore()
   const toast = useToast()
   const [editing, setEditing] = useState<AppUser | null>(null)
   const [name, setName] = useState('')
@@ -61,6 +62,10 @@ export function Akun() {
     }
   }
   useEffect(() => { void refreshSessions() }, [gasEnabled])
+  // Muat fakta setup dari server sekali saat halaman dibuka (pola yang sama
+  // dengan Dashboard/Setup): tanpa ini, `ownerHasRecoveryCode` tetap null
+  // di load baru dan status kode hanya mengandalkan cermin lokal.
+  useEffect(() => { void refreshSetupState() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const revoke = async (s: ServerSession | { id: string; userId: string }) => {
     setRevokeBusyId(s.id)
     const res = await revokeSession(s.id)
@@ -76,13 +81,18 @@ export function Akun() {
     void refreshSessions()
   }
 
-  // ADAPTASI PORT: tanpa server actions (`api.listActiveSessions` /
-  // `api.getRecoveryStatus`) — sesi aktif & status kode pemulihan
-  // diturunkan dari state lokal. Sesi lt2 (`state.sessions`) hanya
-  // menyimpan userId + stempel waktu; nama/email/peran diambil dari
-  // `state.users`. Status kode hanya diketahui dari hash lokal
-  // (`staffUsers[].recoveryCodeHash`); di mode GAS hash tidak pernah
-  // dikirim server, jadi `codeMade` menandai kode yang dibuat di sesi ini.
+  // ADAPTASI PORT: tanpa server actions (`api.listActiveSessions`) —
+  // sesi aktif diturunkan dari state lokal. Sesi lt2 (`state.sessions`)
+  // hanya menyimpan userId + stempel waktu; nama/email/peran diambil dari
+  // `state.users`.
+  //
+  // Status kode pemulihan memakai fakta server (`ownerHasRecoveryCode`,
+  // dari aksi `getRecoveryStatus`) bila sudah dimuat — benar di semua
+  // browser, termasuk bila kode dibuat di HP. Fallback lokal
+  // (`staffUsers[].recoveryCodeHash` di mode lokal, atau `codeMade` untuk
+  // kode yang baru dibuat di sesi ini) hanya dipakai bila fakta server
+  // belum diketahui (null). Jangan kembalikan ke `codeMade`-saja: itulah
+  // bug live 2026-12-11 09:23 (browser lain salah menampilkan "belum punya").
   const activeSessions = (state.sessions ?? []).map((ses) => {
     const u = state.users.find((x) => x.id === ses.userId)
     return {
@@ -94,7 +104,7 @@ export function Akun() {
     }
   })
   const myStaff = (state.staffUsers ?? []).find((u) => u.id === session?.userId)
-  const hasRecoveryCode = !!myStaff?.recoveryCodeHash || codeMade
+  const hasRecoveryCode = resolveHasRecoveryCode(ownerHasRecoveryCode, !!myStaff?.recoveryCodeHash, codeMade)
   const audit = state.auditLog.slice(-12).reverse()
 
   // Akun Owner diurutkan server berdasarkan waktu dibuat — yang pertama
@@ -147,6 +157,9 @@ export function Akun() {
     // pemulihan sekali tampil untuk akun itu — teruskan ke pemilik akun.
     if (res.recoveryCode) {
       setCodeMade(true)
+      // Segarkan fakta server supaya wizard/langkah lain langsung melihat
+      // kode sudah ada tanpa muat ulang (pola yang sama di Setup.tsx).
+      void refreshSetupState(true)
       setShowCode({
         code: res.recoveryCode,
         note: `Ini kode pemulihan untuk akun Owner ${email.trim()} (dibuat/diatur barusan). Teruskan kode ini ke pemilik akun dan minta ia menyimpannya di tempat aman — kode ini TIDAK akan ditampilkan lagi, dan pemilik akun bisa membuat kode baru sendiri dari menu ini saat sudah masuk.`,
@@ -182,6 +195,7 @@ export function Akun() {
     // tunjukkan sekali di sini.
     if (res.recoveryCode) {
       setCodeMade(true)
+      void refreshSetupState(true)
       setShowCode({
         code: res.recoveryCode,
         note: 'Password Anda sudah diganti, jadi kode pemulihan lama sudah tidak berlaku. Simpan kode baru ini di tempat yang aman (catat / tangkapan layar) — kode ini TIDAK akan ditampilkan lagi.',
@@ -197,6 +211,7 @@ export function Akun() {
     if (!res.ok) { toast(res.message, 'error'); return }
     if (res.recoveryCode) {
       setCodeMade(true)
+      void refreshSetupState(true)
       setShowCode({
         code: res.recoveryCode,
         note: 'Ini kode pemulihan baru Anda. Kode lama sudah tidak berlaku. Simpan kode ini di tempat yang aman (catat / tangkapan layar) — kode ini TIDAK akan ditampilkan lagi.',

@@ -48,7 +48,7 @@ import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderSt
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledDesignByFile, bundledFileFromKey, customDesignIdFromName, defaultMappingForLayers, designEngine, isBundledAssetKey, isCustomDesign, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
-import { computeSetupStatus, defaultSetupProgress, isPlaceholderPaymentInfo, normalizeSetupProgress, resolveSetupEvent, SETUP_STEPS, type SetupProgress, type SetupServerFacts } from '../src/lib/setupWizard'
+import { computeSetupStatus, defaultSetupProgress, isPlaceholderPaymentInfo, normalizeSetupProgress, resolveHasRecoveryCode, resolveSetupEvent, SETUP_STEPS, type SetupProgress, type SetupServerFacts } from '../src/lib/setupWizard'
 import { Setup } from '../src/features/owner/Setup'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { AppState, ContestEvent, Coupon, EventTemplate, GeneratedDesign, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
@@ -8785,6 +8785,66 @@ test('wizard: langkah 1 selalu punya tombol Tambah akun staf', () => {
   // merender href="/owner/akun" tanpa '#'.
   assert.ok(html.includes('href="/owner/akun"'), 'tombol harus deep-link ke halaman Akun')
   assert.ok(html.includes('harus dibuat dulu di menu Akun'), 'petunjuk harus menjelaskan akun dibuat dulu sebelum atur password')
+})
+
+test('akun: status kode pemulihan memakai fakta server, bukan cermin lokal per-browser', () => {
+  // Bug live 2026-12-11 09:23: kode dibuat di HP → wizard (cek server via
+  // getRecoveryStatus) bilang "Kode pemulihan ada", tapi halaman Akun di
+  // browser lain bilang "Anda belum punya kode pemulihan" karena hanya
+  // memakai codeMade (kode dibuat DI SESI INI) + hash lokal yang tidak
+  // pernah dikirim server. Fakta server menang bila sudah dimuat.
+  // Kasus kunci: server true + codeMade false (kode dibuat di browser lain).
+  assert.equal(resolveHasRecoveryCode(true, false, false), true, 'server true + codeMade false = ada (kode dibuat di browser lain)')
+  assert.equal(resolveHasRecoveryCode(true, true, false), true, 'server true + hash lokal = ada')
+  assert.equal(resolveHasRecoveryCode(false, false, false), false, 'server false + tanpa sinyal lokal = belum punya')
+  assert.equal(resolveHasRecoveryCode(false, false, true), true, 'server false (basi) + baru dibuat di sesi ini = ada')
+  assert.equal(resolveHasRecoveryCode(null, true, false), true, 'fakta null + hash lokal = ada (fallback mode lokal)')
+  assert.equal(resolveHasRecoveryCode(null, false, false), false, 'fakta null + tanpa sinyal lokal = belum punya (fallback)')
+  // Halaman Akun dengan state seed (fakta null, tanpa hash, codeMade false)
+  // tetap menampilkan peringatan lama — cakupan jalur fallback di komponen.
+  const html = renderOwner(Akun, '/owner/akun')
+  assert.ok(html.replace(/<!-- -->/g, '').includes('Anda belum punya kode pemulihan'), 'fallback: seed tanpa kode tetap menampilkan peringatan')
+})
+
+test('akun: kode yang ada di server tampil "sudah dibuat" walau dibuat di browser lain', async () => {
+  // Simulasi kasus bug live 2026-12-11 (mode lokal sebagai pengganti GAS):
+  // Owner punya recoveryCodeHash di server, tapi halaman dibuka TANPA sesi
+  // (currentUser null) sehingga sinyal lokal halaman (`myStaff`, dicari dari
+  // session.userId) tidak melihat hash itu — persis seperti browser lain
+  // yang tidak pernah membuat kode. Fakta server (refreshSetupState, mode
+  // lokal: hash Owner pertama) harus membuat kartu menampilkan "sudah dibuat".
+  // Catatan: di mode lokal refreshSetupState() tanpa `force` adalah no-op
+  // (setupProgressLoaded awal true), jadi tes memanggil refresh paksa —
+  // di mode GAS (live), efek mount Akun sudah cukup karena fakta dimuat
+  // saat itu (setupProgressLoaded awal false).
+  const s = demoState()
+  const owner = (s.staffUsers ?? []).find((u) => u.role === 'OWNER')!
+  owner.recoveryCodeHash = 'hash-kode'
+  owner.recoverySalt = 'salt'
+  s.currentUser = null
+  memory.set('laksha-tuah-studio-v1', JSON.stringify(s))
+  let innerStore: ReturnType<typeof useStore> | undefined
+  const CaptureInner = () => { innerStore = useStore(); return null }
+  let r: any
+  try {
+    await act(async () => {
+      r = TR.create(
+        <MemoryRouter initialEntries={['/owner/akun']}>
+          <StoreProvider><CaptureInner /><ToastProvider><Akun /></ToastProvider></StoreProvider>
+        </MemoryRouter>,
+      )
+      // Beri waktu render awal (CaptureInner + efek mount) selesai dulu.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await innerStore!.refreshSetupState(true)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    const text = flatText(r.toJSON())
+    assert.ok(text.includes('Kode pemulihan sudah dibuat'), 'fakta server true harus menampilkan "sudah dibuat" walau tanpa sesi/codeMade')
+    assert.equal(text.includes('Anda belum punya kode pemulihan'), false, 'tidak boleh menampilkan peringatan "belum punya" bila kode ada di server')
+  } finally {
+    if (r) act(() => { r.unmount() })
+    resetDemo()
+  }
 })
 
 test('wizard: banner Dashboard Owner mengajak ke Wizard Setup bila belum lengkap', () => {

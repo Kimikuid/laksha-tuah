@@ -112,6 +112,27 @@ export const isPlaceholderPaymentInfo = (text: string): boolean =>
   /1234567890|contoh|placeholder/i.test(text)
 
 /**
+ * Status kode pemulihan Owner untuk halaman Akun — prioritas:
+ * 1. Fakta server (`ownerHasRecoveryCode`, dari aksi `getRecoveryStatus`)
+ *    menang bila sudah dimuat (true/false). Inilah yang membuat status
+ *    benar di SEMUA browser: kode yang dibuat di HP langsung terlihat ada
+ *    di browser lain. Bug live 2026-12-11 09:23: halaman Akun hanya memakai
+ *    `codeMade` (kode dibuat DI SESI/BROWSER INI) + hash lokal yang tidak
+ *    pernah dikirim server, jadi browser lain salah menampilkan "belum punya".
+ * 2. `codeMade` — kode baru saja dibuat di sesi ini. Menutupi jeda antara
+ *    pembuatan kode dan refresh fakta server (fakta yang dimuat SEBELUM
+ *    kode dibuat masih false yang basi).
+ * 3. Hash lokal — mode lokal (hash memang ada di state) atau fallback bila
+ *    fakta server belum diketahui (null: belum dimuat / server tak terjangkau).
+ */
+export const resolveHasRecoveryCode = (serverFact: boolean | null, localHash: boolean, codeMade: boolean): boolean => {
+  if (serverFact === true) return true
+  if (codeMade) return true
+  if (localHash) return true
+  return false
+}
+
+/**
  * Event yang disiapkan wizard: OPEN non-TEST dulu, lalu DRAFT non-TEST
  * terbaru, lalu event non-TEST terbaru, lalu event apa pun. Event TEST
  * tidak pernah jadi target peluncuran.
