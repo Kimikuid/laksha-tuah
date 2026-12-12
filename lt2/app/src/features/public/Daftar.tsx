@@ -8,7 +8,7 @@ import { resolveArtwork } from '../../lib/assetStore'
 import { handleImgError } from './imgFallback'
 import { catalogPackageCode } from '../../lib/gasMap'
 import { packageIconFor } from '../../lib/packageIcons'
-import { checkCooldown, classifyAge, couponDiscount, eventCouponClaimError, eventCouponDiscount, mainPrizes, normalizeHandle, readFileAsDataURL, rupiah, uid, validateWaNumber } from '../../lib/utils'
+import { checkCooldown, classifyAge, couponDiscount, eventCouponClaimError, eventCouponDiscount, eventStatusLabel, mainPrizes, normalizeHandle, readFileAsDataURL, rupiah, uid, validateWaNumber } from '../../lib/utils'
 import type { CatalogPackage, ContestEvent, Coupon, EventCoupon, EventPackage, RegistrationPhoto } from '../../types'
 import { activeSpecialOfferFor, resolvePromoCoupon, specialOfferDiscount } from '../../lib/specialOffer'
 
@@ -351,15 +351,26 @@ export function Daftar() {
   const displayChildName = isTwin && twinName.trim()
     ? `${childName.trim()} & ${twinName.trim()} (Kembar)`
     : childName.trim()
-  const legacyDiscount = useMemo(() => couponDiscount(coupon, pkg), [coupon, pkg])
-  // ADAPTASI PORT (W3): kupon event kelolaan Owner (state.eventCoupons)
-  // ditambahkan ke diskon legacy — tanpa ini kupon Golden Ticket/Voucher
-  // tidak bisa diklaim di mode GAS (state.coupons kosong di sana).
+  // Rapikan audit 3 ruang: kolom kupon legacy hanya mode lokal/demo —
+  // di mode GAS state.coupons selalu [] dari hidrasi (gasMap), jadi kolom
+  // itu mati dan hanya membingungkan. Satu kolom kupon event (validasi
+  // server) yang tampil di GAS; gasEnabled dari store membedakan modenya.
+  const legacyCoupon = gasEnabled ? null : coupon
+  const legacyDiscount = useMemo(
+    () => (gasEnabled ? 0 : couponDiscount(coupon, pkg)),
+    [gasEnabled, coupon, pkg],
+  )
+  // Kupon event kelolaan Owner (state.eventCoupons / validasi server GAS).
   const eventDiscount = useMemo(
     () => eventCouponDiscount(eventCoupon, pkg ? { id: catalogPkgId, price: pkg.price } : undefined),
     [eventCoupon, pkg, catalogPkgId],
   )
-  const couponDiscountTotal = Math.min(pkg?.price ?? 0, legacyDiscount + eventDiscount)
+  // Satu kupon saja yang dihitung (potongan terbesar bila mode lokal
+  // mengisi keduanya); promo vs kupon tetap aturan lama: terbesar menang.
+  const couponDiscountTotal = Math.min(pkg?.price ?? 0, Math.max(legacyDiscount, eventDiscount))
+  const couponKind = legacyDiscount > 0 && legacyDiscount >= eventDiscount
+    ? 'LEGACY' as const
+    : eventDiscount > 0 ? 'EVENT' as const : null
   const offer = event && pkg && promoOn
     ? activeSpecialOfferFor(state.specialOffers, event.id, pkg.id)
     : undefined
@@ -375,7 +386,7 @@ export function Daftar() {
   // kupon) — ditandai jelas; server tetap penegak terakhir saat kirim.
   // m16: peringatan ini juga berlaku untuk kupon event, bukan hanya kupon
   // legacy (sebelumnya kupon event yang jadi 0 diam-diam lolos).
-  const couponNotice = pkg && couponDiscountTotal === 0 && (coupon || eventCoupon)
+  const couponNotice = pkg && couponDiscountTotal === 0 && (legacyCoupon || eventCoupon)
     ? 'Kupon ini tidak memberi potongan untuk paket yang dipilih — paket ini di luar cakupan kupon. Ganti paket atau lepas kuponnya.' : ''
   const finalAmount = Math.max(0, (pkg?.price ?? 0) - discount)
   const needProof = finalAmount > 0
@@ -670,7 +681,7 @@ export function Daftar() {
       let claimedEventCouponId: string | undefined
       // Kupon hanya diklaim bila kupon yang menang atas promo — bila
       // promo menang kupon tetap utuh untuk dipakai lain kali.
-      if (eventCoupon && discountSource === 'COUPON') {
+      if (eventCoupon && discountSource === 'COUPON' && couponKind === 'EVENT') {
         const claimed = await claimEventCoupon(eventCoupon.code, catalogPkgId)
         if (!claimed.ok) {
           setEventCoupon(null)
@@ -692,7 +703,7 @@ export function Daftar() {
         ageDisplay: age?.ageDisplay ?? '', category: age?.category ?? 'BABY',
         domicile: domicile.trim(), instagramHandle: `@${normalizeHandle(handle)}`,
         whatsappNumber: whatsapp.trim(), packageId,
-        couponId: discountSource === 'COUPON' && legacyDiscount > 0 ? coupon?.id : undefined,
+        couponId: discountSource === 'COUPON' && couponKind === 'LEGACY' ? legacyCoupon?.id : undefined,
         eventCouponId: claimedEventCouponId ?? null,
         specialOfferId: discountSource === 'PROMO' ? offer?.id : undefined,
         specialOfferTitle: discountSource === 'PROMO' ? offer?.title : undefined,
@@ -706,7 +717,7 @@ export function Daftar() {
         isTwin: isTwin || undefined,
         twinName: isTwin ? twinName.trim() : undefined,
         createdAt: new Date().toISOString(), photos: regPhotos,
-      }, discountSource === 'COUPON' ? eventCoupon?.code : undefined)
+      }, discountSource === 'COUPON' && couponKind === 'EVENT' ? eventCoupon?.code : undefined)
       if (!res.ok) {
         if (res.code === 'SPECIAL_OFFER_UNAVAILABLE') {
           // Promo berakhir/habis/berubah harga: jangan diam-diam lanjut
@@ -779,7 +790,7 @@ export function Daftar() {
                 Hapus draft
               </button>
             )}
-            <Badge tone={event.status === 'OPEN' ? 'green' : 'amber'}>{event.status === 'OPEN' ? 'Dibuka' : event.status.replace(/_/g, ' ')}</Badge>
+            <Badge tone={event.status === 'OPEN' ? 'green' : 'amber'}>{event.status === 'OPEN' ? 'Dibuka' : eventStatusLabel(event.status)}</Badge>
           </span>
         </div>
         <div className="mt-2.5 flex items-center">
@@ -1160,22 +1171,25 @@ export function Daftar() {
               </Card>
 
               <Card className="p-3.5">
-                <div className="flex gap-2">
-                  <Input className="flex-1" value={couponQuery} onChange={(e) => { setCouponQuery(e.target.value); clearError('coupon') }} placeholder="Kode kupon / @IG (opsional)" />
-                  <Button size="sm" onClick={onClaim} disabled={claiming}><Ticket size={14} /> {claiming ? 'Cek...' : 'Pakai'}</Button>
-                </div>
-                {coupon && (
-                  <p className="mt-2 flex items-center gap-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[10px] text-emerald-700">
-                    <CheckCircle2 size={13} /> <strong>{coupon.couponCode}</strong> aktif
-                    <button onClick={() => setCoupon(null)} className="ml-auto text-emerald-500"><X size={12} /></button>
-                  </p>
+                {/* Kupon legacy hanya mode lokal/demo; di mode GAS kolom
+                    ini mati (state.coupons selalu kosong) — satu kolom
+                    kupon event di bawah yang dipakai. */}
+                {!gasEnabled && (
+                  <>
+                    <div className="flex gap-2">
+                      <Input className="flex-1" value={couponQuery} onChange={(e) => { setCouponQuery(e.target.value); clearError('coupon') }} placeholder="Kode kupon / @IG (opsional)" />
+                      <Button size="sm" onClick={onClaim} disabled={claiming}><Ticket size={14} /> {claiming ? 'Cek...' : 'Pakai'}</Button>
+                    </div>
+                    {coupon && (
+                      <p className="mt-2 flex items-center gap-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[10px] text-emerald-700">
+                        <CheckCircle2 size={13} /> <strong>{coupon.couponCode}</strong> aktif
+                        <button onClick={() => setCoupon(null)} className="ml-auto text-emerald-500"><X size={12} /></button>
+                      </p>
+                    )}
+                  </>
                 )}
                 {couponNotice && <p className="mt-1.5 flex items-center gap-1.5 text-[10px] font-medium text-amber-700" role="alert"><AlertTriangle size={12} /> {couponNotice}</p>}
-                {/* ADAPTASI PORT (W3): baris kupon event dari Daftar lt2 —
-                    kupon Golden Ticket/Voucher kelolaan Owner hanya ada di
-                    state.eventCoupons; tanpa baris ini kupon itu tidak bisa
-                    dipakai di mode GAS. */}
-                <p className="label mb-1.5 mt-3">Kupon event (Golden Ticket / Voucher)</p>
+                <p className={`label mb-1.5 ${gasEnabled ? '' : 'mt-3'}`}>Kupon event (Golden Ticket / Voucher)</p>
                 <div className="flex gap-2">
                   <Input className="flex-1" value={eventCouponCode} onChange={(e) => { setEventCouponCode(e.target.value); setEventCouponError(''); clearError('eventCoupon') }} placeholder="Kode kupon event (opsional)" />
                   <Button size="sm" variant="ghost" onClick={onCheckEventCoupon}><Ticket size={14} /> Cek kupon</Button>
@@ -1188,7 +1202,7 @@ export function Daftar() {
                   </p>
                 )}
                 {eventCouponError && <p className="mt-1.5 text-[10px] font-medium text-rose-600" role="alert">{eventCouponError}</p>}
-                {offer && promoDiscount > 0 && (coupon || eventCoupon) && (
+                {offer && promoDiscount > 0 && (legacyCoupon || eventCoupon) && (
                   <p className="mt-2 rounded-lg bg-gold-50 px-2.5 py-2 text-[11px] leading-relaxed text-gold-900" role="note">
                     {discountSource === 'PROMO'
                       ? <>Promo <strong>{offer.title}</strong> (hemat {rupiah(promoDiscount)}) lebih besar dari kuponmu ({rupiah(couponDiscountTotal)}) — promo yang dipakai, kuponmu tetap bisa dipakai lain kali. Promo dan kupon tidak dapat digabung.</>

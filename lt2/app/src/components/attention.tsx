@@ -116,7 +116,7 @@ export function AttentionWatcher() {
       return
     }
     const increases = diffAttention(prevRef.current, items)
-      .filter((d) => !location.pathname.startsWith(d.route))
+      .filter((d) => !location.pathname.startsWith(d.route.split('?')[0] as string))
     prevRef.current = items
     if (increases.length === 0) return
     if (increases.length === 1) {

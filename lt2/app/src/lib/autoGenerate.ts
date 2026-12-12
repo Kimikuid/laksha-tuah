@@ -78,7 +78,7 @@ export const autoGenerateParticipantFrame = async (
   const event = state.events.find((e) => e.id === reg.eventId)
   const template = effectiveTemplate(event, 'PARTICIPANT_FRAME')
   if (!template || !templateHasMaster(template)) {
-    const failed = makeJob(key, 'PARTICIPANT_FRAME', 'failed', 'Master frame belum tersedia — generate manual di Aset Peserta setelah master dipasang.')
+    const failed = makeJob(key, 'PARTICIPANT_FRAME', 'failed', 'Master frame belum tersedia — generate manual di tab Peserta (Aset & Generate) setelah master dipasang.')
     deps.setJob(failed)
     return failed
   }
@@ -104,7 +104,7 @@ export const autoGenerateParticipantFrame = async (
     const todo = rows.filter((r) => missing.includes(r.variant ?? ''))
     if (!todo.length) {
       const reason = skipped[0]?.reason ?? 'Tidak ada foto yang bisa dipakai.'
-      const failed = makeJob(key, 'PARTICIPANT_FRAME', 'failed', `${reason} Generate manual di Aset Peserta.`)
+      const failed = makeJob(key, 'PARTICIPANT_FRAME', 'failed', `${reason} Generate manual di tab Peserta (Aset & Generate).`)
       deps.setJob(failed)
       return failed
     }
@@ -115,18 +115,18 @@ export const autoGenerateParticipantFrame = async (
       event: event ?? null,
     })
     if (!files.length) {
-      const failedJob = makeJob(key, 'PARTICIPANT_FRAME', 'failed', `${failed[0] ?? 'Frame gagal dibuat.'} Generate manual di Aset Peserta.`)
+      const failedJob = makeJob(key, 'PARTICIPANT_FRAME', 'failed', `${failed[0] ?? 'Frame gagal dibuat.'} Generate manual di tab Peserta (Aset & Generate).`)
       deps.setJob(failedJob)
       return failedJob
     }
     const ready = makeJob(key, 'PARTICIPANT_FRAME', 'ready',
       failed.length
-        ? `${files.length} frame siap di Aset Peserta (${failed.length} gagal).`
-        : `${files.length} frame siap di Aset Peserta.`)
+        ? `${files.length} frame siap di tab Peserta (Aset & Generate) (${failed.length} gagal).`
+        : `${files.length} frame siap di tab Peserta (Aset & Generate).`)
     deps.setJob(ready)
     return ready
   } catch (e) {
-    const failedJob = makeJob(key, 'PARTICIPANT_FRAME', 'failed', `${e instanceof Error ? e.message : 'Frame gagal dibuat.'} Generate manual di Aset Peserta.`)
+    const failedJob = makeJob(key, 'PARTICIPANT_FRAME', 'failed', `${e instanceof Error ? e.message : 'Frame gagal dibuat.'} Generate manual di tab Peserta (Aset & Generate).`)
     deps.setJob(failedJob)
     return failedJob
   }
@@ -151,7 +151,7 @@ export const autoGenerateWinnerPoster = async (
   const event = state.events.find((e) => e.id === winner.eventId)
   const template = effectiveTemplate(event, 'WINNER_SINGLE_FRAME')
   if (!template || !templateHasMaster(template)) {
-    const failed = makeJob(key, 'WINNER_SINGLE_FRAME', 'failed', 'Master poster belum tersedia — generate manual di Aset Pemenang setelah master dipasang.')
+    const failed = makeJob(key, 'WINNER_SINGLE_FRAME', 'failed', 'Master poster belum tersedia — generate manual di tab Pemenang (Aset & Generate) setelah master dipasang.')
     deps.setJob(failed)
     return failed
   }
@@ -176,21 +176,21 @@ export const autoGenerateWinnerPoster = async (
     if (!row) {
       const reason = skipped.find((s) => s.title.includes(winner.awardTitle))?.reason
         ?? skipped[0]?.reason ?? 'Foto pemenang tidak ditemukan.'
-      const failed = makeJob(key, 'WINNER_SINGLE_FRAME', 'failed', `${reason} Generate manual di Aset Pemenang.`)
+      const failed = makeJob(key, 'WINNER_SINGLE_FRAME', 'failed', `${reason} Generate manual di tab Pemenang (Aset & Generate).`)
       deps.setJob(failed)
       return failed
     }
     const { files, failed } = await generateType(template, [row], deps.saveDesign, () => {}, { actor: deps.actor })
     if (!files.length) {
-      const failedJob = makeJob(key, 'WINNER_SINGLE_FRAME', 'failed', `${failed[0] ?? 'Poster gagal dibuat.'} Generate manual di Aset Pemenang.`)
+      const failedJob = makeJob(key, 'WINNER_SINGLE_FRAME', 'failed', `${failed[0] ?? 'Poster gagal dibuat.'} Generate manual di tab Pemenang (Aset & Generate).`)
       deps.setJob(failedJob)
       return failedJob
     }
-    const ready = makeJob(key, 'WINNER_SINGLE_FRAME', 'ready', 'Poster pemenang siap di Aset Pemenang.')
+    const ready = makeJob(key, 'WINNER_SINGLE_FRAME', 'ready', 'Poster pemenang siap di tab Pemenang (Aset & Generate).')
     deps.setJob(ready)
     return ready
   } catch (e) {
-    const failedJob = makeJob(key, 'WINNER_SINGLE_FRAME', 'failed', `${e instanceof Error ? e.message : 'Poster gagal dibuat.'} Generate manual di Aset Pemenang.`)
+    const failedJob = makeJob(key, 'WINNER_SINGLE_FRAME', 'failed', `${e instanceof Error ? e.message : 'Poster gagal dibuat.'} Generate manual di tab Pemenang (Aset & Generate).`)
     deps.setJob(failedJob)
     return failedJob
   }

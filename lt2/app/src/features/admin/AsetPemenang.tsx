@@ -1,9 +1,9 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Award, Download, Grid3X3, Loader2, Sparkles, Sticker } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
+import { Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { PhotoImg } from '../../components/PhotoImg'
 import { GeneratedResults } from '../../components/GeneratedResults'
 import { FabricDesignEditor } from '../../components/FabricDesignEditor'
 import { downloadDataUrl, getEvent, isApprovedStatus, padNumber } from '../../lib/utils'
@@ -253,7 +253,7 @@ export function AsetPemenang() {
   return (
     <div className="space-y-3">
       <Card dense>
-        <SectionTitle dense title="Aset Pemenang & Fulfillment" subtitle="Poster individu, grid 20, sertifikat, dan stiker cetak piala" action={
+        <SectionTitle dense title="Aset Pemenang" subtitle="Poster individu, grid 20, sertifikat, dan stiker cetak piala" action={
           <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-40">
             {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
           </Select>
@@ -265,7 +265,7 @@ export function AsetPemenang() {
             <div className="mb-3 flex flex-wrap gap-1.5">
               {[
                 { id: 'poster', label: 'Poster Pemenang (ZIP)', icon: Download, fn: () => batch('WINNER_SINGLE_FRAME') },
-                { id: 'cert', label: 'E-Sertifikat (ZIP)', icon: Award, fn: () => batch('E_CERTIFICATE') },
+                { id: 'cert', label: 'E-Sertifikat Semua Peserta (ZIP)', icon: Award, fn: () => batch('E_CERTIFICATE') },
                 { id: 'sticker', label: 'Stiker Piala (ZIP)', icon: Sticker, fn: downloadStickers },
                 { id: 'gt', label: 'Grid 20 Golden Ticket', icon: Grid3X3, fn: () => downloadGrid('GOLDEN_TICKET') },
                 { id: 'vo', label: 'Grid 20 Voucher', icon: Grid3X3, fn: () => downloadGrid('VOUCHER_EXTRA') },
@@ -282,32 +282,14 @@ export function AsetPemenang() {
             )}
             {summary && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{summary}</p>}
             <p className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">Poster pemenang dibuat otomatis saat Owner menerbitkan pemenang di Penjurian — hasilnya muncul di bawah, tanpa perlu menekan tombol di atas.</p>
-            <div className="grid gap-2 md:grid-cols-2">
-              {winners.map((w) => {
-                const reg = regOf(w)
-                const photo = photoOf(w)
-                return (
-                  <div key={w.id} className="flex items-start gap-2.5 rounded-xl border border-slate-100 p-2.5">
-                    {photo && <PhotoImg photoId={photo.id} src={photo.rawPhotoUrl} alt={reg?.childFullName ?? 'Foto pemenang'} className="photo-frame-sm h-14 w-12 shrink-0 object-cover" />}
-                    <div className="min-w-0 flex-1">
-                      {/* Predikat & nama tidak lagi dipotong truncate dalam
-                          satu baris sempit: predikat di baris sendiri, nama
-                          peserta di bawahnya, status menyatu di baris meta
-                          agar kolom kanan tidak menjepit teks. */}
-                      <p className="break-words text-[13px] font-semibold leading-snug text-slate-800">{w.awardTitle}</p>
-                      <p className="mt-px break-words text-xs leading-snug text-slate-600">{reg?.childFullName}</p>
-                      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-snug text-slate-400">
-                        <span>{w.awardGroup.replace(/_/g, ' ')}</span>
-                        <span aria-hidden="true" className="text-slate-300">•</span>
-                        <span>{w.categoryScope}</span>
-                        <Badge tone={w.fulfillmentStatus === 'COMPLETED' ? 'green' : 'amber'}>{w.fulfillmentStatus}</Badge>
-                        {w.trackingNumber && <span>Resi {w.trackingNumber}</span>}
-                      </p>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+            {/* Daftar pemenang + status pengiriman ada di Pengiriman
+                Hadiah — tidak diulang di sini (rapikan audit 3 ruang). */}
+            {winners.length > 0 && (
+              <p className="mb-3 text-xs font-medium text-slate-600">
+                {winners.length} pemenang event ini — alamat, resi, dan status pengiriman di{' '}
+                <Link to="/admin/pengiriman" className="font-bold text-brand-700 underline">Pengiriman Hadiah</Link>.
+              </p>
+            )}
             {generated.length > 0 && (
               <div className="mt-6 border-t border-slate-100 pt-4">
                 <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700"><Sparkles size={15} /> Hasil Generate ({generated.length})</p>

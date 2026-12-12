@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { ArrowRight, CheckCircle2, Clock3, Camera, Award, Users, Megaphone, Package, RefreshCw } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Clock3, Camera, Award, Users, Megaphone, Package, RefreshCw, Truck } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, SectionTitle, StatCard } from '../../components/ui'
 import { StatCardSkeleton } from '../../components/StatSkeleton'
@@ -93,9 +93,8 @@ export function Dashboard() {
               { to: '/admin/verifikasi', label: 'Verifikasi', icon: CheckCircle2 },
               { to: '/admin/manual', label: 'Manual', icon: Users },
               { to: '/admin/publikasi', label: 'Publikasi', icon: Megaphone },
-              { to: '/admin/aset-semua', label: 'Generate', icon: Package },
-              { to: '/admin/aset', label: 'Aset', icon: Camera },
-              { to: '/admin/pemenang', label: 'Pemenang', icon: Award },
+              { to: '/admin/aset-semua', label: 'Aset & Generate', icon: Package },
+              { to: '/admin/pengiriman', label: 'Pengiriman', icon: Truck },
             ].map((a) => (
               <Link key={a.to} to={a.to} className="app-press flex flex-col items-center gap-1 rounded-xl border border-[var(--line)] bg-white px-1 py-2 text-center">
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600"><a.icon size={15} /></span>
@@ -108,9 +107,8 @@ export function Dashboard() {
               { to: '/admin/verifikasi', label: 'Verifikasi antrean pendaftar', desc: `${pending} pendaftar menunggu` },
               { to: '/admin/manual', label: 'Input manual via WA/DM', desc: 'Daftarkan peserta langsung' },
               { to: '/admin/publikasi', label: 'Publikasi SOP', desc: '7 poster + katalog caption 10 jenis' },
-              { to: '/admin/aset-semua', label: 'Generate semua aset', desc: 'ZIP per jenis template dari master PSD' },
-              { to: '/admin/aset', label: 'Aset peserta', desc: 'Frame + caption Instagram' },
-              { to: '/admin/pemenang', label: 'Aset & grid pemenang', desc: 'Poster, grid 20, stiker' },
+              { to: '/admin/aset-semua', label: 'Aset & Generate', desc: 'Tab Peserta, Pemenang, dan Semua Jenis aset' },
+              { to: '/admin/pengiriman', label: 'Pengiriman Hadiah', desc: 'Alamat, resi, dan status kirim pemenang' },
             ].map((a) => (
               <Link key={a.to} to={a.to} className="flex items-center justify-between gap-3 px-1 py-2.5 transition hover:text-brand-600">
                 <div><p className="text-sm font-semibold text-slate-700">{a.label}</p><p className="text-xs text-slate-400">{a.desc}</p></div>

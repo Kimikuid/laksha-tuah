@@ -1,7 +1,6 @@
 import JSZip from 'jszip'
 import type { BoxConfig, EventTemplate, TextConfig, TextKey } from '../types'
 import { resolveArtwork } from './assetStore'
-import { downloadDataUrl } from './utils'
 import { BUNDLED_MASTER_FILES, bundledMasterFileForTemplate, defaultMappingForLayers, isBundledAssetKey, loadBundledMasterBytes } from '../assets/masterPsd'
 import { readPsdLayers, renderPsdPng } from './psdEngine'
 
@@ -627,9 +626,4 @@ export const downloadZip = async (files: { name: string; dataUrl: string }[], zi
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
   return { parts: parts.length, files: files.length, totalBytes }
-}
-
-export const renderAndDownload = async (options: RenderOptions, filename: string) => {
-  const url = await renderTemplate(options)
-  downloadDataUrl(url, filename)
 }

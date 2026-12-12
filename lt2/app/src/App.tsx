@@ -24,9 +24,7 @@ import { Privasi, Syarat } from './features/public/Legal'
 const AdminDashboard = lazy(() => import('./features/admin/Dashboard').then((m) => ({ default: m.Dashboard })))
 const Verifikasi = lazy(() => import('./features/admin/Verifikasi').then((m) => ({ default: m.Verifikasi })))
 const Manual = lazy(() => import('./features/admin/Manual').then((m) => ({ default: m.Manual })))
-const AsetPeserta = lazy(() => import('./features/admin/AsetPeserta').then((m) => ({ default: m.AsetPeserta })))
-const AsetPemenang = lazy(() => import('./features/admin/AsetPemenang').then((m) => ({ default: m.AsetPemenang })))
-const AsetSemua = lazy(() => import('./features/admin/AsetSemua').then((m) => ({ default: m.AsetSemua })))
+const AsetGabungan = lazy(() => import('./features/admin/AsetGabungan').then((m) => ({ default: m.AsetGabungan })))
 const Publikasi = lazy(() => import('./features/admin/Publikasi').then((m) => ({ default: m.Publikasi })))
 const Pengiriman = lazy(() => import('./features/admin/Pengiriman').then((m) => ({ default: m.Pengiriman })))
 const OwnerDashboard = lazy(() => import('./features/owner/Dashboard').then((m) => ({ default: m.Dashboard })))
@@ -57,8 +55,8 @@ const Setup = lazy(() => import('./features/owner/Setup').then((m) => ({ default
  * Bentuk sesi mengikuti store lt2 (bukan token live): pengguna staf yang
  * masuk lewat login tercatat di state.currentUser dan punya entri di
  * state.sessions — lokal lewat loginStaff (kata sandi terverifikasi),
- * mode GAS lewat gasLogin (server). Pindah peran demo (setRole /
- * RoleSwitcher) TIDAK membuat sesi, jadi tamu yang membuka /admin/* atau
+ * mode GAS lewat gasLogin (server). Pindah peran demo (setRole) TIDAK
+ * membuat sesi, jadi tamu yang membuka /admin/* atau
  * /owner/* langsung — lewat URL maupun pengalih peran — dilempar ke
  * /login dan tidak melihat konten staf. Berlaku di kedua mode karena
  * kedua jalur login sama-sama mencatat sesi.
@@ -150,7 +148,7 @@ function RoleRoutes() {
     return scheduleHeavyChunkPrefetch(prefetchContextFromNavigator(role), {
       loaders: [
         () => import('./features/owner/Template'),
-        () => import('./features/admin/AsetSemua'),
+        () => import('./features/admin/AsetGabungan'),
         () => import('./lib/assetGenerator'),
       ],
     })
@@ -174,9 +172,10 @@ function RoleRoutes() {
         <Route path="dashboard" element={<AdminDashboard />} />
         <Route path="verifikasi" element={<Verifikasi />} />
         <Route path="manual" element={<Manual />} />
-        <Route path="aset" element={<AsetPeserta />} />
-        <Route path="pemenang" element={<AsetPemenang />} />
-        <Route path="aset-semua" element={<AsetSemua />} />
+        {/* Rute aset lama redirect ke tab menu gabungan (bukan 404). */}
+        <Route path="aset" element={<Navigate to="/admin/aset-semua?tab=peserta" replace />} />
+        <Route path="pemenang" element={<Navigate to="/admin/aset-semua?tab=pemenang" replace />} />
+        <Route path="aset-semua" element={<AsetGabungan />} />
         <Route path="publikasi" element={<Publikasi />} />
         <Route path="pengiriman" element={<Pengiriman />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />

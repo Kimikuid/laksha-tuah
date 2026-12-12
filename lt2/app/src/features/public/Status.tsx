@@ -7,7 +7,7 @@ import { resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
 import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { isInstagramPostUrl, normalizePostUrl, readFileAsDataUrl, resizeImageToJpeg, uploadTestimonialMediaToGas, validateTestimonialMediaFile } from '../../lib/gas'
-import { eventIg, eventWa, formatBiayaRibu, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateTestimonial, validateWaNumber } from '../../lib/utils'
+import { categoryLabel, eventIg, eventIgLink, eventWa, eventWaLink, formatBiayaRibu, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateTestimonial, validateWaNumber } from '../../lib/utils'
 import { frameShareAvailability, frameShareFileName, frameShareText, frameVariantFromDesignId } from '../../lib/shareFrame'
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../../lib/participantCertificate'
 import { OfflineBanner } from './OfflineBanner'
@@ -399,7 +399,7 @@ export function ShareFrameSection({ res }: { res: StatusLookupResult }) {
     const handle = await createProtoFrame(document.createElement('canvas'), {
       photoDataUrl: resolved.rawPhotoUrl,
       name: r.childFullName,
-      sub: r.participantNumber ? `#${padNumber(r.participantNumber)} • ${r.category}` : `Event Ke-${res.eventNumber}`,
+      sub: r.participantNumber ? `#${padNumber(r.participantNumber)} • ${categoryLabel(r.category)}` : `Event Ke-${res.eventNumber}`,
       variant: frameVariantFromDesignId(res.frameDesignId),
       info: makeFrameInfo(
         res.eventTheme,
@@ -740,7 +740,7 @@ export function Status() {
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h3 className="font-display text-base font-bold text-slate-900 sm:text-lg">{r.childFullName}</h3>
-                      <Badge tone={r.category === 'BABY' ? 'purple' : r.category === 'OPEN' ? 'amber' : 'blue'}>{r.category}</Badge>
+                      <Badge tone={r.category === 'BABY' ? 'purple' : r.category === 'OPEN' ? 'amber' : 'blue'}>{categoryLabel(r.category)}</Badge>
                     </div>
                     {/* Segmen kosong disembunyikan (domisili/IG bisa kosong
                         bila pendaftaran lama tidak mengisinya). */}
@@ -890,7 +890,10 @@ export function Status() {
 
       <p className="pb-4 text-center text-xs text-slate-400">
         Ingin tahu pengalaman peserta lain? <Link to="/public/testimoni" className="font-semibold text-brand-600 underline">Baca testimoni</Link>
-        {' '}· Butuh bantuan? WA {eventWa(activeEvent)} · IG {eventIg(activeEvent)}
+        {' '}· Butuh bantuan?{' '}
+        <a href={eventWaLink(activeEvent)} target="_blank" rel="noreferrer" className="font-semibold text-brand-600 underline">WA {eventWa(activeEvent)}</a>
+        {' '}·{' '}
+        <a href={eventIgLink(activeEvent)} target="_blank" rel="noreferrer" className="font-semibold text-brand-600 underline">IG {eventIg(activeEvent)}</a>
       </p>
 
       <Lightbox

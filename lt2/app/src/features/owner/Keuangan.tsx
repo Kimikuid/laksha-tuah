@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Banknote, Download, ExternalLink, Gift, Link2, Pencil, PieChart, Plus, Scale, Sparkles, Ticket, Trash2, Wallet } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Banknote, ExternalLink, Gift, Link2, Pencil, PieChart, Plus, Scale, Sparkles, Ticket, Trash2, Wallet } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { buildFinance, costItemTotal, financeByEvent, packageOf } from '../../lib/finance'
-import { downloadDataUrl, formatDate, formatGrams, prizeGiftLabel, rupiah } from '../../lib/utils'
+import { formatDate, formatGrams, prizeGiftLabel, rupiah } from '../../lib/utils'
 import type { CostCategory, CostItem, CostStatus, CostUnitBasis } from '../../types'
 
 export const COST_CATEGORIES: { id: CostCategory; label: string }[] = [
@@ -86,7 +87,7 @@ export function Keuangan() {
   // profitActual, grossIncome, couponCost, cashPrizes, totalPrizeValue,
   // goodsCostForecast / goodsCostActual.
   const {
-    registrations: scope, approved, counted, grossIncome, netIncome, couponCost, promoDiscount,
+    approved, counted, grossIncome, netIncome, couponCost, promoDiscount,
     cashPrizes, totalPrizeValue, goodsCostForecast, goodsCostActual,
     coupons: couponScope, redeemed, eventCoupons, eventRedeemed, redemptionRate: rate,
     byPayment: paymentBreakdown, byPackage: packageBreakdown,
@@ -218,24 +219,6 @@ export function Keuangan() {
       .slice(0, 40)
   }, [approved, selectedMonth, query])
 
-  const exportCsv = () => {
-    const rows = [
-      ['Event', 'Nama Anak', 'Status', 'Paket', 'Metode', 'Tanggal', 'Harga', 'Diskon', 'Total'],
-      ...scope.map((r) => {
-        const event = state.events.find((e) => e.id === r.eventId)
-        const pkg = packageOf(state, r)
-        return [
-          `Event Ke-${event?.eventNumber ?? r.eventId}`, r.childFullName, r.status,
-          pkg?.packageName ?? '-', r.paymentMethod ?? '-', (r.approvedAt ?? r.createdAt).slice(0, 10),
-          r.originalAmount, r.discountAmount, r.finalAmount,
-        ]
-      }),
-    ]
-    const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n')
-    downloadDataUrl(`data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`, `laporan-keuangan-event-${eventId || 'semua'}.csv`)
-    toast('Laporan CSV diunduh.')
-  }
-
   // OC-5/OC-6: kartu memakai definisi tunggal cara KOTOR. Tidak ada lagi
   // kartu "margin" / "titik impas" — breakEvenRegistrations sudah
   // deprecated (server menetapkan 0).
@@ -261,7 +244,7 @@ export function Keuangan() {
               <option value={0}>Semua Event</option>
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
             </Select>
-            <Button variant="ghost" onClick={exportCsv}><Download size={15} /> Ekspor CSV</Button>
+            <Link to="/owner/laporan-keuangan" className="btn btn-ghost px-3 py-2 text-xs font-semibold">Unduh laporan di Laporan Keuangan</Link>
           </div>
         </div>
       </div>

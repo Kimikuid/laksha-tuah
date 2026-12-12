@@ -91,7 +91,7 @@ export function Galeri() {
             m19: foto tampil UTUH tanpa crop (object-contain dalam bingkai
             persegi, bukan object-cover 4:5 yang memotong foto). */}
         {items.length === 0 ? (
-          <EmptyState icon={<GalleryVerticalEnd size={28} />} title={query ? 'Tidak ditemukan' : 'Belum ada foto'} description={query ? `Tidak ada foto yang cocok dengan “${query}”.` : 'Foto akan tampil setelah peserta disetujui admin.'} />
+          <EmptyState icon={<GalleryVerticalEnd size={28} />} title={query ? 'Tidak ditemukan' : 'Belum ada foto'} description={query ? `Tidak ada foto yang cocok dengan “${query}”.` : 'Foto akan tampil setelah diposting panitia.'} />
         ) : (
           <div key={`${category}-${query}`} className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5">
             {items.map((item, i) => (

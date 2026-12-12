@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { ArrowDown, ArrowUp, Check, ExternalLink, Eye, EyeOff, ImagePlus, MessagesSquare, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
@@ -364,6 +365,10 @@ export function Konten() {
 
   return (
     <div className="space-y-3">
+      <p className="px-1 text-xs font-medium text-slate-500">
+        Banner pengumuman di Beranda diatur di{' '}
+        <Link to="/owner/pengumuman" className="font-bold text-brand-700 underline">Pengumuman</Link>.
+      </p>
       <HomeSettingsCard />
       <Card dense>
         <SectionTitle dense title="Gambar Carousel Beranda" subtitle="Tampil penuh 3:2 dengan putar otomatis 4 detik — tambah, susun ulang, sembunyikan, atau hapus" />

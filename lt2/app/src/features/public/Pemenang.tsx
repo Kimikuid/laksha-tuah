@@ -3,7 +3,7 @@ import { Award, Download, Trophy } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select, useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
-import { certificateLabel, getEvent, isTestEventTitle, padNumber, rupiah, winnerTrophyLabel } from '../../lib/utils'
+import { awardGroupLabel, categoryLabel, certificateLabel, getEvent, isTestEventTitle, padNumber, rupiah, winnerTrophyLabel } from '../../lib/utils'
 import { fetchPhotoDataUrl } from '../../lib/gasPhoto'
 import { OfflineBanner } from './OfflineBanner'
 import type { Registration, Winner } from '../../types'
@@ -120,7 +120,7 @@ export function Pemenang() {
                       </span>
                     )}
                     <div className="min-w-0 flex-1">
-                      <Badge tone={w.awardGroup === 'MAIN_CATEGORY' ? 'amber' : w.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'blue'}>{w.awardGroup.replace(/_/g, ' ')}</Badge>
+                      <Badge tone={w.awardGroup === 'MAIN_CATEGORY' ? 'amber' : w.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'blue'}>{awardGroupLabel(w.awardGroup)}</Badge>
                       <h3 className="mt-1 break-words font-display text-sm font-bold leading-snug text-slate-900 sm:text-base">{w.awardTitle}</h3>
                       <p className="mt-0.5 break-words text-xs leading-snug text-slate-600 sm:text-[13px]">{w.childFullName}</p>
                       {/* Uji live 2026-12-05: kartu pemenang publik tidak
@@ -130,7 +130,7 @@ export function Pemenang() {
                           Tampilkan nomor + kategori dengan format yang sama
                           seperti di Cek Status / Galeri: #007 · KIDS. */}
                       {typeof w.participantNumber === 'number' && (
-                        <p className="mt-0.5 text-[11px] font-semibold leading-snug text-slate-500">#{padNumber(w.participantNumber)}{w.category ? ` · ${w.category}` : ''}</p>
+                        <p className="mt-0.5 text-[11px] font-semibold leading-snug text-slate-500">#{padNumber(w.participantNumber)}{w.category ? ` · ${categoryLabel(w.category)}` : ''}</p>
                       )}
                       {w.instagramHandle && <p className="break-words text-[11px] leading-snug text-slate-400">{w.instagramHandle}</p>}
                       {/* Detail hadiah per segmen utuh: tiap frasa (nominal,

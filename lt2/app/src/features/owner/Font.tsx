@@ -16,6 +16,7 @@
  * Hapus font DITOLAK bila ada template yang masih memakai family itu.
  */
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Type, Upload, Trash2, RefreshCw, CheckCircle2, Clock3, Info } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, SectionTitle, Select, useToast } from '../../components/ui'
@@ -148,6 +149,10 @@ export const Font = () => {
         subtitle="Unggah font sendiri untuk dipakai di template. Font tersimpan permanen di GitHub dan tersedia di semua perangkat setelah deploy."
         action={<Button variant="ghost" size="sm" onClick={onCheckStatus} disabled={checking || loading}><RefreshCw size={16} /> Periksa status</Button>}
       />
+      <p className="text-xs font-medium text-slate-500">
+        Font yang sudah terunggah dipilih per layer/unit teks di{' '}
+        <Link to="/owner/template" className="font-bold text-brand-700 underline">Template Designer</Link>.
+      </p>
 
       {!isGasEnabled() && (
         <Card className="border-amber-200 bg-amber-50 text-sm text-amber-800">

@@ -44,18 +44,6 @@ export const Badge = ({ children, tone: t = 'slate' }: { children: ReactNode; to
   <span className={`chip ${tone[t]}`}>{children}</span>
 )
 
-export const MetricBar = ({ label, detail, value, max, color = 'bg-brand-500' }: { label: string; detail?: string; value: number; max: number; color?: string }) => (
-  <div>
-    <div className="flex items-center justify-between gap-2 text-xs">
-      <span className="font-semibold text-slate-700">{label}</span>
-      {detail && <span className="text-right text-slate-500">{detail}</span>}
-    </div>
-    <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-slate-100">
-      <div role="meter" aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} className={`h-full rounded-full transition-[width] duration-700 ease-out ${color}`} style={{ width: `${max ? Math.min(100, (value / max) * 100) : 0}%` }} />
-    </div>
-  </div>
-)
-
 export const ConfirmDialog = ({ open, title, message, confirmLabel = 'Ya, lanjutkan', onConfirm, onClose, danger = false, children, confirmDisabled = false }: { open: boolean; title: string; message: string; confirmLabel?: string; onConfirm: () => void; onClose: () => void; danger?: boolean; children?: ReactNode; confirmDisabled?: boolean }) => (
   <Modal open={open} onClose={onClose} title={title}>
     <p className="text-[13px] leading-relaxed text-slate-600 sm:text-sm">{message}</p>

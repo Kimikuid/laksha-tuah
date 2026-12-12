@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Megaphone, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
@@ -96,9 +97,13 @@ export function Pengumuman() {
       <Card>
         <SectionTitle
           title="Pengumuman"
-          subtitle="Pengumuman aktif tampil otomatis sebagai banner di Beranda + seksi Pengumuman selama jendela tanggalnya"
+          subtitle="Pengumuman aktif tampil sebagai banner di Beranda selama jendela tanggalnya; pengumuman lain tampil di daftar tab Info"
           action={<Button size="sm" onClick={openCreate}><Plus size={14} /> Buat Pengumuman</Button>}
         />
+        <p className="mb-3 text-xs font-medium text-slate-500">
+          Tampilan Beranda lainnya (hero, carousel, FAQ, testimoni) diatur di{' '}
+          <Link to="/owner/konten" className="font-bold text-brand-700 underline">Konten Beranda</Link>.
+        </p>
         {rows.length === 0 ? (
           <EmptyState icon={<Megaphone size={26} />} title="Belum ada pengumuman" description="Buat pengumuman pertama Anda — misalnya pembukaan pendaftaran, pengingat penutupan, atau pengumuman pemenang. Beranda akan menampilkannya sebagai banner selama tanggalnya aktif." />
         ) : (
@@ -158,7 +163,7 @@ export function Pengumuman() {
         open={!!deleteTarget}
         onClose={() => setDeleteTarget(null)}
         title="Hapus pengumuman ini?"
-        message={`"${deleteTarget?.title ?? ''}" akan hilang dari banner dan seksi Pengumuman di Beranda.`}
+        message={`"${deleteTarget?.title ?? ''}" akan hilang dari banner dan daftar Pengumuman di Beranda.`}
         confirmLabel="Ya, hapus"
         danger
         onConfirm={async () => {

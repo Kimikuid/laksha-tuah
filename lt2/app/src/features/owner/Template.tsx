@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { ArrowUpFromLine, ChevronDown, Eye, FileUp, Loader2, Save, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select } from '../../components/ui'
@@ -1504,7 +1505,7 @@ export function Template() {
           </Fold>
 
           <Fold title="Font per Layer Teks" summary={textLayers.length ? `${textLayers.length} layer teks` : 'Belum ada layer teks'}>
-            <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap layer teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font asli PSD. Teks melengkung (arc) tetap memakai font master.</p>
+            <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap layer teks — font bawaan + font yang diunggah di <Link to="/owner/font" className="font-bold text-brand-700 underline">Kelola Font</Link>. Kosong = font asli PSD. Teks melengkung (arc) tetap memakai font master.</p>
             {textLayers.length === 0 ? (
               <p className="mt-2 text-xs text-slate-500">Belum ada layer teks yang dipetakan — petakan token ke layer dulu.</p>
             ) : (
@@ -1526,7 +1527,7 @@ export function Template() {
 
           {type === 'WINNER_SINGLE_FRAME' && isProtoActive && (
             <Fold title="Font per Unit Teks" summary="4 unit teks">
-              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks poster — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (predikat: Cinzel; nama/judul: EB Garamond; subjudul: Montserrat).</p>
+              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks poster — font bawaan + font yang diunggah di <Link to="/owner/font" className="font-bold text-brand-700 underline">Kelola Font</Link>. Kosong = font default mesin (predikat: Cinzel; nama/judul: EB Garamond; subjudul: Montserrat).</p>
               <div className="mt-3 space-y-2">
                 {([
                   ['nama_anak', 'Nama pemenang'],
@@ -1548,7 +1549,7 @@ export function Template() {
 
           {type === 'PARTICIPANT_FRAME' && (
             <Fold title="Font per Unit Teks" summary="5 unit teks">
-              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks frame — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (judul/pita: Playfair Display; nama/nomor/keterangan: Montserrat).</p>
+              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks frame — font bawaan + font yang diunggah di <Link to="/owner/font" className="font-bold text-brand-700 underline">Kelola Font</Link>. Kosong = font default mesin (judul/pita: Playfair Display; nama/nomor/keterangan: Montserrat).</p>
               <div className="mt-3 space-y-2">
                 {([
                   ['name', 'Nama peserta'],
@@ -1571,7 +1572,7 @@ export function Template() {
 
           {isAwardType(type) && isProtoActive && (
             <Fold title="Font per Unit Teks" summary={`${awardTextUnits(type).length} unit teks`}>
-              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (Cinzel/EB Garamond/Montserrat/Dancing Script).</p>
+              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks — font bawaan + font yang diunggah di <Link to="/owner/font" className="font-bold text-brand-700 underline">Kelola Font</Link>. Kosong = font default mesin (Cinzel/EB Garamond/Montserrat/Dancing Script).</p>
               <div className="mt-3 space-y-2">
                 {awardTextUnits(type).map((unit) => (
                   <label key={unit} className="block">
@@ -1588,7 +1589,7 @@ export function Template() {
 
           {isGridType(type) && isProtoActive && (
             <Fold title="Font per Unit Teks" summary={`${gridTextUnits(type).length} unit teks`}>
-              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks grid — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (judul/label: Cinzel; tema: EB Garamond; subjudul: Montserrat).</p>
+              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks grid — font bawaan + font yang diunggah di <Link to="/owner/font" className="font-bold text-brand-700 underline">Kelola Font</Link>. Kosong = font default mesin (judul/label: Cinzel; tema: EB Garamond; subjudul: Montserrat).</p>
               <div className="mt-3 space-y-2">
                 {gridTextUnits(type).map((unit) => (
                   <label key={unit} className="block">
@@ -1605,7 +1606,7 @@ export function Template() {
 
           {isBannerType(type) && isProtoActive && (
             <Fold title="Font per Unit Teks" summary={`${bannerTextUnits(type).length} unit teks`}>
-              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks — font bawaan + font yang diunggah di Kelola Font. Kosong = font default mesin (Cinzel/EB Garamond/Montserrat/Dancing Script).</p>
+              <p className="text-[10px] leading-relaxed text-slate-500">Pilih font untuk tiap unit teks — font bawaan + font yang diunggah di <Link to="/owner/font" className="font-bold text-brand-700 underline">Kelola Font</Link>. Kosong = font default mesin (Cinzel/EB Garamond/Montserrat/Dancing Script).</p>
               <div className="mt-3 space-y-2">
                 {bannerTextUnits(type).map((unit) => (
                   <label key={unit} className="block">

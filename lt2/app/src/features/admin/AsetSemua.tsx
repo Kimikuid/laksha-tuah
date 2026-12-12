@@ -100,7 +100,7 @@ export function AsetSemua() {
   const runAll = async () => {
     setSummary('')
     const configured = types.filter((t) => t.template && templateHasMaster(t.template) && t.rows > 0)
-    if (!configured.length) { toast('Belum ada master PSD + data yang siap.', 'error'); return }
+    if (!configured.length) { toast('Belum ada jenis aset + data yang siap digenerate.', 'error'); return }
     const notes: string[] = []
     // A1: foto di-resolve sekali untuk semua jenis (mode GAS).
     const resolvedRegs = await resolveRegistrationPhotos(state.registrations.filter((r) => r.eventId === eventId))
@@ -167,7 +167,7 @@ export function AsetSemua() {
   return (
     <div className="space-y-3">
       <Card>
-        <SectionTitle title="Generate Semua Aset" subtitle="Owner upload master PSD per jenis; admin tinggal generate & download per ZIP" action={
+        <SectionTitle title="Semua Jenis Aset" subtitle="15 jenis aset dari desain aktif — generate per jenis atau semua, unduh per ZIP" action={
           <div className="flex flex-wrap gap-2">
             <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48">
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
@@ -197,7 +197,7 @@ export function AsetSemua() {
             <div key={item.type} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-slate-800">{TEMPLATE_LABELS[item.type]}</p>
-                <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template ? (item.template.photopea?.assetKey ? (isBundledAssetKey(item.template.photopea.assetKey) ? 'master bawaan' : 'master siap') : 'master bawaan') : 'master belum di-upload'}{designsForType(item.type, item.template?.layoutConfig).length > 1 && item.template ? ` · Desain: ${designLabelForTemplate(item.template)}` : ''}</p>
+                <p className="text-[11px] text-slate-400">{item.rows} aset · {item.template ? (item.template.photopea?.assetKey ? (isBundledAssetKey(item.template.photopea.assetKey) ? 'master bawaan' : 'master siap') : 'master bawaan') : 'master belum tersedia'}{designsForType(item.type, item.template?.layoutConfig).length > 1 && item.template ? ` · Desain: ${designLabelForTemplate(item.template)}` : ''}</p>
                 {item.skipped.length > 0 && (
                   <p className="mt-0.5 text-[11px] leading-snug text-amber-700">
                     Dilewati: {item.skipped.map((s) => s.reason).join(' ')}
@@ -224,7 +224,7 @@ export function AsetSemua() {
         <GeneratedResults
           designs={designs}
           registrations={state.registrations}
-          emptyText="Belum ada aset. Upload master PSD di menu Template lalu klik Generate Semua."
+          emptyText="Belum ada aset. Klik Generate pada jenis di atas, atau Generate Semua untuk semua jenis."
           canEdit={(design) => design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME' || isAwardType(design.templateType) || isGridType(design.templateType) || isBannerType(design.templateType)}
           onEdit={setEditingDesign}
           onDownloadPng={(design) => void download(design, 'pngKey')}

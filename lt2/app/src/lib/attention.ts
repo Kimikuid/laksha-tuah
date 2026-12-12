@@ -74,17 +74,19 @@ export function computeAttention(state: AppState, opts: AttentionOptions): Atten
     (d) => d.psdStatus === 'failed' && real(d.eventId),
   )
   const failedJobs = Object.values(state.autoGenerateJobs ?? {}).filter((j) => j.status === 'failed')
+  // Menu aset gabungan: kegagalan frame peserta menaut ke tab Peserta,
+  // kegagalan jenis lain ke tab Semua Jenis (hasil semua jenis di sana).
   push(
-    '/admin/aset',
+    '/admin/aset-semua?tab=peserta',
     failedDesigns.filter((d) => d.templateType === 'PARTICIPANT_FRAME').length
       + failedJobs.filter((j) => j.templateType === 'PARTICIPANT_FRAME').length,
     'aset peserta gagal dibuat',
   )
   push(
-    '/admin/pemenang',
+    '/admin/aset-semua?tab=semua',
     failedDesigns.filter((d) => d.templateType !== 'PARTICIPANT_FRAME').length
       + failedJobs.filter((j) => j.templateType !== 'PARTICIPANT_FRAME').length,
-    'aset pemenang gagal dibuat',
+    'aset gagal dibuat',
   )
 
   if (opts.sessionRole !== 'OWNER') return items
@@ -122,7 +124,17 @@ export function computeAttention(state: AppState, opts: AttentionOptions): Atten
 }
 
 export function attentionByRoute(items: AttentionItem[]): Record<string, AttentionItem> {
-  return Object.fromEntries(items.map((i) => [i.route, i]))
+  // Badge menu dihitung per pathname: item bertab (?tab=...) digabung ke
+  // menu gabungannya supaya badge "Aset & Generate" menjumlah keduanya.
+  const out: Record<string, AttentionItem> = {}
+  for (const item of items) {
+    const route = item.route.split('?')[0] as string
+    const prev = out[route]
+    out[route] = prev
+      ? { ...prev, count: prev.count + item.count }
+      : { ...item, route }
+  }
+  return out
 }
 
 export interface AttentionIncrease {

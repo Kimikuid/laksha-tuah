@@ -11,7 +11,7 @@
  * Owner upload font (jalur Kelola Font) atau tambahkan sebagai builtin.
  */
 import {
-  BUILTIN_FONT_FILES, ensureFontLoaded, ensureRegistryFonts, resolveRegistryFamily,
+  BUILTIN_FONT_FILES, resolveRegistryFamily,
   type FontEntry,
 } from '../fonts'
 
@@ -20,10 +20,6 @@ export interface PsdFontRef {
   type: 1
   fauxItalic: boolean
 }
-
-/** Family yang dipakai desain frame (dipastikan termuat sebelum render) —
- * termasuk Great Vibes (tema script) + Baloo 2 (biaya) dari layout Pink (§B7). */
-export const PROTO_DESIGN_FAMILIES = ['Playfair Display', 'Montserrat', 'Poppins', 'Great Vibes', 'Baloo 2'] as const
 
 /**
  * Pemetaan family+weight+italic objek Fabric → nama PostScript PSD.
@@ -58,15 +54,6 @@ export const psdFontFor = (
   if (!suffix) suffix = bold ? 'Bold' : semi ? 'SemiBold' : 'Regular'
   if (italic) suffix = suffix === 'Regular' ? 'Italic' : `${suffix}Italic`
   return { name: `${base}-${suffix}`, type: 1, fauxItalic: false }
-}
-
-/**
- * Pastikan font registry termuat + family desain frame siap dipakai.
- * Sama seperti ensureRegistryFonts, ditambah penegasan family desain.
- */
-export const ensureProtoFonts = async (families: readonly string[] = PROTO_DESIGN_FAMILIES): Promise<void> => {
-  await ensureRegistryFonts()
-  await Promise.allSettled(families.map((f) => ensureFontLoaded(f)))
 }
 
 /** Family editor (stack CSS) untuk satu family registry. */

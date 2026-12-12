@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, CalendarCog, Award, Ticket, ChartNoAxesCombined, Users, Gavel, Palette, Wallet, ShieldCheck, Package, CircleAlert, CircleCheck, RefreshCw, Wand2, X } from 'lucide-react'
+import { ArrowRight, CalendarCog, Award, Ticket, ChartNoAxesCombined, Users, Gavel, Palette, Wallet, Package, RefreshCw, Wand2, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, SectionTitle, StatCard } from '../../components/ui'
 import { StatCardSkeleton } from '../../components/StatSkeleton'
@@ -134,7 +134,13 @@ export function Dashboard() {
             <Wand2 size={17} className="mt-0.5 shrink-0 text-amber-700" />
             <span className="min-w-0">
               <strong className="text-amber-900">Wizard Setup: {wizardStatus.doneCount} dari {wizardStatus.total} langkah beres.</strong>{' '}
-              <span className="text-amber-900/80">Selesaikan setup supaya event siap dibuka ke publik.</span>
+              <span className="text-amber-900/80">
+                Sisa {wizardStatus.steps.filter((st) => !st.done && !st.skipped).length} langkah
+                {wizardStatus.steps.some((st) => !st.done && !st.skipped)
+                  ? `: ${wizardStatus.steps.filter((st) => !st.done && !st.skipped).map((st) => st.title).join(', ')}.`
+                  : '.'}{' '}
+                Selesaikan setup supaya event siap dibuka ke publik.
+              </span>
             </span>
           </span>
           <span className="flex items-center gap-2 self-end sm:self-auto">
@@ -147,37 +153,6 @@ export function Dashboard() {
           </span>
         </div>
       )}
-
-      {/* Checklist pra-peluncuran: menandai data yang masih placeholder/kosong
-          pada event OPEN agar Owner mengisinya sendiri sebelum dibuka ke
-          publik. Aplikasi TIDAK mengarang nomor rekening/password apa pun. */}
-      {openEvent && (() => {
-        const methods = state.paymentMethods.filter((m) => m.eventId === openEvent.id && m.isActive)
-        const noPasswordUsers = state.users.filter((u) => u.isActive && !u.hasPassword)
-        const items: { label: string; to: string }[] = []
-        if (methods.length === 0) items.push({ label: 'Belum ada metode pembayaran untuk event berjalan — wizard Daftar hanya menampilkan pemberitahuan "belum diatur". Tambahkan QRIS / transfer / e-wallet resmi.', to: '/owner/pembayaran' })
-        if (!openEvent.paymentInfo?.trim()) items.push({ label: 'Instruksi pembayaran (payment info) event masih kosong — peserta tidak tahu harus membayar ke mana.', to: '/owner/event' })
-        else if (/1234567890|contoh|placeholder/i.test(openEvent.paymentInfo)) items.push({ label: 'Instruksi pembayaran event masih terlihat seperti contoh/placeholder — ganti dengan instruksi resmi panitia.', to: '/owner/event' })
-        if (noPasswordUsers.length > 0) items.push({ label: `Akun staf belum punya password sehingga belum bisa login: ${noPasswordUsers.map((u) => u.name).join(', ')}. Atur dari menu Akun.`, to: '/owner/akun' })
-        return (
-          <Card className={items.length > 0 ? 'border-amber-200 bg-amber-50/60' : undefined}>
-            <SectionTitle dense title="Checklist pra-peluncuran" subtitle="Periksa sebelum event dibuka ke publik" />
-            {items.length === 0 ? (
-              <p className="flex items-start gap-2 text-[13px] leading-relaxed text-emerald-800"><CircleCheck size={16} className="mt-0.5 shrink-0 text-emerald-600" /> Semua siap: metode pembayaran terisi, instruksi pembayaran resmi, dan semua akun staf sudah punya password.</p>
-            ) : (
-              <ul className="space-y-2">
-                {items.map((it) => (
-                  <li key={it.label} className="flex items-start gap-2 text-[13px] leading-relaxed text-amber-900">
-                    <CircleAlert size={16} className="mt-0.5 shrink-0 text-amber-600" />
-                    <span className="min-w-0 flex-1 break-words">{it.label}</span>
-                    <Link to={it.to} className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand-700">Perbaiki <ArrowRight size={13} /></Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        )
-      })()}
 
       <div className="grid gap-3 md:grid-cols-2">
         <Card>
@@ -198,11 +173,11 @@ export function Dashboard() {
             {[
               { to: '/owner/event', label: 'Event', icon: CalendarCog },
               { to: '/owner/template', label: 'Template', icon: Palette },
-              { to: '/admin/aset-semua', label: 'Generate', icon: Package },
+              { to: '/admin/aset-semua', label: 'Aset & Generate', icon: Package },
               { to: '/owner/penjurian', label: 'Juri', icon: Gavel },
               { to: '/owner/histori', label: 'Histori', icon: ChartNoAxesCombined },
               { to: '/owner/keuangan', label: 'Keuangan', icon: Wallet },
-              { to: '/owner/akun', label: 'Akun', icon: ShieldCheck },
+              { to: '/owner/akun', label: 'Akun', icon: Users },
             ].map((a) => (
               <Link key={a.to} to={a.to} className="app-press flex flex-col items-center gap-1 rounded-xl border border-[var(--line)] bg-white px-1 py-2 text-center">
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600"><a.icon size={15} /></span>
@@ -214,11 +189,11 @@ export function Dashboard() {
             {[
               { to: '/owner/event', label: 'Manajemen seri event', desc: 'Buat, duplikat, ubah status', icon: CalendarCog },
               { to: '/owner/template', label: 'Visual template designer', desc: 'Upload master PSD & petakan layer', icon: Palette },
-              { to: '/admin/aset-semua', label: 'Generate semua aset', desc: 'ZIP per jenis template', icon: Package },
+              { to: '/admin/aset-semua', label: 'Aset & Generate', desc: 'Tab Peserta, Pemenang, dan Semua Jenis aset', icon: Package },
               { to: '/owner/penjurian', label: 'Panel penjurian', desc: 'Tetapkan pemenang & terbitkan', icon: Gavel },
               { to: '/owner/histori', label: 'Histori event', desc: 'Arsip & riwayat peserta', icon: ChartNoAxesCombined },
               { to: '/owner/keuangan', label: 'Pusat keuangan', desc: 'Omzet, laba, metode bayar', icon: Wallet },
-              { to: '/owner/akun', label: 'Akun & audit', desc: 'Akses, cadangan, aktivitas', icon: ShieldCheck },
+              { to: '/owner/akun', label: 'Akun & audit', desc: 'Akses, cadangan, aktivitas', icon: Users },
             ].map((a) => (
               <Link key={a.to} to={a.to} className="flex items-center justify-between gap-3 px-1 py-2.5 transition hover:text-brand-600">
                 <div className="flex items-center gap-3"><a.icon size={18} className="text-brand-500" /><div><p className="text-sm font-semibold text-slate-700">{a.label}</p><p className="text-xs text-slate-400">{a.desc}</p></div></div>

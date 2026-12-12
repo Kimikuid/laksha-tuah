@@ -28,7 +28,7 @@ export function packageBenefits(p: EventPackage, giveawayActive = false): string
     `${p.photoQuota} foto untuk 1 nomor peserta — semua foto dinilai juri`,
     'Sepasang anak kembar boleh didaftar sebagai satu entri dengan paket ini — satu nomor peserta untuk berdua, harga tetap satu paket (bukan per anak)',
     `Semua foto diposting di Instagram ${OFFICIAL_IG} dengan frame peserta resmi`,
-    'E-sertifikat peserta dapat diunduh dari halaman Cek Status setelah pemenang diumumkan',
+    'E-sertifikat peserta dapat diunduh dari halaman Cek Status setelah foto peserta diposting panitia',
     'Berkesempatan memenangkan semua gelar juara utama dan hadiah uang tunai',
     'Kupon apresiasi (Golden Ticket / Voucher) dari event sebelumnya bisa dipakai untuk paket ini bila kuponnya mencakup paket ini — nilai potongannya mengikuti ketentuan kupon',
   )

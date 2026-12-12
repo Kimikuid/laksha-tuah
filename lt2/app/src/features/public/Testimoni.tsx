@@ -79,11 +79,13 @@ export function Testimoni() {
           Cerita bahagia keluarga Laksha Tuah
         </h1>
         <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-slate-500 sm:mt-2 sm:text-sm">
-          Semua testimoni di halaman ini dikirim langsung oleh peserta lewat formulir di bawah dan diterbitkan setelah disetujui Owner.
+          Testimoni di halaman ini dikirim peserta lewat formulir di bawah, atau oleh pemenang lewat tautan khusus dari panitia — semuanya diterbitkan setelah disetujui Owner.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2 sm:mt-4 sm:gap-2.5">
           <Link to={cta.to} className="btn-primary">{cta.label} <ArrowRight size={16} /></Link>
-          <Link to="/public/status" className="btn-ghost"><Search size={16} /> Cek Status</Link>
+          {cta.to !== '/public/status' && (
+            <Link to="/public/status" className="btn-ghost"><Search size={16} /> Cek Status</Link>
+          )}
           <span className="inline-flex items-center gap-2 rounded-full bg-rose-50 px-3 py-1.5 text-xs text-rose-700">
             <Heart size={13} fill="currentColor" /> Dibuat untuk keluarga, oleh keluarga.
           </span>
@@ -107,7 +109,7 @@ export function Testimoni() {
       <div>
         <div className="mb-2.5">
           <h2 className="font-display text-lg font-bold text-slate-900 sm:text-2xl">Testimoni Peserta</h2>
-          <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">Dikirim peserta lewat formulir di bawah dan sudah disetujui Owner.</p>
+          <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">Dari peserta dan pemenang, sudah disetujui Owner.</p>
         </div>
         {approved.length === 0 ? (
           // Review 2026-12-10: daftar kosong tidak perlu kartu besar —
@@ -173,11 +175,6 @@ export function Testimoni() {
         </form>
       </Card>
 
-      <div className="rounded-2xl border border-brand-100 bg-brand-50/60 px-4 py-4 text-center sm:px-8 sm:py-5">
-        <h2 className="font-display text-lg font-bold text-slate-900 sm:text-xl">{openEvent ? 'Siap jadi bagian dari cerita ini?' : 'Sudah pernah ikut Laksha Tuah?'}</h2>
-        <p className="mt-1 text-xs text-slate-600 sm:text-sm">{openEvent ? 'Daftar sekarang, semua langkahnya sudah disiapkan untuk Anda.' : 'Bagikan pengalaman keluarga Anda lewat formulir testimoni di atas, atau lihat hasil event terakhir.'}</p>
-        <Link to={cta.to} className="btn-primary mt-3 inline-flex sm:mt-4">{openEvent ? 'Mulai Pendaftaran' : cta.label} <ArrowRight size={16} /></Link>
-      </div>
     </div>
   )
 }

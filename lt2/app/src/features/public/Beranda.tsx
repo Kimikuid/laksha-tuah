@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Award, Baby, Banknote, CalendarDays, Camera, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Gem, Gift, Info, Instagram, Medal, Megaphone, MessageCircle, ShieldCheck, Sparkles, Star, Ticket, Timer, Trophy, Users } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, Badge, Card, SectionTitle } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { categoryRangeLabel, certificateLabel, ctaForStatus, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { categoryRangeLabel, certificateLabel, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
 import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
 import { OfflineBanner } from './OfflineBanner'
 import { SpecialOfferCard } from '../../components/SpecialOfferCard'
-import { isSpecialOfferLive, offerHasDisplayType } from '../../lib/specialOffer'
+import { activeSpecialOfferFor, isSpecialOfferLive, offerHasDisplayType } from '../../lib/specialOffer'
 import { packageIconFor } from '../../lib/packageIcons'
 import type { Prize } from '../../types'
 import type { EventPackage } from '../../types'
@@ -209,6 +209,7 @@ function HeroCarousel({ slides }: { slides: { src: string; alt: string }[] }) {
 
 export function Beranda() {
   const { state } = useStore()
+  const navigate = useNavigate()
   const [detailPkg, setDetailPkg] = useState<EventPackage | null>(null)
   const [tab, setTab] = useState<TabId>('info')
   const [syaratMode, setSyaratMode] = useState<'syarat' | 'kriteria'>('syarat')
@@ -553,7 +554,7 @@ export function Beranda() {
                                 <span className="flex flex-wrap items-center gap-1.5">
                                   {isActive && <span className="rounded-full bg-brand-700 px-2 py-0.5 text-[10px] font-bold text-white">Seri aktif</span>}
                                   {isOpen && !isActive && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">Juga dibuka</span>}
-                                  <Badge tone={e.status === 'OPEN' ? 'green' : e.status === 'ANNOUNCED' ? 'blue' : 'slate'}>{e.status.replace(/_/g, ' ')}</Badge>
+                                  <Badge tone={e.status === 'OPEN' ? 'green' : e.status === 'ANNOUNCED' ? 'blue' : 'slate'}>{eventStatusLabel(e.status)}</Badge>
                                 </span>
                               </div>
                               <p className="mt-0.5 text-[11px] leading-snug text-slate-600">Tema {e.theme} · Buka {formatDate(e.openDate)} · Tutup {formatDate(e.closeDate)}</p>
@@ -573,11 +574,11 @@ export function Beranda() {
             </div>
             )}
 
-            {announcements.length > 0 && (
+            {announcements.filter((a) => a.id !== bannerAnnouncement?.id).length > 0 && (
               <div>
                 <SectionTitle dense title="Pengumuman" subtitle="Kabar terbaru langsung dari panitia" />
                 <div className="space-y-1.5">
-                  {announcements.map((a) => (
+                  {announcements.filter((a) => a.id !== bannerAnnouncement?.id).map((a) => (
                     <div key={a.id} className={`rounded-xl border p-2.5 md:p-3.5 ${a.kind === 'URGENT' ? 'border-brand-200 bg-brand-50' : 'border-[var(--line)] bg-white'}`}>
                       <p className="flex flex-wrap items-center gap-1.5">
                         <span className={`chip ${a.kind === 'URGENT' ? 'bg-brand-700 text-white' : a.kind === 'WINNER' ? 'bg-gold-500 text-white' : 'bg-brand-50 text-brand-700'}`}>
@@ -618,7 +619,7 @@ export function Beranda() {
                 },
                 {
                   title: 'Kapan e-sertifikat bisa diunduh?',
-                  content: 'E-sertifikat peserta tersedia di halaman Cek Status setelah pemenang diumumkan. Cari pendaftaran memakai nomor WhatsApp, akun Instagram, atau nomor peserta (harus sama persis dengan data pendaftaran).',
+                  content: 'E-sertifikat peserta tersedia di halaman Cek Status setelah foto peserta diposting panitia. Cari pendaftaran memakai nomor WhatsApp atau nomor peserta (harus sama persis dengan data pendaftaran).',
                 },
               ]} />
               )}
@@ -668,8 +669,24 @@ export function Beranda() {
                             )}
                             <p className="mt-0.5 break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">{p.photoQuota} foto{packageTrophyText(p) ? ` · termasuk ${packageTrophyText(p).toLowerCase()}` : ''}</p>
                             {p.benefits.length > 0 && <p className="mt-0.5 break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">{p.benefits.join(' · ')}</p>}
-                            <p className="mt-1.5 font-display text-lg font-extrabold leading-none text-brand-700 md:mt-3 md:text-2xl">{rupiah(p.price)}</p>
-                            <p className="mt-0.5 text-[10px] text-slate-500 md:text-xs">≈ {rupiah(pricePerPhoto(p))} per foto</p>
+                            {(() => {
+                              const cardOffer = isOpen ? activeSpecialOfferFor(state.specialOffers, event.id, p.id) : undefined
+                              return cardOffer && cardOffer.promoPrice < p.price ? (
+                                <>
+                                  <p className="mt-1.5 flex flex-wrap items-baseline gap-x-2 md:mt-3">
+                                    <span className="font-display text-lg font-extrabold leading-none text-brand-700 md:text-2xl">{rupiah(cardOffer.promoPrice)}</span>
+                                    <span className="text-[11px] font-medium text-slate-400 line-through md:text-xs">{rupiah(p.price)}</span>
+                                    <span className="rounded-full bg-gold-400 px-2 py-0.5 text-[9px] font-extrabold text-brand-900 md:text-[10px]">Promo {cardOffer.title}</span>
+                                  </p>
+                                  <p className="mt-0.5 text-[10px] text-slate-500 md:text-xs">≈ {rupiah(Math.round(cardOffer.promoPrice / Math.max(1, p.photoQuota)))} per foto</p>
+                                </>
+                              ) : (
+                                <>
+                                  <p className="mt-1.5 font-display text-lg font-extrabold leading-none text-brand-700 md:mt-3 md:text-2xl">{rupiah(p.price)}</p>
+                                  <p className="mt-0.5 text-[10px] text-slate-500 md:text-xs">≈ {rupiah(pricePerPhoto(p))} per foto</p>
+                                </>
+                              )
+                            })()}
                             <div className="mt-auto pt-2 md:pt-4">
                               <button
                                 onClick={() => setDetailPkg(p)}
@@ -783,6 +800,7 @@ export function Beranda() {
         pkg={detailPkg}
         open={!!detailPkg}
         onClose={() => setDetailPkg(null)}
+        onSelect={isOpen ? (p) => { setDetailPkg(null); navigate(`/public/daftar?paket=${p.id}`) } : undefined}
         giveawayActive={event.isGiveawayActive}
         prizes={prizes}
         paymentSummary={

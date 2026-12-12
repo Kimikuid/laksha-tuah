@@ -3,7 +3,7 @@ import { Check, ClipboardCopy, Download, Heart, Image as ImageIcon, Loader2, Mes
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { downloadDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, totalEngagement } from '../../lib/utils'
+import { categoryLabel, downloadDataUrl, formatBiayaRibu, getEvent, isApprovedStatus, padNumber, totalEngagement } from '../../lib/utils'
 import { buildParticipantCaption } from '../../lib/publication'
 import { downloadZip, GENERIC_FALLBACK_LABEL, isGenericFallbackTemplate } from '../../lib/canvasEngine'
 import { renderFramePng } from '../../lib/protoEngine/render'
@@ -206,7 +206,7 @@ export function AsetPeserta() {
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
             </Select>
             <Button size="sm" onClick={generateAll} disabled={generating || !templateHasMaster(template) || !approved.length}>
-              {generating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} {generating ? 'Menggenerate...' : 'Generate Semua'}
+              {generating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} {generating ? 'Menggenerate...' : 'Generate Semua Frame'}
             </Button>
           </div>
         } />
@@ -216,7 +216,7 @@ export function AsetPeserta() {
             {summary && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{summary}</p>}
           </div>
         )}
-        <p className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">Frame dibuat otomatis saat peserta ditandai Diposting di Verifikasi — hasilnya muncul di bawah, tanpa perlu menekan Generate Semua.</p>
+        <p className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">Frame dibuat otomatis saat peserta ditandai Diposting di Verifikasi — hasilnya muncul di bawah, tanpa perlu menekan Generate Semua Frame.</p>
         {/* A6: label jujur bila template memakai fallback generik (master
             PSD tidak termuat) — hasil unduhan bukan desain master. */}
         {isGenericFallbackTemplate(template) && !templateHasMaster(template) && (
@@ -232,7 +232,7 @@ export function AsetPeserta() {
                   <div className="flex items-center gap-3">
                     <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-100 font-display text-lg font-bold text-brand-700">{padNumber(reg.participantNumber ?? 0)}</div>
                     <div>
-                      <p className="font-semibold text-slate-800">{reg.childFullName} <Badge tone={reg.category === 'BABY' ? 'purple' : reg.category === 'OPEN' ? 'amber' : 'blue'}>{reg.category}</Badge></p>
+                      <p className="font-semibold text-slate-800">{reg.childFullName} <Badge tone={reg.category === 'BABY' ? 'purple' : reg.category === 'OPEN' ? 'amber' : 'blue'}>{categoryLabel(reg.category)}</Badge></p>
                       <p className="text-xs text-slate-400">{reg.instagramHandle} · {reg.photos.length} foto · {reg.ageDisplay}</p>
                     </div>
                   </div>

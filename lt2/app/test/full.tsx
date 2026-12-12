@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { readPsd, initializeCanvas } from 'ag-psd'
 import { renderToString } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -8,7 +8,6 @@ import TestRenderer, { act } from 'react-test-renderer'
 import { StoreProvider, useStore, type StatusLookupResult } from '../src/store/store'
 import { GasHydrationGate, RequireStaff } from '../src/App'
 import { Accordion, AnimatedNumber, Button, Lightbox as UiLightbox, Modal, Select, ToastProvider } from '../src/components/ui'
-import { RoleSwitcher } from '../src/components/RoleSwitcher'
 import { isValidGoogleClientId, shouldShowGoogleLogin } from '../src/lib/googleLogin'
 import { activeSpecialOfferFor, dismissSpecialOfferBar, dismissSpecialOfferPopup, isSpecialOfferLive, normalizeSpecialOfferDisplayTypes, offerHasDisplayType, parseSpecialOfferDisplayTypes, resolvePromoCoupon, shouldShowSpecialOfferBar, shouldShowSpecialOfferPopup, specialOfferCountdown, specialOfferDiscount } from '../src/lib/specialOffer'
 import { canWaPaymentReminder, canWaPrizeShipped, canWaWinnerCongrats, normalizeWaNumber, waPaymentReminder, waPrizeShipped, waWinnerCongrats } from '../src/lib/waMessages'
@@ -95,6 +94,7 @@ import { Manual } from '../src/features/admin/Manual'
 import { AsetPeserta } from '../src/features/admin/AsetPeserta'
 import { AsetPemenang } from '../src/features/admin/AsetPemenang'
 import { AsetSemua } from '../src/features/admin/AsetSemua'
+import { AsetGabungan } from '../src/features/admin/AsetGabungan'
 import { Publikasi } from '../src/features/admin/Publikasi'
 import { Pengiriman, waTestimonialRequest } from '../src/features/admin/Pengiriman'
 import { Dashboard as OwnerDashboard, dashboardTotals, eventApprovedCount, isDashboardDataComplete } from '../src/features/owner/Dashboard'
@@ -3912,8 +3912,8 @@ const pages: [string, () => ReactElement, string[]][] = [
   ['/admin/dashboard', AdminDashboard, ['Dashboard Operasional']],
   ['/admin/verifikasi', Verifikasi, ['Antrean Verifikasi', 'Approve']],
   ['/admin/manual', Manual, ['Input Manual']],
-  ['/admin/aset', AsetPeserta, ['Aset Peserta', 'Download ZIP', 'Generate Semua']],
-  ['/admin/pemenang', AsetPemenang, ['Aset Pemenang', 'Grid 20 Golden Ticket']],
+  ['/admin/aset-semua?tab=peserta', AsetPeserta, ['Aset Peserta', 'Download ZIP', 'Generate Semua Frame']],
+  ['/admin/aset-semua?tab=pemenang', AsetPemenang, ['Aset Pemenang', 'Grid 20 Golden Ticket']],
   ['/admin/publikasi', Publikasi, ['Publikasi SOP', 'Katalog Caption']],
   ['/admin/pengiriman', Pengiriman, ['Pengiriman Hadiah']],
   ['/owner/dashboard', OwnerDashboard, ['Owner Control Center']],
@@ -3982,7 +3982,7 @@ test('halaman Aset Pemenang menyediakan semua tombol unduh', () => {
       <StoreProvider><ToastProvider><AsetPemenang /></ToastProvider></StoreProvider>
     </MemoryRouter>,
   )
-  for (const label of ['Poster Pemenang (ZIP)', 'E-Sertifikat (ZIP)', 'Stiker Piala (ZIP)', 'Grid 20 Golden Ticket', 'Grid 20 Voucher']) {
+  for (const label of ['Poster Pemenang (ZIP)', 'E-Sertifikat Semua Peserta (ZIP)', 'Stiker Piala (ZIP)', 'Grid 20 Golden Ticket', 'Grid 20 Voucher']) {
     assert.ok(html.includes(label), `tombol "${label}" tidak ada`)
   }
 })
@@ -4214,7 +4214,7 @@ test('halaman Publikasi merender 7 poster, katalog caption, dan kontak resmi', (
       <StoreProvider><ToastProvider><Publikasi /></ToastProvider></StoreProvider>
     </MemoryRouter>,
   )
-  for (const marker of ['Publikasi SOP', '7 Poster SOP', 'Katalog Caption', 'Teaser Opening New Event', 'Banner Resmi Close', 'Format Caption Baku Peserta', '085113742889', '@lakshaphotocontest']) {
+  for (const marker of ['Publikasi SOP', '7 Poster SOP', 'Katalog Caption', 'Teaser Opening New Event', 'Banner Resmi Close', 'Caption Baku Peserta', '085113742889', '@lakshaphotocontest']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada`)
   }
 })
@@ -6041,7 +6041,7 @@ test('Pengiriman: updateWinner alamat Admin menyusun shippingAddress + stempel A
 console.log('\n=== 10. UI FOUNDATION (agen UI, 2026-12-03) ===')
 
 const UI_FILES = [
-  'src/components/ui.tsx', 'src/components/Layout.tsx', 'src/components/RoleSwitcher.tsx',
+  'src/components/ui.tsx', 'src/components/Layout.tsx',
   'src/features/Login.tsx', 'src/index.css', 'src/main.tsx', 'tailwind.config.js',
 ]
 const readSrc = (p: string) => readFileSync(p, 'utf8')
@@ -6184,15 +6184,6 @@ test('AnimatedNumber menampilkan nilai awal di SSR lalu beranimasi; Accordion me
   assert.ok(acc.includes('data-open="false"'), 'panel tertutup harus data-open=false')
 })
 
-test('RoleSwitcher: tiga ruang, satu aktif; varian compact tanpa <select> native', () => {
-  const html = renderToString(<RoleSwitcher role="ADMIN" onChange={() => {}} />)
-  for (const label of ['Publik', 'Admin', 'Owner']) assert.ok(html.includes(label), `ruang "${label}" tidak ada`)
-  assert.equal((html.match(/aria-pressed="true"/g) ?? []).length, 1, 'tepat satu ruang harus aktif')
-  const compact = renderToString(<RoleSwitcher compact role="OWNER" onChange={() => {}} />)
-  assert.equal(compact.includes('<select'), false, 'varian compact masih memakai <select> native')
-  assert.ok(compact.includes('Owner'), 'varian compact tidak menampilkan ruang aktif')
-})
-
 test('Login first-run: form atur kata sandi Owner, tanpa kata sandi bawaan dan tanpa mode demo', () => {
   reset2()
   const html = renderToString(
@@ -6251,11 +6242,10 @@ test('Login: alur lupa password — kode terverifikasi lalu kata sandi baru bisa
 test('Layout: nav bawah in-flow (shrink-0, bukan fixed) + lembar Lainnya memakai RoleSwitch hanya saat masuk', () => {
   reset2()
   const src = readSrc('src/components/Layout.tsx')
-  // Live: pemindah ruang adalah `RoleSwitch` (didefinisikan di Layout.tsx),
+  // Pemindah ruang adalah `RoleSwitch` (didefinisikan di Layout.tsx),
   // dipakai tepat sekali di dalam renderSessionBlock (sidebar + lembar
-  // sama-sama memanggil renderSessionBlock). Komponen lama `RoleSwitcher`
-  // sudah tidak dipakai Layout.
-  assert.equal(src.includes('<RoleSwitcher'), false, 'Layout live tidak memakai komponen RoleSwitcher lama')
+  // sama-sama memanggil renderSessionBlock). Komponen lama RoleSwitcher
+  // dihapus (kode mati, rapikan 2026-12-12).
   assert.ok(src.includes('export function RoleSwitch'), 'RoleSwitch harus didefinisikan di Layout.tsx')
   assert.equal((src.match(/<RoleSwitch /g) ?? []).length, 1, 'renderSessionBlock harus memakai RoleSwitch tepat sekali')
   let renderer: any
@@ -6495,16 +6485,13 @@ test('akun: first-run Owner tanpa sandi, peringatan Owner cadangan, dan sesi akt
   }
 })
 
-test('dashboard: checklist pra-peluncuran menandai metode bayar kosong dan info placeholder', () => {
-  // Live (Dashboard.tsx:45-57): checklist berisi MASALAH yang ditemukan
-  // (bukan konfirmasi positif) — di demoState: tanpa metode bayar event
-  // berjalan, paymentInfo placeholder 'Transfer BCA 1234567890', dan akun
-  // staf belum punya password. Judul memakai huruf kecil 'pra-peluncuran'.
+test('dashboard: tanpa checklist pra-peluncuran duplikat, banner wizard menampilkan sisa langkah', () => {
+  // Rapikan 2026-12-12: checklist lokal menduplikasi banner Wizard Setup
+  // (metode bayar/password/pembayaran dicek wizard) — dihapus; banner
+  // wizard yang menampilkan sisa langkahnya.
   const html = renderOwner(OwnerDashboard, '/owner/dashboard')
-  assert.ok(html.includes('Checklist pra-peluncuran'))
-  assert.ok(html.includes('Belum ada metode pembayaran untuk event berjalan'))
-  assert.ok(html.includes('Instruksi pembayaran event masih terlihat seperti contoh/placeholder'))
-  assert.ok(html.includes('Akun staf belum punya password'))
+  assert.equal(html.includes('Checklist pra-peluncuran'), false, 'checklist duplikat masih tampil')
+  assert.ok(html.includes('Wizard Setup'), 'banner wizard tidak tampil')
 })
 
 test('Dashboard Owner: Total Pendaftar dan Pemenang memakai ringkasan server (uji live 2026-12-05)', () => {
@@ -7466,7 +7453,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v47'), 'CACHE sw.js belum naik ke v46')
+  assert.ok(sw.includes('laksha-tuah-v48'), 'CACHE sw.js belum naik ke v46')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -7808,22 +7795,19 @@ test('MA-11: Pengiriman memperingatkan peserta multi-predikat + status kirim per
   act(() => renderer.unmount())
 })
 
-test('AsetPemenang merender foto berbingkai + predikat + status/resi', () => {
-  // SSR menyisipkan node komentar di antara teks dan ekspresi
-  // (`Resi <!-- -->JNE...`) — buang dulu sebelum assert.
-  const html = renderPublic('/admin/pemenang', AsetPemenang)
+test('AsetPemenang tanpa daftar pemenang duplikat Pengiriman, ada tautan Pengiriman Hadiah', () => {
+  // Rapikan 2026-12-12: daftar pemenang read-only (foto/predikat/resi)
+  // menduplikasi Pengiriman Hadiah — dihapus, diganti tautan ke sana.
+  const html = renderPublic('/admin/aset-semua?tab=pemenang', AsetPemenang)
   const clean = html.replace(/<!-- -->/g, '')
-  assert.ok(clean.includes('Best of the Best'))
-  assert.ok(clean.includes('Alya Putri'))
-  // Live: 'Resi {nomor}' tanpa titik dua, dan badge menampilkan status
-  // mentah (COMPLETED), bukan label 'Selesai'.
-  assert.ok(clean.includes('Resi JNE1234567890'))
-  assert.ok(clean.includes('COMPLETED'))
+  assert.ok(clean.includes('Pengiriman Hadiah'), 'tautan Pengiriman Hadiah tidak ada')
+  assert.equal(clean.includes('Resi JNE1234567890'), false, 'resi masih diulang di tab Pemenang')
+  assert.equal(clean.includes('Aset Pemenang &amp; Fulfillment'), false, 'judul masih memakai & Fulfillment')
 })
 
 test('AsetSemua merender 15 kategori + catatan master PSD', () => {
   const html = renderPublic('/admin/aset-semua', AsetSemua)
-  for (const marker of ['Generate Semua Aset', 'Frame Peserta', 'Poster Pemenang', 'Grid 20 Golden Ticket', 'Grid 20 Voucher', 'E-Sertifikat', 'Stiker Piala 1 Kaki', 'Stiker Piala 2 Kaki', 'Stiker Piala 4 Kaki', 'Teaser Opening', 'Banner Utama', 'Slide Syarat', 'Slide Kriteria', 'Poster Anti Zonk', 'Poster Giveaway', 'Banner Penutup', 'Owner upload master PSD per jenis']) {
+  for (const marker of ['Semua Jenis Aset', 'Frame Peserta', 'Poster Pemenang', 'Grid 20 Golden Ticket', 'Grid 20 Voucher', 'E-Sertifikat', 'Stiker Piala 1 Kaki', 'Stiker Piala 2 Kaki', 'Stiker Piala 4 Kaki', 'Teaser Opening', 'Banner Utama', 'Slide Syarat', 'Slide Kriteria', 'Poster Anti Zonk', 'Poster Giveaway', 'Banner Penutup', '15 jenis aset']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada`)
   }
   assert.equal(html.includes('Frame Peserta — Pink'), false, 'pink masih tampil sebagai kategori terpisah')
@@ -8160,12 +8144,12 @@ test('Template Designer frame: ganti desain Pink ↔ Maroon tidak memasang maste
   }
 })
 test('Dashboard Admin menautkan halaman kerja admin', () => {
-  // Live (Dashboard.tsx): dashboard Admin TIDAK menautkan Pengiriman —
-  // tautannya Verifikasi, Manual, Publikasi, Generate, Aset, Pemenang.
+  // Rapikan 2026-12-12: Aksi Cepat Admin menaut menu gabungan
+  // Aset & Generate + Pengiriman Hadiah (sebelumnya tidak ada).
   const html = renderPublic('/admin/dashboard', AdminDashboard)
   assert.ok(html.includes('Verifikasi antrean pendaftar'))
-  assert.ok(html.includes('Generate semua aset'))
-  assert.ok(html.includes('Aset &amp; grid pemenang'))
+  assert.ok(html.includes('Aset &amp; Generate'))
+  assert.ok(html.includes('Pengiriman Hadiah'))
 })
 
 test('renderPsdPng lokal: master v2 dirender dari composite, teks diganti, foto dipasang', async () => {
@@ -10036,7 +10020,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v47'), 'CACHE sw.js belum naik ke v46')
+  assert.ok(sw.includes('laksha-tuah-v48'), 'CACHE sw.js belum naik ke v46')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10226,8 +10210,14 @@ test('perhatian: hitungan per menu/peran, TEST dikecualikan, nol tidak tampil', 
   const admin = attentionByRoute(computeAttention(s, { sessionRole: 'ADMIN' }))
   assert.equal(admin['/admin/verifikasi']?.count, 2, 'verifikasi: 2 menunggu (TEST tidak dihitung)')
   assert.equal(admin['/admin/pengiriman']?.count, 1, 'pengiriman: 1 belum selesai')
-  assert.equal(admin['/admin/aset']?.count, 2, 'aset peserta: 1 PSD gagal + 1 job frame gagal')
-  assert.equal(admin['/admin/pemenang']?.count, 1, 'aset pemenang: 1 PSD gagal')
+  // Menu aset gabungan: badge menjumlah kegagalan frame (2) + non-frame (1)
+  // di pathname menu yang sama; tab tujuan ada di route item mentah.
+  assert.equal(admin['/admin/aset-semua']?.count, 3, 'aset gabungan: 2 frame + 1 non-frame gagal')
+  const asetItems = computeAttention(s, { sessionRole: 'ADMIN' }).filter((i) => i.route.startsWith('/admin/aset-semua'))
+  assert.deepEqual(asetItems.map((i) => [i.route, i.count]), [
+    ['/admin/aset-semua?tab=peserta', 2],
+    ['/admin/aset-semua?tab=semua', 1],
+  ], 'badge aset tidak menaut ke tab yang relevan')
   assert.equal(admin['/owner/konten'], undefined, 'Admin tidak dapat badge moderasi testimoni (Owner-only)')
   assert.equal(admin['/owner/keuangan'], undefined, 'Admin tidak dapat badge keuangan')
 
@@ -10741,6 +10731,101 @@ test('kategori Open nonaktif tampil tercoret Segera Hadir di Beranda + funnel pe
   assert.ok(penjurian.includes('Mode Banding'), 'tombol mode banding tidak tampil')
   assert.ok(penjurian.includes('Lanjut Babak Berikutnya'), 'tombol lanjut babak tidak tampil')
 })
+
+
+console.log('\n=== RAPikan WEBAPP AUDIT 3 RUANG (2026-12-12) ===')
+
+test('rapikan: menu Admin aset gabungan satu menu + rute lama redirect ke tab', () => {
+  const adminRoutes = NAV.ADMIN.map((n) => n.to)
+  assert.deepEqual(adminRoutes.filter((r) => r.includes('aset') || r === '/admin/pemenang'), ['/admin/aset-semua'])
+  assert.equal(NAV.ADMIN.find((n) => n.to === '/admin/aset-semua')?.label, 'Aset & Generate')
+  const app = readSrc('src/App.tsx')
+  assert.ok(app.includes('path="aset" element={<Navigate to="/admin/aset-semua?tab=peserta" replace />}'), 'rute /admin/aset tidak redirect ke tab peserta')
+  assert.ok(app.includes('path="pemenang" element={<Navigate to="/admin/aset-semua?tab=pemenang" replace />}'), 'rute /admin/pemenang tidak redirect ke tab pemenang')
+  const layout = readSrc('src/components/Layout.tsx')
+  assert.ok(layout.includes("ADMIN: ['/admin/dashboard', '/admin/verifikasi', '/admin/aset-semua']"), 'bilah bawah Admin bukan Dashboard/Verifikasi/Aset & Generate')
+})
+
+test('rapikan: AsetGabungan tab Peserta/Pemenang/Semua Jenis dari query', () => {
+  const peserta = renderPublic('/admin/aset-semua?tab=peserta', AsetGabungan)
+  for (const label of ['Peserta', 'Pemenang', 'Semua Jenis', 'Aset Peserta', 'Generate Semua Frame']) {
+    assert.ok(peserta.includes(label), `tab peserta tidak memuat "${label}"`)
+  }
+  const pemenang = renderPublic('/admin/aset-semua?tab=pemenang', AsetGabungan)
+  assert.ok(pemenang.includes('Poster Pemenang (ZIP)'), 'tab pemenang tidak memuat batch poster')
+  assert.ok(pemenang.includes('E-Sertifikat Semua Peserta (ZIP)'), 'label e-sertifikat semua peserta tidak jelas')
+  const semua = renderPublic('/admin/aset-semua?tab=semua', AsetGabungan)
+  assert.ok(semua.includes('Semua Jenis Aset'), 'tab semua jenis tidak tampil')
+  assert.ok(semua.includes('Bersihkan file yatim'), 'tab semua jenis kehilangan bersih file yatim')
+})
+
+test('rapikan: kode mati terhapus dan tidak ada import photopeaExport di src', () => {
+  for (const f of ['src/components/RoleSwitcher.tsx', 'src/store/index.css', 'src/lib/photopeaExport.ts']) {
+    assert.equal(existsSync(f), false, `${f} masih ada`)
+  }
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
+    .flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]))
+  for (const f of walk('src').filter((x) => /\.(ts|tsx)$/.test(x))) {
+    assert.equal(readFileSync(f, 'utf8').includes('photopeaExport'), false, `${f} masih mengimpor photopeaExport`)
+  }
+  assert.equal(readSrc('src/components/ui.tsx').includes('MetricBar'), false)
+  assert.equal(readSrc('src/lib/canvasEngine.ts').includes('renderAndDownload'), false)
+  assert.equal(readSrc('src/lib/gas.ts').includes('gasListFonts'), false)
+  assert.equal(readSrc('src/lib/protoEngine/fonts.ts').includes('ensureProtoFonts'), false)
+})
+
+test('rapikan: grup menu Owner 18 menu tanpa menghapus menu', () => {
+  assert.equal(NAV.OWNER.length, 18)
+  const layout = readSrc('src/components/Layout.tsx')
+  for (const g of ['Event & Penjualan', 'Konten Publik', 'Desain', 'Penjurian', 'Uang & Data', 'Sistem']) {
+    assert.ok(layout.includes(g), `grup Owner "${g}" tidak ada`)
+  }
+  // Urutan grup: Paket sebelum Hadiah (Event & Penjualan), Konten sebelum Pengumuman.
+  const labels = NAV.OWNER.map((n) => n.label)
+  assert.ok(labels.indexOf('Paket Pendaftaran') < labels.indexOf('Daftar Hadiah'))
+  assert.ok(labels.indexOf('Konten Beranda') < labels.indexOf('Pengumuman'))
+  assert.ok(labels.indexOf('Keuangan') < labels.indexOf('Histori Event'))
+  assert.ok(labels.indexOf('Akun & Audit') < labels.indexOf('Laporan Uji'))
+})
+
+test('rapikan: Keuangan tanpa tombol Ekspor CSV duplikat, ada tautan Laporan Keuangan', () => {
+  const html = renderPublic('/owner/keuangan', Keuangan)
+  assert.equal(html.includes('Ekspor CSV'), false, 'tombol Ekspor CSV duplikat masih ada di Keuangan')
+  assert.ok(html.includes('/owner/laporan-keuangan'), 'tautan ke Laporan Keuangan tidak ada')
+})
+
+test('rapikan: Dashboard Owner tanpa checklist pra-peluncuran duplikat banner wizard', () => {
+  const html = renderPublic('/owner/dashboard', OwnerDashboard)
+  assert.equal(html.includes('Checklist pra-peluncuran'), false, 'checklist pra-peluncuran duplikat masih tampil')
+})
+
+test('rapikan: Daftar satu kolom kupon di mode GAS (legacy hanya mode lokal)', () => {
+  const src = readSrc('src/features/public/Daftar.tsx')
+  assert.ok(src.includes('!gasEnabled &&'), 'kolom kupon legacy tidak digerbang mode lokal (!gasEnabled)')
+  assert.ok(src.includes('Kode kupon event (opsional)'), 'kolom kupon event hilang')
+})
+
+test('rapikan: pengumuman banner Beranda tidak diulang di daftar tab Info', () => {
+  const src = readSrc('src/features/public/Beranda.tsx')
+  assert.ok(src.includes('announcements.filter((a) => a.id !== bannerAnnouncement?.id)'), 'daftar Info masih mengulang pengumuman banner')
+})
+
+test('rapikan: Testimoni tanpa CTA ganda persis sama', () => {
+  const html = renderPublic('/public/testimoni', Testimoni)
+  const ctaCount = (html.match(/href="#\/public\/daftar"/g) ?? []).length
+  assert.ok(ctaCount <= 1, `CTA Daftar tampil ${ctaCount}x di Testimoni`)
+  assert.ok((html.match(/Cek Status/g) ?? []).length <= 1, 'CTA Cek Status ganda di Testimoni')
+  const src = readSrc('src/features/public/Testimoni.tsx')
+  assert.equal(src.includes('Mulai Pendaftaran'), false, 'CTA bawah Testimoni mengulang CTA atas')
+  assert.ok(src.includes("cta.to !== '/public/status'"), 'guard CTA ganda Testimoni tidak ada')
+})
+
+test('rapikan: modal detail paket Beranda bisa memilih paket ke Daftar', () => {
+  const src = readSrc('src/features/public/Beranda.tsx')
+  assert.ok(src.includes('/public/daftar?paket='), 'modal paket Beranda tidak menaut ke Daftar dengan paket terpilih')
+  assert.ok(src.includes('onSelect'), 'PackageDetailModal Beranda tidak diberi onSelect')
+})
+
 
 act(() => storeRenderer.unmount())
 

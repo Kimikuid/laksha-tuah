@@ -408,10 +408,6 @@ export const gasSetStaffPassword = async (
 
 // --- Font (penyimpanan font Owner) ---
 
-/** Daftar font (listFonts — publik; hanya nama/file, tanpa token). */
-export const gasListFonts = async (): Promise<{ fonts: FontEntry[] }> =>
-  gas<{ fonts: FontEntry[] }>('listFonts')
-
 /**
  * Unggah font (uploadFont — Owner saja, butuh sesi). `base64` = isi file
  * font (tanpa prefix data URL). Mengembalikan entri font + URL Pages-nya.

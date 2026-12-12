@@ -62,6 +62,23 @@ export const classifyAge = (
 export const categoryLabel = (category: Category | 'ALL' | string | undefined): string =>
   category === 'BABY' ? 'Baby' : category === 'KIDS' ? 'Kids' : category === 'OPEN' ? 'Open' : 'Semua kategori'
 
+/** Nama tampilan grup pemenang (enum AwardGroup → Bahasa Indonesia). */
+export const awardGroupLabel = (group: string | undefined): string =>
+  group === 'MAIN_CATEGORY' ? 'Juara Utama'
+    : group === 'GOLDEN_TICKET' ? 'Golden Ticket'
+      : group === 'VOUCHER_EXTRA' ? 'Voucher Tambahan'
+        : group === 'GIVEAWAY_LUCKY' ? 'Giveaway'
+          : (group ?? '').replace(/_/g, ' ')
+
+/** Nama tampilan status event (enum EventStatus → Bahasa Indonesia). */
+export const eventStatusLabel = (status: string | undefined): string =>
+  status === 'OPEN' ? 'Pendaftaran Dibuka'
+    : status === 'CLOSED_JUDGING' ? 'Penjurian Berlangsung'
+      : status === 'ANNOUNCED' ? 'Pemenang Diumumkan'
+        : status === 'ARCHIVED' ? 'Event Berakhir'
+          : status === 'DRAFT' ? 'Segera Dibuka'
+            : (status ?? '').replace(/_/g, ' ')
+
 export const normalizeHandle = (handle: string) =>
   handle.trim().replace(/^@/, '').toLowerCase()
 

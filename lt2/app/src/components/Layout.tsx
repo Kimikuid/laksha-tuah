@@ -1,11 +1,11 @@
-import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Award, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical, Type, Wand2, FileText, ShieldCheck, ScrollText } from 'lucide-react'
+import { Camera, Check, CreditCard, Crown, Home, Images, LayoutDashboard, LayoutGrid, Megaphone, Ticket, Search, Star, ImagePlus, Trophy, Truck, CalendarCog, Palette, Gavel, ChartNoAxesCombined, Wallet, Users, LogOut, ChevronDown, Menu, X, Package, Download, LogIn, FlaskConical, Type, Wand2, FileText, ShieldCheck, ScrollText } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
 import { Badge } from './ui'
 import { NavBadge, useAttentionItems } from './attention'
 import { attentionByRoute } from '../lib/attention'
-import { isTestEventTitle } from '../lib/utils'
+import { eventStatusLabel, isTestEventTitle } from '../lib/utils'
 import {
   dismissSpecialOfferBar, dismissSpecialOfferPopup, isSpecialOfferLive,
   shouldShowSpecialOfferBar, shouldShowSpecialOfferPopup,
@@ -13,7 +13,9 @@ import {
 import { SpecialOfferBar, SpecialOfferPopup } from './SpecialOfferCard'
 import type { Role } from '../types'
 
-export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]> = {
+export interface NavItem { to: string; label: string; icon: ReactNode; group?: string }
+
+export const NAV: Record<Role, NavItem[]> = {
   PUBLIC: [
     { to: '/public/beranda', label: 'Beranda', icon: <Home size={18} /> },
     { to: '/public/daftar', label: 'Daftar', icon: <Ticket size={20} /> },
@@ -24,36 +26,55 @@ export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]>
     { to: '/public/privasi', label: 'Kebijakan Privasi', icon: <ShieldCheck size={18} /> },
     { to: '/public/syarat', label: 'Syarat & Ketentuan', icon: <ScrollText size={18} /> },
   ],
+  // Rapikan audit 3 ruang (2026-12-12): tiga menu aset lama (Aset Peserta,
+  // Aset Pemenang, Generate Semua Aset) digabung jadi satu menu bertab
+  // Peserta | Pemenang | Semua Jenis di /admin/aset-semua. Rute lama
+  // /admin/aset dan /admin/pemenang redirect ke tab yang sesuai (App.tsx).
   ADMIN: [
     { to: '/admin/dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
     { to: '/admin/verifikasi', label: 'Verifikasi Pendaftar', icon: <ImagePlus size={18} /> },
     { to: '/admin/manual', label: 'Input Manual WA/DM', icon: <Users size={18} /> },
-    { to: '/admin/aset', label: 'Aset Peserta', icon: <Camera size={18} /> },
-    { to: '/admin/pemenang', label: 'Aset Pemenang', icon: <Award size={18} /> },
-  { to: '/admin/aset-semua', label: 'Generate Semua Aset', icon: <Package size={18} /> },
+    { to: '/admin/aset-semua', label: 'Aset & Generate', icon: <Package size={18} /> },
     { to: '/admin/publikasi', label: 'Publikasi SOP', icon: <Megaphone size={18} /> },
     { to: '/admin/pengiriman', label: 'Pengiriman Hadiah', icon: <Truck size={18} /> },
   ],
+  // 18 menu Owner dikelompokkan (tanpa menghapus menu): Dashboard + Wizard
+  // Setup tanpa grup, sisanya per grup kerja. Urutan di sini = urutan
+  // sidebar + sheet Lainnya (lihat navGroups).
   OWNER: [
     { to: '/owner/dashboard', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
     { to: '/owner/setup', label: 'Wizard Setup', icon: <Wand2 size={18} /> },
-    { to: '/owner/event', label: 'Manajemen Event', icon: <CalendarCog size={18} /> },
-    { to: '/owner/hadiah', label: 'Daftar Hadiah', icon: <Trophy size={18} /> },
-    { to: '/owner/paket', label: 'Paket Pendaftaran', icon: <Package size={18} /> },
-    { to: '/owner/pembayaran', label: 'Metode Pembayaran', icon: <CreditCard size={18} /> },
-    { to: '/owner/kupon', label: 'Kupon & Voucher', icon: <Ticket size={18} /> },
-    { to: '/owner/pengumuman', label: 'Pengumuman', icon: <Megaphone size={18} /> },
-    { to: '/owner/konten', label: 'Konten Beranda', icon: <Images size={18} /> },
-    { to: '/owner/template', label: 'Template Designer', icon: <Palette size={18} /> },
-    { to: '/owner/font', label: 'Kelola Font', icon: <Type size={18} /> },
-    { to: '/owner/penjurian', label: 'Panel Penjurian', icon: <Gavel size={18} /> },
-    { to: '/owner/histori', label: 'Histori Event', icon: <ChartNoAxesCombined size={18} /> },
-    { to: '/owner/keuangan', label: 'Keuangan', icon: <Wallet size={18} /> },
-    { to: '/owner/laporan-keuangan', label: 'Laporan Keuangan', icon: <FileText size={18} /> },
-    { to: '/owner/ekspor', label: 'Ekspor & Cadangan', icon: <Download size={18} /> },
-    { to: '/owner/laporan-uji', label: 'Laporan Uji', icon: <FlaskConical size={18} /> },
-    { to: '/owner/akun', label: 'Akun & Audit', icon: <Users size={18} /> },
+    { to: '/owner/event', label: 'Manajemen Event', icon: <CalendarCog size={18} />, group: 'Event & Penjualan' },
+    { to: '/owner/paket', label: 'Paket Pendaftaran', icon: <Package size={18} />, group: 'Event & Penjualan' },
+    { to: '/owner/hadiah', label: 'Daftar Hadiah', icon: <Trophy size={18} />, group: 'Event & Penjualan' },
+    { to: '/owner/kupon', label: 'Kupon & Voucher', icon: <Ticket size={18} />, group: 'Event & Penjualan' },
+    { to: '/owner/pembayaran', label: 'Metode Pembayaran', icon: <CreditCard size={18} />, group: 'Event & Penjualan' },
+    { to: '/owner/konten', label: 'Konten Beranda', icon: <Images size={18} />, group: 'Konten Publik' },
+    { to: '/owner/pengumuman', label: 'Pengumuman', icon: <Megaphone size={18} />, group: 'Konten Publik' },
+    { to: '/owner/template', label: 'Template Designer', icon: <Palette size={18} />, group: 'Desain' },
+    { to: '/owner/font', label: 'Kelola Font', icon: <Type size={18} />, group: 'Desain' },
+    { to: '/owner/penjurian', label: 'Panel Penjurian', icon: <Gavel size={18} />, group: 'Penjurian' },
+    { to: '/owner/keuangan', label: 'Keuangan', icon: <Wallet size={18} />, group: 'Uang & Data' },
+    { to: '/owner/laporan-keuangan', label: 'Laporan Keuangan', icon: <FileText size={18} />, group: 'Uang & Data' },
+    { to: '/owner/histori', label: 'Histori Event', icon: <ChartNoAxesCombined size={18} />, group: 'Uang & Data' },
+    { to: '/owner/ekspor', label: 'Ekspor & Cadangan', icon: <Download size={18} />, group: 'Uang & Data' },
+    { to: '/owner/akun', label: 'Akun & Audit', icon: <Users size={18} />, group: 'Sistem' },
+    { to: '/owner/laporan-uji', label: 'Laporan Uji', icon: <FlaskConical size={18} />, group: 'Sistem' },
   ],
+}
+
+/** Kelompokkan item nav mengikuti field `group` (urutan kemunculan pertama);
+ *  item tanpa grup jadi kelompok label null di depan. Dipakai sidebar +
+ *  sheet Lainnya supaya pengelompokan Owner konsisten di keduanya. */
+export function navGroups(items: NavItem[]): { label: string | null; items: NavItem[] }[] {
+  const groups: { label: string | null; items: NavItem[] }[] = []
+  for (const item of items) {
+    const label = item.group ?? null
+    const last = groups[groups.length - 1]
+    if (last && last.label === label) last.items.push(item)
+    else groups.push({ label, items: [item] })
+  }
+  return groups
 }
 
 export const roleHome: Record<Role, string> = {
@@ -64,10 +85,10 @@ export const roleHome: Record<Role, string> = {
 
 // Menu yang disematkan di bilah bawah HP — maksimal 3 menu utama + tombol
 // "Lainnya". Sisanya dibuka lewat bottom sheet agar bilah bawah tidak penuh
-// (Admin punya 8 menu, Owner 7 menu).
+// (Publik 8 menu, Admin 6 menu, Owner 18 menu).
 const BOTTOM_PINNED: Record<Role, string[]> = {
   PUBLIC: ['/public/beranda', '/public/daftar', '/public/status'],
-  ADMIN: ['/admin/dashboard', '/admin/verifikasi', '/admin/aset'],
+  ADMIN: ['/admin/dashboard', '/admin/verifikasi', '/admin/aset-semua'],
   OWNER: ['/owner/dashboard', '/owner/event', '/owner/penjurian'],
 }
 
@@ -127,8 +148,6 @@ export function RoleSwitch({ current, sessionRole, onNavigate, compact = false, 
 
 const shortLabel: Record<string, string> = {
   Beranda: 'Beranda',
-  'Beranda Event': 'Beranda',
-  'Daftar & Klaim Kupon': 'Daftar',
   Daftar: 'Daftar',
   'Cek Status': 'Status',
   Testimoni: 'Testimoni',
@@ -140,9 +159,7 @@ const shortLabel: Record<string, string> = {
   'Wizard Setup': 'Setup',
   'Verifikasi Pendaftar': 'Verifikasi',
   'Input Manual WA/DM': 'Manual',
-  'Aset Peserta': 'Aset',
-  'Aset Pemenang': 'Pemenang',
-  'Generate Semua Aset': 'Generate',
+  'Aset & Generate': 'Aset',
   'Publikasi SOP': 'Publikasi',
   'Pengiriman Hadiah': 'Kirim',
   'Manajemen Event': 'Event',
@@ -153,11 +170,13 @@ const shortLabel: Record<string, string> = {
   Pengumuman: 'Info',
   'Konten Beranda': 'Konten',
   'Template Designer': 'Template',
+  'Kelola Font': 'Font',
   'Panel Penjurian': 'Juri',
-  'Histori & Keuangan': 'Histori',
+  'Histori Event': 'Histori',
   Keuangan: 'Uang',
   'Laporan Keuangan': 'Laporan',
   'Ekspor & Cadangan': 'Ekspor',
+  'Laporan Uji': 'Uji',
   'Akun & Audit': 'Akun',
 }
 
@@ -180,7 +199,11 @@ export function Layout({ children }: { children: ReactNode }) {
   const openEvent = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
     ?? state.events[state.events.length - 1]
-  const activeLabel = nav.find((n) => location.pathname.startsWith(n.to))?.label ?? 'Dashboard'
+  // Cocok terpanjang: /admin/aset-semua tidak boleh tertangkap menu yang
+  // rutenya awalan darinya (dulu header menampilkan "Aset Peserta").
+  const activeLabel = [...nav]
+    .filter((n) => location.pathname === n.to || location.pathname.startsWith(`${n.to}/`))
+    .sort((a, b) => b.to.length - a.to.length)[0]?.label ?? 'Dashboard'
   const pinnedNav = nav.filter((n) => BOTTOM_PINNED[role].includes(n.to))
   const overflowNav = nav.filter((n) => !BOTTOM_PINNED[role].includes(n.to))
   const overflowActive = overflowNav.some((n) => location.pathname.startsWith(n.to))
@@ -309,22 +332,27 @@ export function Layout({ children }: { children: ReactNode }) {
             <Badge tone={role === 'OWNER' ? 'amber' : role === 'ADMIN' ? 'blue' : 'green'}>
               {role === 'OWNER' && <Crown size={11} />}{roleLabel[role]}
             </Badge>
-            <span className="text-[11px] text-slate-500">{openEvent?.status.replace(/_/g, ' ')}</span>
+            <span className="text-[11px] text-slate-500">{openEvent ? eventStatusLabel(openEvent.status) : ''}</span>
           </div>
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto px-3">
           <p className="px-3 pb-2 pt-1 text-[11px] font-semibold text-[var(--dim)]">Menu {roleLabel[role]}</p>
-          {nav.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              onClick={() => setMobileOpen(false)}
-              className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors duration-200 ${isActive ? 'bg-brand-50 font-semibold text-brand-700 shadow-[inset_0_0_0_1px_var(--color-brand-100)]' : 'text-slate-600 hover:bg-brand-50/60 hover:text-slate-900'}`}
-            >
-              {item.icon}<span className="flex-1">{item.label}</span>
-              <NavBadge count={attentionCount(item.to)} />
-            </NavLink>
+          {navGroups(nav).map((group) => (
+            <div key={group.label ?? 'utama'} className="space-y-1">
+              {group.label && <p className="px-3 pb-1 pt-3 text-[11px] font-semibold text-[var(--dim)]">{group.label}</p>}
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setMobileOpen(false)}
+                  className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors duration-200 ${isActive ? 'bg-brand-50 font-semibold text-brand-700 shadow-[inset_0_0_0_1px_var(--color-brand-100)]' : 'text-slate-600 hover:bg-brand-50/60 hover:text-slate-900'}`}
+                >
+                  {item.icon}<span className="flex-1">{item.label}</span>
+                  <NavBadge count={attentionCount(item.to)} />
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
 
@@ -391,7 +419,7 @@ export function Layout({ children }: { children: ReactNode }) {
                                   {e.title && <span className="block truncate text-[11px] font-normal text-slate-500">{e.title}</span>}
                                 </span>
                               </span>
-                              <Badge tone={e.status === 'OPEN' ? 'green' : 'slate'}>{e.status}</Badge>
+                              <Badge tone={e.status === 'OPEN' ? 'green' : 'slate'}>{eventStatusLabel(e.status)}</Badge>
                             </button>
                           )
                         })}
@@ -475,14 +503,17 @@ export function Layout({ children }: { children: ReactNode }) {
       {sheetOpen && (
         <div className="fixed inset-0 z-40 lg:hidden print:hidden" role="dialog" aria-modal="true" aria-label="Menu lainnya">
           <div className="animate-fade absolute inset-0 bg-brand-900/50" onClick={() => setSheetOpen(false)} />
-          <div className="animate-sheet absolute inset-x-0 bottom-0 max-h-[100dvh] rounded-t-3xl bg-white px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-2">
+          <div className="animate-sheet absolute inset-x-0 bottom-0 max-h-[100dvh] overflow-y-auto rounded-t-3xl bg-white px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-2">
             <div className="mx-auto h-1 w-10 rounded-full bg-slate-200" aria-hidden="true" />
             <div className="mt-2 flex items-center justify-between">
               <p className="font-display text-sm font-bold text-slate-900">Menu {roleLabel[role]}</p>
               <button onClick={() => setSheetOpen(false)} aria-label="Tutup menu lainnya" className="app-press flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-500 transition hover:bg-brand-50 hover:text-brand-700"><X size={16} /></button>
             </div>
-            <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-              {overflowNav.map((item) => {
+            {navGroups(overflowNav).map((group) => (
+              <div key={group.label ?? 'utama'}>
+                {group.label && <p className="px-1 pb-1.5 pt-3 text-[11px] font-semibold text-[var(--dim)]">{group.label}</p>}
+                <div className={`${group.label ? '' : 'mt-2.5'} grid grid-cols-3 gap-1.5`}>
+              {group.items.map((item) => {
                 const isActive = location.pathname.startsWith(item.to)
                 const badgeCount = attentionCount(item.to)
                 return (
@@ -498,7 +529,9 @@ export function Layout({ children }: { children: ReactNode }) {
                   </NavLink>
                 )
               })}
-            </div>
+                </div>
+              </div>
+            ))}
             <div className="mt-3">
               {renderSessionBlock(true, true)}
             </div>

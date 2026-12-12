@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { ClipboardCopy, Download, Megaphone, MessageSquareText, Phone } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ClipboardCopy, Download, Megaphone, Phone } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, EmptyState, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { downloadDataUrl, eventIg, eventWa, padNumber } from '../../lib/utils'
-import { buildParticipantCaption, getCaptionCatalog, getSopPosters, renderPosterPng, type SopPoster } from '../../lib/publication'
+import { downloadDataUrl, eventIg, eventWa } from '../../lib/utils'
+import { getCaptionCatalog, getSopPosters, renderPosterPng, type SopPoster } from '../../lib/publication'
 import type { ContestEvent } from '../../types'
 
 const posterPreview = (poster: SopPoster, event: ContestEvent) => {
@@ -43,14 +44,6 @@ export function Publikasi() {
   const event = state.events.find((e) => e.id === eventId) ?? state.events[0]
   const posters = useMemo(() => (event ? getSopPosters(event, state.prizes) : []), [event, state.prizes])
   const catalog = useMemo(() => (event ? getCaptionCatalog(event, state.prizes) : []), [event, state.prizes])
-  // mA-8: contoh caption hanya dari peserta yang fotonya SUDAH DIPOSTING
-  // (PUBLISHED ke atas) — peserta REGISTERED yang belum diposting tidak
-  // boleh jadi contoh caption publikasi.
-  const sampleRegs = useMemo(
-    () => state.registrations.filter((r) => r.eventId === eventId && r.status !== 'PENDING_VERIFY' && r.status !== 'REGISTERED' && r.status !== 'REJECTED' && r.participantNumber != null).slice(0, 3),
-    [state.registrations, eventId],
-  )
-
   if (!event) return <Card><p className="text-sm text-slate-500">Belum ada event.</p></Card>
 
   const copyText = (text: string, label: string) => {
@@ -148,36 +141,16 @@ export function Publikasi() {
 
       <Card>
         <SectionTitle
-          title="Format Caption Baku Peserta"
-          subtitle="Panduan Standar Template Caption Admin (SOP Bagian III) — dipakai otomatis di halaman Aset Peserta"
+          title="Caption Baku Peserta"
+          subtitle="Caption per peserta dibuat otomatis dari data pendaftar — salin dari tab Peserta"
         />
-        {sampleRegs.length === 0 ? (
-          <EmptyState
-            icon={<MessageSquareText size={28} />}
-            title="Belum ada peserta terdaftar"
-            description="Approve pendaftar di halaman Verifikasi untuk melihat contoh caption baku terisi data peserta."
-          />
-        ) : (
-          <div className="space-y-3">
-            {sampleRegs.map((reg) => (
-              <div key={reg.id} className="rounded-xl border border-slate-100 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-slate-800">
-                    #{padNumber(reg.participantNumber ?? 0)} · {reg.childFullName}
-                  </p>
-                  <Button size="sm" variant="ghost" onClick={() => copyText(buildParticipantCaption(reg, event), 'Caption peserta')}>
-                    <ClipboardCopy size={14} /> Salin Caption
-                  </Button>
-                </div>
-                <p className="mt-3 whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-700">
-                  {buildParticipantCaption(reg, event)}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-        <p className="mt-4 flex items-center gap-2 text-xs text-slate-500">
-          <Megaphone size={14} /> Semua caption memakai hashtag baku: #LakshaTuahPhotoContest #LombaFotoAnak #LombaFotoAnakIndonesia #BabyAndKidsPhotoContest #LombaFotoBayi
+        <p className="flex flex-wrap items-center gap-2 text-sm leading-relaxed text-slate-600">
+          <Megaphone size={15} className="shrink-0 text-brand-600" />
+          <span>
+            Caption terisi data peserta ada di tombol <strong>Caption</strong> tiap peserta pada{' '}
+            <Link to="/admin/aset-semua?tab=peserta" className="font-bold text-brand-700 underline">tab Peserta (Aset &amp; Generate)</Link>.
+            Semua caption memakai hashtag baku: #LakshaTuahPhotoContest #LombaFotoAnak #LombaFotoAnakIndonesia #BabyAndKidsPhotoContest #LombaFotoBayi
+          </span>
         </p>
       </Card>
     </div>
