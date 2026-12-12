@@ -19,7 +19,7 @@
 import type {
   Announcement, AppState, CatalogPackage, CertificateKind, ContestEvent, CostCategory, CostItem, CostStatus,
   EventCoupon, EventPackage, EventTemplate, FaqItem, GeneratedDesign, HomeSlide, LayoutConfig, PaymentMethodItem,
-  Prize, PrizeType, Registration, RegistrationPhoto, SpecialOffer, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
+  JudgingMark, Prize, PrizeType, Registration, RegistrationPhoto, SpecialOffer, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
 } from '../types'
 import { makeHomeSlides, makeTemplates } from '../data/seed'
 import { defaultHomeConfig, isTestEventTitle } from './utils'
@@ -575,7 +575,7 @@ export const mapGasRegistrationToLocal = (
   childFullName: toStr(row.childFullName),
   birthDate: toStr(row.birthDate),
   ageDisplay: toStr(row.ageDisplay),
-  category: castOr(row.category, ['BABY', 'KIDS'] as const, 'KIDS'),
+  category: castOr(row.category, ['BABY', 'KIDS', 'OPEN'] as const, 'KIDS'),
   domicile: toStr(row.domicile),
   instagramHandle: toStr(row.instagramHandle),
   whatsappNumber: toStr(row.whatsappNumber),
@@ -658,7 +658,7 @@ export const mapGasGalleryItemToLocal = (
   childFullName: toStr(item.childFullName),
   birthDate: '',
   ageDisplay: toStr(item.ageDisplay),
-  category: castOr(item.category, ['BABY', 'KIDS'] as const, 'KIDS'),
+  category: castOr(item.category, ['BABY', 'KIDS', 'OPEN'] as const, 'KIDS'),
   domicile: '',
   instagramHandle: '',
   whatsappNumber: '',
@@ -753,7 +753,7 @@ export const mapGasWinnerListItemToLocal = (
     participantNumber: item.participantNumber === '' || item.participantNumber === null || item.participantNumber === undefined
       ? reg?.participantNumber
       : toNum(item.participantNumber),
-    category: castOr(item.category, ['BABY', 'KIDS'] as const, reg?.category ?? 'KIDS'),
+    category: castOr(item.category, ['BABY', 'KIDS', 'OPEN'] as const, reg?.category ?? 'KIDS'),
     // C10: id foto pemenang (dipakai PhotoImg via getPhoto; fallback =
     // foto pertama pendaftaran bila selectedPhotoId kosong).
     selectedPhotoId: optStr(item.selectedPhotoId) ?? optStr(item.photoId) ?? null,
@@ -1069,6 +1069,23 @@ interface GasEventDetail {
  * untuk aksi bootstrap satu panggilan maupun jalur lama banyak panggilan,
  * supaya pemetaan ke state lokal hanya ada SATU (tidak bisa beda hasil).
  */
+/** Baris JudgingMarks server → tanda funnel lokal (staf saja). */
+export const mapGasJudgingMarkToLocal = (row: GasRow): JudgingMark => ({
+  id: toStr(row.id),
+  eventId: toNum(row.eventId),
+  category: castOr(row.category, ['BABY', 'KIDS', 'OPEN'] as const, 'KIDS'),
+  registrationId: toStr(row.registrationId),
+  photoId: toStr(row.photoId),
+  round: Math.max(1, toNum(row.round, 1)),
+  eliminated: toBool(row.eliminated, false),
+  isCandidate: toBool(row.isCandidate, false),
+  ...(row.score === '' || row.score === null || row.score === undefined
+    ? {}
+    : { score: toNum(row.score) }),
+  updatedBy: optStr(row.updatedBy),
+  updatedAt: optStr(row.updatedAt),
+})
+
 interface HydrationSource {
   hasSession: boolean
   eventDetails: GasEventDetail[]
@@ -1094,6 +1111,7 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
   let faqItems: FaqItem[] = []
   const homeSlides: HomeSlide[] = []
   let specialOffers: SpecialOffer[] = []
+  let judgingMarks: JudgingMark[] = []
   const packageIdMap = new Map<string, number>()
   for (const detail of detailRows) {
     const evId = toNum(detail.event.id)
@@ -1213,6 +1231,7 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       const faqRows = { items: source.staffTables.FaqItems }
       const templateRows = { items: source.staffTables.Templates }
       const offerRows = { items: source.staffTables.SpecialOffers }
+      const judgingRows = { items: source.staffTables.JudgingMarks }
       if (Array.isArray(winRows.items)) {
         // Uji live 2026-12-05: baris Winners mentah tidak membawa nama/
         // nomor — gabung dari pendaftaran lengkap staf (allRegs) supaya
@@ -1237,6 +1256,10 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       // pengelolaan di menu Paket; menimpa daftar live publik.
       if (Array.isArray(offerRows.items)) {
         specialOffers = (offerRows.items ?? []).map((o) => mapGasSpecialOfferToLocal(o, packageIdMap))
+      }
+      // Tanda funnel penjurian (staf saja — publik tidak pernah menerima).
+      if (Array.isArray(judgingRows.items)) {
+        judgingMarks = (judgingRows.items ?? []).map(mapGasJudgingMarkToLocal)
       }
       // A2: template dari GAS (layoutConfig JSON) menempel ke event-nya.
       const gasTemplates = (templateRows.items ?? [])
@@ -1293,6 +1316,7 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       testimonials,
       homeSlides,
       specialOffers,
+      judgingMarks,
       staffUsers,
       // GAS tidak pernah mengirim hash kata sandi (publicUser_) sehingga
       // hasPassword tidak bisa diketahui dari hydrate — pakai false
@@ -1352,7 +1376,7 @@ async function loadGasStateLegacy(
       staffRegistrations = perEvent.flatMap((r) => r.items ?? [])
     }
     try {
-      const [winRows, slideRows, testiRows, annRows, faqRows, templateRows, offerRows] = await Promise.all([
+      const [winRows, slideRows, testiRows, annRows, faqRows, templateRows, offerRows, judgingRows] = await Promise.all([
         gas<{ items: GasRow[] }>('listTable', { table: 'Winners' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'HomeSlides' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'Testimonials' }, { withSession: true }),
@@ -1362,11 +1386,14 @@ async function loadGasStateLegacy(
         // Backend lama menolak tabel ini — jangan gagalkan tabel staf lain.
         gas<{ items: GasRow[] }>('listTable', { table: 'SpecialOffers' }, { withSession: true })
           .catch(() => ({ items: undefined as GasRow[] | undefined })),
+        gas<{ items: GasRow[] }>('listTable', { table: 'JudgingMarks' }, { withSession: true })
+          .catch(() => ({ items: undefined as GasRow[] | undefined })),
       ])
       staffTables = {
         Winners: winRows.items, HomeSlides: slideRows.items, Testimonials: testiRows.items,
         Announcements: annRows.items, FaqItems: faqRows.items, Templates: templateRows.items,
         SpecialOffers: offerRows.items,
+        JudgingMarks: judgingRows.items,
       }
     } catch (e) {
       // eslint-disable-next-line no-console

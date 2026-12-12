@@ -16,6 +16,8 @@ import { frameShareAvailability, frameShareFileName, frameShareText } from '../s
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../src/lib/participantCertificate'
 import { PRIVACY_SECTIONS, TERMS_SECTIONS, LEGAL_CONTACT_WA } from '../src/lib/legalContent'
 import { Privasi, Syarat } from '../src/features/public/Legal'
+import { judgingPhotoState, judgingRoundPool, judgingAdvancedCount, judgingNeedsSoftLimitWarning, judgingCurrentRound, judgingCandidates } from '../src/lib/judging'
+import type { JudgingMark } from '../src/types'
 import type { SpecialOffer } from '../src/types'
 import { SpecialOfferBar, SpecialOfferCard, SpecialOfferPopup } from '../src/components/SpecialOfferCard'
 import { Login } from '../src/features/Login'
@@ -317,7 +319,41 @@ test('classifyAge batas 30 bulan = BABY, 31 bulan = KIDS', () => {
 test('classifyAge menandai usia >13 tahun tidak eligible', () => {
   const ref = new Date('2026-06-01T00:00:00Z')
   assert.deepEqual(classifyAge('2013-06-01', ref), { category: 'KIDS', ageDisplay: '13 tahun', eligible: true })
-  assert.deepEqual(classifyAge('2012-05-01', ref), { category: 'KIDS', ageDisplay: '14 tahun 1 bulan', eligible: false })
+  assert.deepEqual(classifyAge('2012-05-01', ref), { category: 'OPEN', ageDisplay: '14 tahun 1 bulan', eligible: false })
+})
+
+test('kategori Open 14+ Fase A: terklasifikasi OPEN tapi belum eligible', () => {
+  const ref = new Date('2026-12-03T00:00:00Z')
+  assert.equal(classifyAge('2012-12-03', ref).category, 'OPEN')
+  assert.equal(classifyAge('2012-12-03', ref).eligible, false)
+  assert.equal(classifyAge('1990-01-01', ref).category, 'OPEN')
+  assert.equal(classifyAge('1990-01-01', ref).eligible, false)
+  assert.equal(classifyAge('2013-06-03', ref).category, 'KIDS')
+  assert.equal(classifyAge('2013-06-03', ref).eligible, false)
+})
+
+test('funnel penjurian: pool babak, lolos/gugur/kembali, kandidat, peringatan foto ketiga', () => {
+  const photos = [
+    { photoId: 'p1', registrationId: 'r1' }, { photoId: 'p2', registrationId: 'r1' },
+    { photoId: 'p3', registrationId: 'r1' }, { photoId: 'p4', registrationId: 'r2' },
+  ]
+  const marks: JudgingMark[] = [
+    { id: 'm1', eventId: 1, category: 'KIDS', photoId: 'p1', registrationId: 'r1', round: 2, eliminated: false, isCandidate: true },
+    { id: 'm2', eventId: 1, category: 'KIDS', photoId: 'p2', registrationId: 'r1', round: 2, eliminated: false, isCandidate: false },
+    { id: 'm4', eventId: 1, category: 'KIDS', photoId: 'p4', registrationId: 'r2', round: 1, eliminated: true, isCandidate: false },
+  ]
+  assert.equal(judgingPhotoState(undefined, 1), 'alive')
+  assert.equal(judgingPhotoState(marks[0], 1), 'advanced')
+  assert.equal(judgingPhotoState(marks[0], 2), 'alive')
+  assert.equal(judgingPhotoState(marks[2], 1), 'eliminated')
+  assert.deepEqual(judgingRoundPool(photos, marks, 1).map((p) => p.photoId), ['p1', 'p2', 'p3', 'p4'])
+  assert.deepEqual(judgingRoundPool(photos, marks, 2).map((p) => p.photoId), ['p1', 'p2'])
+  assert.equal(judgingAdvancedCount(photos, marks, 1, 'r1'), 2)
+  assert.equal(judgingNeedsSoftLimitWarning(photos, marks, 1, 'r1', 'p3'), true)
+  assert.equal(judgingNeedsSoftLimitWarning(photos, marks, 1, 'r2', 'p4'), false)
+  assert.equal(judgingCurrentRound(marks, 'KIDS'), 2)
+  assert.equal(judgingCurrentRound([], 'BABY'), 1)
+  assert.deepEqual(judgingCandidates(photos, marks).map((p) => p.photoId), ['p1'])
 })
 
 test('normalizeHandle membersihkan @, spasi, dan huruf besar', () => {
@@ -7430,7 +7466,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v46'), 'CACHE sw.js belum naik ke v46')
+  assert.ok(sw.includes('laksha-tuah-v47'), 'CACHE sw.js belum naik ke v46')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10000,7 +10036,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v46'), 'CACHE sw.js belum naik ke v46')
+  assert.ok(sw.includes('laksha-tuah-v47'), 'CACHE sw.js belum naik ke v46')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10685,6 +10721,26 @@ test('legal: halaman privasi + syarat tampil dan tertaut di menu publik', () => 
   assert.ok(routes.includes('/public/syarat'), 'menu publik tidak memuat syarat')
 })
 
+
+test('kategori Open nonaktif tampil tercoret Segera Hadir di Beranda + funnel penjurian tampil', () => {
+  const beranda = renderToString(
+    <MemoryRouter initialEntries={['/public/beranda']}>
+      <StoreProvider><ToastProvider><Beranda /></ToastProvider></StoreProvider>
+    </MemoryRouter>,
+  )
+  assert.ok(beranda.includes('Segera Hadir'), 'label Segera Hadir kategori Open tidak tampil')
+  assert.ok(beranda.includes('<s>Open</s>'), 'nama Open tidak tercoret saat nonaktif')
+  const penjurian = renderToString(
+    <MemoryRouter initialEntries={['/owner/penjurian']}>
+      <StoreProvider><ToastProvider><Penjurian /></ToastProvider></StoreProvider>
+    </MemoryRouter>,
+  )
+  assert.ok(penjurian.includes('Penjurian Bertahap (Funnel)'), 'seksi funnel tidak tampil')
+  assert.ok(penjurian.includes('Babak'), 'progres babak tidak tampil')
+  assert.ok(penjurian.includes('foto tersisa dari'), 'label progres funnel tidak tampil')
+  assert.ok(penjurian.includes('Mode Banding'), 'tombol mode banding tidak tampil')
+  assert.ok(penjurian.includes('Lanjut Babak Berikutnya'), 'tombol lanjut babak tidak tampil')
+})
 
 act(() => storeRenderer.unmount())
 

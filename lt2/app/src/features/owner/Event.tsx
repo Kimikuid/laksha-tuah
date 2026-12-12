@@ -88,7 +88,7 @@ export function Event() {
             <Card key={e.id} className="p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2"><h3 className="font-display text-lg font-bold text-slate-900">Event Ke-{e.eventNumber}</h3><Badge tone={tone[e.status]}>{e.status.replace(/_/g, ' ')}</Badge></div>
+                  <div className="flex flex-wrap items-center gap-2"><h3 className="font-display text-lg font-bold text-slate-900">Event Ke-{e.eventNumber}</h3><Badge tone={tone[e.status]}>{e.status.replace(/_/g, ' ')}</Badge><Badge tone="slate"><s>Open 14+</s> Segera Hadir</Badge></div>
                   <p className="mt-1 text-sm text-slate-500">Tema: <strong className="text-slate-700">{e.theme}</strong> · Buka {formatDate(e.openDate)} · Tutup {formatDate(e.closeDate)} · Pengumuman {formatDate(e.announcementDate)}</p>
                   <p className="mt-1 text-xs text-slate-400">{e.packages.length} paket · {e.templates.length} template · {state.registrations.filter((r) => r.eventId === e.id).length} pendaftar · WA {eventWa(e)} · {eventIg(e)}</p>
                 </div>
@@ -174,6 +174,9 @@ export function Event() {
                 <Input label="Baby — maks. usia (bulan) *" type="number" min={1} max={120} value={form.babyMaxMonths} error={errors.babyMaxMonths} onChange={(e) => setForm({ ...form, babyMaxMonths: Number(e.target.value) })} hint={categoryRangeLabel(form, 'BABY')} />
                 <Input label="Kids — maks. usia (bulan) *" type="number" min={1} max={240} value={form.kidsMaxMonths} error={errors.kidsMaxMonths} onChange={(e) => setForm({ ...form, kidsMaxMonths: Number(e.target.value) })} hint={categoryRangeLabel(form, 'KIDS')} />
               </div>
+              <p className="mt-3 rounded-xl bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-500">
+                Kategori <s>Open (14+)</s> tampil tercoret "Segera Hadir" di Beranda dan peserta 14+ belum bisa mendaftar. Aktivasi Open menyusul di fase berikutnya.
+              </p>
               <p className="mt-1.5 text-[11px] text-slate-400">Kategori ditentukan otomatis dari tanggal lahir saat mendaftar; batas ini juga dipakai verifikasi usia di server.</p>
             </div>
 

@@ -78,6 +78,7 @@ export function Manual() {
     const birthCheck = validateBirthDate(birth)
     if (!birthCheck.ok) { toast(birthCheck.message ?? 'Tanggal lahir tidak valid.', 'error'); return }
     if (isTwin && !twinName.trim()) { toast('Nama anak kembar kedua wajib diisi.', 'error'); return }
+    if (age && !age.eligible && age.category === 'OPEN') { toast('Kategori Open (14+) belum dibuka untuk event ini.', 'error'); return }
     if (age && !age.eligible) { toast('Usia di luar rentang lomba (Baby 0–2,5 tahun / Kids 2,6–13 tahun).', 'error'); return }
     const cooldown = checkCooldown(name, handle, event.eventNumber, state.winners, state.events, state.registrations)
     if (cooldown.blocked) { toast(cooldown.message ?? 'Pendaftar sedang menjalani masa jeda.', 'error'); return }
@@ -130,7 +131,7 @@ export function Manual() {
             {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
           </Select>
         </div>
-        {age && <p className={`mt-3 text-sm ${age.eligible ? 'text-slate-500' : 'font-semibold text-rose-600'}`}>Kategori otomatis: <strong>{age.category}</strong> · {age.ageDisplay}{age.eligible ? '' : ' · Usia di luar rentang lomba'}</p>}
+        {age && <p className={`mt-3 text-sm ${age.eligible ? 'text-slate-500' : 'font-semibold text-rose-600'}`}>Kategori otomatis: <strong>{age.category === 'OPEN' && !age.eligible ? <s>Open</s> : age.category}</strong> · {age.ageDisplay}{age.eligible ? '' : age.category === 'OPEN' ? ' · Kategori Open (14+) belum dibuka — Segera Hadir' : ' · Usia di luar rentang lomba'}</p>}
       </Card>
 
       <Card>

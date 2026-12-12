@@ -205,7 +205,7 @@ function HomeSettingsCard() {
         {form.showCategories && (
           <div>
             <Textarea label="Catatan di bawah kartu Kategori" value={form.categoryNote} onChange={(e) => setForm({ ...form, categoryNote: e.target.value })} rows={3} />
-            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Catatan tampil persis seperti ditulis, di bawah kartu Baby &amp; Kids.</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Catatan tampil persis seperti ditulis, di bawah kartu kategori (Baby, Kids, Open).</p>
           </div>
         )}
 

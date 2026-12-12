@@ -38,6 +38,10 @@ export const ageInMonths = (birthDate: string, reference = new Date()) => {
   return Math.max(0, months)
 }
 
+/** Klasifikasi kategori dari tanggal lahir. Baby ≤ babyMax, Open ≥14
+ *  tahun (168 bulan) — Fase A: hanya tampil tercoret "Segera Hadir",
+ *  belum eligible. Aktivasi penuh = Fase B nanti. Perilaku Baby/Kids
+ *  persis lama. Cermin server classifyAge_. */
 export const classifyAge = (
   birthDate: string,
   reference = new Date(),
@@ -49,8 +53,14 @@ export const classifyAge = (
   const ageDisplay = years > 0 ? `${years} tahun${rest ? ` ${rest} bulan` : ''}` : `${rest} bulan`
   const babyMax = limits?.babyMaxMonths ?? 30
   const kidsMax = limits?.kidsMaxMonths ?? 156
-  return { category: months <= babyMax ? 'BABY' : 'KIDS', ageDisplay, eligible: months <= kidsMax }
+  if (months <= babyMax) return { category: 'BABY', ageDisplay, eligible: true }
+  if (months >= 168) return { category: 'OPEN', ageDisplay, eligible: false }
+  return { category: 'KIDS', ageDisplay, eligible: months <= kidsMax }
 }
+
+/** Nama tampilan kategori: Baby / Kids / Open. */
+export const categoryLabel = (category: Category | 'ALL' | string | undefined): string =>
+  category === 'BABY' ? 'Baby' : category === 'KIDS' ? 'Kids' : category === 'OPEN' ? 'Open' : 'Semua kategori'
 
 export const normalizeHandle = (handle: string) =>
   handle.trim().replace(/^@/, '').toLowerCase()
@@ -677,7 +687,9 @@ export const monthsToYearsLabel = (months: number): string => {
 /** Label rentang kategori dari pengaturan event, mis. "Usia 0 – 2,5 tahun (0–30 bulan)". */
 export const categoryRangeLabel = (event: ContestEvent, category: Category): string => {
   if (category === 'BABY') return `Usia 0 – ${monthsToYearsLabel(event.babyMaxMonths)} (0–${event.babyMaxMonths} bulan)`
-  return `Usia ${monthsToYearsLabel(event.babyMaxMonths + 1)} – ${monthsToYearsLabel(event.kidsMaxMonths)} (${event.babyMaxMonths + 1}–${event.kidsMaxMonths} bulan)`
+  if (category === 'OPEN') return 'Usia 14 tahun ke atas (14+)'
+  const kidsMax = event.kidsMaxMonths
+  return `Usia ${monthsToYearsLabel(event.babyMaxMonths + 1)} – ${monthsToYearsLabel(kidsMax)} (${event.babyMaxMonths + 1}–${kidsMax} bulan)`
 }
 
 /** Syarat event (per baris) — pakai pengaturan event bila ada, kalau tidak teks baku SOP. */

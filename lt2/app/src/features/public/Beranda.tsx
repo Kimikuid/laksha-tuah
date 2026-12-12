@@ -486,6 +486,16 @@ export function Beranda() {
                     <p className="text-[11px] text-slate-600">{categoryRangeLabel(event, 'KIDS')}</p>
                   </div>
                 </div>
+                {/* Fase A: Open hanya tampil tercoret "Segera Hadir" —
+                    aktivasi penuh Fase B nanti. */}
+                <div className="flex items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-2.5 opacity-75 sm:col-span-2" aria-label="Kategori Open 14 tahun ke atas, segera hadir">
+                    <span className="icon-tile h-8 w-8 bg-white text-slate-400 ring-1 ring-slate-200"><Star size={16} /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-[13px] font-bold text-slate-500"><s>Open</s></p>
+                      <p className="text-[11px] text-slate-500"><s>{categoryRangeLabel(event, 'OPEN')}</s></p>
+                    </div>
+                  <span className="chip shrink-0 bg-slate-200 text-slate-600">Segera Hadir</span>
+                </div>
               </div>
               <p className="mt-2 flex items-start gap-1.5 break-words text-[10px] leading-relaxed text-slate-500 md:text-xs md:leading-relaxed">
                 <CheckCircle2 size={12} className="mt-px shrink-0 text-brand-500" />

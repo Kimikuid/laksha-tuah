@@ -59,7 +59,7 @@ export interface Prize {
   linkedCostTotal: number
 }
 
-export type Category = 'BABY' | 'KIDS'
+export type Category = 'BABY' | 'KIDS' | 'OPEN'
 
 export type TemplateType =
   | 'PARTICIPANT_FRAME'
@@ -725,6 +725,23 @@ export interface SpecialOffer {
   isActive: boolean
 }
 
+/** Tanda penjurian bertahap satu foto (tersimpan server, tabel
+ *  JudgingMarks). round = babak foto kini berada; eliminated = gugur
+ *  di babak itu; isCandidate = kandidat juara; score opsional 0–100. */
+export interface JudgingMark {
+  id: string
+  eventId: number
+  category: Category
+  registrationId: string
+  photoId: string
+  round: number
+  eliminated: boolean
+  isCandidate: boolean
+  score?: number
+  updatedBy?: string
+  updatedAt?: string
+}
+
 export interface AppState {
   currentRole: Role
   currentUser: AppUser | null
@@ -750,6 +767,8 @@ export interface AppState {
   /** Special Offer (promo terbatas Beranda) — publik hanya yang live,
    *  staf semua promo termasuk nonaktif/kedaluwarsa. */
   specialOffers: SpecialOffer[]
+  /** Tanda penjurian bertahap (funnel) — hanya staf; publik kosong. */
+  judgingMarks: JudgingMark[]
   faqs: FaqItem[]
   /** Testimoni kiriman publik yang sudah disetujui Owner. */
   testimonials: TestimonialItem[]

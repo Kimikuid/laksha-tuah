@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type {
   Announcement, AppState, AppUser, AuditEntry, AutoGenerateJob, CatalogPackage, ContestEvent, CostItem,
-  EventCoupon, EventPackage, EventTemplate, FaqItem, FulfillmentStatus, GeneratedDesign,
+  EventCoupon, EventPackage, EventTemplate, FaqItem, FulfillmentStatus, GeneratedDesign, JudgingMark,
   HomeConfig, HomeSlide, ParticipantNotification, PaymentMethod, PaymentMethodItem, Prize, Registration,
   RegistrationStatus, Role, SpecialOffer, StaffSession, StaffUser, Testimonial, TestimonialItem, TestimonialStatus, TestReport, Winner,
 } from '../types'
@@ -71,6 +71,9 @@ const validateRegistrationInput = (reg: Registration, s: AppState): ActionResult
   const bd = validateBirthDate(reg.birthDate)
   if (!bd.ok) return { ok: false, message: bd.message ?? 'Tanggal lahir tidak valid.' }
   const age = classifyAge(reg.birthDate, new Date(event.openDate))
+  if (!age.eligible && age.category === 'OPEN') {
+    return { ok: false, message: 'Kategori Open (14+) belum dibuka untuk event ini. Pantau pengumuman panitia untuk pembukaannya.' }
+  }
   if (!age.eligible) return { ok: false, message: 'Usia anak di luar rentang lomba (0–13 tahun).' }
   // M5: duplikat nama + IG pada event yang sama (selain REJECTED).
   const dupe = s.registrations.find((r) => r.eventId === reg.eventId && r.status !== 'REJECTED'
@@ -294,6 +297,7 @@ interface StoreValue {
   /** Buat/ubah Special Offer (Owner; mode GAS lewat aksi server khusus,
    *  satu aktif per event ditegakkan server). */
   saveSpecialOffer: (offer: SpecialOffer) => Promise<ActionResult>
+  saveJudgingMark: (mark: JudgingMark) => Promise<ActionResult>
   /** Hapus Special Offer (Owner; server menolak bila sudah diklaim). */
   deleteSpecialOffer: (id: string) => Promise<ActionResult>
   approveRegistration: (id: string, approverId?: string) => ActionResult | Promise<ActionResult>
@@ -567,6 +571,7 @@ const loadState = (): AppState => {
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
           homeSlides: Array.isArray(parsed.homeSlides) ? parsed.homeSlides : [],
           specialOffers: Array.isArray(parsed.specialOffers) ? parsed.specialOffers : [],
+          judgingMarks: Array.isArray(parsed.judgingMarks) ? parsed.judgingMarks : [],
           faqItems: Array.isArray(parsed.faqItems) ? parsed.faqItems : [],
           // Hotfix Beranda blank: `faqs` (yang dibaca Beranda live) tidak ada
           // di cache era ccab4ea (hanya `faqItems`); tanpa default ini
@@ -2276,6 +2281,48 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return { ok: true, message: 'Promo dihapus.' }
     },
 
+    saveJudgingMark: async (mark) => {
+      // Optimistik: tanda tampil seketika; server gagal → kembalikan.
+      const previous = state.judgingMarks ?? []
+      setState((s) => ({
+        ...s,
+        judgingMarks: [
+          ...(s.judgingMarks ?? []).filter(
+            (m) => !(m.eventId === mark.eventId && m.photoId === mark.photoId),
+          ),
+          mark,
+        ],
+      }))
+      if (!isGasEnabled()) return { ok: true, message: 'Tanda penjurian tersimpan.' }
+      try {
+        const res = await gas<{ mark?: JudgingMark }>('saveJudgingMark', {
+          eventId: mark.eventId,
+          photoId: mark.photoId,
+          round: mark.round,
+          eliminated: mark.eliminated,
+          isCandidate: mark.isCandidate,
+          score: mark.score ?? '',
+        }, { withSession: true })
+        if (res.mark) {
+          setState((s) => ({
+            ...s,
+            judgingMarks: [
+              ...(s.judgingMarks ?? []).filter(
+                (m) => !(m.eventId === mark.eventId && m.photoId === mark.photoId),
+              ),
+              res.mark as JudgingMark,
+            ],
+          }))
+        }
+        return { ok: true, message: 'Tanda penjurian tersimpan.' }
+      } catch (e) {
+        const message = e instanceof Error ? e.message : 'Gagal menyimpan tanda penjurian.'
+        setState((s) => ({ ...s, judgingMarks: previous }))
+        setGasError(`Simpan tanda penjurian gagal: ${message}`)
+        return { ok: false, message }
+      }
+    },
+
     approveRegistration: (id, approverId) => {
       // CA-2: mode GAS — server dulu (verifyRegistration mengembalikan
       // nomor peserta), state lokal hanya berubah bila server ok.
@@ -2447,13 +2494,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return { ok: true, message: 'Engagement diperbarui.' }
     },
 
-    toggleShortlist: (photoId) => setState((s) => ({
-      ...s,
-      registrations: s.registrations.map((r) => ({
-        ...r,
-        photos: r.photos.map((p) => p.id === photoId ? { ...p, isShortlisted: !p.isShortlisted } : p),
-      })),
-    })),
+    toggleShortlist: (photoId) => {
+      // Bintang Favorit tersimpan di server (setPhotoShortlist →
+      // RegistrationPhotos.isShortlisted), bukan state lokal saja —
+      // dulu hilang saat data dimuat ulang dari server. Optimistik,
+      // gagal → kembalikan + tampilkan error.
+      const current = state.registrations
+        .flatMap((r) => r.photos)
+        .find((p) => p.id === photoId)
+      const nextValue = !(current?.isShortlisted ?? false)
+      const apply = (value: boolean) => setState((s) => ({
+        ...s,
+        registrations: s.registrations.map((r) => ({
+          ...r,
+          photos: r.photos.map((p) => p.id === photoId ? { ...p, isShortlisted: value } : p),
+        })),
+      }))
+      apply(nextValue)
+      if (!isGasEnabled()) return
+      void (async () => {
+        try {
+          await gas('setPhotoShortlist', { photoId, isShortlisted: nextValue }, { withSession: true })
+        } catch (e) {
+          apply(!nextValue)
+          const message = e instanceof Error ? e.message : 'Gagal menyimpan favorit.'
+          setGasError(`Simpan bintang favorit gagal: ${message}`)
+        }
+      })()
+    },
 
     markPosted: (id) => {
       // m32: id pendaftaran diterjemahkan ke id GAS sebelum dikirim.

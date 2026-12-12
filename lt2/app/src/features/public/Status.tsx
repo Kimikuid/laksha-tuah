@@ -740,7 +740,7 @@ export function Status() {
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h3 className="font-display text-base font-bold text-slate-900 sm:text-lg">{r.childFullName}</h3>
-                      <Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge>
+                      <Badge tone={r.category === 'BABY' ? 'purple' : r.category === 'OPEN' ? 'amber' : 'blue'}>{r.category}</Badge>
                     </div>
                     {/* Segmen kosong disembunyikan (domisili/IG bisa kosong
                         bila pendaftaran lama tidak mengisinya). */}

@@ -331,7 +331,7 @@ export function Verifikasi() {
                         <p className="truncate text-sm font-bold text-slate-900">{r.childFullName}</p>
                         <p className="truncate text-[11px] text-slate-500">{r.instagramHandle} · {r.domicile} · {formatDate(r.createdAt)}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge>
+                          <Badge tone={r.category === 'BABY' ? 'purple' : r.category === 'OPEN' ? 'amber' : 'blue'}>{r.category}</Badge>
                           {coupon && <Badge tone="amber">{coupon.couponCode}</Badge>}
                           <span className="text-[11px] font-semibold text-slate-600">{rupiah(r.finalAmount)}</span>
                           {frameBadge && <span title={frameJob?.message}><Badge tone={frameBadge.tone}>{frameBadge.label}</Badge></span>}
@@ -371,7 +371,7 @@ export function Verifikasi() {
                             : <span className="flex h-12 w-10 items-center justify-center rounded-xl bg-brand-50 font-display text-base font-bold text-brand-700">{r.childFullName.charAt(0)}</span>}
                         </td>
                         <td className="py-2"><p className="font-semibold text-slate-800">{r.childFullName}</p><p className="text-xs text-slate-500">{r.instagramHandle} · {r.domicile}</p>{frameBadge && <p className="mt-1"><span title={frameJob?.message}><Badge tone={frameBadge.tone}>{frameBadge.label}</Badge></span></p>}</td>
-                        <td><Badge tone={r.category === 'BABY' ? 'purple' : 'blue'}>{r.category}</Badge></td>
+                        <td><Badge tone={r.category === 'BABY' ? 'purple' : r.category === 'OPEN' ? 'amber' : 'blue'}>{r.category}</Badge></td>
                         <td className="text-xs text-slate-600">{pkg?.packageName ?? '-'}<br /><span className="text-slate-500">{r.photos.length} foto · {r.intakeSource === 'ADMIN_MANUAL' ? 'Manual' : 'Portal'}</span></td>
                         <td className="font-semibold text-slate-700">{rupiah(r.finalAmount)}</td>
                         <td>{coupon ? <Badge tone="amber">{coupon.couponCode}</Badge> : <span className="text-slate-300">-</span>}</td>

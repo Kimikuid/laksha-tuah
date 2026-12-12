@@ -5,8 +5,9 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTi
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { autoGenerateJobBadge, posterJobKey } from '../../lib/autoGenerate'
-import { certificateLabel, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
+import { categoryLabel, certificateLabel, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
 import { eventApprovedCount } from './Dashboard'
+import { PenjurianFunnel } from './PenjurianFunnel'
 import type { Category, Prize, Registration, TrophyType, Winner } from '../../types'
 
 interface Slot {
@@ -148,7 +149,7 @@ export function Penjurian() {
       setiap hadiah utama dibuka untuk Baby dan Kids. Bila daftar hadiah
       belum termuat, dipakai daftar baku SOP sebagai cadangan tampilan. */
   const mainSlots: Slot[] = mainPrizes(eventId, state.prizes).flatMap((p) => (['BABY', 'KIDS'] as Category[]).map((c) => ({
-    id: `main-${p.id > 0 ? p.id : p.title}-${c}`, label: `${p.title} · ${c}`, title: p.title, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
+    id: `main-${p.id > 0 ? p.id : p.title}-${c}`, label: `${p.title} · ${categoryLabel(c)}`, title: p.title, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
   })))
   const luckySlots: Slot[] = currentEvent?.isGiveawayActive === false ? [] : luckyLabels.map((label, i) => ({
     id: `lucky-${i}`, label, title: label, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: 0, trophy: '1_LEG' as const,
@@ -422,6 +423,8 @@ export function Penjurian() {
         </div>
       </Card>
 
+      {currentEvent && <PenjurianFunnel key={eventId} event={currentEvent} approved={approved} />}
+
       <Card dense>
         <SectionTitle dense title="Tambah Pemenang Predikat Baru" subtitle="Predikat bebas — ketik gelar baru apa pun, misalnya Juara Favorit Juri atau Best Kostum, lalu tautkan ke hadiah dari Daftar Hadiah" />
         {approved.length === 0 ? (
@@ -432,7 +435,7 @@ export function Penjurian() {
               <Select label="Peserta *" value={customRegId} onChange={(e) => { setCustomRegId(e.target.value); setCustomPhotoId('') }}>
                 <option value="">Pilih peserta…</option>
                 {[...approved].sort((a, b) => (a.participantNumber ?? 0) - (b.participantNumber ?? 0)).map((r) => (
-                  <option key={r.id} value={r.id}>#{padNumber(r.participantNumber ?? 0)} — {r.childFullName} ({r.category === 'BABY' ? 'Baby' : 'Kids'})</option>
+                  <option key={r.id} value={r.id}>#{padNumber(r.participantNumber ?? 0)} — {r.childFullName} ({categoryLabel(r.category)})</option>
                 ))}
               </Select>
               <Select label="Hadiah" value={customPrizeId} onChange={(e) => setCustomPrizeId(e.target.value === '' ? '' : Number(e.target.value))}>
@@ -527,7 +530,7 @@ export function Penjurian() {
                         <span aria-hidden="true" className="text-slate-300">•</span>
                         <span>#{padNumber(reg?.participantNumber ?? 0)}</span>
                         <span aria-hidden="true" className="text-slate-300">•</span>
-                        <span>{w.categoryScope === 'ALL' ? 'Semua kategori' : w.categoryScope === 'BABY' ? 'Baby' : 'Kids'}</span>
+                        <span>{categoryLabel(w.categoryScope)}</span>
                         {posterBadge && <span title={posterJob?.message}><Badge tone={posterBadge.tone}>{posterBadge.label}</Badge></span>}
                       </p>
                       {detailSegments.length > 0 && (

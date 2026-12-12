@@ -326,10 +326,11 @@ export function Daftar() {
   )
   const today = new Date()
   const maxBirth = today.toISOString().slice(0, 10)
-  // Batas tanggal lahir paling awal mengikuti batas usia event (baku 156
-  // bulan = 13 tahun) — date-picker tidak lagi mengizinkan usia 13–14 tahun.
+  // Tanggal lahir lama tetap bisa dipilih supaya pendaftar 14+ melihat
+  // pesan jelas kategori Open belum dibuka (bukan mentok diam-diam di
+  // date-picker).
   const minBirthDate = new Date(today)
-  minBirthDate.setMonth(minBirthDate.getMonth() - (event?.kidsMaxMonths ?? 156))
+  minBirthDate.setFullYear(minBirthDate.getFullYear() - 100)
   const minBirth = minBirthDate.toISOString().slice(0, 10)
   // M20: klasifikasi usia memakai tanggal BUKA event (bukan hari ini) —
   // sama seperti server (eligible 0–13 tahun dari openDate).
@@ -542,7 +543,8 @@ export function Daftar() {
         const waCheck = validateWaNumber(whatsapp)
         if (!waCheck.ok) errs.whatsapp = waCheck.message ?? 'Nomor WhatsApp tidak valid.'
       }
-      if (age && !age.eligible) errs.birthDate = 'Usia di luar rentang lomba (0–13 tahun).'
+      if (age && !age.eligible && age.category === 'OPEN') errs.birthDate = 'Kategori Open (14+) belum dibuka untuk event ini. Pantau pengumuman panitia untuk pembukaannya.'
+      else if (age && !age.eligible) errs.birthDate = 'Usia di luar rentang lomba (0–13 tahun).'
       if (isTwin && !twinName.trim()) errs.twinName = 'Nama anak kembar kedua wajib diisi.'
       else if (isTwin && twinName.trim().toLowerCase() === childName.trim().toLowerCase()) errs.twinName = 'Nama anak kembar kedua harus berbeda dari nama pertama.'
       if (effectiveCooldown.blocked) errs.cooldown = effectiveCooldown.message ?? 'Pendaftaran diblokir.'
@@ -981,8 +983,9 @@ export function Daftar() {
               </div>
               {age && (
                 <div className={`mt-2.5 flex flex-wrap items-center gap-2 rounded-lg px-2.5 py-2 text-[11px] ${age.eligible ? 'bg-brand-50 text-brand-900' : 'bg-rose-50 text-rose-800'}`}>
-                  <Badge tone={age.eligible ? 'purple' : 'red'}>{age.category}</Badge>
+                  <Badge tone={age.eligible ? 'purple' : 'red'}>{age.category === 'OPEN' && !age.eligible ? <s>Open</s> : age.category === 'BABY' ? 'Baby' : age.category === 'KIDS' ? 'Kids' : 'Open'}</Badge>
                   <span>Usia: <strong>{age.ageDisplay}</strong></span>
+                  {age.category === 'OPEN' && !age.eligible && <span className="chip bg-slate-200 text-slate-600">Segera Hadir</span>}
                   {isTwin && <span className="break-words">· Kembar — 1 entri, kategori sama untuk keduanya</span>}
                 </div>
               )}

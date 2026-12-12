@@ -232,7 +232,7 @@ export function AsetPeserta() {
                   <div className="flex items-center gap-3">
                     <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-100 font-display text-lg font-bold text-brand-700">{padNumber(reg.participantNumber ?? 0)}</div>
                     <div>
-                      <p className="font-semibold text-slate-800">{reg.childFullName} <Badge tone={reg.category === 'BABY' ? 'purple' : 'blue'}>{reg.category}</Badge></p>
+                      <p className="font-semibold text-slate-800">{reg.childFullName} <Badge tone={reg.category === 'BABY' ? 'purple' : reg.category === 'OPEN' ? 'amber' : 'blue'}>{reg.category}</Badge></p>
                       <p className="text-xs text-slate-400">{reg.instagramHandle} · {reg.photos.length} foto · {reg.ageDisplay}</p>
                     </div>
                   </div>

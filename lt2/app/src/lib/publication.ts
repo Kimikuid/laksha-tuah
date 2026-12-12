@@ -168,7 +168,7 @@ export const getSopPosters = (event: ContestEvent, prizes: Prize[] = []): SopPos
  */
 export const buildParticipantCaption = (reg: Registration, event: ContestEvent): string => {
   const firstName = reg.childFullName.trim().split(/\s+/)[0] ?? reg.childFullName
-  const categoryLabel = reg.category === 'BABY' ? 'BABY (0–2,5 Th)' : 'KIDS (2,6–13 Th)'
+  const categoryLabel = reg.category === 'BABY' ? 'BABY (0–2,5 Th)' : reg.category === 'OPEN' ? 'OPEN (14+ Th)' : 'KIDS (2,6–13 Th)'
   return [
     `✨ LAKSHA TUAH PHOTO CONTEST — EVENT KE-${event.eventNumber} ✨`,
     `Tema: ${event.theme.toUpperCase()}`,

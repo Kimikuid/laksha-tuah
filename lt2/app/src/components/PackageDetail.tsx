@@ -140,7 +140,7 @@ export function PackageDetailModal({
             <div className="min-w-0 flex-1">
               <p className="font-display text-base font-bold leading-snug text-slate-900">{pkg.packageName}</p>
               <p className="mt-1 break-words text-xs leading-relaxed text-slate-500">
-                Berlaku untuk kategori Baby &amp; Kids · 1 pendaftar = 1 nomor peserta · sepasang anak kembar dihitung satu entri
+                Berlaku untuk kategori peserta event ini · 1 pendaftar = 1 nomor peserta · sepasang anak kembar dihitung satu entri
               </p>
             </div>
           </div>

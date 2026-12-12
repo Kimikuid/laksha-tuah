@@ -114,7 +114,7 @@ export function Histori() {
                       <td className="py-3 font-semibold text-slate-800">{name}</td>
                       <td>{regs.length}x</td>
                       <td className="text-xs text-slate-500">{regs.map((r) => `E${state.events.find((e) => e.id === r.eventId)?.eventNumber ?? r.eventId}`).join(', ')}</td>
-                      <td><Badge tone={regs[0]?.category === 'BABY' ? 'purple' : 'blue'}>{regs[0]?.category}</Badge></td>
+                      <td><Badge tone={regs[0]?.category === 'BABY' ? 'purple' : regs[0]?.category === 'OPEN' ? 'amber' : 'blue'}>{regs[0]?.category}</Badge></td>
                       <td><Badge tone={regs.some((r) => isApprovedStatus(r.status)) ? 'green' : 'amber'}>{regs.some((r) => isApprovedStatus(r.status)) ? 'Pernah lolos' : 'Baru'}</Badge></td>
                     </tr>
                   )

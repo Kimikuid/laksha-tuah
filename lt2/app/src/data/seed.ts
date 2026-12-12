@@ -325,6 +325,7 @@ export const createSeedState = (): AppState => {
     notifications: [],
     homeSlides: makeHomeSlides(1),
     specialOffers: [],
+    judgingMarks: [],
     faqItems: seedFaqs,
     faqs: seedFaqs,
     testimonials: [],
