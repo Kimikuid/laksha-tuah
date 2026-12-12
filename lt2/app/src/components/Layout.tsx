@@ -121,7 +121,9 @@ export function RoleSwitch({ current, sessionRole, onNavigate, compact = false, 
   return (
     <div>
       <p className={`px-1 ${compact ? 'pb-1' : 'pb-1.5'} text-[11px] font-semibold text-[var(--dim)]`}>Pindah ruang</p>
-      <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-alt)] p-1" role="tablist" aria-label="Pindah ruang">
+      {/* Kolom mengikuti jumlah opsi: Admin hanya 2 ruang, grid-cols-3
+          tetap menyisakan slot ketiga kosong (ompong). */}
+      <div className={`grid ${options.length === 3 ? 'grid-cols-3' : 'grid-cols-2'} gap-1 rounded-xl bg-[var(--surface-alt)] p-1`} role="tablist" aria-label="Pindah ruang">
         {options.map((o) => {
           const active = current === o.role
           return (
@@ -512,7 +514,11 @@ export function Layout({ children }: { children: ReactNode }) {
             {navGroups(overflowNav).map((group) => (
               <div key={group.label ?? 'utama'}>
                 {group.label && <p className="px-1 pb-1 pt-2 text-[10px] font-semibold text-[var(--dim)]">{group.label}</p>}
-                <div className={`${group.label ? '' : 'mt-1.5'} grid grid-cols-4 gap-1`}>
+                {/* Rapat tanpa slot kosong (user 2026-12-12: jangan ompong):
+                    tile flex basis seperempat baris + grow, jadi baris
+                    terakhir grup yang tidak penuh (1/2/3 menu) melebar
+                    mengisi seluruh lebar — tidak ada celah kosong. */}
+                <div className={`${group.label ? '' : 'mt-1.5'} flex flex-wrap gap-1`}>
               {group.items.map((item) => {
                 const isActive = location.pathname.startsWith(item.to)
                 const badgeCount = attentionCount(item.to)
@@ -521,7 +527,7 @@ export function Layout({ children }: { children: ReactNode }) {
                     key={item.to}
                     to={item.to}
                     onClick={() => setSheetOpen(false)}
-                    className={`app-press relative flex flex-col items-center gap-0.5 rounded-xl border px-1 py-1.5 text-center transition-all duration-200 ${isActive ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-[var(--line)] bg-white text-slate-600 hover:border-brand-200'}`}
+                    className={`app-press relative flex min-w-0 grow basis-[calc(25%-3px)] flex-col items-center gap-0.5 rounded-xl border px-1 py-1.5 text-center transition-all duration-200 ${isActive ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-[var(--line)] bg-white text-slate-600 hover:border-brand-200'}`}
                   >
                     <span className={`rounded-lg flex h-7 w-7 items-center justify-center transition-colors duration-200 [&_svg]:h-[16px] [&_svg]:w-[16px] ${isActive ? 'bg-brand-700 text-white' : 'bg-brand-50 text-brand-600'}`}>{item.icon}</span>
                     <span className="max-w-full truncate text-[10px] font-semibold leading-tight">{shortLabel[item.label] ?? item.label}</span>

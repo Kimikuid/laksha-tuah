@@ -6292,6 +6292,20 @@ test('Layout: lembar Lainnya saat masuk menampilkan blok sesi + Keluar', () => {
   reset2()
 })
 
+test('Layout: lembar Lainnya rapat tanpa slot kosong (tile melebar mengisi baris)', () => {
+  // User 2026-12-12: menu Lainnya harus selalu rapat, tidak ada ruang
+  // kosong ompong. Grid 4 kolom tetap menyisakan slot kosong di baris
+  // terakhir grup (mis. grup 2 menu = separuh baris kosong); tile flex
+  // dengan basis seperempat baris + grow melebar mengisi sisa baris.
+  const src = readSrc('src/components/Layout.tsx')
+  assert.ok(src.includes('flex flex-wrap gap-1'), 'wadah tile lembar harus flex flex-wrap')
+  assert.ok(src.includes('grow basis-[calc(25%-3px)]'), 'tile lembar harus grow dengan basis seperempat baris')
+  assert.equal(src.includes('grid grid-cols-4'), false, 'grid 4 kolom tetap menyisakan slot ompong di lembar')
+  // Pemindah ruang Admin hanya 2 opsi: kolom mengikuti jumlah opsi,
+  // bukan grid-cols-3 tetap yang menyisakan slot ketiga kosong.
+  assert.ok(src.includes("options.length === 3 ? 'grid-cols-3' : 'grid-cols-2'"), 'kolom RoleSwitch harus mengikuti jumlah opsi')
+})
+
 console.log('\n=== 12. KONTROL OWNER (agen owner, 2026-12-03) ===')
 
 const renderOwner = (Component: () => ReactElement, path: string) => {
@@ -7453,7 +7467,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v49'), 'CACHE sw.js belum naik ke v49')
+  assert.ok(sw.includes('laksha-tuah-v50'), 'CACHE sw.js belum naik ke v50')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10020,7 +10034,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v49'), 'CACHE sw.js belum naik ke v49')
+  assert.ok(sw.includes('laksha-tuah-v50'), 'CACHE sw.js belum naik ke v50')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
