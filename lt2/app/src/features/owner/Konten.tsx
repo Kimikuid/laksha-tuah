@@ -421,13 +421,13 @@ export function Konten() {
         />
         <div className="space-y-1.5">
           {faqs.map((f, i) => (
-            <div key={f.id} className="flex flex-wrap items-start gap-2 rounded-xl border border-[var(--line)] p-2.5">
+            <div key={f.id} className="flex flex-col gap-2 rounded-xl border border-[var(--line)] p-2.5 sm:flex-row sm:items-start">
               <div className="min-w-0 flex-1">
                 <p className="break-words text-sm font-bold text-slate-900">{f.question}</p>
                 <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">{f.answer}</p>
                 {!f.isActive && <Badge tone="slate">Disembunyikan</Badge>}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center justify-end gap-1.5 border-t border-[var(--line)] pt-2 sm:shrink-0 sm:border-t-0 sm:pt-0">
                 <button onClick={() => void run(f.id, () => moveFaqItem(f.id, 'UP'))} disabled={i === 0 || busyId === f.id} aria-label={`Naikkan FAQ ${f.question}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-40"><ArrowUp size={14} /></button>
                 <button onClick={() => void run(f.id, () => moveFaqItem(f.id, 'DOWN'))} disabled={i === faqs.length - 1 || busyId === f.id} aria-label={`Turunkan FAQ ${f.question}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-40"><ArrowDown size={14} /></button>
                 <Button size="sm" variant="ghost" onClick={() => openFaqForm(f)}>Edit</Button>

@@ -389,16 +389,16 @@ export function Layout({ children }: { children: ReactNode }) {
             </>
           ) : (
             <>
-              <div className="flex items-center gap-3">
-                <button className="app-press flex h-9 w-9 items-center justify-center rounded-xl bg-brand-50 text-brand-600 transition hover:bg-brand-100 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Buka menu"><Menu size={22} /></button>
-                <div>
-                  <p className="text-[11px] font-medium text-[var(--dim)]">Laksha Tuah Studio</p>
-                  <h1 className="font-display text-base font-bold text-slate-900 md:text-lg">{activeLabel}</h1>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <button className="app-press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 transition hover:bg-brand-100 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Buka menu"><Menu size={22} /></button>
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-medium text-[var(--dim)]">Laksha Tuah Studio</p>
+                  <h1 className="truncate whitespace-nowrap font-display text-[15px] font-bold text-slate-900 md:text-lg">{activeLabel}</h1>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <div className="relative">
-                  <button onClick={() => setEventMenu(!eventMenu)} aria-expanded={eventMenu} aria-haspopup="listbox" aria-label={`Event aktif: Event Ke-${openEvent?.eventNumber ?? '-'} — ganti event`} className="app-press flex max-w-[10.5rem] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-100 sm:max-w-none">
+                  <button onClick={() => setEventMenu(!eventMenu)} aria-expanded={eventMenu} aria-haspopup="listbox" aria-label={`Event aktif: Event Ke-${openEvent?.eventNumber ?? '-'} — ganti event`} className="app-press flex max-w-[8.75rem] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-100 sm:max-w-none">
                     <span className="truncate">Event Ke-{openEvent?.eventNumber ?? '-'}</span>
                     <ChevronDown size={14} className={`shrink-0 text-brand-700 transition-transform duration-300 ${eventMenu ? 'rotate-180' : ''}`} />
                   </button>
@@ -503,16 +503,16 @@ export function Layout({ children }: { children: ReactNode }) {
       {sheetOpen && (
         <div className="fixed inset-0 z-40 lg:hidden print:hidden" role="dialog" aria-modal="true" aria-label="Menu lainnya">
           <div className="animate-fade absolute inset-0 bg-brand-900/50" onClick={() => setSheetOpen(false)} />
-          <div className="animate-sheet absolute inset-x-0 bottom-0 max-h-[100dvh] overflow-y-auto rounded-t-3xl bg-white px-4 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-2">
+          <div className="animate-sheet absolute inset-x-0 bottom-0 max-h-[100dvh] overflow-y-auto rounded-t-3xl bg-white px-3 pb-[calc(env(safe-area-inset-bottom,0px)+0.5rem)] pt-1.5">
             <div className="mx-auto h-1 w-10 rounded-full bg-slate-200" aria-hidden="true" />
-            <div className="mt-2 flex items-center justify-between">
+            <div className="mt-1 flex items-center justify-between">
               <p className="font-display text-sm font-bold text-slate-900">Menu {roleLabel[role]}</p>
               <button onClick={() => setSheetOpen(false)} aria-label="Tutup menu lainnya" className="app-press flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-500 transition hover:bg-brand-50 hover:text-brand-700"><X size={16} /></button>
             </div>
             {navGroups(overflowNav).map((group) => (
               <div key={group.label ?? 'utama'}>
-                {group.label && <p className="px-1 pb-1.5 pt-3 text-[11px] font-semibold text-[var(--dim)]">{group.label}</p>}
-                <div className={`${group.label ? '' : 'mt-2.5'} grid grid-cols-3 gap-1.5`}>
+                {group.label && <p className="px-1 pb-1 pt-2 text-[10px] font-semibold text-[var(--dim)]">{group.label}</p>}
+                <div className={`${group.label ? '' : 'mt-1.5'} grid grid-cols-4 gap-1`}>
               {group.items.map((item) => {
                 const isActive = location.pathname.startsWith(item.to)
                 const badgeCount = attentionCount(item.to)
@@ -521,18 +521,18 @@ export function Layout({ children }: { children: ReactNode }) {
                     key={item.to}
                     to={item.to}
                     onClick={() => setSheetOpen(false)}
-                    className={`app-press relative flex flex-col items-center gap-1 rounded-2xl border px-1.5 py-2 text-center transition-all duration-200 ${isActive ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-[var(--line)] bg-white text-slate-600 hover:border-brand-200'}`}
+                    className={`app-press relative flex flex-col items-center gap-0.5 rounded-xl border px-1 py-1.5 text-center transition-all duration-200 ${isActive ? 'border-brand-200 bg-brand-50 text-brand-700' : 'border-[var(--line)] bg-white text-slate-600 hover:border-brand-200'}`}
                   >
-                    <span className={`rounded-lg flex h-8 w-8 items-center justify-center transition-colors duration-200 ${isActive ? 'bg-brand-700 text-white' : 'bg-brand-50 text-brand-600'}`}>{item.icon}</span>
-                    <span className="text-[11px] font-semibold leading-tight">{shortLabel[item.label] ?? item.label}</span>
-                    <NavBadge count={badgeCount} className="absolute right-2 top-2" />
+                    <span className={`rounded-lg flex h-7 w-7 items-center justify-center transition-colors duration-200 [&_svg]:h-[16px] [&_svg]:w-[16px] ${isActive ? 'bg-brand-700 text-white' : 'bg-brand-50 text-brand-600'}`}>{item.icon}</span>
+                    <span className="max-w-full truncate text-[10px] font-semibold leading-tight">{shortLabel[item.label] ?? item.label}</span>
+                    <NavBadge count={badgeCount} className="absolute right-1 top-1" />
                   </NavLink>
                 )
               })}
                 </div>
               </div>
             ))}
-            <div className="mt-3">
+            <div className="mt-2">
               {renderSessionBlock(true, true)}
             </div>
           </div>

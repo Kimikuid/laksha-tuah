@@ -184,12 +184,16 @@ export function Kupon() {
           <EmptyState icon={<Ticket size={26} />} title="Belum ada kupon" description="Buat kupon Golden Ticket atau Voucher Potongan pertama Anda dengan tombol Buat Kupon. Kupon dari undian juga akan muncul di sini." />
         ) : (
           <div className="space-y-2">
+            {/* HP: kartu bertumpuk — teks lebar penuh, tombol aksi baris
+                sendiri di bawah. Sebaris hanya di >=sm; sebaris di HP
+                membuat teks terjepit kolom sempit dan kata patah. */}
             {coupons.map((c) => (
-              <div key={c.id} className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--line)] p-3">
-                <span className="icon-tile bg-gold-100 text-gold-700"><Ticket size={17} /></span>
+              <div key={c.id} className="flex flex-col gap-2.5 rounded-xl border border-[var(--line)] p-3 sm:flex-row sm:items-center">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <span className="icon-tile shrink-0 bg-gold-100 text-gold-700"><Ticket size={17} /></span>
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-display text-sm font-extrabold tracking-wide text-slate-900">{c.couponCode}</span>
+                    <span className="whitespace-nowrap font-display text-sm font-extrabold tracking-wide text-slate-900">{c.couponCode}</span>
                     <Badge tone={c.kind === 'LEGACY' ? 'slate' : 'amber'}>{kindLabel(c)}</Badge>
                     <Badge tone={STATUS_TONE[c.displayStatus] ?? 'slate'}>{STATUS_LABEL[c.displayStatus] ?? c.displayStatus}</Badge>
                   </p>
@@ -201,7 +205,8 @@ export function Kupon() {
                     {c.displayStatus === 'LOCKED' && c.lockedAt ? ` · Dikunci sejak ${formatDate(c.lockedAt)}` : ''}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5">
+                </div>
+                <div className="flex items-center justify-end gap-1.5 border-t border-[var(--line)] pt-2 sm:shrink-0 sm:border-t-0 sm:pt-0">
                   {/* OM-32: tombol pelepas kunci kupon yang terkunci. */}
                   {c.displayStatus === 'LOCKED' && (
                     <button

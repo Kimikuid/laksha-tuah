@@ -7453,7 +7453,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v48'), 'CACHE sw.js belum naik ke v46')
+  assert.ok(sw.includes('laksha-tuah-v49'), 'CACHE sw.js belum naik ke v49')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10020,7 +10020,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v48'), 'CACHE sw.js belum naik ke v46')
+  assert.ok(sw.includes('laksha-tuah-v49'), 'CACHE sw.js belum naik ke v49')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10462,6 +10462,12 @@ test('kupon: kupon server (eventCoupons) tampil di halaman Kupon & Voucher', asy
     assert.ok(text.includes('HEMATUJI'), 'kupon voucher server harus tampil di daftar')
     assert.ok(text.includes('GTUJI'), 'kupon Golden Ticket server harus tampil di daftar')
     assert.equal(text.includes('Belum ada kupon'), false, 'keadaan kosong tidak boleh tampil bila kupon server ada')
+    // Regresi HP 2026-12-12: kartu kupon sebaris dengan tombol aksi membuat
+    // teks terjepit kolom sempit (kata patah). Kartu harus bertumpuk di HP
+    // (flex-col) dan baru sebaris di layar >=sm; aksi baris sendiri di bawah.
+    const html = JSON.stringify(r.toJSON())
+    assert.ok(html.includes('flex-col gap-2.5 rounded-xl border'), 'kartu kupon harus bertumpuk (flex-col) di HP')
+    assert.ok(html.includes('sm:flex-row sm:items-center'), 'kartu kupon sebaris hanya di layar >=sm')
   } finally {
     if (r) act(() => { r.unmount() })
     resetDemo()

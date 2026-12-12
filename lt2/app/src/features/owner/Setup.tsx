@@ -209,7 +209,7 @@ export function Setup() {
               <div className="space-y-2">
                 <p className="label">Atur password staf di sini (tanpa pindah menu)</p>
                 {passwordless.map((u) => (
-                  <div key={u.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] p-2.5">
+                  <div key={u.id} className="flex flex-col gap-2 rounded-xl border border-[var(--line)] p-2.5 sm:flex-row sm:flex-wrap sm:items-center">
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-[13px] font-bold text-slate-800">{u.name}</p>
                       <p className="break-all text-[11px] text-slate-400">{u.email} · {u.role === 'OWNER' ? 'Owner' : 'Admin'}</p>
@@ -220,7 +220,7 @@ export function Setup() {
                       placeholder="Kata sandi baru (min. 8 karakter)"
                       value={pwByUser[u.id] ?? ''}
                       onChange={(e) => setPwByUser((m) => ({ ...m, [u.id]: e.target.value }))}
-                      className="w-56"
+                      className="w-full sm:w-56"
                       autoComplete="new-password"
                     />
                     <Button size="sm" onClick={() => void setPasswordFor(u.id)} disabled={pwBusyId === u.id || (pwByUser[u.id] ?? '').trim().length < 8}>

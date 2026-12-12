@@ -109,8 +109,9 @@ export function Pengumuman() {
         ) : (
           <div className="space-y-2">
             {rows.map((a) => (
-              <div key={a.id} className="flex flex-wrap items-start gap-2.5 rounded-xl border border-[var(--line)] p-3">
-                <span className={`icon-tile ${a.kind === 'URGENT' ? 'bg-brand-700 text-white' : 'bg-gold-100 text-gold-700'}`}><Megaphone size={16} /></span>
+              <div key={a.id} className="flex flex-col gap-2.5 rounded-xl border border-[var(--line)] p-3 sm:flex-row sm:items-start">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <span className={`icon-tile shrink-0  ${a.kind === 'URGENT' ? 'bg-brand-700 text-white' : 'bg-gold-100 text-gold-700'}`}><Megaphone size={16} /></span>
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-1.5">
                     <span className="break-words text-sm font-bold text-slate-900">{a.title}</span>
@@ -120,7 +121,8 @@ export function Pengumuman() {
                   <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">{a.body}</p>
                   <p className="mt-0.5 text-[11px] text-slate-400">Tampil {formatDate(a.startsAt)}{a.endsAt ? ` – ${formatDate(a.endsAt)}` : ' – tanpa batas akhir'}</p>
                 </div>
-                <div className="flex items-center gap-1.5">
+                </div>
+                <div className="flex items-center justify-end gap-1.5 border-t border-[var(--line)] pt-2 sm:shrink-0 sm:border-t-0 sm:pt-0">
                   <button onClick={() => openEdit(a)} aria-label={`Edit pengumuman ${a.title}`} className="app-press flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--line)] text-slate-500 transition hover:border-brand-300 hover:text-brand-700">
                     <Pencil size={14} />
                   </button>

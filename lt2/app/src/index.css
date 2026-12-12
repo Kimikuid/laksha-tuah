@@ -348,6 +348,7 @@ button { touch-action: manipulation; }
   .chip {
     display: inline-flex;
     align-items: center;
+    white-space: nowrap;
     gap: 0.25rem;
     border-radius: 999px;
     padding: 0.25rem 0.625rem;

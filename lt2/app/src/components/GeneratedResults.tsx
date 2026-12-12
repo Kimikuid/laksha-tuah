@@ -157,11 +157,14 @@ export function GeneratedResults({ designs, registrations, emptyText, canEdit, o
                 {group.designs.map((design) => {
                   const designSuffix = designBadgeLabel(design.templateType, design.designId, design.designLabel)
                   return (
-                    <div key={design.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 p-3">
+                    <div key={design.id} className="flex flex-col gap-2 rounded-xl border border-slate-100 p-3 sm:flex-row sm:flex-wrap sm:items-center">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
                       <GeneratedThumb pngKey={design.pngKey} alt={`Hasil generate — ${design.title}`} />
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800">
+                      <span className="min-w-0 flex-1 text-sm font-medium text-slate-800">
                         {design.title} <Badge tone="slate">{TEMPLATE_LABELS[design.templateType]}{designSuffix ? ` — ${designSuffix}` : ''}</Badge>
                       </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-100 pt-2 sm:border-t-0 sm:pt-0">
                       <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
                         PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
                       </Badge>
@@ -172,6 +175,7 @@ export function GeneratedResults({ designs, registrations, emptyText, canEdit, o
                       <Button size="sm" variant="ghost" onClick={() => onDownloadPng(design)}><Download size={14} /> PNG</Button>
                       {design.psdKey && <Button size="sm" variant="ghost" onClick={() => onDownloadPsd(design)}><Download size={14} /> PSD</Button>}
                       <Button size="sm" variant="ghost" aria-label={`Hapus ${design.title}`} onClick={() => onDelete(design)}><Trash2 size={14} /></Button>
+                      </div>
                     </div>
                   )
                 })}

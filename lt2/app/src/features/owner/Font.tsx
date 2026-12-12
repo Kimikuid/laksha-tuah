@@ -206,7 +206,7 @@ export const Font = () => {
               const isBuiltin = font.source === 'builtin'
               return (
                 <li key={font.family} className="flex flex-wrap items-center gap-3 py-3">
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 basis-52">
                     <p className="truncate text-sm font-semibold text-slate-800" style={{ fontFamily: `'${font.family}', sans-serif` }}>
                       {font.family}
                       {font.variable && <Badge tone="purple">Variabel</Badge>}
