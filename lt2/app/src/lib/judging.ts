@@ -148,3 +148,80 @@ export const judgingFocusProgress = (
   const p = judgingRoundProgress(photos, marks, round)
   return { decided: p.advanced + p.eliminated, total: p.pool, remaining: p.alive }
 }
+
+/** Ambang geser Mode Fokus (px): kanan = Lolos, kiri = Gugur. */
+export const JUDGING_SWIPE_THRESHOLD = 90
+export const judgingSwipeDecision = (
+  dx: number,
+  threshold = JUDGING_SWIPE_THRESHOLD,
+): 'advance' | 'eliminate' | null => {
+  if (dx >= threshold) return 'advance'
+  if (dx <= -threshold) return 'eliminate'
+  return null
+}
+
+export type JudgingGridFilter = 'all' | 'pending' | 'advanced' | 'eliminated' | 'candidate'
+
+/** Filter cepat grid funnel per keadaan foto di babak yang dilihat. */
+export const judgingGridFilter = <T extends JudgingPhotoRef>(
+  photos: T[],
+  marks: JudgingMark[],
+  round: number,
+  filter: JudgingGridFilter,
+  candidateIds: Set<string>,
+): T[] => {
+  if (filter === 'all') return photos
+  if (filter === 'candidate') return photos.filter((p) => candidateIds.has(p.photoId))
+  const byPhoto = new Map(marks.map((m) => [m.photoId, m]))
+  const want: JudgingPhotoState = filter === 'pending' ? 'alive' : filter
+  return photos.filter((p) => judgingPhotoState(byPhoto.get(p.photoId), round) === want)
+}
+
+/** Info membantu keputusan: foto ke-berapa milik peserta ini di pool
+ *  babak, dan berapa foto saudaranya yang sudah lolos dari babak ini
+ *  (peringatan dini sebelum batas lunak foto ketiga). */
+export const judgingParticipantPhotoInfo = (
+  photos: JudgingPhotoRef[],
+  marks: JudgingMark[],
+  round: number,
+  photoId: string,
+): { index: number; total: number; advancedSiblings: number } => {
+  const pool = judgingRoundPool(photos, marks, round)
+  const self = pool.find((p) => p.photoId === photoId)
+  if (!self) return { index: 0, total: 0, advancedSiblings: 0 }
+  const siblings = pool.filter((p) => p.registrationId === self.registrationId)
+  return {
+    index: siblings.findIndex((p) => p.photoId === photoId) + 1,
+    total: siblings.length,
+    advancedSiblings: judgingAdvancedCount(photos, marks, round, self.registrationId),
+  }
+}
+
+/** Tumpukan urungkan bertingkat, dibatasi supaya sesi panjang tidak
+ *  menumpuk tanpa akhir. */
+export const JUDGING_UNDO_LIMIT = 30
+export const judgingUndoPush = <T,>(stack: T[], entry: T, limit = JUDGING_UNDO_LIMIT): T[] =>
+  [...stack, entry].slice(-limit)
+export const judgingUndoPop = <T,>(stack: T[]): { entry: T | undefined; stack: T[] } => ({
+  entry: stack[stack.length - 1],
+  stack: stack.slice(0, -1),
+})
+
+export interface JudgingPredicateSlot {
+  prizeId: number
+  title: string
+  category: Category
+}
+
+/** Slot predikat utama yang masih kosong untuk satu kategori: hadiah
+ *  utama yang berlaku untuk kategori itu dan belum ada pemenangnya
+ *  (awardTitle sama + categoryScope kategori itu). */
+export const judgingEmptyPredicateSlots = (
+  prizes: { id: number; title: string; categoryScope: Category | 'ALL' }[],
+  winners: { awardTitle: string; categoryScope: Category | 'ALL' }[],
+  category: Category,
+): JudgingPredicateSlot[] =>
+  prizes
+    .filter((p) => p.categoryScope === 'ALL' || p.categoryScope === category)
+    .filter((p) => !winners.some((w) => w.awardTitle === p.title && w.categoryScope === category))
+    .map((p) => ({ prizeId: p.id, title: p.title, category }))

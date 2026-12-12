@@ -15,7 +15,7 @@ import { frameShareAvailability, frameShareFileName, frameShareText } from '../s
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../src/lib/participantCertificate'
 import { PRIVACY_SECTIONS, TERMS_SECTIONS, LEGAL_CONTACT_WA } from '../src/lib/legalContent'
 import { Privasi, Syarat } from '../src/features/public/Legal'
-import { judgingPhotoState, judgingRoundPool, judgingAdvancedCount, judgingNeedsSoftLimitWarning, judgingCurrentRound, judgingCandidates, judgingFocusQueue, judgingFocusNext, judgingFocusSkip, judgingFocusProgress } from '../src/lib/judging'
+import { judgingPhotoState, judgingRoundPool, judgingAdvancedCount, judgingNeedsSoftLimitWarning, judgingCurrentRound, judgingCandidates, judgingFocusQueue, judgingFocusNext, judgingFocusSkip, judgingFocusProgress, judgingSwipeDecision, judgingGridFilter, judgingParticipantPhotoInfo, judgingUndoPush, judgingUndoPop, judgingEmptyPredicateSlots } from '../src/lib/judging'
 import type { JudgingMark } from '../src/types'
 import type { SpecialOffer } from '../src/types'
 import { SpecialOfferBar, SpecialOfferCard, SpecialOfferPopup } from '../src/components/SpecialOfferCard'
@@ -386,6 +386,47 @@ test('mode fokus penjurian: antrean belum diputus, maju otomatis, lewati, selesa
   assert.deepEqual(judgingFocusProgress(photos, done, 1), { decided: 4, total: 4, remaining: 0 })
   // Babak 2: hanya yang lolos yang masuk antrean.
   assert.deepEqual(judgingFocusQueue(photos, done, 2).map((p) => p.photoId), ['p1', 'p3'])
+})
+
+test('penjurian intuitif: swipe, filter grid, info peserta, urungkan bertingkat, slot predikat kosong', () => {
+  // Swipe kanan cukup jauh = Lolos, kiri = Gugur, kecil = batal.
+  assert.equal(judgingSwipeDecision(120), 'advance')
+  assert.equal(judgingSwipeDecision(-120), 'eliminate')
+  assert.equal(judgingSwipeDecision(40), null)
+  assert.equal(judgingSwipeDecision(-89), null)
+  const photos = [
+    { photoId: 'p1', registrationId: 'r1' }, { photoId: 'p2', registrationId: 'r1' },
+    { photoId: 'p3', registrationId: 'r1' }, { photoId: 'p4', registrationId: 'r2' },
+  ]
+  const marks: JudgingMark[] = [
+    { id: 'm1', eventId: 1, category: 'BABY', photoId: 'p1', registrationId: 'r1', round: 2, eliminated: false, isCandidate: true },
+    { id: 'm2', eventId: 1, category: 'BABY', photoId: 'p2', registrationId: 'r1', round: 1, eliminated: true, isCandidate: false },
+  ]
+  const cand = new Set(['p1'])
+  assert.deepEqual(judgingGridFilter(photos, marks, 1, 'pending', cand).map((p) => p.photoId), ['p3', 'p4'])
+  assert.deepEqual(judgingGridFilter(photos, marks, 1, 'advanced', cand).map((p) => p.photoId), ['p1'])
+  assert.deepEqual(judgingGridFilter(photos, marks, 1, 'eliminated', cand).map((p) => p.photoId), ['p2'])
+  assert.deepEqual(judgingGridFilter(photos, marks, 1, 'candidate', cand).map((p) => p.photoId), ['p1'])
+  assert.deepEqual(judgingGridFilter(photos, marks, 1, 'all', cand).map((p) => p.photoId), ['p1', 'p2', 'p3', 'p4'])
+  // Info foto peserta: p3 foto ke-3 dari 3 milik r1 di babak 1, 1 saudaranya sudah lolos.
+  assert.deepEqual(judgingParticipantPhotoInfo(photos, marks, 1, 'p3'), { index: 3, total: 3, advancedSiblings: 1 })
+  // Urungkan bertingkat: tumpukan dibatasi, pop mengembalikan yang terakhir.
+  let stack: { photoId: string }[] = []
+  for (let i = 0; i < 30; i += 1) stack = judgingUndoPush(stack, { photoId: `x${i}` }, 20)
+  assert.equal(stack.length, 20)
+  const popped = judgingUndoPop(stack)
+  assert.equal(popped.entry?.photoId, 'x29')
+  assert.equal(popped.stack.length, 19)
+  assert.equal(judgingUndoPop([]).entry, undefined)
+  // Slot predikat kosong: hadiah utama per kategori yang belum ada pemenangnya.
+  const prizes = [
+    { id: 1, title: 'Best of the Best', categoryScope: 'ALL' as const },
+    { id: 2, title: 'Juara Umum', categoryScope: 'ALL' as const },
+    { id: 3, title: 'Khusus Baby', categoryScope: 'BABY' as const },
+  ]
+  const winners = [{ awardTitle: 'Best of the Best', categoryScope: 'BABY' as const }]
+  assert.deepEqual(judgingEmptyPredicateSlots(prizes, winners, 'BABY').map((s) => s.title), ['Juara Umum', 'Khusus Baby'])
+  assert.deepEqual(judgingEmptyPredicateSlots(prizes, winners, 'KIDS').map((s) => s.title), ['Best of the Best', 'Juara Umum'])
 })
 
 test('normalizeHandle membersihkan @, spasi, dan huruf besar', () => {
@@ -7524,7 +7565,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v52'), 'CACHE sw.js belum naik ke v52')
+  assert.ok(sw.includes('laksha-tuah-v53'), 'CACHE sw.js belum naik ke v53')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10091,7 +10132,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v52'), 'CACHE sw.js belum naik ke v52')
+  assert.ok(sw.includes('laksha-tuah-v53'), 'CACHE sw.js belum naik ke v53')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
