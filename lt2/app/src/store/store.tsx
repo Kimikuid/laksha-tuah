@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type {
   Announcement, AppState, AppUser, AuditEntry, AutoGenerateJob, CatalogPackage, ContestEvent, CostItem,
-  EventCoupon, EventPackage, EventTemplate, FaqItem, FulfillmentStatus, GeneratedDesign, JudgingMark,
+  EventCoupon, EventPackage, EventTemplate, FaqItem, FulfillmentStatus, GeneratedDesign, JudgingMark, PackageUpgrade,
   HomeConfig, HomeSlide, ParticipantNotification, PaymentMethod, PaymentMethodItem, Prize, Registration,
   RegistrationStatus, Role, SpecialOffer, StaffSession, StaffUser, Testimonial, TestimonialItem, TestimonialStatus, TestReport, Winner,
 } from '../types'
@@ -22,6 +22,7 @@ import { clearPhotoCache } from '../lib/gasPhoto'
 import { readAssetAuditLog } from '../lib/assetAudit'
 import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KEY, type SetupProgress, type SetupServerFacts } from '../lib/setupWizard'
 import type { BatchVerifyResult } from '../lib/batchVerify'
+import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, type UpgradeInfo } from '../lib/packageUpgrade'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
@@ -234,6 +235,8 @@ export interface StatusLookupResult {
   /** Bagikan frame: varian desain Frame Peserta event dari server
    *  ('' = bawaan maroon; id lain = desain unggahan Owner). */
   frameDesignId: string
+  /** Upgrade Paket: opsi + hitungan sisa + status pengajuan + kuota foto. */
+  upgrade: UpgradeInfo | null
   /** Tema + IG event + harga paket untuk panel info frame peserta. */
   eventTheme: string
   eventIgHandle: string
@@ -298,6 +301,14 @@ interface StoreValue {
    *  satu aktif per event ditegakkan server). */
   saveSpecialOffer: (offer: SpecialOffer) => Promise<ActionResult>
   saveJudgingMark: (mark: JudgingMark) => Promise<ActionResult>
+  /** Ajukan Upgrade Paket dari Cek Status (identitas WA; bukti transfer
+   *  sisa sudah diunggah — GAS: id baris foto, lokal: data URL). */
+  submitPackageUpgrade: (input: { registrationId: string; whatsappNumber: string; toPackageId: string; proofPhotoId: string; draftId: string; paymentMethodId?: string }) => Promise<ActionResult & { amountDue?: number }>
+  /** Putuskan pengajuan upgrade (staf ADMIN/OWNER). */
+  verifyPackageUpgrade: (upgradeId: string, decision: 'APPROVE' | 'REJECT', rejectionReason?: string) => Promise<ActionResult>
+  /** Tambah foto lomba sampai kuota paket sekarang (identitas WA;
+   *  GAS: id baris foto terunggah, lokal: data URL). */
+  addUpgradePhotos: (input: { registrationId: string; whatsappNumber: string; photoIds: string[]; draftId: string }) => Promise<ActionResult>
   /** Hapus Special Offer (Owner; server menolak bila sudah diklaim). */
   deleteSpecialOffer: (id: string) => Promise<ActionResult>
   approveRegistration: (id: string, approverId?: string) => ActionResult | Promise<ActionResult>
@@ -572,6 +583,7 @@ const loadState = (): AppState => {
           homeSlides: Array.isArray(parsed.homeSlides) ? parsed.homeSlides : [],
           specialOffers: Array.isArray(parsed.specialOffers) ? parsed.specialOffers : [],
           judgingMarks: Array.isArray(parsed.judgingMarks) ? parsed.judgingMarks : [],
+          packageUpgrades: Array.isArray(parsed.packageUpgrades) ? parsed.packageUpgrades : [],
           faqItems: Array.isArray(parsed.faqItems) ? parsed.faqItems : [],
           // Hotfix Beranda blank: `faqs` (yang dibaca Beranda live) tidak ada
           // di cache era ccab4ea (hanya `faqItems`); tanpa default ini
@@ -750,7 +762,7 @@ const toStatusLookupResult = (
   // event itu tidak ada di state lokal (hidrasi publik hanya memuat event
   // OPEN + yang sudah diumumkan; nomor dobel antar event jadi ambigu
   // bila judulnya hilang dan nomor jatuh ke 0).
-  serverEvent?: { title?: string; number?: number; frameDesignId?: string; theme?: string; igHandle?: string; packagePrice?: number },
+  serverEvent?: { title?: string; number?: number; frameDesignId?: string; theme?: string; igHandle?: string; packagePrice?: number; upgrade?: unknown },
 ): StatusLookupResult => {
   const event = s.events.find((e) => e.id === r.eventId)
   const regWinners = s.winners.filter((w) => w.registrationId === r.id)
@@ -809,6 +821,7 @@ const toStatusLookupResult = (
       .map((n) => ({ id: n.id, kind: 'status', title: 'Status pendaftaran', message: n.message, createdAt: n.createdAt })),
     // Bagikan frame: utamakan kiriman server; mode lokal dari template
     // event di state (designId pilihan Owner).
+    upgrade: normalizeUpgradeInfo(serverEvent?.upgrade) ?? localUpgradeInfo(s, r),
     frameDesignId: serverEvent?.frameDesignId
       ?? event?.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')?.layoutConfig?.designId
       ?? '',
@@ -2325,6 +2338,146 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     },
 
+    submitPackageUpgrade: async (input) => {
+      if (isGasEnabled()) {
+        try {
+          const res = await gas<{ amountDue?: number; message?: string }>('submitPackageUpgrade', {
+            registrationId: input.registrationId,
+            whatsappNumber: input.whatsappNumber,
+            toPackageId: input.toPackageId,
+            proofPhotoId: input.proofPhotoId,
+            draftId: input.draftId,
+            paymentMethodId: input.paymentMethodId ?? '',
+          })
+          return { ok: true, message: res.message ?? 'Pengajuan upgrade terkirim.', amountDue: res.amountDue }
+        } catch (e) {
+          return { ok: false, message: e instanceof Error ? e.message : 'Gagal mengajukan upgrade.' }
+        }
+      }
+      // Mode lokal: aturan sama seperti server.
+      const reg = state.registrations.find((r) => r.id === input.registrationId)
+      if (!reg) return { ok: false, message: 'Pendaftaran tidak ditemukan.' }
+      if (normalizeWa(reg.whatsappNumber) !== normalizeWa(input.whatsappNumber)) {
+        return { ok: false, message: 'Nomor WhatsApp tidak cocok dengan pendaftaran ini.' }
+      }
+      const info = localUpgradeInfo(state, reg)
+      if (!info.eligible) return { ok: false, message: info.reason }
+      const option = info.options.find((o) => o.id === input.toPackageId)
+      if (!option) return { ok: false, message: 'Upgrade hanya bisa ke paket yang lebih tinggi dari paket sekarang.' }
+      if (!input.proofPhotoId) return { ok: false, message: 'Bukti transfer sisa pembayaran wajib diunggah.' }
+      const method = info.paymentMethods.find((m) => m.id === input.paymentMethodId)
+      const upgrade: PackageUpgrade = {
+        id: uid('upg'), eventId: reg.eventId, registrationId: reg.id,
+        fromPackageId: reg.packageId, fromPackageName: info.currentPackageName,
+        toPackageId: Number(option.id), toPackageName: option.name,
+        fromAmount: reg.originalAmount, toAmount: option.price,
+        amountDue: upgradeAmountDue(reg, option.price),
+        paidBefore: reg.finalAmount, discountKept: reg.discountAmount,
+        proofPhotoId: input.proofPhotoId,
+        paymentMethodLabel: method?.label,
+        status: 'PENDING', createdAt: new Date().toISOString(),
+      }
+      setState((s) => ({
+        ...s,
+        packageUpgrades: [...(s.packageUpgrades ?? []), upgrade],
+        auditLog: audit(s, 'Upgrade paket diajukan', `${reg.childFullName}: ${info.currentPackageName} -> ${option.name}, sisa ${upgrade.amountDue}.`),
+      }))
+      return { ok: true, message: 'Pengajuan upgrade terkirim. Admin akan memeriksa bukti transfer sisa pembayaranmu.', amountDue: upgrade.amountDue }
+    },
+
+    verifyPackageUpgrade: async (upgradeId, decision, rejectionReason) => {
+      if (isGasEnabled()) {
+        try {
+          const res = await gas<{ message?: string }>('verifyPackageUpgrade', {
+            upgradeId, decision, rejectionReason: rejectionReason ?? '',
+          }, { withSession: true })
+          await gasRefresh()
+          return { ok: true, message: res.message ?? 'Pengajuan upgrade diputuskan.' }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : 'Gagal memutuskan pengajuan upgrade.'
+          setGasError(`Keputusan upgrade gagal: ${message}`)
+          return { ok: false, message }
+        }
+      }
+      const up = (state.packageUpgrades ?? []).find((u) => u.id === upgradeId)
+      if (!up) return { ok: false, message: 'Pengajuan upgrade tidak ditemukan.' }
+      if (up.status !== 'PENDING') return { ok: false, message: 'Pengajuan upgrade ini sudah diputuskan.' }
+      const reg = state.registrations.find((r) => r.id === up.registrationId)
+      if (!reg) return { ok: false, message: 'Pendaftaran tidak ditemukan.' }
+      if (decision === 'REJECT' && !(rejectionReason ?? '').trim()) {
+        return { ok: false, message: 'Alasan penolakan upgrade wajib diisi.' }
+      }
+      const event = state.events.find((e) => e.id === reg.eventId)
+      if (decision === 'APPROVE' && (!event || event.status !== 'OPEN'
+        || (reg.status !== 'REGISTERED' && reg.status !== 'PUBLISHED'))) {
+        return { ok: false, message: 'Upgrade tidak bisa disetujui lagi: pendaftaran event sudah ditutup atau tahap peserta sudah lewat.' }
+      }
+      const now = new Date().toISOString()
+      setState((s) => ({
+        ...s,
+        packageUpgrades: (s.packageUpgrades ?? []).map((u) => u.id === upgradeId
+          ? { ...u, status: decision === 'APPROVE' ? 'APPROVED' as const : 'REJECTED' as const, rejectionReason: decision === 'REJECT' ? (rejectionReason ?? '').trim() : '', decidedAt: now }
+          : u),
+        registrations: decision === 'APPROVE'
+          ? s.registrations.map((r) => r.id === reg.id
+            ? { ...r, packageId: up.toPackageId, packageName: up.toPackageName, originalAmount: up.toAmount, finalAmount: up.toAmount - r.discountAmount }
+            : r)
+          : s.registrations,
+        auditLog: audit(s, decision === 'APPROVE' ? 'Upgrade paket disetujui' : 'Upgrade paket ditolak',
+          `${reg.childFullName}: ${up.fromPackageName} -> ${up.toPackageName}, sisa ${up.amountDue}.`),
+      }))
+      return {
+        ok: true,
+        message: decision === 'APPROVE'
+          ? `Upgrade disetujui — ${reg.childFullName} sekarang memakai paket ${up.toPackageName}. Nomor peserta tetap, kuota foto mengikuti paket baru.`
+          : 'Pengajuan upgrade ditolak. Peserta bisa mengajukan lagi dengan bukti yang benar.',
+      }
+    },
+
+    addUpgradePhotos: async (input) => {
+      if (isGasEnabled()) {
+        try {
+          const res = await gas<{ message?: string }>('addUpgradePhotos', {
+            registrationId: input.registrationId,
+            whatsappNumber: input.whatsappNumber,
+            photoIds: input.photoIds,
+            draftId: input.draftId,
+          })
+          return { ok: true, message: res.message ?? 'Foto ditambahkan.' }
+        } catch (e) {
+          return { ok: false, message: e instanceof Error ? e.message : 'Gagal menambah foto.' }
+        }
+      }
+      const reg = state.registrations.find((r) => r.id === input.registrationId)
+      if (!reg) return { ok: false, message: 'Pendaftaran tidak ditemukan.' }
+      if (normalizeWa(reg.whatsappNumber) !== normalizeWa(input.whatsappNumber)) {
+        return { ok: false, message: 'Nomor WhatsApp tidak cocok dengan pendaftaran ini.' }
+      }
+      const info = localUpgradeInfo(state, reg)
+      if (!info.canAddPhotos) return { ok: false, message: 'Tambah foto sudah tidak bisa dilakukan pada tahap ini.' }
+      if (input.photoIds.length === 0) return { ok: false, message: 'Pilih foto yang mau ditambahkan dulu.' }
+      if (reg.photos.length + input.photoIds.length > info.photoQuota) {
+        return { ok: false, message: `Kuota paketmu ${info.photoQuota} foto dan sudah terisi ${reg.photos.length} foto — hanya bisa menambah ${Math.max(0, info.photoQuota - reg.photos.length)} foto lagi.` }
+      }
+      const start = reg.photos.length
+      setState((s) => ({
+        ...s,
+        registrations: s.registrations.map((r) => r.id === reg.id
+          ? {
+            ...r,
+            photos: [
+              ...r.photos,
+              ...input.photoIds.map((dataUrl, i) => ({
+                id: uid('pho'), photoIndex: start + i + 1, rawPhotoUrl: dataUrl, isShortlisted: false,
+              })),
+            ],
+          }
+          : r),
+        auditLog: audit(s, 'Foto tambahan upgrade', `${reg.childFullName} menambah ${input.photoIds.length} foto (total ${start + input.photoIds.length}/${info.photoQuota}).`),
+      }))
+      return { ok: true, message: `${input.photoIds.length} foto ditambahkan. Total fotomu sekarang ${start + input.photoIds.length} dari kuota ${info.photoQuota}.` }
+    },
+
     approveRegistration: (id, approverId) => {
       // CA-2: mode GAS — server dulu (verifyRegistration mengembalikan
       // nomor peserta), state lokal hanya berubah bila server ok.
@@ -2875,6 +3028,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           theme: typeof r.eventTheme === 'string' ? r.eventTheme : undefined,
           igHandle: typeof r.eventIgHandle === 'string' ? r.eventIgHandle : undefined,
           packagePrice: typeof r.packagePrice === 'number' ? r.packagePrice : undefined,
+          upgrade: r.upgrade,
         }]))
         regs = rawRegs.map((r) =>
           mapGasRegistrationToLocal(r, (r.photos as Record<string, unknown>[] | undefined) ?? [], pkgIdMap),
@@ -2914,6 +3068,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         theme: typeof raw.eventTheme === 'string' ? raw.eventTheme : undefined,
         igHandle: typeof raw.eventIgHandle === 'string' ? raw.eventIgHandle : undefined,
         packagePrice: typeof raw.packagePrice === 'number' ? raw.packagePrice : undefined,
+        upgrade: raw.upgrade,
       }
       return { ...toStatusLookupResult(reg, serverInfo, state, serverEvent), testimonialToken: t }
     },

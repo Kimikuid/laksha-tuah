@@ -21,6 +21,9 @@ import type { SpecialOffer } from '../src/types'
 import { SpecialOfferBar, SpecialOfferCard, SpecialOfferPopup } from '../src/components/SpecialOfferCard'
 import { Login } from '../src/features/Login'
 import { Layout, NAV, RoleSwitch } from '../src/components/Layout'
+import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeOptionsFor } from '../src/lib/packageUpgrade'
+import { waPackageUpgradeApproved, waPackageUpgradeRejected } from '../src/lib/waMessages'
+import { buildFinance } from '../src/lib/finance'
 import { createSeedState, defaultLayout, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
 import {
   MAIN_AWARDS, REQUIREMENTS, CRITERIA, uid, rupiah, formatBiayaRibu, formatDate, ageInMonths, defaultHomeConfig,
@@ -7565,7 +7568,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v56'), 'CACHE sw.js belum naik ke v56')
+  assert.ok(sw.includes('laksha-tuah-v57'), 'CACHE sw.js belum naik ke v57')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10132,7 +10135,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v56'), 'CACHE sw.js belum naik ke v56')
+  assert.ok(sw.includes('laksha-tuah-v57'), 'CACHE sw.js belum naik ke v57')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11080,6 +11083,91 @@ test('tab lengket halaman lain: Konten/Akun/Keuangan/Paket/Pengiriman + keadaan 
   assert.ok(r.root.findAllByType('input').some((i: any) => i.props.value === 'Judul Uji Tab'), 'isian Konten reset setelah pindah tab')
   act(() => { r.unmount() })
 })
+
+// ── Upgrade Paket (2026-12-13) ──────────────────────────────────────
+test('upgrade paket: sisa = harga tujuan - nilai paket awal penuh (20rb -> 185rb = 165rb)', () => {
+  assert.equal(upgradeAmountDue({ originalAmount: 20000 }, 185000), 165000)
+  // Kupon awal tetap berlaku: paket 30rb diskon 10rb (bayar 20rb) ->
+  // 185rb sisa 155rb; total masuk 175rb = 185rb - diskon 10rb.
+  assert.equal(upgradeAmountDue({ originalAmount: 30000 }, 185000), 155000)
+})
+
+test('upgrade paket: opsi hanya paket aktif lebih mahal di event sama', () => {
+  const state = demoState()
+  const reg = state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  const event = state.events.find((e) => e.id === 3)!
+  const options = upgradeOptionsFor(reg, event.packages)
+  assert.ok(options.length > 0)
+  assert.ok(options.every((o) => o.amountDue > 0 && o.price > reg.originalAmount), 'ada opsi downgrade/sama harga')
+  const az = options.find((o) => o.price === 185000)!
+  assert.equal(az.amountDue, 185000 - reg.originalAmount)
+  assert.equal(az.photoQuota, 10)
+})
+
+test('upgrade paket: info lokal — eligible, kupon dipertahankan, batas status', () => {
+  const state = demoState()
+  const cinta = state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  const withCoupon = { ...cinta, originalAmount: 30000, discountAmount: 10000, finalAmount: 20000 }
+  const info = localUpgradeInfo(state, withCoupon)
+  assert.equal(info.eligible, true)
+  assert.equal(info.currentAmount, 30000)
+  assert.equal(info.paidAmount, 20000)
+  assert.equal(info.discountKept, 10000)
+  assert.equal(info.options.find((o) => o.price === 185000)?.amountDue, 155000)
+  // PENDING_VERIFY belum bisa upgrade.
+  const elsa = state.registrations.find((r) => r.childFullName === 'Elsa Maharani')!
+  const pendingInfo = localUpgradeInfo(state, elsa)
+  assert.equal(pendingInfo.eligible, false)
+  assert.match(pendingInfo.reason, /terverifikasi/)
+  // Pengajuan PENDING mengunci pengajuan kedua.
+  const locked = localUpgradeInfo({ ...state, packageUpgrades: [{
+    id: 'upg-1', eventId: 3, registrationId: cinta.id, fromPackageId: cinta.packageId,
+    fromPackageName: 'A', toPackageId: 35, toPackageName: 'B', fromAmount: 30000,
+    toAmount: 185000, amountDue: 155000, paidBefore: 20000, discountKept: 10000,
+    status: 'PENDING', createdAt: '2026-12-13T00:00:00.000Z',
+  }] }, cinta)
+  assert.equal(locked.eligible, false)
+  assert.equal(locked.latest?.status, 'PENDING')
+  // Kuota: Cinta 3/3 foto belum bisa tambah; sesudah paket naik kuota 10.
+  assert.equal(info.canAddPhotos, false)
+  const upgraded = { ...cinta, packageId: 35 }
+  const upInfo = localUpgradeInfo(state, upgraded)
+  assert.equal(upInfo.photoQuota, 10)
+  assert.equal(upInfo.canAddPhotos, true)
+})
+
+test('upgrade paket: normalisasi info server + pesan WA keputusan', () => {
+  const info = normalizeUpgradeInfo({
+    eligible: true, reason: '', currentPackageName: 'Reguler 1 Foto',
+    currentAmount: 20000, paidAmount: 20000, discountKept: 0,
+    options: [{ id: 'pkg-az', name: 'Anti Zonk', price: 185000, photoQuota: 10, trophyText: 'Piala 2 Kaki', amountDue: 165000 }],
+    paymentMethods: [{ id: 'pm-1', kind: 'TRANSFER', label: 'BCA', accountNumber: '123', accountName: 'Laksha' }],
+    photoCount: 1, photoQuota: 1, canAddPhotos: false, latest: null,
+  })!
+  assert.equal(info.options[0].id, 'pkg-az')
+  assert.equal(info.options[0].amountDue, 165000)
+  assert.equal(normalizeUpgradeInfo(null), null)
+  assert.equal(normalizeUpgradeInfo('rusak'), null)
+  assert.match(waPackageUpgradeApproved({ eventNumber: 1, childName: 'Yaya', toPackageName: 'Anti Zonk', photoQuota: 10, photoCount: 1 }), /DISETUJUI.*menambah 9 foto/s)
+  assert.match(waPackageUpgradeRejected({ eventNumber: 1, childName: 'Yaya', toPackageName: 'Anti Zonk', rejectionReason: 'Bukti buram' }), /Bukti buram/)
+})
+
+test('upgrade paket: keuangan tidak dobel sesudah paket naik', () => {
+  const state = demoState()
+  const cinta = state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  const before = buildFinance(state, 3)
+  // Simulasi persetujuan upgrade Cinta 30rb -> 185rb (tanpa diskon):
+  // original/final menjadi 185rb, omzet naik tepat selisih 155rb sekali.
+  const upgradedState = {
+    ...state,
+    registrations: state.registrations.map((r) => r.id === cinta.id
+      ? { ...r, packageId: 35, originalAmount: 185000, finalAmount: 185000 }
+      : r),
+  }
+  const after = buildFinance(upgradedState, 3)
+  assert.equal(after.grossIncome - before.grossIncome, 155000)
+})
+
 
 act(() => storeRenderer.unmount())
 

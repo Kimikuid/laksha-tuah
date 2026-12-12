@@ -58,3 +58,26 @@ export const waPaymentReminder = (input: {
   const nominal = input.amount > 0 ? ` sebesar ${rupiah(input.amount)}` : ''
   return `Halo, kami dari Laksha Tuah Photo Contest. Pendaftaran ${input.childName}${paket} pada Event Ke-${input.eventNumber} sudah kami terima dan menunggu pembayaran${nominal}. Bila sudah membayar, mohon kirim bukti transfernya dengan membalas pesan WhatsApp ini agar bisa segera kami verifikasi. Bila ada kendala pembayaran, balas pesan ini saja — kami siap membantu. Terima kasih!`
 }
+
+/** Kabar keputusan Upgrade Paket — Admin menekan kirim sendiri. */
+export const waPackageUpgradeApproved = (input: {
+  eventNumber: number
+  childName: string
+  toPackageName: string
+  photoQuota: number
+  photoCount: number
+}): string => {
+  const sisa = Math.max(0, input.photoQuota - input.photoCount)
+  const langkah = sisa > 0
+    ? ` Kuota fotomu sekarang ${input.photoQuota} foto — kamu masih bisa menambah ${sisa} foto lagi lewat menu Cek Status memakai nomor WhatsApp ini.`
+    : ''
+  return `Halo, kabar baik dari Laksha Tuah Photo Contest! Upgrade paket ${input.childName} pada Event Ke-${input.eventNumber} sudah DISETUJUI — sekarang memakai paket ${input.toPackageName}, nomor peserta tetap sama.${langkah} Terima kasih!`
+}
+
+export const waPackageUpgradeRejected = (input: {
+  eventNumber: number
+  childName: string
+  toPackageName: string
+  rejectionReason: string
+}): string =>
+  `Halo, kami dari Laksha Tuah Photo Contest. Mohon maaf, pengajuan upgrade paket ${input.childName} ke ${input.toPackageName} pada Event Ke-${input.eventNumber} belum dapat kami setujui — alasan: ${input.rejectionReason}. Kamu bisa mengajukan lagi lewat menu Cek Status dengan bukti transfer yang benar, atau balas pesan ini bila butuh bantuan. Terima kasih.`

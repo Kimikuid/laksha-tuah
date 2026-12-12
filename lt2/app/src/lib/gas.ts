@@ -265,7 +265,7 @@ export const resizeImageToJpeg = async (source: Blob | string): Promise<string> 
  */
 export const uploadPhotoToGas = async (
   dataUrlOrBase64: string,
-  opts: { caption?: string; registrationId?: string; photoIndex?: number; draftId?: string; childName?: string; isPaymentProof?: boolean } = {},
+  opts: { caption?: string; registrationId?: string; whatsappNumber?: string; photoIndex?: number; draftId?: string; childName?: string; isPaymentProof?: boolean } = {},
 ): Promise<{ photoId: string; url?: string; topicId?: number | null; messageId?: number; chatId?: number | string }> => {
   const base64 = dataUrlToBase64(dataUrlOrBase64)
   if (!base64) throw new GasError('Data foto tidak ditemukan.')
@@ -273,6 +273,7 @@ export const uploadPhotoToGas = async (
     base64,
     caption: opts.caption ?? 'Foto peserta Laksha',
     registrationId: opts.registrationId ?? '',
+    whatsappNumber: opts.whatsappNumber ?? '',
     photoIndex: opts.photoIndex ?? 0,
     draftId: opts.draftId ?? '',
     childName: opts.childName ?? '',

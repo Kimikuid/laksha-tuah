@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ArrowDownWideNarrow, Check, Eye, Heart, MessageCircle, RefreshCw, Search, Send, TicketX, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowDownWideNarrow, ArrowUpCircle, Check, Eye, Heart, MessageCircle, RefreshCw, Search, Send, TicketX, Trash2, Undo2, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Lightbox, Modal, SectionTitle, Select, Tabs } from '../../components/ui'
 import { useToast } from '../../components/ui'
@@ -8,9 +8,9 @@ import { PhotoImg } from '../../components/PhotoImg'
 import { fetchPhotoDataUrl, resolvePhotoUrls } from '../../lib/gasPhoto'
 import { autoGenerateJobBadge, frameJobKey } from '../../lib/autoGenerate'
 import { formatDate, getEvent, isApprovedStatus, normalizeHandle, padNumber, participantWaLink, rupiah, SOP_STATUS_LABELS, totalEngagement } from '../../lib/utils'
-import { canWaPaymentReminder, waPaymentReminder } from '../../lib/waMessages'
+import { canWaPaymentReminder, waPackageUpgradeApproved, waPackageUpgradeRejected, waPaymentReminder } from '../../lib/waMessages'
 import { summarizeBatchVerify, type BatchVerifySummary } from '../../lib/batchVerify'
-import type { Registration } from '../../types'
+import type { PackageUpgrade, Registration } from '../../types'
 
 const STATUS_TABS = [
   { id: 'PENDING_VERIFY', label: 'Menunggu' },
@@ -41,6 +41,164 @@ function waMessageFor(r: Registration): string {
     default:
       return `Halo, ini kabar dari Laksha Tuah Photo Contest tentang pendaftaran ${nama}.${nomor}`
   }
+}
+
+/**
+ * Panel Upgrade Paket (2026-12-13) di atas antrean verifikasi:
+ * pengajuan menunggu (bukti transfer sisa terlihat, setujui/tolak
+ * dengan alasan) + keputusan terakhir dengan tombol WA satu ketuk.
+ * Sisa = harga paket tujuan - nilai paket awal penuh (diskon kupon/
+ * promo awal tetap berlaku). Sesudah disetujui paket + kuota peserta
+ * berubah, nomor peserta tetap, keuangan tidak dobel.
+ */
+function UpgradePanel({ eventId }: { eventId: number }) {
+  const { state, verifyPackageUpgrade } = useStore()
+  const toast = useToast()
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [rejectId, setRejectId] = useState<string | null>(null)
+  const [rejectReason, setRejectReason] = useState('')
+  const [proofLb, setProofLb] = useState<string | null>(null)
+  const event = getEvent(state.events, eventId)
+  const upgrades = (state.packageUpgrades ?? []).filter((u) => u.eventId === eventId)
+  const pending = upgrades.filter((u) => u.status === 'PENDING')
+  const decided = upgrades.filter((u) => u.status !== 'PENDING').slice(-5).reverse()
+  if (pending.length === 0 && decided.length === 0) return null
+
+  const regOf = (u: PackageUpgrade) => state.registrations.find((r) => r.id === u.registrationId)
+  const decide = async (u: PackageUpgrade, decision: 'APPROVE' | 'REJECT') => {
+    setBusyId(u.id)
+    const res = await verifyPackageUpgrade(u.id, decision, rejectReason)
+    setBusyId(null)
+    if (res.ok) { toast(res.message); setRejectId(null); setRejectReason('') }
+    else toast(res.message)
+  }
+  const waLink = (u: PackageUpgrade): string | null => {
+    const r = regOf(u)
+    if (!r || !event) return null
+    const text = u.status === 'APPROVED'
+      ? waPackageUpgradeApproved({
+        eventNumber: event.eventNumber, childName: r.childFullName,
+        toPackageName: u.toPackageName,
+        photoQuota: event.packages.find((p) => p.id === u.toPackageId)?.photoQuota ?? r.photos.length,
+        photoCount: r.photos.length,
+      })
+      : waPackageUpgradeRejected({
+        eventNumber: event.eventNumber, childName: r.childFullName,
+        toPackageName: u.toPackageName, rejectionReason: u.rejectionReason ?? '',
+      })
+    return participantWaLink(r.whatsappNumber, text)
+  }
+
+  return (
+    <Card>
+      <SectionTitle
+        title={`Upgrade Paket${pending.length > 0 ? ` (${pending.length} menunggu)` : ''}`}
+        subtitle="Peserta naik paket dengan membayar selisihnya — periksa bukti transfer sisa sebelum menyetujui"
+      />
+      <div className="space-y-2">
+        {pending.map((u) => {
+          const r = regOf(u)
+          return (
+            <article key={u.id} className="rounded-2xl border border-amber-200 bg-amber-50/50 p-3">
+              <div className="flex items-start gap-2.5">
+                {u.proofPhotoId && (
+                  <PhotoImg
+                    photoId={u.proofPhotoId.startsWith('data:') ? undefined : u.proofPhotoId}
+                    src={u.proofPhotoId.startsWith('data:') ? u.proofPhotoId : undefined}
+                    alt={`Bukti transfer upgrade ${r?.childFullName ?? ''}`}
+                    className="h-16 w-16 shrink-0 cursor-pointer rounded-xl object-cover"
+                    onClick={() => {
+                      if (u.proofPhotoId!.startsWith('data:')) setProofLb(u.proofPhotoId!)
+                      else void fetchPhotoDataUrl(u.proofPhotoId!).then((url) => url && setProofLb(url))
+                    }}
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-slate-800">
+                    <ArrowUpCircle size={15} className="text-brand-700" />
+                    <span className="break-words">{r?.childFullName ?? 'Peserta'}</span>
+                    {r?.participantNumber ? <Badge tone="amber">#{padNumber(r.participantNumber)}</Badge> : null}
+                    <Badge tone="amber">Menunggu</Badge>
+                  </p>
+                  <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-600">
+                    {u.fromPackageName} ({rupiah(u.fromAmount)}) → <strong>{u.toPackageName}</strong> ({rupiah(u.toAmount)})
+                  </p>
+                  <p className="text-xs leading-relaxed text-slate-600">
+                    Sisa ditransfer: <strong className="text-brand-800">{rupiah(u.amountDue)}</strong>
+                    {u.discountKept > 0 ? ` · sudah dibayar ${rupiah(u.paidBefore)} + diskon ${rupiah(u.discountKept)} tetap berlaku` : ` · sudah dibayar ${rupiah(u.paidBefore)}`}
+                    {u.paymentMethodLabel ? ` · via ${u.paymentMethodLabel}` : ''}
+                  </p>
+                  <p className="text-[11px] text-slate-400">Diajukan {formatDate(u.createdAt)} · ketuk bukti untuk memperbesar</p>
+                </div>
+              </div>
+              {rejectId === u.id ? (
+                <div className="mt-2.5 space-y-2">
+                  <Input
+                    value={rejectReason}
+                    onChange={(e) => setRejectReason(e.target.value)}
+                    placeholder="Alasan penolakan (wajib) — peserta melihat alasan ini"
+                    aria-label="Alasan penolakan upgrade"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="danger" disabled={busyId === u.id || !rejectReason.trim()} onClick={() => void decide(u, 'REJECT')}>
+                      <X size={14} /> Tolak Upgrade
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => { setRejectId(null); setRejectReason('') }}>Batal</Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <Button size="sm" disabled={busyId === u.id} onClick={() => void decide(u, 'APPROVE')}>
+                    <Check size={14} /> Setujui Upgrade
+                  </Button>
+                  <Button size="sm" variant="danger" disabled={busyId === u.id} onClick={() => setRejectId(u.id)}>
+                    <X size={14} /> Tolak
+                  </Button>
+                </div>
+              )}
+            </article>
+          )
+        })}
+        {decided.map((u) => {
+          const r = regOf(u)
+          const link = waLink(u)
+          return (
+            <article key={u.id} className="flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--line)] bg-white p-3">
+              <div className="min-w-0 flex-1">
+                <p className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold text-slate-800">
+                  <span className="break-words">{r?.childFullName ?? 'Peserta'}</span>
+                  {r?.participantNumber ? <Badge tone="amber">#{padNumber(r.participantNumber)}</Badge> : null}
+                  <Badge tone={u.status === 'APPROVED' ? 'green' : 'red'}>{u.status === 'APPROVED' ? 'Disetujui' : 'Ditolak'}</Badge>
+                </p>
+                <p className="mt-0.5 break-words text-xs text-slate-500">
+                  {u.fromPackageName} → {u.toPackageName} · sisa {rupiah(u.amountDue)}
+                  {u.status === 'REJECTED' && u.rejectionReason ? ` · alasan: ${u.rejectionReason}` : ''}
+                </p>
+              </div>
+              {link && (
+                <a
+                  href={link}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="app-press inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  <MessageCircle size={14} /> WA Kabari Peserta
+                </a>
+              )}
+            </article>
+          )
+        })}
+      </div>
+      {proofLb && (
+        <Lightbox
+          images={[{ src: proofLb, alt: 'Bukti transfer sisa upgrade paket' }]}
+          index={0}
+          onClose={() => setProofLb(null)}
+          onIndex={() => undefined}
+        />
+      )}
+    </Card>
+  )
 }
 
 export function Verifikasi() {
@@ -267,6 +425,7 @@ export function Verifikasi() {
           </div>
         </Card>
       )}
+      <UpgradePanel eventId={eventId} />
       <Card>
         <SectionTitle title="Antrean Verifikasi" subtitle="Periksa foto, bukti transfer, dan klaim kupon sebelum menyetujui" action={
           <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-48" aria-label="Pilih event verifikasi">

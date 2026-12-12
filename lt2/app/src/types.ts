@@ -751,6 +751,34 @@ export interface JudgingMark {
   updatedAt?: string
 }
 
+/** Pengajuan Upgrade Paket (2026-12-13): peserta naik ke paket lebih
+ *  mahal dengan membayar selisihnya. fromAmount = nilai paket awal
+ *  penuh yang dikreditkan (originalAmount, termasuk diskon kupon/promo
+ *  yang dipertahankan); amountDue = toAmount - fromAmount. */
+export interface PackageUpgrade {
+  id: string
+  eventId: number
+  registrationId: string
+  /** Id paket lokal (numerik hasil pemetaan GAS; 0 bila tak dikenal). */
+  fromPackageId: number
+  fromPackageName: string
+  toPackageId: number
+  toPackageName: string
+  fromAmount: number
+  toAmount: number
+  amountDue: number
+  paidBefore: number
+  discountKept: number
+  /** Id baris foto bukti transfer sisa (hanya staf yang bisa melihat). */
+  proofPhotoId?: string
+  paymentMethodLabel?: string
+  status: 'PENDING' | 'APPROVED' | 'REJECTED'
+  rejectionReason?: string
+  createdAt: string
+  decidedBy?: string
+  decidedAt?: string
+}
+
 export interface AppState {
   currentRole: Role
   currentUser: AppUser | null
@@ -778,6 +806,9 @@ export interface AppState {
   specialOffers: SpecialOffer[]
   /** Tanda penjurian bertahap (funnel) — hanya staf; publik kosong. */
   judgingMarks: JudgingMark[]
+  /** Pengajuan upgrade paket — hanya staf; publik kosong (peserta
+   *  melihat statusnya sendiri lewat lookup Cek Status). */
+  packageUpgrades: PackageUpgrade[]
   faqs: FaqItem[]
   /** Testimoni kiriman publik yang sudah disetujui Owner. */
   testimonials: TestimonialItem[]

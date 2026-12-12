@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Award, Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, Sparkles, Truck, XCircle } from 'lucide-react'
+import { ArrowUpCircle, Award, Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, ImagePlus, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
-import { Badge, Button, Card, EmptyState, Input, Lightbox, Textarea, useToast, type LightboxImage } from '../../components/ui'
+import { Badge, Button, Card, EmptyState, Input, Lightbox, Select, Textarea, useToast, type LightboxImage } from '../../components/ui'
 import { resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
 import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
-import { isInstagramPostUrl, normalizePostUrl, readFileAsDataUrl, resizeImageToJpeg, uploadTestimonialMediaToGas, validateTestimonialMediaFile } from '../../lib/gas'
+import { isGasEnabled, isInstagramPostUrl, normalizePostUrl, readFileAsDataUrl, resizeImageToJpeg, uploadPhotoToGas, uploadTestimonialMediaToGas, validateTestimonialMediaFile } from '../../lib/gas'
 import { categoryLabel, eventIg, eventIgLink, eventWa, eventWaLink, formatBiayaRibu, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateTestimonial, validateWaNumber } from '../../lib/utils'
 import { frameShareAvailability, frameShareFileName, frameShareText, frameVariantFromDesignId } from '../../lib/shareFrame'
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../../lib/participantCertificate'
@@ -567,6 +567,269 @@ export function ParticipantCertificateSection({ res }: { res: StatusLookupResult
   )
 }
 
+/**
+ * Upgrade Paket (2026-12-13) — peserta terverifikasi naik ke paket
+ * lebih mahal dengan hanya membayar selisihnya. Nilai paket awal penuh
+ * dikreditkan (termasuk diskon kupon/promo yang sudah dipakai), jadi
+ * sisa = harga paket tujuan - nilai paket awal. Peserta memilih paket
+ * tujuan, melihat hitungannya, transfer sisa, unggah bukti; Admin
+ * memverifikasi di menu Verifikasi. Sesudah disetujui kuota foto
+ * mengikuti paket baru dan peserta bisa menambah foto di sini.
+ * Identitas = nomor WhatsApp yang sama seperti pendaftaran (wajib
+ * diisi ulang bila pencarian memakai nomor peserta).
+ */
+export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; onRefresh: () => Promise<void> }) {
+  const { submitPackageUpgrade, addUpgradePhotos } = useStore()
+  const toast = useToast()
+  const r = res.registration
+  const info = res.upgrade
+  const [open, setOpen] = useState(false)
+  const [toPackageId, setToPackageId] = useState('')
+  const [wa, setWa] = useState(r.whatsappNumber ?? '')
+  const [methodId, setMethodId] = useState('')
+  const [proofFile, setProofFile] = useState<File | null>(null)
+  const [photoFiles, setPhotoFiles] = useState<File[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  // Penanda seketika sesudah mengajukan (lookup ulang mode lokal bisa
+  // membaca state sebelum pengajuan tersimpan).
+  const [justSubmitted, setJustSubmitted] = useState<{ toPackageName: string; amountDue: number } | null>(null)
+  if (!info) return null
+  const latest = info.latest
+  const selected = info.options.find((o) => o.id === toPackageId) ?? info.options[0]
+  const remainingPhotos = Math.max(0, info.photoQuota - info.photoCount)
+  const showForm = info.eligible && open
+  const showAddPhotos = info.canAddPhotos && remainingPhotos > 0
+
+  const submitUpgrade = async () => {
+    if (!selected) { setError('Pilih paket tujuan dulu.'); return }
+    if (!wa.trim()) { setError('Isi nomor WhatsApp yang dipakai saat mendaftar.'); return }
+    if (!proofFile) { setError('Unggah bukti transfer sisa pembayaran dulu.'); return }
+    setError('')
+    setBusy(true)
+    try {
+      const dataUrl = await resizeImageToJpeg(proofFile)
+      let proofPhotoId = dataUrl
+      let draftId = ''
+      if (isGasEnabled()) {
+        draftId = `upgrade-proof-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+        const uploaded = await uploadPhotoToGas(dataUrl, {
+          caption: `Bukti upgrade paket ${r.childFullName}`,
+          draftId, childName: r.childFullName, isPaymentProof: true,
+        })
+        proofPhotoId = uploaded.photoId
+      }
+      const result = await submitPackageUpgrade({
+        registrationId: r.id, whatsappNumber: wa.trim(),
+        toPackageId: selected.id, proofPhotoId, draftId,
+        paymentMethodId: methodId || info.paymentMethods[0]?.id,
+      })
+      setBusy(false)
+      if (!result.ok) { setError(result.message); return }
+      toast(result.message)
+      setJustSubmitted({ toPackageName: selected.name, amountDue: result.amountDue ?? selected.amountDue })
+      setOpen(false)
+      setProofFile(null)
+      await onRefresh()
+    } catch (e) {
+      setBusy(false)
+      setError(e instanceof Error ? e.message : 'Gagal mengajukan upgrade. Coba lagi sebentar.')
+    }
+  }
+
+  const submitPhotos = async () => {
+    if (!wa.trim()) { setError('Isi nomor WhatsApp yang dipakai saat mendaftar.'); return }
+    if (photoFiles.length === 0) { setError('Pilih foto yang mau ditambahkan dulu.'); return }
+    if (photoFiles.length > remainingPhotos) {
+      setError(`Kuota paketmu ${info.photoQuota} foto dan sudah terisi ${info.photoCount} foto — hanya bisa menambah ${remainingPhotos} foto lagi.`)
+      return
+    }
+    setError('')
+    setBusy(true)
+    try {
+      const dataUrls: string[] = []
+      for (const f of photoFiles) dataUrls.push(await resizeImageToJpeg(f))
+      let photoIds = dataUrls
+      let draftId = ''
+      if (isGasEnabled()) {
+        draftId = `upgrade-photo-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+        photoIds = []
+        for (let i = 0; i < dataUrls.length; i++) {
+          const uploaded = await uploadPhotoToGas(dataUrls[i], {
+            caption: `Foto tambahan ${r.childFullName}`,
+            registrationId: r.id, whatsappNumber: wa.trim(),
+            draftId, childName: r.childFullName, photoIndex: info.photoCount + i + 1,
+          })
+          photoIds.push(uploaded.photoId)
+        }
+      }
+      const result = await addUpgradePhotos({
+        registrationId: r.id, whatsappNumber: wa.trim(), photoIds, draftId,
+      })
+      setBusy(false)
+      if (!result.ok) { setError(result.message); return }
+      toast(result.message)
+      setPhotoFiles([])
+      await onRefresh()
+    } catch (e) {
+      setBusy(false)
+      setError(e instanceof Error ? e.message : 'Gagal menambah foto. Coba lagi sebentar.')
+    }
+  }
+
+  return (
+    <div className="mt-2.5 rounded-xl border border-brand-200 bg-brand-50/60 px-3 py-3 sm:px-4">
+      <p className="flex items-center gap-1.5 text-[13px] font-bold text-brand-800 sm:text-sm"><ArrowUpCircle size={15} /> Upgrade Paket</p>
+      <p className="mt-1 text-[12px] leading-relaxed text-slate-600 sm:text-[13px]">
+        Paketmu sekarang <strong>{info.currentPackageName || r.packageName || '-'}</strong> ({info.photoCount}/{info.photoQuota} foto).
+        Naik ke paket yang lebih tinggi cukup membayar selisihnya — nilai paket awalmu dikreditkan penuh
+        {info.discountKept > 0 ? `, termasuk diskon ${rupiah(info.discountKept)} yang sudah kamu pakai` : ''}.
+      </p>
+
+      {(latest?.status === 'PENDING' || justSubmitted) && (
+        <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-2 text-[12px] leading-relaxed text-amber-900">
+          <Clock3 size={14} className="mt-0.5 shrink-0" />
+          <span>Pengajuan upgrade ke <strong>{latest?.status === 'PENDING' ? latest.toPackageName : justSubmitted?.toPackageName}</strong> (sisa {rupiah(latest?.status === 'PENDING' ? latest.amountDue : justSubmitted?.amountDue ?? 0)}) sedang menunggu verifikasi Admin. Paketmu berubah setelah disetujui.</span>
+        </p>
+      )}
+      {latest?.status === 'APPROVED' && (
+        <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-2 text-[12px] leading-relaxed text-emerald-900">
+          <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+          <span>Upgrade ke <strong>{latest.toPackageName}</strong> sudah disetujui — paket dan kuota fotomu mengikuti paket baru, nomor peserta tetap sama.</span>
+        </p>
+      )}
+      {latest?.status === 'REJECTED' && (
+        <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-rose-50 px-2.5 py-2 text-[12px] leading-relaxed text-rose-900">
+          <XCircle size={14} className="mt-0.5 shrink-0" />
+          <span>Pengajuan upgrade ke <strong>{latest.toPackageName}</strong> belum disetujui{latest.rejectionReason ? ` — alasan: ${latest.rejectionReason}` : ''}. Kamu bisa mengajukan lagi dengan bukti yang benar.</span>
+        </p>
+      )}
+
+      {!info.eligible && !showAddPhotos && latest?.status !== 'PENDING' && (
+        <p className="mt-2 text-[12px] leading-relaxed text-slate-500 sm:text-[13px]">{info.reason}</p>
+      )}
+
+      {info.eligible && !open && !justSubmitted && (
+        <div className="mt-2.5">
+          <Button size="sm" onClick={() => setOpen(true)}>
+            <ArrowUpCircle size={14} /> Upgrade Paket — Bayar Selisih Saja
+          </Button>
+        </div>
+      )}
+
+      {showForm && selected && (
+        <div className="mt-2.5 space-y-2.5">
+          <Select
+            label="Pilih paket tujuan"
+            value={selected.id}
+            onChange={(e) => setToPackageId(e.target.value)}
+            aria-label="Pilih paket tujuan upgrade"
+          >
+            {info.options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name} — {rupiah(o.price)} ({o.photoQuota} foto{o.trophyText ? ` + ${o.trophyText}` : ''})
+              </option>
+            ))}
+          </Select>
+          <div className="rounded-lg bg-white px-3 py-2.5 text-[12px] leading-relaxed text-slate-700 sm:text-[13px]">
+            <p className="flex justify-between gap-2"><span>Harga {selected.name}</span><strong>{rupiah(selected.price)}</strong></p>
+            <p className="flex justify-between gap-2"><span>Nilai paket awalmu ({info.currentPackageName})</span><span>− {rupiah(info.currentAmount)}</span></p>
+            {info.discountKept > 0 && (
+              <p className="text-[11px] text-slate-500">Sudah termasuk diskon {rupiah(info.discountKept)} yang kamu pakai saat daftar — diskonnya tetap berlaku, kupon tidak bisa dipakai ulang.</p>
+            )}
+            <p className="mt-1 flex justify-between gap-2 border-t border-[var(--line)] pt-1.5 text-[13px] sm:text-sm">
+              <span className="font-bold">Sisa yang kamu transfer</span>
+              <strong className="text-brand-800">{rupiah(selected.amountDue)}</strong>
+            </p>
+            <p className="text-[11px] text-slate-500">Sesudah disetujui: kuota {selected.photoQuota} foto{selected.trophyText ? ` dan hadiah paket ${selected.trophyText}` : ''} berlaku, nomor peserta tetap.</p>
+          </div>
+          {info.paymentMethods.length > 0 && (
+            <div className="space-y-1.5">
+              <Select
+                label="Transfer sisa ke"
+                value={methodId || info.paymentMethods[0].id}
+                onChange={(e) => setMethodId(e.target.value)}
+                aria-label="Pilih metode pembayaran sisa upgrade"
+              >
+                {info.paymentMethods.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </Select>
+              {(() => {
+                const m = info.paymentMethods.find((x) => x.id === (methodId || info.paymentMethods[0].id)) ?? info.paymentMethods[0]
+                return (m.accountNumber || m.accountName) ? (
+                  <p className="text-[12px] leading-relaxed text-slate-600">
+                    {m.label}{m.accountNumber ? <> · <strong className="font-mono">{m.accountNumber}</strong></> : ''}
+                    {m.accountName ? <> a.n. {m.accountName}</> : ''} — sebesar <strong>{rupiah(selected.amountDue)}</strong>
+                  </p>
+                ) : null
+              })()}
+            </div>
+          )}
+          <Input
+            label="Nomor WhatsApp saat mendaftar"
+            value={wa}
+            onChange={(e) => setWa(e.target.value)}
+            placeholder="Contoh: 081234567890"
+            inputMode="tel"
+          />
+          <div>
+            <label className="mb-1 block text-[12px] font-semibold text-slate-700">Bukti transfer sisa {rupiah(selected.amountDue)}</label>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
+              className="w-full text-[12px] text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-brand-100 file:px-3 file:py-1.5 file:text-[12px] file:font-semibold file:text-brand-800"
+            />
+            {proofFile && <p className="mt-1 break-words text-[11px] text-slate-500">{proofFile.name}</p>}
+          </div>
+          {error && <p className="text-[12px] font-medium text-rose-600" role="alert">{error}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => void submitUpgrade()} disabled={busy}>
+              {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+              {busy ? 'Mengirim…' : 'Ajukan Upgrade'}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setOpen(false)} disabled={busy}>Batal</Button>
+          </div>
+        </div>
+      )}
+
+      {showAddPhotos && (
+        <div className="mt-3 border-t border-brand-100 pt-2.5">
+          <p className="flex items-center gap-1.5 text-[13px] font-bold text-brand-800"><ImagePlus size={15} /> Tambah Foto</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-slate-600 sm:text-[13px]">
+            Kuota paketmu {info.photoQuota} foto, sudah terisi {info.photoCount} — kamu masih bisa menambah {remainingPhotos} foto lagi.
+          </p>
+          <div className="mt-2 space-y-2">
+            <Input
+              label="Nomor WhatsApp saat mendaftar"
+              value={wa}
+              onChange={(e) => setWa(e.target.value)}
+              placeholder="Contoh: 081234567890"
+              inputMode="tel"
+            />
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={(e) => setPhotoFiles(Array.from(e.target.files ?? []).slice(0, remainingPhotos))}
+              className="w-full text-[12px] text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-brand-100 file:px-3 file:py-1.5 file:text-[12px] file:font-semibold file:text-brand-800"
+            />
+            {photoFiles.length > 0 && (
+              <p className="text-[11px] text-slate-500">{photoFiles.length} foto dipilih: {photoFiles.map((f) => f.name).join(', ')}</p>
+            )}
+            {error && !showForm && <p className="text-[12px] font-medium text-rose-600" role="alert">{error}</p>}
+            <Button size="sm" onClick={() => void submitPhotos()} disabled={busy || photoFiles.length === 0}>
+              {busy ? <Loader2 size={14} className="animate-spin" /> : <ImagePlus size={14} />}
+              {busy ? 'Mengunggah…' : `Tambah ${photoFiles.length || ''} Foto`.trim()}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Status() {
   const { state, lookupStatus, resolveTestimonialToken } = useStore()
   const toast = useToast()
@@ -870,6 +1133,7 @@ export function Status() {
 
               <ShareFrameSection res={res} />
               <ParticipantCertificateSection res={res} />
+              <UpgradeSection res={res} onRefresh={refreshResults} />
             </Card>
           )
         })}

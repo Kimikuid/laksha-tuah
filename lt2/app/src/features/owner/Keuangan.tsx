@@ -510,6 +510,27 @@ export function Keuangan() {
           </table>
           {!transactions.length && <p className="py-6 text-center text-sm text-slate-500">Tidak ada transaksi untuk filter ini.</p>}
         </div>
+        {(() => {
+          const upgrades = (state.packageUpgrades ?? []).filter((u) => u.status === 'APPROVED' && (!eventId || u.eventId === eventId))
+          if (upgrades.length === 0) return null
+          return (
+            <div className="mt-4 border-t border-[var(--line)] pt-3">
+              <p className="text-[13px] font-bold text-slate-800">Pembayaran Upgrade Paket ({upgrades.length})</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">Sisa selisih yang dibayar peserta saat naik paket. Jumlah ini sudah termasuk dalam total pendaftaran peserta di tabel atas — omzet tidak dihitung dobel.</p>
+              <ul className="mt-2 space-y-1.5">
+                {upgrades.map((u) => {
+                  const r = state.registrations.find((x) => x.id === u.registrationId)
+                  return (
+                    <li key={u.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-brand-50/60 px-3 py-2 text-xs">
+                      <span className="min-w-0 break-words text-slate-700"><strong>{r?.childFullName ?? 'Peserta'}</strong> · {u.fromPackageName} → {u.toPackageName} · {formatDate(u.decidedAt ?? u.createdAt)}</span>
+                      <strong className="text-brand-700">+{rupiah(u.amountDue)}</strong>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )
+        })()}
       </Card>
 
       </div>

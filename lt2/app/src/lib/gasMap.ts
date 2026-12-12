@@ -19,7 +19,7 @@
 import type {
   Announcement, AppState, CatalogPackage, CertificateKind, ContestEvent, CostCategory, CostItem, CostStatus,
   EventCoupon, EventPackage, EventTemplate, FaqItem, GeneratedDesign, HomeSlide, LayoutConfig, PaymentMethodItem,
-  JudgingMark, Prize, PrizeType, Registration, RegistrationPhoto, SpecialOffer, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
+  JudgingMark, PackageUpgrade, Prize, PrizeType, Registration, RegistrationPhoto, SpecialOffer, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
 } from '../types'
 import { makeHomeSlides, makeTemplates } from '../data/seed'
 import { defaultHomeConfig, isTestEventTitle } from './utils'
@@ -1088,6 +1088,33 @@ export const mapGasJudgingMarkToLocal = (row: GasRow): JudgingMark => ({
   updatedAt: optStr(row.updatedAt),
 })
 
+/** Baris PackageUpgrades server → pengajuan upgrade lokal (staf saja).
+ *  Id paket server dipetakan ke id lokal numerik lewat packageIdMap. */
+export const mapGasPackageUpgradeToLocal = (
+  row: GasRow,
+  packageIdMap: Map<string, number>,
+): PackageUpgrade => ({
+  id: toStr(row.id),
+  eventId: toNum(row.eventId),
+  registrationId: toStr(row.registrationId),
+  fromPackageId: packageIdMap.get(toStr(row.fromPackageId)) ?? 0,
+  fromPackageName: toStr(row.fromPackageName),
+  toPackageId: packageIdMap.get(toStr(row.toPackageId)) ?? 0,
+  toPackageName: toStr(row.toPackageName),
+  fromAmount: toNum(row.fromAmount),
+  toAmount: toNum(row.toAmount),
+  amountDue: toNum(row.amountDue),
+  paidBefore: toNum(row.paidBefore),
+  discountKept: toNum(row.discountKept),
+  proofPhotoId: optStr(row.proofPhotoId),
+  paymentMethodLabel: optStr(row.paymentMethodLabel),
+  status: castOr(row.status, ['PENDING', 'APPROVED', 'REJECTED'] as const, 'PENDING'),
+  rejectionReason: optStr(row.rejectionReason),
+  createdAt: toStr(row.createdAt),
+  decidedBy: optStr(row.decidedBy),
+  decidedAt: optStr(row.decidedAt),
+})
+
 interface HydrationSource {
   hasSession: boolean
   eventDetails: GasEventDetail[]
@@ -1114,6 +1141,7 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
   const homeSlides: HomeSlide[] = []
   let specialOffers: SpecialOffer[] = []
   let judgingMarks: JudgingMark[] = []
+  let packageUpgrades: PackageUpgrade[] = []
   const packageIdMap = new Map<string, number>()
   for (const detail of detailRows) {
     const evId = toNum(detail.event.id)
@@ -1234,6 +1262,7 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       const templateRows = { items: source.staffTables.Templates }
       const offerRows = { items: source.staffTables.SpecialOffers }
       const judgingRows = { items: source.staffTables.JudgingMarks }
+      const upgradeRows = { items: source.staffTables.PackageUpgrades }
       if (Array.isArray(winRows.items)) {
         // Uji live 2026-12-05: baris Winners mentah tidak membawa nama/
         // nomor — gabung dari pendaftaran lengkap staf (allRegs) supaya
@@ -1262,6 +1291,10 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       // Tanda funnel penjurian (staf saja — publik tidak pernah menerima).
       if (Array.isArray(judgingRows.items)) {
         judgingMarks = (judgingRows.items ?? []).map(mapGasJudgingMarkToLocal)
+      }
+      // Pengajuan upgrade paket (staf saja — publik tidak pernah menerima).
+      if (Array.isArray(upgradeRows.items)) {
+        packageUpgrades = (upgradeRows.items ?? []).map((r) => mapGasPackageUpgradeToLocal(r, packageIdMap))
       }
       // A2: template dari GAS (layoutConfig JSON) menempel ke event-nya.
       const gasTemplates = (templateRows.items ?? [])
@@ -1319,6 +1352,7 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       homeSlides,
       specialOffers,
       judgingMarks,
+      packageUpgrades,
       staffUsers,
       // GAS tidak pernah mengirim hash kata sandi (publicUser_) sehingga
       // hasPassword tidak bisa diketahui dari hydrate — pakai false
@@ -1378,7 +1412,7 @@ async function loadGasStateLegacy(
       staffRegistrations = perEvent.flatMap((r) => r.items ?? [])
     }
     try {
-      const [winRows, slideRows, testiRows, annRows, faqRows, templateRows, offerRows, judgingRows] = await Promise.all([
+      const [winRows, slideRows, testiRows, annRows, faqRows, templateRows, offerRows, judgingRows, upgradeRows] = await Promise.all([
         gas<{ items: GasRow[] }>('listTable', { table: 'Winners' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'HomeSlides' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'Testimonials' }, { withSession: true }),
@@ -1390,12 +1424,15 @@ async function loadGasStateLegacy(
           .catch(() => ({ items: undefined as GasRow[] | undefined })),
         gas<{ items: GasRow[] }>('listTable', { table: 'JudgingMarks' }, { withSession: true })
           .catch(() => ({ items: undefined as GasRow[] | undefined })),
+        gas<{ items: GasRow[] }>('listTable', { table: 'PackageUpgrades' }, { withSession: true })
+          .catch(() => ({ items: undefined as GasRow[] | undefined })),
       ])
       staffTables = {
         Winners: winRows.items, HomeSlides: slideRows.items, Testimonials: testiRows.items,
         Announcements: annRows.items, FaqItems: faqRows.items, Templates: templateRows.items,
         SpecialOffers: offerRows.items,
         JudgingMarks: judgingRows.items,
+        PackageUpgrades: upgradeRows.items,
       }
     } catch (e) {
       // eslint-disable-next-line no-console

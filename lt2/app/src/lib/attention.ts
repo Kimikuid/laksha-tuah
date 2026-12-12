@@ -62,8 +62,9 @@ export function computeAttention(state: AppState, opts: AttentionOptions): Atten
   // --- Ruang Admin (Admin + Owner yang bekerja sebagai Admin) ---
   push(
     '/admin/verifikasi',
-    state.registrations.filter((r) => r.status === 'PENDING_VERIFY' && real(r.eventId)).length,
-    'pendaftaran menunggu verifikasi',
+    state.registrations.filter((r) => r.status === 'PENDING_VERIFY' && real(r.eventId)).length
+      + (state.packageUpgrades ?? []).filter((u) => u.status === 'PENDING' && real(u.eventId)).length,
+    'pendaftaran/upgrade menunggu verifikasi',
   )
   push(
     '/admin/pengiriman',
