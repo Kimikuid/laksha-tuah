@@ -14,6 +14,7 @@
  * pengajuan PENDING per peserta.
  */
 import type { AppState, EventPackage, PackageUpgrade, Registration } from '../types'
+import { normalizeWa } from './utils'
 
 /** Sisa bayar upgrade: harga tujuan - nilai paket awal penuh. */
 export const upgradeAmountDue = (
@@ -37,6 +38,34 @@ export interface UpgradePaymentMethod {
   label: string
   accountNumber: string
   accountName: string
+  /** Kunci gambar QRIS metode ini (kosong untuk transfer biasa). */
+  qrisImageKey: string
+}
+
+/**
+ * Verifikasi identitas kuat aksi upgrade sensitif (2026-12-13, temuan
+ * user): Cek Status bisa dibuka siapa pun yang tahu nomor WA / nomor
+ * peserta, jadi mengajukan upgrade dan menambah foto wajib membuktikan
+ * kepemilikan dengan nomor WA pendaftaran + tanggal lahir anak yang
+ * cocok persis. Server menegakkan aturan yang sama (+ batas percobaan
+ * + audit); ini cermin mode lokal. Pesan gagal GENERIK — tidak
+ * membocorkan data mana yang salah.
+ */
+export const UPGRADE_IDENTITY_FAIL_MESSAGE =
+  'Verifikasi identitas gagal. Periksa nomor WhatsApp dan tanggal lahir anak yang dipakai saat mendaftar, lalu coba lagi.'
+
+export const verifyUpgradeIdentity = (
+  reg: Pick<Registration, 'whatsappNumber' | 'birthDate'>,
+  whatsappNumber: string,
+  childBirthDate: string,
+): { ok: boolean; message: string } => {
+  const waOk = !!whatsappNumber.trim()
+    && normalizeWa(reg.whatsappNumber) === normalizeWa(whatsappNumber)
+  const dobOk = !!childBirthDate.trim()
+    && childBirthDate.trim().slice(0, 10) === String(reg.birthDate ?? '').slice(0, 10)
+  return waOk && dobOk
+    ? { ok: true, message: '' }
+    : { ok: false, message: UPGRADE_IDENTITY_FAIL_MESSAGE }
 }
 
 export interface UpgradeLatest {
@@ -125,6 +154,7 @@ export const localUpgradeInfo = (state: AppState, reg: Registration): UpgradeInf
       .map((m) => ({
         id: String(m.id), kind: m.methodType, label: m.label,
         accountNumber: m.detail ?? '', accountName: m.accountName ?? '',
+        qrisImageKey: m.qrisImageKey ?? '',
       })),
     photoCount: reg.photos.length,
     photoQuota,
@@ -160,6 +190,7 @@ export const normalizeUpgradeInfo = (raw: unknown): UpgradeInfo | null => {
     return {
       id: str(x.id), kind: str(x.kind), label: str(x.label),
       accountNumber: str(x.accountNumber), accountName: str(x.accountName),
+      qrisImageKey: str(x.qrisImageKey),
     }
   }).filter((m) => m.id) : []
   const latestRaw = (r.latest && typeof r.latest === 'object')

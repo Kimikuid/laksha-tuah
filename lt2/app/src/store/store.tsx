@@ -22,7 +22,7 @@ import { clearPhotoCache } from '../lib/gasPhoto'
 import { readAssetAuditLog } from '../lib/assetAudit'
 import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KEY, type SetupProgress, type SetupServerFacts } from '../lib/setupWizard'
 import type { BatchVerifyResult } from '../lib/batchVerify'
-import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, type UpgradeInfo } from '../lib/packageUpgrade'
+import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, verifyUpgradeIdentity, type UpgradeInfo } from '../lib/packageUpgrade'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
@@ -303,12 +303,12 @@ interface StoreValue {
   saveJudgingMark: (mark: JudgingMark) => Promise<ActionResult>
   /** Ajukan Upgrade Paket dari Cek Status (identitas WA; bukti transfer
    *  sisa sudah diunggah — GAS: id baris foto, lokal: data URL). */
-  submitPackageUpgrade: (input: { registrationId: string; whatsappNumber: string; toPackageId: string; proofPhotoId: string; draftId: string; paymentMethodId?: string }) => Promise<ActionResult & { amountDue?: number }>
+  submitPackageUpgrade: (input: { registrationId: string; whatsappNumber: string; childBirthDate: string; toPackageId: string; proofPhotoId: string; draftId: string; paymentMethodId?: string }) => Promise<ActionResult & { amountDue?: number }>
   /** Putuskan pengajuan upgrade (staf ADMIN/OWNER). */
   verifyPackageUpgrade: (upgradeId: string, decision: 'APPROVE' | 'REJECT', rejectionReason?: string) => Promise<ActionResult>
   /** Tambah foto lomba sampai kuota paket sekarang (identitas WA;
    *  GAS: id baris foto terunggah, lokal: data URL). */
-  addUpgradePhotos: (input: { registrationId: string; whatsappNumber: string; photoIds: string[]; draftId: string }) => Promise<ActionResult>
+  addUpgradePhotos: (input: { registrationId: string; whatsappNumber: string; childBirthDate: string; photoIds: string[]; draftId: string }) => Promise<ActionResult>
   /** Hapus Special Offer (Owner; server menolak bila sudah diklaim). */
   deleteSpecialOffer: (id: string) => Promise<ActionResult>
   approveRegistration: (id: string, approverId?: string) => ActionResult | Promise<ActionResult>
@@ -2344,6 +2344,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const res = await gas<{ amountDue?: number; message?: string }>('submitPackageUpgrade', {
             registrationId: input.registrationId,
             whatsappNumber: input.whatsappNumber,
+            childBirthDate: input.childBirthDate,
             toPackageId: input.toPackageId,
             proofPhotoId: input.proofPhotoId,
             draftId: input.draftId,
@@ -2357,15 +2358,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // Mode lokal: aturan sama seperti server.
       const reg = state.registrations.find((r) => r.id === input.registrationId)
       if (!reg) return { ok: false, message: 'Pendaftaran tidak ditemukan.' }
-      if (normalizeWa(reg.whatsappNumber) !== normalizeWa(input.whatsappNumber)) {
-        return { ok: false, message: 'Nomor WhatsApp tidak cocok dengan pendaftaran ini.' }
-      }
+      const identity = verifyUpgradeIdentity(reg, input.whatsappNumber, input.childBirthDate)
+      if (!identity.ok) return { ok: false, message: identity.message }
       const info = localUpgradeInfo(state, reg)
       if (!info.eligible) return { ok: false, message: info.reason }
       const option = info.options.find((o) => o.id === input.toPackageId)
       if (!option) return { ok: false, message: 'Upgrade hanya bisa ke paket yang lebih tinggi dari paket sekarang.' }
       if (!input.proofPhotoId) return { ok: false, message: 'Bukti transfer sisa pembayaran wajib diunggah.' }
+      if (info.paymentMethods.length === 0) {
+        return { ok: false, message: 'Metode pembayaran untuk event ini belum diatur Owner. Hubungi Admin lewat WhatsApp untuk upgrade paket.' }
+      }
+      if (!input.paymentMethodId) return { ok: false, message: 'Pilih metode pembayaran sisa upgrade dulu.' }
       const method = info.paymentMethods.find((m) => m.id === input.paymentMethodId)
+      if (!method) return { ok: false, message: 'Metode pembayaran tidak ditemukan untuk event ini.' }
       const upgrade: PackageUpgrade = {
         id: uid('upg'), eventId: reg.eventId, registrationId: reg.id,
         fromPackageId: reg.packageId, fromPackageName: info.currentPackageName,
@@ -2374,7 +2379,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         amountDue: upgradeAmountDue(reg, option.price),
         paidBefore: reg.finalAmount, discountKept: reg.discountAmount,
         proofPhotoId: input.proofPhotoId,
-        paymentMethodLabel: method?.label,
+        paymentMethodLabel: method.label,
         status: 'PENDING', createdAt: new Date().toISOString(),
       }
       setState((s) => ({
@@ -2440,6 +2445,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const res = await gas<{ message?: string }>('addUpgradePhotos', {
             registrationId: input.registrationId,
             whatsappNumber: input.whatsappNumber,
+            childBirthDate: input.childBirthDate,
             photoIds: input.photoIds,
             draftId: input.draftId,
           })
@@ -2450,9 +2456,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       const reg = state.registrations.find((r) => r.id === input.registrationId)
       if (!reg) return { ok: false, message: 'Pendaftaran tidak ditemukan.' }
-      if (normalizeWa(reg.whatsappNumber) !== normalizeWa(input.whatsappNumber)) {
-        return { ok: false, message: 'Nomor WhatsApp tidak cocok dengan pendaftaran ini.' }
-      }
+      const identity = verifyUpgradeIdentity(reg, input.whatsappNumber, input.childBirthDate)
+      if (!identity.ok) return { ok: false, message: identity.message }
       const info = localUpgradeInfo(state, reg)
       if (!info.canAddPhotos) return { ok: false, message: 'Tambah foto sudah tidak bisa dilakukan pada tahap ini.' }
       if (input.photoIds.length === 0) return { ok: false, message: 'Pilih foto yang mau ditambahkan dulu.' }

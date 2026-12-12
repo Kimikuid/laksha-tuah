@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ArrowUpCircle, Award, Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, ImagePlus, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, Sparkles, Truck, XCircle } from 'lucide-react'
+import { ArrowUpCircle, Award, Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, ImagePlus, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, ShieldCheck, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, Lightbox, Select, Textarea, useToast, type LightboxImage } from '../../components/ui'
 import { resolveArtwork } from '../../lib/assetStore'
@@ -586,7 +586,9 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
   const [open, setOpen] = useState(false)
   const [toPackageId, setToPackageId] = useState('')
   const [wa, setWa] = useState(r.whatsappNumber ?? '')
+  const [childBirthDate, setChildBirthDate] = useState('')
   const [methodId, setMethodId] = useState('')
+  const [qrisUrl, setQrisUrl] = useState('')
   const [proofFile, setProofFile] = useState<File | null>(null)
   const [photoFiles, setPhotoFiles] = useState<File[]>([])
   const [error, setError] = useState('')
@@ -600,10 +602,18 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
   const remainingPhotos = Math.max(0, info.photoQuota - info.photoCount)
   const showForm = info.eligible && open
   const showAddPhotos = info.canAddPhotos && remainingPhotos > 0
+  const selectedMethod = info.paymentMethods.find((m) => m.id === methodId) ?? info.paymentMethods[0]
+  useEffect(() => {
+    let alive = true
+    void resolveArtwork(selectedMethod?.qrisImageKey || undefined).then((url) => { if (alive) setQrisUrl(url ?? '') })
+    return () => { alive = false }
+  }, [selectedMethod?.qrisImageKey])
 
   const submitUpgrade = async () => {
     if (!selected) { setError('Pilih paket tujuan dulu.'); return }
+    if (!selectedMethod) { setError('Metode pembayaran untuk event ini belum diatur Owner. Hubungi Admin lewat WhatsApp untuk upgrade paket.'); return }
     if (!wa.trim()) { setError('Isi nomor WhatsApp yang dipakai saat mendaftar.'); return }
+    if (!childBirthDate) { setError('Isi tanggal lahir anak untuk verifikasi identitas.'); return }
     if (!proofFile) { setError('Unggah bukti transfer sisa pembayaran dulu.'); return }
     setError('')
     setBusy(true)
@@ -616,13 +626,14 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
         const uploaded = await uploadPhotoToGas(dataUrl, {
           caption: `Bukti upgrade paket ${r.childFullName}`,
           draftId, childName: r.childFullName, isPaymentProof: true,
+          registrationId: r.id, whatsappNumber: wa.trim(), childBirthDate,
         })
         proofPhotoId = uploaded.photoId
       }
       const result = await submitPackageUpgrade({
-        registrationId: r.id, whatsappNumber: wa.trim(),
+        registrationId: r.id, whatsappNumber: wa.trim(), childBirthDate,
         toPackageId: selected.id, proofPhotoId, draftId,
-        paymentMethodId: methodId || info.paymentMethods[0]?.id,
+        paymentMethodId: selectedMethod.id,
       })
       setBusy(false)
       if (!result.ok) { setError(result.message); return }
@@ -639,6 +650,7 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
 
   const submitPhotos = async () => {
     if (!wa.trim()) { setError('Isi nomor WhatsApp yang dipakai saat mendaftar.'); return }
+    if (!childBirthDate) { setError('Isi tanggal lahir anak untuk verifikasi identitas.'); return }
     if (photoFiles.length === 0) { setError('Pilih foto yang mau ditambahkan dulu.'); return }
     if (photoFiles.length > remainingPhotos) {
       setError(`Kuota paketmu ${info.photoQuota} foto dan sudah terisi ${info.photoCount} foto — hanya bisa menambah ${remainingPhotos} foto lagi.`)
@@ -657,14 +669,14 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
         for (let i = 0; i < dataUrls.length; i++) {
           const uploaded = await uploadPhotoToGas(dataUrls[i], {
             caption: `Foto tambahan ${r.childFullName}`,
-            registrationId: r.id, whatsappNumber: wa.trim(),
+            registrationId: r.id, whatsappNumber: wa.trim(), childBirthDate,
             draftId, childName: r.childFullName, photoIndex: info.photoCount + i + 1,
           })
           photoIds.push(uploaded.photoId)
         }
       }
       const result = await addUpgradePhotos({
-        registrationId: r.id, whatsappNumber: wa.trim(), photoIds, draftId,
+        registrationId: r.id, whatsappNumber: wa.trim(), childBirthDate, photoIds, draftId,
       })
       setBusy(false)
       if (!result.ok) { setError(result.message); return }
@@ -743,36 +755,71 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
             </p>
             <p className="text-[11px] text-slate-500">Sesudah disetujui: kuota {selected.photoQuota} foto{selected.trophyText ? ` dan hadiah paket ${selected.trophyText}` : ''} berlaku, nomor peserta tetap.</p>
           </div>
-          {info.paymentMethods.length > 0 && (
-            <div className="space-y-1.5">
-              <Select
-                label="Transfer sisa ke"
-                value={methodId || info.paymentMethods[0].id}
-                onChange={(e) => setMethodId(e.target.value)}
-                aria-label="Pilih metode pembayaran sisa upgrade"
-              >
-                {info.paymentMethods.map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </Select>
-              {(() => {
-                const m = info.paymentMethods.find((x) => x.id === (methodId || info.paymentMethods[0].id)) ?? info.paymentMethods[0]
-                return (m.accountNumber || m.accountName) ? (
-                  <p className="text-[12px] leading-relaxed text-slate-600">
-                    {m.label}{m.accountNumber ? <> · <strong className="font-mono">{m.accountNumber}</strong></> : ''}
-                    {m.accountName ? <> a.n. {m.accountName}</> : ''} — sebesar <strong>{rupiah(selected.amountDue)}</strong>
-                  </p>
-                ) : null
-              })()}
-            </div>
-          )}
-          <Input
-            label="Nomor WhatsApp saat mendaftar"
-            value={wa}
-            onChange={(e) => setWa(e.target.value)}
-            placeholder="Contoh: 081234567890"
-            inputMode="tel"
-          />
+          <div className="space-y-1.5">
+            <p className="text-[12px] font-semibold text-slate-700">Pilih metode pembayaran sisa {rupiah(selected.amountDue)}</p>
+            {info.paymentMethods.length === 0 ? (
+              <p className="rounded-lg bg-amber-50 px-2.5 py-2 text-[12px] leading-relaxed text-amber-900">
+                Metode pembayaran untuk event ini belum diatur Owner, jadi upgrade belum bisa diajukan dari sini. Hubungi Admin lewat WhatsApp ya.
+              </p>
+            ) : (
+              <>
+                <div className="grid gap-1.5" role="radiogroup" aria-label="Pilih metode pembayaran sisa upgrade">
+                  {info.paymentMethods.map((m) => {
+                    const active = selectedMethod?.id === m.id
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setMethodId(m.id)}
+                        className={`app-press flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left ${active ? 'border-brand-600 bg-white ring-2 ring-brand-100' : 'border-[var(--line)] bg-white/70'}`}
+                      >
+                        <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-brand-700' : 'border-slate-300'}`}>
+                          {active && <span className="h-2 w-2 rounded-full bg-brand-700" />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block break-words text-[13px] font-bold text-slate-800">{m.label}</span>
+                          {(m.accountNumber || m.accountName) && (
+                            <span className="block break-words text-[12px] text-slate-600">
+                              {m.accountNumber ? <strong className="font-mono">{m.accountNumber}</strong> : ''}
+                              {m.accountName ? ` a.n. ${m.accountName}` : ''}
+                            </span>
+                          )}
+                        </span>
+                        {active && <Check size={16} className="shrink-0 text-brand-700" />}
+                      </button>
+                    )
+                  })}
+                </div>
+                {selectedMethod?.qrisImageKey && qrisUrl && (
+                  <div className="rounded-xl bg-white px-3 py-2.5 text-center">
+                    <img src={qrisUrl} alt={`QRIS ${selectedMethod.label}`} className="mx-auto max-h-56 w-auto rounded-lg" />
+                    <p className="mt-1.5 text-[12px] text-slate-600">Scan QRIS ini, transfer sebesar <strong>{rupiah(selected.amountDue)}</strong></p>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          <div className="space-y-2 rounded-xl border border-brand-100 bg-white/70 px-3 py-2.5">
+            <p className="flex items-start gap-1.5 text-[12px] leading-relaxed text-slate-600">
+              <ShieldCheck size={15} className="mt-0.5 shrink-0 text-brand-700" />
+              <span><strong className="text-slate-800">Verifikasi identitas.</strong> Halaman status bisa dibuka siapa pun yang tahu nomor peserta, jadi untuk mengajukan upgrade kami perlu memastikan ini benar orang tua peserta. Isi nomor WhatsApp dan tanggal lahir anak persis seperti saat mendaftar.</span>
+            </p>
+            <Input
+              label="Nomor WhatsApp saat mendaftar"
+              value={wa}
+              onChange={(e) => setWa(e.target.value)}
+              placeholder="Contoh: 081234567890"
+              inputMode="tel"
+            />
+            <Input
+              label="Tanggal lahir anak"
+              type="date"
+              value={childBirthDate}
+              onChange={(e) => setChildBirthDate(e.target.value)}
+            />
+          </div>
           <div>
             <label className="mb-1 block text-[12px] font-semibold text-slate-700">Bukti transfer sisa {rupiah(selected.amountDue)}</label>
             <input
@@ -785,7 +832,7 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
           </div>
           {error && <p className="text-[12px] font-medium text-rose-600" role="alert">{error}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => void submitUpgrade()} disabled={busy}>
+            <Button size="sm" onClick={() => void submitUpgrade()} disabled={busy || !selectedMethod}>
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
               {busy ? 'Mengirim…' : 'Ajukan Upgrade'}
             </Button>
@@ -801,12 +848,22 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
             Kuota paketmu {info.photoQuota} foto, sudah terisi {info.photoCount} — kamu masih bisa menambah {remainingPhotos} foto lagi.
           </p>
           <div className="mt-2 space-y-2">
+            <p className="flex items-start gap-1.5 text-[12px] leading-relaxed text-slate-600">
+              <ShieldCheck size={15} className="mt-0.5 shrink-0 text-brand-700" />
+              <span><strong className="text-slate-800">Verifikasi identitas dulu.</strong> Supaya orang lain tidak bisa menambah foto atas nama peserta ini, isi nomor WhatsApp dan tanggal lahir anak persis seperti saat mendaftar.</span>
+            </p>
             <Input
               label="Nomor WhatsApp saat mendaftar"
               value={wa}
               onChange={(e) => setWa(e.target.value)}
               placeholder="Contoh: 081234567890"
               inputMode="tel"
+            />
+            <Input
+              label="Tanggal lahir anak"
+              type="date"
+              value={childBirthDate}
+              onChange={(e) => setChildBirthDate(e.target.value)}
             />
             <input
               type="file"

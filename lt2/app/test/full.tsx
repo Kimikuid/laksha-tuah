@@ -21,7 +21,7 @@ import type { SpecialOffer } from '../src/types'
 import { SpecialOfferBar, SpecialOfferCard, SpecialOfferPopup } from '../src/components/SpecialOfferCard'
 import { Login } from '../src/features/Login'
 import { Layout, NAV, RoleSwitch } from '../src/components/Layout'
-import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeOptionsFor } from '../src/lib/packageUpgrade'
+import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeOptionsFor, verifyUpgradeIdentity } from '../src/lib/packageUpgrade'
 import { waPackageUpgradeApproved, waPackageUpgradeRejected } from '../src/lib/waMessages'
 import { buildFinance } from '../src/lib/finance'
 import { createSeedState, defaultLayout, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
@@ -7568,7 +7568,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v57'), 'CACHE sw.js belum naik ke v57')
+  assert.ok(sw.includes('laksha-tuah-v58'), 'CACHE sw.js belum naik ke v58')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10135,7 +10135,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v57'), 'CACHE sw.js belum naik ke v57')
+  assert.ok(sw.includes('laksha-tuah-v58'), 'CACHE sw.js belum naik ke v58')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11141,15 +11141,28 @@ test('upgrade paket: normalisasi info server + pesan WA keputusan', () => {
     eligible: true, reason: '', currentPackageName: 'Reguler 1 Foto',
     currentAmount: 20000, paidAmount: 20000, discountKept: 0,
     options: [{ id: 'pkg-az', name: 'Anti Zonk', price: 185000, photoQuota: 10, trophyText: 'Piala 2 Kaki', amountDue: 165000 }],
-    paymentMethods: [{ id: 'pm-1', kind: 'TRANSFER', label: 'BCA', accountNumber: '123', accountName: 'Laksha' }],
+    paymentMethods: [{ id: 'pm-1', kind: 'TRANSFER', label: 'BCA', accountNumber: '123', accountName: 'Laksha' }, { id: 'pm-2', kind: 'QRIS', label: 'QRIS Laksha', accountNumber: '', accountName: 'Laksha', qrisImageKey: 'qris-key-1' }],
     photoCount: 1, photoQuota: 1, canAddPhotos: false, latest: null,
   })!
   assert.equal(info.options[0].id, 'pkg-az')
   assert.equal(info.options[0].amountDue, 165000)
+  assert.equal(info.paymentMethods[1].qrisImageKey, 'qris-key-1', 'kunci QRIS metode upgrade hilang saat normalisasi')
   assert.equal(normalizeUpgradeInfo(null), null)
   assert.equal(normalizeUpgradeInfo('rusak'), null)
   assert.match(waPackageUpgradeApproved({ eventNumber: 1, childName: 'Yaya', toPackageName: 'Anti Zonk', photoQuota: 10, photoCount: 1 }), /DISETUJUI.*menambah 9 foto/s)
   assert.match(waPackageUpgradeRejected({ eventNumber: 1, childName: 'Yaya', toPackageName: 'Anti Zonk', rejectionReason: 'Bukti buram' }), /Bukti buram/)
+})
+
+test('upgrade paket aman: identitas WA + tanggal lahir anak, pesan gagal generik', () => {
+  const state = demoState()
+  const cinta = state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  assert.equal(verifyUpgradeIdentity(cinta, cinta.whatsappNumber, cinta.birthDate).ok, true)
+  const dobSalah = verifyUpgradeIdentity(cinta, cinta.whatsappNumber, '2020-01-01')
+  assert.equal(dobSalah.ok, false, 'tanggal lahir salah harus ditolak')
+  const waSalah = verifyUpgradeIdentity(cinta, '089999999999', cinta.birthDate)
+  assert.equal(waSalah.ok, false, 'WA salah harus ditolak')
+  assert.equal(dobSalah.message, waSalah.message, 'pesan gagal tidak boleh membocorkan data mana yang salah')
+  assert.equal(verifyUpgradeIdentity(cinta, cinta.whatsappNumber, '').ok, false, 'tanpa tanggal lahir harus ditolak')
 })
 
 test('upgrade paket: keuangan tidak dobel sesudah paket naik', () => {
