@@ -15,7 +15,7 @@ import { frameShareAvailability, frameShareFileName, frameShareText } from '../s
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../src/lib/participantCertificate'
 import { PRIVACY_SECTIONS, TERMS_SECTIONS, LEGAL_CONTACT_WA } from '../src/lib/legalContent'
 import { Privasi, Syarat } from '../src/features/public/Legal'
-import { judgingPhotoState, judgingRoundPool, judgingAdvancedCount, judgingNeedsSoftLimitWarning, judgingCurrentRound, judgingCandidates } from '../src/lib/judging'
+import { judgingPhotoState, judgingRoundPool, judgingAdvancedCount, judgingNeedsSoftLimitWarning, judgingCurrentRound, judgingCandidates, judgingFocusQueue, judgingFocusNext, judgingFocusSkip, judgingFocusProgress } from '../src/lib/judging'
 import type { JudgingMark } from '../src/types'
 import type { SpecialOffer } from '../src/types'
 import { SpecialOfferBar, SpecialOfferCard, SpecialOfferPopup } from '../src/components/SpecialOfferCard'
@@ -354,6 +354,38 @@ test('funnel penjurian: pool babak, lolos/gugur/kembali, kandidat, peringatan fo
   assert.equal(judgingCurrentRound(marks, 'KIDS'), 2)
   assert.equal(judgingCurrentRound([], 'BABY'), 1)
   assert.deepEqual(judgingCandidates(photos, marks).map((p) => p.photoId), ['p1'])
+})
+
+test('mode fokus penjurian: antrean belum diputus, maju otomatis, lewati, selesai babak', () => {
+  const photos = [
+    { photoId: 'p1', registrationId: 'r1' }, { photoId: 'p2', registrationId: 'r1' },
+    { photoId: 'p3', registrationId: 'r2' }, { photoId: 'p4', registrationId: 'r2' },
+  ]
+  const marks: JudgingMark[] = [
+    { id: 'm1', eventId: 1, category: 'BABY', photoId: 'p1', registrationId: 'r1', round: 2, eliminated: false, isCandidate: false },
+    { id: 'm2', eventId: 1, category: 'BABY', photoId: 'p2', registrationId: 'r1', round: 1, eliminated: true, isCandidate: false },
+  ]
+  // Antrean fokus = hanya foto yang belum diputus di babak ini, urutan pool.
+  assert.deepEqual(judgingFocusQueue(photos, marks, 1).map((p) => p.photoId), ['p3', 'p4'])
+  // Foto kini = yang pertama belum diputus menurut urutan sesi.
+  assert.equal(judgingFocusNext(['p1', 'p2', 'p3', 'p4'], photos, marks, 1)?.photoId, 'p3')
+  // Lewati: foto kini pindah ke akhir urutan, foto berikutnya tampil.
+  const skipped = judgingFocusSkip(['p3', 'p4'], 'p3')
+  assert.deepEqual(skipped, ['p4', 'p3'])
+  assert.equal(judgingFocusNext(skipped, photos, marks, 1)?.photoId, 'p4')
+  // Progres: diputus = lolos + gugur dari total pool babak.
+  assert.deepEqual(judgingFocusProgress(photos, marks, 1), { decided: 2, total: 4, remaining: 2 })
+  // Semua diputus -> antrean kosong (babak selesai), tidak ada foto kini.
+  const done: JudgingMark[] = [
+    ...marks,
+    { id: 'm3', eventId: 1, category: 'BABY', photoId: 'p3', registrationId: 'r2', round: 2, eliminated: false, isCandidate: true },
+    { id: 'm4', eventId: 1, category: 'BABY', photoId: 'p4', registrationId: 'r2', round: 1, eliminated: true, isCandidate: false },
+  ]
+  assert.deepEqual(judgingFocusQueue(photos, done, 1), [])
+  assert.equal(judgingFocusNext(['p1', 'p2', 'p3', 'p4'], photos, done, 1), undefined)
+  assert.deepEqual(judgingFocusProgress(photos, done, 1), { decided: 4, total: 4, remaining: 0 })
+  // Babak 2: hanya yang lolos yang masuk antrean.
+  assert.deepEqual(judgingFocusQueue(photos, done, 2).map((p) => p.photoId), ['p1', 'p3'])
 })
 
 test('normalizeHandle membersihkan @, spasi, dan huruf besar', () => {
@@ -7467,7 +7499,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v50'), 'CACHE sw.js belum naik ke v50')
+  assert.ok(sw.includes('laksha-tuah-v51'), 'CACHE sw.js belum naik ke v51')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10034,7 +10066,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v50'), 'CACHE sw.js belum naik ke v50')
+  assert.ok(sw.includes('laksha-tuah-v51'), 'CACHE sw.js belum naik ke v51')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10750,6 +10782,13 @@ test('kategori Open nonaktif tampil tercoret Segera Hadir di Beranda + funnel pe
   assert.ok(penjurian.includes('foto tersisa dari'), 'label progres funnel tidak tampil')
   assert.ok(penjurian.includes('Mode Banding'), 'tombol mode banding tidak tampil')
   assert.ok(penjurian.includes('Lanjut Babak Berikutnya'), 'tombol lanjut babak tidak tampil')
+  // Mode Fokus = pengalaman utama: tombol besar ada dan funnel tampil
+  // SEBELUM kartu slot+galeri lama (tidak tenggelam di bawahnya).
+  assert.ok(penjurian.includes('Mulai Seleksi Fokus'), 'tombol Mulai Seleksi Fokus tidak tampil')
+  assert.ok(
+    penjurian.indexOf('Penjurian Bertahap (Funnel)') < penjurian.indexOf('Tetapkan Pemenang — Slot'),
+    'funnel harus tampil sebelum kartu slot & galeri',
+  )
 })
 
 

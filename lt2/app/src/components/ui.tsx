@@ -23,7 +23,7 @@ export const Card = ({ children, className = '', dense = false }: { children: Re
 
 export const SectionTitle = ({ title, subtitle, action, dense = false }: { title: string; subtitle?: string; action?: ReactNode; dense?: boolean }) => (
   <div className={`${dense ? 'mb-2' : 'mb-2.5 sm:mb-4'} flex flex-wrap items-end justify-between gap-2 sm:gap-3`}>
-    <div className="min-w-0 flex-1">
+    <div className="min-w-[min(100%,220px)] flex-1">
       <h2 className={`break-words font-display font-bold text-slate-900 ${dense ? 'text-[15px] sm:text-base' : 'text-base sm:text-xl'}`}>{title}</h2>
       {subtitle && <p className={`mt-0.5 break-words leading-relaxed text-slate-500 ${dense ? 'text-[11px]' : 'text-[11px] sm:text-sm'}`}>{subtitle}</p>}
     </div>

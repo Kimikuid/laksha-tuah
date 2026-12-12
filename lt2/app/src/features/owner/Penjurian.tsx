@@ -306,6 +306,14 @@ export function Penjurian() {
             </div>
           ))}
         </div>
+      </Card>
+
+      {/* Funnel seleksi = pengalaman utama penjurian: tepat di bawah
+          kepala panel, bukan tenggelam di bawah galeri slot lama. */}
+      {currentEvent && <PenjurianFunnel key={eventId} event={currentEvent} approved={approved} />}
+
+      <Card dense>
+        <SectionTitle dense title="Tetapkan Pemenang — Slot & Galeri" subtitle="Pilih slot penghargaan lalu ketuk foto di galeri; favorit dan peringkat Best Popular ada di sini" />
         <div className="grid gap-3 lg:grid-cols-[340px_1fr]">
           <div className="space-y-3">
             <Tabs tabs={groupTabs} active={tab} onChange={(id) => { setTab(id as GroupTab); setActiveSlot(null) }} />
@@ -422,8 +430,6 @@ export function Penjurian() {
           </div>
         </div>
       </Card>
-
-      {currentEvent && <PenjurianFunnel key={eventId} event={currentEvent} approved={approved} />}
 
       <Card dense>
         <SectionTitle dense title="Tambah Pemenang Predikat Baru" subtitle="Predikat bebas — ketik gelar baru apa pun, misalnya Juara Favorit Juri atau Best Kostum, lalu tautkan ke hadiah dari Daftar Hadiah" />

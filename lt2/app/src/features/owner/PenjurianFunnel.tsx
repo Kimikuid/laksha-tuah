@@ -1,14 +1,17 @@
-import { useMemo, useState } from 'react'
-import { ArrowLeftRight, ArrowRight, Check, Columns2, RotateCcw, Star, Trophy, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowLeftRight, ArrowRight, Check, Columns2, Focus, RotateCcw, SkipForward, Star, Trophy, Undo2, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { categoryLabel, eventPrizes, padNumber, prizeGiftLabel, rupiah, uid } from '../../lib/utils'
 import {
-  judgingCurrentRound, judgingNeedsSoftLimitWarning,
+  judgingCurrentRound, judgingFocusNext, judgingFocusProgress, judgingFocusQueue,
+  judgingFocusSkip, judgingNeedsSoftLimitWarning,
   judgingPhotoState, judgingRoundPool, judgingRoundProgress,
 } from '../../lib/judging'
+import { fetchPhotoDataUrl } from '../../lib/gasPhoto'
 import type { Category, ContestEvent, JudgingMark, Registration, RegistrationPhoto } from '../../types'
 
 interface FunnelPhoto {
@@ -49,6 +52,12 @@ export function PenjurianFunnel({ event, approved }: { event: ContestEvent; appr
   const [predicateTitle, setPredicateTitle] = useState('')
   const [predicatePrizeId, setPredicatePrizeId] = useState<number | ''>('')
   const [predicateSaving, setPredicateSaving] = useState(false)
+  // Mode Fokus Seleksi: satu foto besar, keputusan Lolos/Gugur besar di
+  // jangkauan jempol, maju otomatis. Urutan sesi bisa berubah (Lewati);
+  // tumpukan urungkan menyimpan keadaan tanda sebelum tiap keputusan.
+  const [focusOpen, setFocusOpen] = useState(false)
+  const [focusOrder, setFocusOrder] = useState<string[]>([])
+  const [undoStack, setUndoStack] = useState<{ photoId: string; round: number; eliminated: boolean; isCandidate: boolean }[]>([])
 
   const marks = useMemo(
     () => (state.judgingMarks ?? []).filter((m) => m.eventId === event.id && m.category === activeCategory),
@@ -93,15 +102,30 @@ export function PenjurianFunnel({ event, approved }: { event: ContestEvent; appr
     return res.ok
   }
 
+  const snapshot = (fp: FunnelPhoto) => {
+    const m = markByPhoto.get(fp.photoId)
+    return { photoId: fp.photoId, round: m?.round ?? round, eliminated: m?.eliminated ?? false, isCandidate: m?.isCandidate ?? false }
+  }
   const advance = (fp: FunnelPhoto) => {
     if (judgingNeedsSoftLimitWarning(allPhotos, marks, round, fp.registrationId, fp.photoId)) {
       setPendingAdvance(fp)
       return
     }
+    setUndoStack((prev) => [...prev, snapshot(fp)])
     void saveMark(fp, { round: round + 1, eliminated: false })
   }
   const undoAdvance = (fp: FunnelPhoto) => void saveMark(fp, { round, eliminated: false })
-  const eliminate = (fp: FunnelPhoto) => void saveMark(fp, { round, eliminated: true })
+  const eliminate = (fp: FunnelPhoto) => {
+    setUndoStack((prev) => [...prev, snapshot(fp)])
+    void saveMark(fp, { round, eliminated: true })
+  }
+  const undoLast = () => {
+    const last = undoStack[undoStack.length - 1]
+    if (!last) return
+    const fp = allPhotos.find((p) => p.photoId === last.photoId)
+    setUndoStack((prev) => prev.slice(0, -1))
+    if (fp) void saveMark(fp, { round: last.round, eliminated: last.eliminated, isCandidate: last.isCandidate })
+  }
   const restore = (fp: FunnelPhoto) => void saveMark(fp, { round, eliminated: false })
   const toggleCandidate = (fp: FunnelPhoto) => {
     const next = !isCandidatePhoto(fp)
@@ -185,6 +209,39 @@ export function PenjurianFunnel({ event, approved }: { event: ContestEvent; appr
 
   const comparePhotos = compareIds.map((id) => (id ? allPhotos.find((p) => p.photoId === id) : undefined))
 
+  // --- Mode Fokus Seleksi ---
+  const focusQueue = judgingFocusQueue(allPhotos, marks, round)
+  const focusCurrent = focusOpen ? judgingFocusNext(focusOrder, allPhotos, marks, round) : undefined
+  const focusProgress = judgingFocusProgress(allPhotos, marks, round)
+  const focusNextPhoto = (() => {
+    if (!focusCurrent) return undefined
+    const rest = focusQueue.filter((p) => p.photoId !== focusCurrent.photoId)
+    return judgingFocusNext(focusOrder, rest, marks, round) ?? rest[0]
+  })()
+  const openFocus = () => {
+    setFocusOrder(allPhotos.map((p) => p.photoId))
+    setUndoStack([])
+    setFocusOpen(true)
+  }
+  const switchFocus = (nextCategory: Category, nextRound: number) => {
+    setCategory(nextCategory)
+    setViewRound(nextRound)
+    setFocusOrder(allPhotos.map((p) => p.photoId))
+    setUndoStack([])
+  }
+  // Prefetch foto berikutnya supaya perpindahan terasa seketika.
+  useEffect(() => {
+    if (!focusOpen || !focusNextPhoto || focusNextPhoto.photo.rawPhotoUrl) return
+    void fetchPhotoDataUrl(focusNextPhoto.photoId)
+  }, [focusOpen, focusNextPhoto?.photoId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Kunci scroll latar selama mode fokus terbuka.
+  useEffect(() => {
+    if (!focusOpen) return
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = prev }
+  }, [focusOpen])
+
   return (
     <Card dense>
       <SectionTitle
@@ -192,6 +249,14 @@ export function PenjurianFunnel({ event, approved }: { event: ContestEvent; appr
         title="Penjurian Bertahap (Funnel)"
         subtitle="Babak seleksi berurutan per kategori — ketuk foto untuk detail besar, tandai Lolos/Gugur, bintang untuk kandidat juara. Keadaan tersimpan di server."
       />
+      <button
+        type="button"
+        onClick={openFocus}
+        className="app-press mb-3 flex w-full flex-col items-center justify-center gap-0.5 rounded-2xl bg-brand-700 px-4 py-3.5 text-white shadow-sm transition hover:bg-brand-800"
+      >
+        <span className="flex items-center gap-2 text-base font-bold"><Focus size={20} /> Mulai Seleksi Fokus</span>
+        <span className="text-[11px] font-semibold text-brand-100">satu foto besar · Lolos / Gugur · maju otomatis</span>
+      </button>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Tabs
           tabs={categories.map((c) => ({ id: c, label: categoryLabel(c) }))}
@@ -417,6 +482,115 @@ export function PenjurianFunnel({ event, approved }: { event: ContestEvent; appr
         )}
       </Modal>
 
+
+      {focusOpen && createPortal(
+        <div className="fixed inset-0 z-40 flex flex-col bg-[var(--canvas)]" role="dialog" aria-modal="true" aria-label="Mode Fokus Seleksi">
+          {/* Kepala ringkas: progres + tutup */}
+          <div className="flex items-center gap-2 px-3 pb-1 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold text-slate-900">
+                Babak {round} · {focusProgress.decided} dari {focusProgress.total} diputus
+              </p>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuemin={0} aria-valuemax={focusProgress.total} aria-valuenow={focusProgress.decided} aria-label="Kemajuan seleksi babak ini">
+                <div className="h-full rounded-full bg-gold-400 transition-[width] duration-300" style={{ width: `${focusProgress.total ? (focusProgress.decided / focusProgress.total) * 100 : 0}%` }} />
+              </div>
+            </div>
+            <button type="button" onClick={() => setFocusOpen(false)} aria-label="Tutup mode fokus" className="app-press flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-white text-slate-600">
+              <X size={18} />
+            </button>
+          </div>
+          {/* Ganti kategori / babak tanpa keluar mode */}
+          <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2">
+            {categories.map((c) => (
+              <button key={c} type="button" aria-pressed={activeCategory === c} onClick={() => switchFocus(c, judgingCurrentRound((state.judgingMarks ?? []).filter((m) => m.eventId === event.id && m.category === c), c))} className={`app-press rounded-full border px-3 py-1.5 text-xs font-bold transition ${activeCategory === c ? 'border-brand-700 bg-brand-700 text-white' : 'border-brand-200 bg-white text-brand-700'}`}>
+                {categoryLabel(c)}
+              </button>
+            ))}
+            <span className="mx-0.5 h-5 w-px bg-[var(--line)]" aria-hidden="true" />
+            {Array.from({ length: currentRound + 1 }, (_, i) => i + 1).map((r) => (
+              <button key={r} type="button" aria-pressed={round === r} onClick={() => switchFocus(activeCategory, r)} className={`app-press rounded-full border px-3 py-1.5 text-xs font-bold transition ${round === r ? 'border-gold-500 bg-gold-400 text-gold-900' : 'border-[var(--line)] bg-white text-slate-600'}`}>
+                Babak {r}
+              </button>
+            ))}
+          </div>
+
+          {focusCurrent ? (
+            <>
+              {/* Foto besar memenuhi sisa layar */}
+              <div className="relative min-h-0 flex-1 px-3">
+                <PhotoImg key={focusCurrent.photoId} photoId={focusCurrent.photoId} src={focusCurrent.photo.rawPhotoUrl} alt={focusCurrent.reg.childFullName} eager className="h-full w-full rounded-2xl object-contain" />
+                {isCandidatePhoto(focusCurrent) && (
+                  <span className="absolute right-5 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-amber-400 text-white" title="Kandidat juara">
+                    <Star size={16} fill="currentColor" />
+                  </span>
+                )}
+              </div>
+              {/* Info peserta ringkas */}
+              <div className="flex items-center gap-2 px-4 pb-1 pt-2">
+                <p className="min-w-0 flex-1 truncate text-base font-bold text-slate-900">
+                  {focusCurrent.reg.childFullName}
+                  <span className="ml-2 text-sm font-semibold text-slate-500">#{padNumber(focusCurrent.reg.participantNumber ?? 0)} · {categoryLabel(activeCategory)}</span>
+                </p>
+                <span className="shrink-0 text-[11px] font-semibold text-slate-400">{focusProgress.remaining} tersisa</span>
+              </div>
+              {/* Keputusan besar di jangkauan jempol */}
+              <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button type="button" onClick={() => eliminate(focusCurrent)} className="app-press flex items-center justify-center gap-2 rounded-2xl border-2 border-rose-300 bg-white px-4 py-4 text-lg font-bold text-rose-600 transition active:bg-rose-50">
+                    <X size={22} strokeWidth={3} /> Gugur
+                  </button>
+                  <button type="button" onClick={() => advance(focusCurrent)} className="app-press flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-4 text-lg font-bold text-white shadow-sm transition active:bg-emerald-700">
+                    <Check size={22} strokeWidth={3} /> Lolos
+                  </button>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  <button type="button" onClick={undoLast} disabled={undoStack.length === 0} className="app-press flex items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-white px-2 py-2.5 text-sm font-semibold text-slate-600 disabled:opacity-40">
+                    <Undo2 size={16} /> Urungkan
+                  </button>
+                  <button type="button" aria-pressed={isCandidatePhoto(focusCurrent)} onClick={() => toggleCandidate(focusCurrent)} className={`app-press flex items-center justify-center gap-1.5 rounded-xl border px-2 py-2.5 text-sm font-semibold ${isCandidatePhoto(focusCurrent) ? 'border-amber-400 bg-amber-50 text-amber-700' : 'border-[var(--line)] bg-white text-slate-600'}`}>
+                    <Star size={16} fill={isCandidatePhoto(focusCurrent) ? 'currentColor' : 'none'} /> Kandidat
+                  </button>
+                  <button type="button" onClick={() => setFocusOrder((prev) => judgingFocusSkip(prev.length ? prev : allPhotos.map((p) => p.photoId), focusCurrent.photoId))} className="app-press flex items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-white px-2 py-2.5 text-sm font-semibold text-slate-600">
+                    <SkipForward size={16} /> Lewati
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            /* Babak selesai / kosong */
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
+              <span className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200">
+                <Check size={30} strokeWidth={3} />
+              </span>
+              <p className="mt-4 text-lg font-bold text-slate-900">
+                {focusProgress.total === 0 ? `Babak ${round} masih kosong` : `Babak ${round} selesai diputus`}
+              </p>
+              <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
+                {focusProgress.total === 0
+                  ? 'Belum ada foto yang mencapai babak ini. Kembali ke babak sebelumnya untuk meloloskan foto.'
+                  : `${progress.advanced} foto lolos ke Babak ${round + 1} · ${progress.eliminated} gugur${candidates.length > 0 ? ` · ${candidates.length} kandidat juara` : ''}.`}
+              </p>
+              <div className="mt-5 flex w-full max-w-xs flex-col gap-2">
+                {progress.advanced > 0 && (
+                  <button type="button" onClick={() => switchFocus(activeCategory, round + 1)} className="app-press flex items-center justify-center gap-2 rounded-2xl bg-brand-700 px-4 py-3.5 text-base font-bold text-white">
+                    Lanjut Babak {round + 1} <ArrowRight size={18} />
+                  </button>
+                )}
+                {undoStack.length > 0 && (
+                  <button type="button" onClick={undoLast} className="app-press flex items-center justify-center gap-2 rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-semibold text-slate-600">
+                    <Undo2 size={16} /> Urungkan keputusan terakhir
+                  </button>
+                )}
+                <button type="button" onClick={() => setFocusOpen(false)} className="app-press rounded-2xl border border-[var(--line)] bg-white px-4 py-3 text-sm font-semibold text-slate-600">
+                  Lihat grid babak
+                </button>
+              </div>
+            </div>
+          )}
+        </div>,
+        document.body,
+      )}
+
       <ConfirmDialog
         open={!!pendingAdvance}
         onClose={() => setPendingAdvance(null)}
@@ -424,7 +598,10 @@ export function PenjurianFunnel({ event, approved }: { event: ContestEvent; appr
         message={pendingAdvance ? `${pendingAdvance.reg.childFullName} sudah punya 2 foto yang lolos dari Babak ${round}. Meloloskan foto ketiga tetap boleh — lanjutkan?` : ''}
         confirmLabel="Ya, tetap loloskan"
         onConfirm={() => {
-          if (pendingAdvance) void saveMark(pendingAdvance, { round: round + 1, eliminated: false })
+          if (pendingAdvance) {
+            setUndoStack((prev) => [...prev, snapshot(pendingAdvance)])
+            void saveMark(pendingAdvance, { round: round + 1, eliminated: false })
+          }
           setPendingAdvance(null)
         }}
       />

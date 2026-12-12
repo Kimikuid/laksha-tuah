@@ -105,3 +105,46 @@ export const judgingRoundProgress = (
   }
   return { pool: advanced + alive + eliminated, advanced, alive, eliminated }
 }
+
+/** Antrean Mode Fokus: foto babak `round` yang belum diputus (alive),
+ *  urutan pool dipertahankan. Kosong = babak selesai diputus semua. */
+export const judgingFocusQueue = <T extends JudgingPhotoRef>(
+  photos: T[],
+  marks: JudgingMark[],
+  round: number,
+): T[] => {
+  const byPhoto = new Map(marks.map((m) => [m.photoId, m]))
+  return photos.filter((p) => judgingPhotoState(byPhoto.get(p.photoId), round) === 'alive')
+}
+
+/** Foto kini di Mode Fokus: foto belum-diputus pertama menurut urutan
+ *  sesi (urutan bisa berubah karena Lewati). Keputusan Lolos/Gugur
+ *  mengeluarkan foto dari antrean, jadi foto berikutnya maju otomatis. */
+export const judgingFocusNext = <T extends JudgingPhotoRef>(
+  order: string[],
+  photos: T[],
+  marks: JudgingMark[],
+  round: number,
+): T | undefined => {
+  const queue = new Map(judgingFocusQueue(photos, marks, round).map((p) => [p.photoId, p]))
+  for (const id of order) {
+    const hit = queue.get(id)
+    if (hit) return hit
+  }
+  // Urutan sesi basi (foto baru masuk) — ambil antrean pertama apa adanya.
+  return queue.values().next().value as T | undefined
+}
+
+/** Lewati di Mode Fokus: pindahkan foto ke akhir urutan sesi. */
+export const judgingFocusSkip = (order: string[], photoId: string): string[] =>
+  [...order.filter((id) => id !== photoId), photoId]
+
+/** Progres Mode Fokus untuk label "Babak N · X dari Y diputus". */
+export const judgingFocusProgress = (
+  photos: JudgingPhotoRef[],
+  marks: JudgingMark[],
+  round: number,
+): { decided: number; total: number; remaining: number } => {
+  const p = judgingRoundProgress(photos, marks, round)
+  return { decided: p.advanced + p.eliminated, total: p.pool, remaining: p.alive }
+}
