@@ -1,4 +1,4 @@
-import type { SpecialOffer, SpecialOfferDisplayType } from '../types'
+import type { SpecialOffer, SpecialOfferDisplayType, SpecialOfferFrequency } from '../types'
 
 /**
  * Special Offer — promo terbatas Beranda (2026-12-12). Aturan yang sama
@@ -112,43 +112,113 @@ const safeSet = (storage: DismissStorage, key: string, value: string) => {
   try { storage?.setItem(key, value) } catch { /* penyimpanan penuh/diblokir: abaikan */ }
 }
 
+const pad2 = (n: number): string => String(n).padStart(2, '0')
 const localDay = (d: Date): string =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+const localHour = (d: Date): string => `${localDay(d)}T${pad2(d.getHours())}`
 
-/** Popup: sekali ditutup di perangkat itu, tidak muncul lagi hari itu
- *  untuk promo yang sama; hari baru / promo baru boleh muncul lagi. */
-export const specialOfferPopupDismissKey = (offerId: string, now: Date = new Date()): string =>
-  `laksha-offer-popup-dismissed:${offerId}:${localDay(now)}`
+/** Frekuensi tampil popup/bar (2026-12-13): Owner mengatur per promo,
+ *  terpisah untuk popup dan bar karena popup lebih mengganggu.
+ *  Nilai kosong/liar (promo lama tanpa kolom) = sekali sehari. */
+export const SPECIAL_OFFER_FREQUENCIES: SpecialOfferFrequency[] =
+  ['every_visit', 'hourly', 'daily', 'once']
+
+export const parseSpecialOfferFrequency = (
+  raw: string | undefined | null,
+): SpecialOfferFrequency => {
+  const v = String(raw ?? '').trim().toLowerCase()
+  return (SPECIAL_OFFER_FREQUENCIES as string[]).includes(v)
+    ? (v as SpecialOfferFrequency)
+    : 'daily'
+}
+
+export const offerPopupFrequency = (offer: SpecialOffer): SpecialOfferFrequency =>
+  parseSpecialOfferFrequency(offer.popupFrequency)
+
+export const offerBarFrequency = (offer: SpecialOffer): SpecialOfferFrequency =>
+  parseSpecialOfferFrequency(offer.barFrequency)
+
+/** Sidik jari isi promo: promo diubah Owner (judul/harga/batas waktu)
+ *  → penutupan lama tidak berlaku, popup/bar tampil lagi. */
+const offerFingerprint = (offer: SpecialOffer): string =>
+  JSON.stringify([offer.title, offer.promoPrice, offer.endsAt])
+
+/** Ember waktu penutupan menurut frekuensi: tiap jam = jam lokal ini,
+ *  sekali sehari = hari lokal ini, sekali saja = tanpa ember (selama
+ *  promo sama). Setiap kunjungan tidak disimpan sama sekali. */
+const dismissBucket = (frequency: SpecialOfferFrequency, now: Date): string =>
+  frequency === 'hourly' ? localHour(now)
+    : frequency === 'once' ? 'once'
+      : localDay(now)
+
+const shouldShowDismissible = (
+  offer: SpecialOffer,
+  type: 'popup' | 'bar',
+  frequency: SpecialOfferFrequency,
+  storage: DismissStorage,
+  now: Date,
+): boolean => {
+  if (!offerHasDisplayType(offer, type) || !isSpecialOfferLive(offer, now)) return false
+  // Setiap kunjungan: penutupan hanya menyembunyikan saat itu juga
+  // (keadaan Layout), tidak disimpan — kunjungan berikutnya tampil.
+  if (frequency === 'every_visit') return true
+  const stored = safeGet(storage, dismissKey(type, offer.id, frequency, now))
+  // '1' = penanda lama popup sekali-sehari sebelum sidik jari ada.
+  return stored !== offerFingerprint(offer) && stored !== '1'
+}
+
+const dismissKey = (
+  type: 'popup' | 'bar',
+  offerId: string,
+  frequency: SpecialOfferFrequency,
+  now: Date,
+): string => `laksha-offer-${type}-dismissed:${offerId}:${dismissBucket(frequency, now)}`
+
+const dismissDismissible = (
+  offer: SpecialOffer,
+  type: 'popup' | 'bar',
+  frequency: SpecialOfferFrequency,
+  storage: DismissStorage,
+  now: Date,
+): void => {
+  if (frequency === 'every_visit') return
+  safeSet(storage, dismissKey(type, offer.id, frequency, now), offerFingerprint(offer))
+}
+
+export const specialOfferPopupDismissKey = (
+  offer: SpecialOffer,
+  now: Date = new Date(),
+): string => dismissKey('popup', offer.id, offerPopupFrequency(offer), now)
 
 export const shouldShowSpecialOfferPopup = (
   offer: SpecialOffer,
   storage: DismissStorage,
   now: Date = new Date(),
-): boolean =>
-  offerHasDisplayType(offer, 'popup')
-  && isSpecialOfferLive(offer, now)
-  && safeGet(storage, specialOfferPopupDismissKey(offer.id, now)) !== '1'
+): boolean => shouldShowDismissible(offer, 'popup', offerPopupFrequency(offer), storage, now)
 
 export const dismissSpecialOfferPopup = (
   offer: SpecialOffer,
   storage: DismissStorage,
   now: Date = new Date(),
-): void => safeSet(storage, specialOfferPopupDismissKey(offer.id, now), '1')
+): void => dismissDismissible(offer, 'popup', offerPopupFrequency(offer), storage, now)
 
-/** Bar lengket: ditutup = sembunyi untuk promo itu di perangkat itu
- *  sampai promo berakhir (hilang sendiri) atau berubah (endsAt baru
- *  → tampil lagi). */
-export const specialOfferBarDismissKey = (offerId: string): string =>
-  `laksha-offer-bar-dismissed:${offerId}`
+export const specialOfferBarDismissKey = (
+  offer: SpecialOffer,
+  now: Date = new Date(),
+): string => dismissKey('bar', offer.id, offerBarFrequency(offer), now)
 
+/** Bar lengket: frekuensi bawaan sekali sehari — ditutup hari ini
+ *  sembunyi hari ini, kunjungan hari berikutnya muncul lagi (dulu
+ *  sekali tutup hilang sampai promo berakhir). Owner bisa mengubah
+ *  frekuensinya per promo di form Special Offer. */
 export const shouldShowSpecialOfferBar = (
   offer: SpecialOffer,
   storage: DismissStorage,
   now: Date = new Date(),
-): boolean =>
-  offerHasDisplayType(offer, 'bar')
-  && isSpecialOfferLive(offer, now)
-  && safeGet(storage, specialOfferBarDismissKey(offer.id)) !== offer.endsAt
+): boolean => shouldShowDismissible(offer, 'bar', offerBarFrequency(offer), storage, now)
 
-export const dismissSpecialOfferBar = (offer: SpecialOffer, storage: DismissStorage): void =>
-  safeSet(storage, specialOfferBarDismissKey(offer.id), offer.endsAt)
+export const dismissSpecialOfferBar = (
+  offer: SpecialOffer,
+  storage: DismissStorage,
+  now: Date = new Date(),
+): void => dismissDismissible(offer, 'bar', offerBarFrequency(offer), storage, now)

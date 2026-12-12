@@ -3,9 +3,18 @@ import { Link } from 'react-router-dom'
 import { Sparkles, Ticket, Timer, X } from 'lucide-react'
 import type { SpecialOffer } from '../types'
 import { rupiah } from '../lib/utils'
-import { isSpecialOfferLive, specialOfferCountdown } from '../lib/specialOffer'
+import { isSpecialOfferLive, offerBarFrequency, offerPopupFrequency, specialOfferCountdown } from '../lib/specialOffer'
+import type { SpecialOfferFrequency } from '../types'
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/** Label tutup menjelaskan berapa lama popup/bar sembunyi setelah
+ *  ditutup, mengikuti frekuensi pilihan Owner. */
+const closeLabel = (noun: string, frequency: SpecialOfferFrequency): string =>
+  frequency === 'hourly' ? `Tutup ${noun} untuk jam ini`
+    : frequency === 'daily' ? `Tutup ${noun} untuk hari ini`
+      : frequency === 'every_visit' ? `Tutup ${noun} untuk kunjungan ini`
+        : `Tutup ${noun}`
 
 const useNowSeconds = () => {
   const [now, setNow] = useState(() => new Date())
@@ -156,7 +165,7 @@ export function SpecialOfferCard({ offer, packageName, normalPrice }: {
  * Popup overlay Special Offer (tipe tampilan pilihan Owner): kartu
  * promo besar di tengah Beranda publik, tombol tutup jelas, ketuk
  * latar/Esc menutup, fokus pindah ke tombol tutup dan kembali ke
- * elemen sebelumnya saat ditutup. Penolakan per hari ditangani
+ * elemen sebelumnya saat ditutup. Penolakan menurut frekuensi Owner ditangani
  * pemanggil (lib/specialOffer shouldShow/dismissSpecialOfferPopup).
  */
 export function SpecialOfferPopup({ offer, packageName, normalPrice, onClose }: {
@@ -187,7 +196,7 @@ export function SpecialOfferPopup({ offer, packageName, normalPrice, onClose }: 
     >
       <button
         type="button"
-        aria-label="Tutup promo"
+        aria-label={closeLabel('promo', offerPopupFrequency(offer))}
         onClick={onClose}
         className="animate-fade absolute inset-0 cursor-default bg-brand-900/60"
       />
@@ -196,7 +205,7 @@ export function SpecialOfferPopup({ offer, packageName, normalPrice, onClose }: 
           ref={closeRef}
           type="button"
           onClick={onClose}
-          aria-label="Tutup promo"
+          aria-label={closeLabel('promo', offerPopupFrequency(offer))}
           className="app-press absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-300"
         >
           <X size={17} />
@@ -211,7 +220,8 @@ export function SpecialOfferPopup({ offer, packageName, normalPrice, onClose }: 
  * Bar lengket bawah Special Offer (tipe tampilan pilihan Owner):
  * strip ringkas judul + hitung mundur + Ambil, menempel di atas
  * navbar bawah publik sebagai elemen layout (tidak menutupi konten).
- * Ditutup = sembunyi untuk promo itu (pemanggil menyimpan penolakan).
+ * Ditutup = sembunyi menurut frekuensi Owner (bawaan: hari itu saja,
+ * besok muncul lagi; pemanggil menyimpan penolakan).
  */
 export function SpecialOfferBar({ offer, packageName, normalPrice, onClose }: {
   offer: SpecialOffer
@@ -250,7 +260,7 @@ export function SpecialOfferBar({ offer, packageName, normalPrice, onClose }: {
         <button
           type="button"
           onClick={onClose}
-          aria-label="Tutup bar promo"
+          aria-label={closeLabel('bar promo', offerBarFrequency(offer))}
           className="app-press flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-brand-100 transition hover:bg-white/15 hover:text-white"
         >
           <X size={15} />

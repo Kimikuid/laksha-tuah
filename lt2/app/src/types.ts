@@ -705,6 +705,11 @@ export interface AuditEntry {
  */
 export type SpecialOfferDisplayType = 'card' | 'popup' | 'bar'
 
+/** Frekuensi tampil popup/bar pilihan Owner (2026-12-13), terpisah
+ *  per tipe: setiap kunjungan / tiap jam / sekali sehari / sekali
+ *  saja sampai promo berakhir. Promo lama tanpa nilai = 'daily'. */
+export type SpecialOfferFrequency = 'every_visit' | 'hourly' | 'daily' | 'once'
+
 export interface SpecialOffer {
   id: string
   eventId: number
@@ -722,6 +727,10 @@ export interface SpecialOffer {
   blurb: string
   /** Tipe tampilan pilihan Owner; promo lama tanpa kolom ini = ['card']. */
   displayTypes?: SpecialOfferDisplayType[]
+  /** Frekuensi popup pilihan Owner; promo lama tanpa kolom = 'daily'. */
+  popupFrequency?: SpecialOfferFrequency
+  /** Frekuensi bar lengket pilihan Owner; promo lama = 'daily'. */
+  barFrequency?: SpecialOfferFrequency
   isActive: boolean
 }
 

@@ -9,7 +9,7 @@ import { StoreProvider, useStore, type StatusLookupResult } from '../src/store/s
 import { GasHydrationGate, RequireStaff } from '../src/App'
 import { Accordion, AnimatedNumber, Button, Lightbox as UiLightbox, Modal, Select, ToastProvider } from '../src/components/ui'
 import { isValidGoogleClientId, shouldShowGoogleLogin } from '../src/lib/googleLogin'
-import { activeSpecialOfferFor, dismissSpecialOfferBar, dismissSpecialOfferPopup, isSpecialOfferLive, normalizeSpecialOfferDisplayTypes, offerHasDisplayType, parseSpecialOfferDisplayTypes, resolvePromoCoupon, shouldShowSpecialOfferBar, shouldShowSpecialOfferPopup, specialOfferCountdown, specialOfferDiscount } from '../src/lib/specialOffer'
+import { activeSpecialOfferFor, dismissSpecialOfferBar, dismissSpecialOfferPopup, isSpecialOfferLive, normalizeSpecialOfferDisplayTypes, offerBarFrequency, offerHasDisplayType, offerPopupFrequency, parseSpecialOfferDisplayTypes, parseSpecialOfferFrequency, resolvePromoCoupon, shouldShowSpecialOfferBar, shouldShowSpecialOfferPopup, specialOfferCountdown, specialOfferDiscount } from '../src/lib/specialOffer'
 import { canWaPaymentReminder, canWaPrizeShipped, canWaWinnerCongrats, normalizeWaNumber, waPaymentReminder, waPrizeShipped, waWinnerCongrats } from '../src/lib/waMessages'
 import { frameShareAvailability, frameShareFileName, frameShareText } from '../src/lib/shareFrame'
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../src/lib/participantCertificate'
@@ -7565,7 +7565,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v55'), 'CACHE sw.js belum naik ke v55')
+  assert.ok(sw.includes('laksha-tuah-v56'), 'CACHE sw.js belum naik ke v56')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10132,7 +10132,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v55'), 'CACHE sw.js belum naik ke v55')
+  assert.ok(sw.includes('laksha-tuah-v56'), 'CACHE sw.js belum naik ke v56')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10512,17 +10512,71 @@ test('special offer tipe tampilan: promo lama kartu saja, popup sekali per hari,
   assert.equal(shouldShowSpecialOfferPopup(all, storage, new Date('2026-12-13T10:00:00')), true, 'hari baru popup boleh muncul lagi')
   assert.equal(shouldShowSpecialOfferPopup({ ...all, id: 'so-baru' }, storage, today), true, 'promo baru boleh popup')
   assert.equal(shouldShowSpecialOfferPopup(base, storage, today), false, 'tanpa tipe popup tidak tampil')
-  // Bar: ditutup = sembunyi untuk promo itu sampai berakhir/berubah
-  // (endsAt berubah → tampil lagi).
-  assert.equal(shouldShowSpecialOfferBar(all, storage), true)
-  dismissSpecialOfferBar(all, storage)
-  assert.equal(shouldShowSpecialOfferBar(all, storage), false, 'bar ditutup sembunyi')
+  // Bar: ditutup = sembunyi HARI ITU saja (pola popup, sekali per hari
+  // per perangkat per promo); kunjungan hari berikutnya muncul lagi, dan
+  // promo yang berubah (judul/harga/batas waktu) muncul lagi hari itu juga.
+  const barOffer = { ...all, endsAt: '2027-01-01T00:00:00.000Z' }
+  const tomorrow = new Date('2026-12-13T10:00:00')
+  assert.equal(shouldShowSpecialOfferBar(barOffer, storage, today), true)
+  dismissSpecialOfferBar(barOffer, storage, today)
+  assert.equal(shouldShowSpecialOfferBar(barOffer, storage, today), false, 'bar ditutup hari ini sembunyi hari ini')
+  assert.equal(shouldShowSpecialOfferBar(barOffer, storage, tomorrow), true, 'hari berikutnya bar muncul lagi')
   assert.equal(
-    shouldShowSpecialOfferBar({ ...all, endsAt: new Date(Date.now() + 3 * 86400000).toISOString() }, storage),
+    shouldShowSpecialOfferBar({ ...barOffer, title: 'Promo Tipe Baru' }, storage, today),
     true,
-    'promo berubah (batas waktu baru) bar tampil lagi',
+    'judul promo berubah bar tampil lagi hari itu juga',
   )
-  assert.equal(shouldShowSpecialOfferBar(base, storage), false, 'tanpa tipe bar tidak tampil')
+  assert.equal(
+    shouldShowSpecialOfferBar({ ...barOffer, promoPrice: barOffer.promoPrice - 5000 }, storage, today),
+    true,
+    'harga promo berubah bar tampil lagi hari itu juga',
+  )
+  assert.equal(
+    shouldShowSpecialOfferBar({ ...barOffer, endsAt: '2027-01-02T00:00:00.000Z' }, storage, today),
+    true,
+    'batas waktu promo berubah bar tampil lagi hari itu juga',
+  )
+  assert.equal(shouldShowSpecialOfferBar(base, storage, today), false, 'tanpa tipe bar tidak tampil')
+  // Frekuensi tampil pilihan Owner (2026-12-13), terpisah popup vs bar:
+  // setiap kunjungan / tiap jam / sekali sehari / sekali saja.
+  // Promo lama tanpa nilai frekuensi = sekali sehari (bawaan).
+  assert.equal(parseSpecialOfferFrequency(undefined), 'daily', 'frekuensi kosong = sekali sehari')
+  assert.equal(parseSpecialOfferFrequency(''), 'daily')
+  assert.equal(parseSpecialOfferFrequency('ngawur'), 'daily', 'frekuensi liar = sekali sehari')
+  assert.equal(parseSpecialOfferFrequency('hourly'), 'hourly')
+  assert.equal(offerPopupFrequency(barOffer), 'daily', 'promo lama popup sekali sehari')
+  assert.equal(offerBarFrequency(barOffer), 'daily', 'promo lama bar sekali sehari')
+  const at = (s: string) => new Date(s)
+  // Setiap kunjungan: penutupan tidak disimpan — kunjungan/muat ulang
+  // berikutnya tampil lagi (Layout menyembunyikan hanya saat itu).
+  const everyVisit = { ...barOffer, popupFrequency: 'every_visit' as const, barFrequency: 'every_visit' as const }
+  dismissSpecialOfferPopup(everyVisit, storage, today)
+  dismissSpecialOfferBar(everyVisit, storage, today)
+  assert.equal(shouldShowSpecialOfferPopup(everyVisit, storage, today), true, 'popup setiap kunjungan tampil lagi kunjungan berikut')
+  assert.equal(shouldShowSpecialOfferBar(everyVisit, storage, today), true, 'bar setiap kunjungan tampil lagi kunjungan berikut')
+  // Tiap jam: ditutup jam ini sembunyi, jam berikutnya muncul lagi.
+  const hourly = { ...barOffer, id: 'so-jam', popupFrequency: 'hourly' as const, barFrequency: 'hourly' as const }
+  dismissSpecialOfferPopup(hourly, storage, at('2026-12-12T10:15:00'))
+  dismissSpecialOfferBar(hourly, storage, at('2026-12-12T10:15:00'))
+  assert.equal(shouldShowSpecialOfferPopup(hourly, storage, at('2026-12-12T10:59:00')), false, 'popup tiap jam: jam sama sembunyi')
+  assert.equal(shouldShowSpecialOfferBar(hourly, storage, at('2026-12-12T10:59:00')), false, 'bar tiap jam: jam sama sembunyi')
+  assert.equal(shouldShowSpecialOfferPopup(hourly, storage, at('2026-12-12T11:00:00')), true, 'popup tiap jam: jam berikutnya muncul')
+  assert.equal(shouldShowSpecialOfferBar(hourly, storage, at('2026-12-12T11:00:00')), true, 'bar tiap jam: jam berikutnya muncul')
+  // Sekali saja: ditutup tidak muncul lagi sampai promo berakhir —
+  // kecuali promo diubah (judul/harga/batas waktu), tampil lagi.
+  const once = { ...barOffer, id: 'so-sekali', popupFrequency: 'once' as const, barFrequency: 'once' as const }
+  dismissSpecialOfferPopup(once, storage, today)
+  dismissSpecialOfferBar(once, storage, today)
+  assert.equal(shouldShowSpecialOfferPopup(once, storage, tomorrow), false, 'popup sekali saja: besok tetap sembunyi')
+  assert.equal(shouldShowSpecialOfferBar(once, storage, at('2026-12-20T10:00:00')), false, 'bar sekali saja: minggu depan tetap sembunyi')
+  assert.equal(shouldShowSpecialOfferPopup({ ...once, promoPrice: once.promoPrice - 5000 }, storage, tomorrow), true, 'popup sekali saja: promo berubah tampil lagi')
+  assert.equal(shouldShowSpecialOfferBar({ ...once, title: 'Promo Berubah' }, storage, tomorrow), true, 'bar sekali saja: promo berubah tampil lagi')
+  // Terpisah: popup sekali saja + bar tiap jam pada promo yang sama.
+  const mixed = { ...barOffer, id: 'so-campur', popupFrequency: 'once' as const, barFrequency: 'hourly' as const }
+  dismissSpecialOfferPopup(mixed, storage, at('2026-12-12T10:15:00'))
+  dismissSpecialOfferBar(mixed, storage, at('2026-12-12T10:15:00'))
+  assert.equal(shouldShowSpecialOfferPopup(mixed, storage, at('2026-12-12T11:00:00')), false, 'popup sekali saja tetap sembunyi jam berikut')
+  assert.equal(shouldShowSpecialOfferBar(mixed, storage, at('2026-12-12T11:00:00')), true, 'bar tiap jam muncul jam berikut')
   // Render popup + bar membawa CTA yang sama seperti kartu.
   const popupHtml = renderToString(
     <MemoryRouter><SpecialOfferPopup offer={all} packageName="Reguler 3 Foto" normalPrice={30000} onClose={() => {}} /></MemoryRouter>,
@@ -10534,6 +10588,7 @@ test('special offer tipe tampilan: promo lama kartu saja, popup sekali per hari,
     <MemoryRouter><SpecialOfferBar offer={all} packageName="Reguler 3 Foto" normalPrice={30000} onClose={() => {}} /></MemoryRouter>,
   )
   assert.ok(barHtml.includes('Promo Tipe') && barHtml.includes('Ambil'), 'bar tampil ringkas dengan CTA')
+  assert.ok(barHtml.includes('Tutup bar promo untuk hari ini'), 'label tutup bar menjelaskan sembunyi hari ini saja (bawaan)')
   assert.ok(barHtml.includes('paket=101') && barHtml.includes('promo=so-tipe'), 'CTA bar membawa paket+promo')
   const expiredBar = renderToString(
     <MemoryRouter><SpecialOfferBar offer={{ ...all, endsAt: new Date(Date.now() - 1000).toISOString() }} packageName="Reguler 3 Foto" normalPrice={30000} onClose={() => {}} /></MemoryRouter>,

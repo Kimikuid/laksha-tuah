@@ -5,14 +5,23 @@ import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTit
 import { isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { PACKAGE_ICON_OPTIONS, packageIconFor } from '../../lib/packageIcons'
 import { rupiah } from '../../lib/utils'
-import type { EventPackage, SpecialOffer, SpecialOfferDisplayType } from '../../types'
-import { isSpecialOfferLive, normalizeSpecialOfferDisplayTypes, offerDisplayTypes } from '../../lib/specialOffer'
+import type { EventPackage, SpecialOffer, SpecialOfferDisplayType, SpecialOfferFrequency } from '../../types'
+import { isSpecialOfferLive, normalizeSpecialOfferDisplayTypes, offerBarFrequency, offerDisplayTypes, offerPopupFrequency } from '../../lib/specialOffer'
 
 const DISPLAY_TYPE_OPTIONS: { key: SpecialOfferDisplayType; label: string; hint: string }[] = [
-  { key: 'card', label: 'Kartu Beranda', hint: 'Kartu besar di atas Beranda' },
-  { key: 'popup', label: 'Popup overlay', hint: 'Muncul sekali sehari di Beranda, bisa ditutup' },
-  { key: 'bar', label: 'Bar lengket bawah', hint: 'Strip pengingat di atas navbar, bisa ditutup' },
+  { key: 'card', label: 'Kartu Beranda', hint: 'Kartu besar di atas Beranda, selalu tampil selama promo live' },
+  { key: 'popup', label: 'Popup overlay', hint: 'Muncul di Beranda, bisa ditutup pengunjung' },
+  { key: 'bar', label: 'Bar lengket bawah', hint: 'Strip pengingat di atas navbar, bisa ditutup pengunjung' },
 ]
+
+const FREQUENCY_OPTIONS: { key: SpecialOfferFrequency; label: string; hint: string }[] = [
+  { key: 'every_visit', label: 'Setiap kunjungan', hint: 'Ditutup hanya menyembunyikan saat itu — kunjungan berikutnya muncul lagi.' },
+  { key: 'hourly', label: 'Tiap jam', hint: 'Ditutup jam ini, muncul lagi jam berikutnya.' },
+  { key: 'daily', label: 'Sekali sehari', hint: 'Ditutup hari ini, muncul lagi besok. Ini pilihan bawaan.' },
+  { key: 'once', label: 'Sekali saja sampai promo berakhir', hint: 'Sekali ditutup tidak muncul lagi — kecuali promo diubah (judul/harga/batas waktu).' },
+]
+const frequencyLabel = (f: SpecialOfferFrequency): string =>
+  FREQUENCY_OPTIONS.find((x) => x.key === f)?.label ?? f
 
 const GROUP_PRESETS = ['Paket Reguler', 'Promo Anti Zonk']
 
@@ -37,6 +46,8 @@ interface OfferForm {
   claimLimit: string
   blurb: string
   displayTypes: SpecialOfferDisplayType[]
+  popupFrequency: SpecialOfferFrequency
+  barFrequency: SpecialOfferFrequency
   isActive: boolean
 }
 
@@ -76,7 +87,7 @@ export function Paket() {
   const [busyId, setBusyId] = useState<number | null>(null)
   const [offerFormOpen, setOfferFormOpen] = useState(false)
   const [editingOffer, setEditingOffer] = useState<SpecialOffer | null>(null)
-  const [offerForm, setOfferForm] = useState<OfferForm>({ title: '', packageId: 0, promoPrice: 0, endsAtLocal: '', claimLimit: '', blurb: '', displayTypes: ['card', 'popup', 'bar'], isActive: true })
+  const [offerForm, setOfferForm] = useState<OfferForm>({ title: '', packageId: 0, promoPrice: 0, endsAtLocal: '', claimLimit: '', blurb: '', displayTypes: ['card', 'popup', 'bar'], popupFrequency: 'daily', barFrequency: 'daily', isActive: true })
   const [offerSaving, setOfferSaving] = useState(false)
   const [tab, setTab] = useState<'paket' | 'promo'>('paket')
   const [deleteOfferTarget, setDeleteOfferTarget] = useState<SpecialOffer | null>(null)
@@ -174,7 +185,7 @@ export function Paket() {
       title: '', packageId: first?.id ?? 0,
       promoPrice: first ? Math.max(0, first.price - 5000) : 0,
       endsAtLocal: toLocalInput(ends.toISOString()),
-      claimLimit: '', blurb: '', displayTypes: ['card', 'popup', 'bar'], isActive: true,
+      claimLimit: '', blurb: '', displayTypes: ['card', 'popup', 'bar'], popupFrequency: 'daily', barFrequency: 'daily', isActive: true,
     })
     setOfferFormOpen(true)
   }
@@ -184,7 +195,7 @@ export function Paket() {
       title: o.title, packageId: o.packageId, promoPrice: o.promoPrice,
       endsAtLocal: toLocalInput(o.endsAt),
       claimLimit: o.claimLimit > 0 ? String(o.claimLimit) : '',
-      blurb: o.blurb, displayTypes: offerDisplayTypes(o), isActive: o.isActive,
+      blurb: o.blurb, displayTypes: offerDisplayTypes(o), popupFrequency: offerPopupFrequency(o), barFrequency: offerBarFrequency(o), isActive: o.isActive,
     })
     setOfferFormOpen(true)
   }
@@ -218,6 +229,8 @@ export function Paket() {
       remainingClaims: limit > 0 ? Math.max(0, limit - (editingOffer?.claimedCount ?? 0)) : null,
       blurb: offerForm.blurb.trim(),
       displayTypes,
+      popupFrequency: offerForm.popupFrequency,
+      barFrequency: offerForm.barFrequency,
       isActive: offerForm.isActive,
     })
     setOfferSaving(false)
@@ -359,6 +372,8 @@ export function Paket() {
                     {offerDisplayTypes(o).map((t) => (
                       <Badge key={t} tone="amber">{DISPLAY_TYPE_OPTIONS.find((x) => x.key === t)?.label}</Badge>
                     ))}
+                    {offerDisplayTypes(o).includes('popup') && <Badge tone="slate">Popup: {frequencyLabel(offerPopupFrequency(o))}</Badge>}
+                    {offerDisplayTypes(o).includes('bar') && <Badge tone="slate">Bar: {frequencyLabel(offerBarFrequency(o))}</Badge>}
                   </div>
                   <p className="mt-1 break-words text-xs leading-relaxed text-slate-500">
                     {pkg && <><span className="line-through">{rupiah(pkg.price)}</span>{' → '}</>}
@@ -425,8 +440,30 @@ export function Paket() {
                 )
               })}
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">Pilih minimal satu. Popup hanya muncul sekali sehari per perangkat dan bisa ditutup; bar bisa ditutup pengunjung.</p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">Pilih minimal satu. Kartu Beranda selalu tampil selama promo live; popup dan bar bisa ditutup pengunjung — seberapa sering muncul lagi diatur di bawah.</p>
           </div>
+          {(offerForm.displayTypes.includes('popup') || offerForm.displayTypes.includes('bar')) && (
+            <div className="space-y-3">
+              {offerForm.displayTypes.includes('popup') && (
+                <div>
+                  <span className="label">Frekuensi popup</span>
+                  <Select value={offerForm.popupFrequency} onChange={(e) => setOfferForm({ ...offerForm, popupFrequency: e.target.value as SpecialOfferFrequency })} className="w-full" aria-label="Frekuensi popup">
+                    {FREQUENCY_OPTIONS.map((opt) => <option key={opt.key} value={opt.key}>{opt.label}</option>)}
+                  </Select>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{FREQUENCY_OPTIONS.find((x) => x.key === offerForm.popupFrequency)?.hint}</p>
+                </div>
+              )}
+              {offerForm.displayTypes.includes('bar') && (
+                <div>
+                  <span className="label">Frekuensi bar lengket</span>
+                  <Select value={offerForm.barFrequency} onChange={(e) => setOfferForm({ ...offerForm, barFrequency: e.target.value as SpecialOfferFrequency })} className="w-full" aria-label="Frekuensi bar lengket">
+                    {FREQUENCY_OPTIONS.map((opt) => <option key={opt.key} value={opt.key}>{opt.label}</option>)}
+                  </Select>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{FREQUENCY_OPTIONS.find((x) => x.key === offerForm.barFrequency)?.hint}</p>
+                </div>
+              )}
+            </div>
+          )}
           <Toggle checked={offerForm.isActive} onChange={(v) => setOfferForm({ ...offerForm, isActive: v })} label="Aktif (tampil di Beranda; promo aktif lain di event ini otomatis nonaktif)" />
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" onClick={() => { setOfferFormOpen(false); setEditingOffer(null) }}>Batal</Button>

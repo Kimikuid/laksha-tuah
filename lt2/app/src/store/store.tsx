@@ -2243,6 +2243,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             claimLimit: offer.claimLimit,
             blurb: offer.blurb,
             displayTypes: (offer.displayTypes ?? ['card']).join(','),
+            popupFrequency: offer.popupFrequency ?? 'daily',
+            barFrequency: offer.barFrequency ?? 'daily',
             isActive: offer.isActive,
           }, { withSession: true })
           await gasRefresh()
