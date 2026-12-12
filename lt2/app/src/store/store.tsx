@@ -22,7 +22,7 @@ import { clearPhotoCache } from '../lib/gasPhoto'
 import { readAssetAuditLog } from '../lib/assetAudit'
 import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KEY, type SetupProgress, type SetupServerFacts } from '../lib/setupWizard'
 import type { BatchVerifyResult } from '../lib/batchVerify'
-import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, verifyUpgradeIdentity, type UpgradeInfo } from '../lib/packageUpgrade'
+import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeMaxAdditionalPhotos, verifyUpgradeIdentity, type UpgradeInfo } from '../lib/packageUpgrade'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
@@ -303,7 +303,7 @@ interface StoreValue {
   saveJudgingMark: (mark: JudgingMark) => Promise<ActionResult>
   /** Ajukan Upgrade Paket dari Cek Status (identitas WA; bukti transfer
    *  sisa sudah diunggah — GAS: id baris foto, lokal: data URL). */
-  submitPackageUpgrade: (input: { registrationId: string; whatsappNumber: string; childBirthDate: string; toPackageId: string; proofPhotoId: string; draftId: string; paymentMethodId?: string }) => Promise<ActionResult & { amountDue?: number }>
+  submitPackageUpgrade: (input: { registrationId: string; whatsappNumber: string; childBirthDate: string; toPackageId: string; proofPhotoId: string; draftId: string; paymentMethodId?: string; photoIds?: string[]; photoDraftId?: string }) => Promise<ActionResult & { amountDue?: number }>
   /** Putuskan pengajuan upgrade (staf ADMIN/OWNER). */
   verifyPackageUpgrade: (upgradeId: string, decision: 'APPROVE' | 'REJECT', rejectionReason?: string) => Promise<ActionResult>
   /** Tambah foto lomba sampai kuota paket sekarang (identitas WA;
@@ -2349,6 +2349,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             proofPhotoId: input.proofPhotoId,
             draftId: input.draftId,
             paymentMethodId: input.paymentMethodId ?? '',
+            photoIds: input.photoIds ?? [],
+            photoDraftId: input.photoDraftId ?? '',
           })
           return { ok: true, message: res.message ?? 'Pengajuan upgrade terkirim.', amountDue: res.amountDue }
         } catch (e) {
@@ -2371,6 +2373,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!input.paymentMethodId) return { ok: false, message: 'Pilih metode pembayaran sisa upgrade dulu.' }
       const method = info.paymentMethods.find((m) => m.id === input.paymentMethodId)
       if (!method) return { ok: false, message: 'Metode pembayaran tidak ditemukan untuk event ini.' }
+      // Foto tambahan formulir daftar-ulang (opsional, menunggu
+      // verifikasi): maks selisih kuota paket tujuan — sama seperti server.
+      const pendingPhotoIds = input.photoIds ?? []
+      const maxAdditional = upgradeMaxAdditionalPhotos(reg.photos.length, option.photoQuota)
+      if (pendingPhotoIds.length > maxAdditional) {
+        return { ok: false, message: `Paket ${option.name} kuotanya ${option.photoQuota} foto dan fotomu sekarang ${reg.photos.length} — foto tambahan maksimal ${maxAdditional} foto.` }
+      }
       const upgrade: PackageUpgrade = {
         id: uid('upg'), eventId: reg.eventId, registrationId: reg.id,
         fromPackageId: reg.packageId, fromPackageName: info.currentPackageName,
@@ -2379,6 +2388,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         amountDue: upgradeAmountDue(reg, option.price),
         paidBefore: reg.finalAmount, discountKept: reg.discountAmount,
         proofPhotoId: input.proofPhotoId,
+        pendingPhotoIds,
         paymentMethodLabel: method.label,
         status: 'PENDING', createdAt: new Date().toISOString(),
       }
@@ -2387,7 +2397,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         packageUpgrades: [...(s.packageUpgrades ?? []), upgrade],
         auditLog: audit(s, 'Upgrade paket diajukan', `${reg.childFullName}: ${info.currentPackageName} -> ${option.name}, sisa ${upgrade.amountDue}.`),
       }))
-      return { ok: true, message: 'Pengajuan upgrade terkirim. Admin akan memeriksa bukti transfer sisa pembayaranmu.', amountDue: upgrade.amountDue }
+      return {
+        ok: true,
+        message: pendingPhotoIds.length
+          ? `Pengajuan upgrade terkirim. Admin akan memeriksa bukti transfer dan ${pendingPhotoIds.length} foto tambahanmu — foto resmi masuk setelah disetujui.`
+          : 'Pengajuan upgrade terkirim. Admin akan memeriksa bukti transfer sisa pembayaranmu.',
+        amountDue: upgrade.amountDue,
+      }
     },
 
     verifyPackageUpgrade: async (upgradeId, decision, rejectionReason) => {
@@ -2418,14 +2434,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return { ok: false, message: 'Upgrade tidak bisa disetujui lagi: pendaftaran event sudah ditutup atau tahap peserta sudah lewat.' }
       }
       const now = new Date().toISOString()
+      const pendingCount = up.pendingPhotoIds?.length ?? 0
       setState((s) => ({
         ...s,
         packageUpgrades: (s.packageUpgrades ?? []).map((u) => u.id === upgradeId
-          ? { ...u, status: decision === 'APPROVE' ? 'APPROVED' as const : 'REJECTED' as const, rejectionReason: decision === 'REJECT' ? (rejectionReason ?? '').trim() : '', decidedAt: now }
+          ? {
+            ...u,
+            status: decision === 'APPROVE' ? 'APPROVED' as const : 'REJECTED' as const,
+            rejectionReason: decision === 'REJECT' ? (rejectionReason ?? '').trim() : '',
+            decidedAt: now,
+            // Ditolak: foto menunggu dibuang. Disetujui: sudah resmi
+            // masuk ke foto peserta, tidak lagi menunggu.
+            pendingPhotoIds: [],
+          }
           : u),
         registrations: decision === 'APPROVE'
           ? s.registrations.map((r) => r.id === reg.id
-            ? { ...r, packageId: up.toPackageId, packageName: up.toPackageName, originalAmount: up.toAmount, finalAmount: up.toAmount - r.discountAmount }
+            ? {
+              ...r, packageId: up.toPackageId, packageName: up.toPackageName,
+              originalAmount: up.toAmount, finalAmount: up.toAmount - r.discountAmount,
+              photos: [
+                ...r.photos,
+                ...(up.pendingPhotoIds ?? []).map((dataUrl, i) => ({
+                  id: uid('pho'), photoIndex: r.photos.length + i + 1,
+                  rawPhotoUrl: dataUrl, isShortlisted: false,
+                })),
+              ],
+            }
             : r)
           : s.registrations,
         auditLog: audit(s, decision === 'APPROVE' ? 'Upgrade paket disetujui' : 'Upgrade paket ditolak',
@@ -2434,7 +2469,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return {
         ok: true,
         message: decision === 'APPROVE'
-          ? `Upgrade disetujui — ${reg.childFullName} sekarang memakai paket ${up.toPackageName}. Nomor peserta tetap, kuota foto mengikuti paket baru.`
+          ? `Upgrade disetujui — ${reg.childFullName} sekarang memakai paket ${up.toPackageName}. Nomor peserta tetap, kuota foto mengikuti paket baru.${pendingCount ? ` ${pendingCount} foto tambahan resmi masuk.` : ''}`
           : 'Pengajuan upgrade ditolak. Peserta bisa mengajukan lagi dengan bukti yang benar.',
       }
     },

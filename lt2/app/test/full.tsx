@@ -21,7 +21,7 @@ import type { SpecialOffer } from '../src/types'
 import { SpecialOfferBar, SpecialOfferCard, SpecialOfferPopup } from '../src/components/SpecialOfferCard'
 import { Login } from '../src/features/Login'
 import { Layout, NAV, RoleSwitch } from '../src/components/Layout'
-import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeOptionsFor, verifyUpgradeIdentity } from '../src/lib/packageUpgrade'
+import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeMaxAdditionalPhotos, upgradeOptionsFor, verifyUpgradeIdentity } from '../src/lib/packageUpgrade'
 import { waPackageUpgradeApproved, waPackageUpgradeRejected } from '../src/lib/waMessages'
 import { buildFinance } from '../src/lib/finance'
 import { createSeedState, defaultLayout, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
@@ -7568,7 +7568,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v58'), 'CACHE sw.js belum naik ke v58')
+  assert.ok(sw.includes('laksha-tuah-v59'), 'CACHE sw.js belum naik ke v59')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10135,7 +10135,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v58'), 'CACHE sw.js belum naik ke v58')
+  assert.ok(sw.includes('laksha-tuah-v59'), 'CACHE sw.js belum naik ke v59')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11179,6 +11179,35 @@ test('upgrade paket: keuangan tidak dobel sesudah paket naik', () => {
   }
   const after = buildFinance(upgradedState, 3)
   assert.equal(after.grossIncome - before.grossIncome, 155000)
+})
+
+
+// ── Upgrade daftar-ulang (2026-12-13): foto tambahan menunggu ──────
+test('upgrade daftar-ulang: maks foto tambahan = selisih kuota tujuan', () => {
+  assert.equal(upgradeMaxAdditionalPhotos(1, 10), 9)
+  assert.equal(upgradeMaxAdditionalPhotos(3, 10), 7)
+  assert.equal(upgradeMaxAdditionalPhotos(10, 10), 0)
+  assert.equal(upgradeMaxAdditionalPhotos(12, 10), 0, 'foto melebihi kuota tujuan tidak boleh negatif')
+})
+
+test('upgrade daftar-ulang: jumlah foto menunggu tampil di info peserta', () => {
+  const state = demoState()
+  const cinta = state.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
+  const info = localUpgradeInfo({ ...state, packageUpgrades: [{
+    id: 'upg-form', eventId: 3, registrationId: cinta.id, fromPackageId: cinta.packageId,
+    fromPackageName: 'A', toPackageId: 35, toPackageName: 'B', fromAmount: 30000,
+    toAmount: 185000, amountDue: 155000, paidBefore: 30000, discountKept: 0,
+    status: 'PENDING', createdAt: '2026-12-13T00:00:00.000Z',
+    pendingPhotoIds: ['data:image/jpeg;base64,AAA', 'data:image/jpeg;base64,BBB'],
+  }] }, cinta)
+  assert.equal(info.latest?.pendingPhotoCount, 2, 'foto menunggu lokal tidak terhitung di info')
+  const server = normalizeUpgradeInfo({
+    eligible: false, reason: '', currentPackageName: 'Reguler 1 Foto',
+    currentAmount: 20000, paidAmount: 20000, discountKept: 0,
+    options: [], paymentMethods: [], photoCount: 1, photoQuota: 1, canAddPhotos: false,
+    latest: { id: 'upg-9', status: 'PENDING', fromPackageName: 'A', toPackageName: 'B', amountDue: 165000, pendingPhotoCount: 3, rejectionReason: '', createdAt: '', decidedAt: '' },
+  })!
+  assert.equal(server.latest?.pendingPhotoCount, 3, 'pendingPhotoCount server hilang saat normalisasi')
 })
 
 

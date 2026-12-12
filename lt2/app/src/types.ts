@@ -771,6 +771,11 @@ export interface PackageUpgrade {
   discountKept: number
   /** Id baris foto bukti transfer sisa (hanya staf yang bisa melihat). */
   proofPhotoId?: string
+  /** Foto tambahan formulir daftar-ulang yang MENUNGGU verifikasi
+   *  Admin: GAS = id baris foto (draftId upgrade-pending-…, hanya staf
+   *  yang bisa melihat), lokal = data URL. Resmi jadi foto lomba hanya
+   *  saat disetujui; dibuang saat ditolak. */
+  pendingPhotoIds?: string[]
   paymentMethodLabel?: string
   status: 'PENDING' | 'APPROVED' | 'REJECTED'
   rejectionReason?: string

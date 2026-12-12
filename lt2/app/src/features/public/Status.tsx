@@ -11,6 +11,7 @@ import { categoryLabel, eventIg, eventIgLink, eventWa, eventWaLink, formatBiayaR
 import { frameShareAvailability, frameShareFileName, frameShareText, frameVariantFromDesignId } from '../../lib/shareFrame'
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../../lib/participantCertificate'
 import { OfflineBanner } from './OfflineBanner'
+import { upgradeMaxAdditionalPhotos } from '../../lib/packageUpgrade'
 import type { Registration } from '../../types'
 
 /** Label pendek tiap tahap SOP untuk layar sempit (m26): label panjang
@@ -572,9 +573,13 @@ export function ParticipantCertificateSection({ res }: { res: StatusLookupResult
  * lebih mahal dengan hanya membayar selisihnya. Nilai paket awal penuh
  * dikreditkan (termasuk diskon kupon/promo yang sudah dipakai), jadi
  * sisa = harga paket tujuan - nilai paket awal. Peserta memilih paket
- * tujuan, melihat hitungannya, transfer sisa, unggah bukti; Admin
- * memverifikasi di menu Verifikasi. Sesudah disetujui kuota foto
- * mengikuti paket baru dan peserta bisa menambah foto di sini.
+ * tujuan, melihat hitungannya, transfer sisa, lalu mengisi formulir
+ * daftar-ulang khusus upgrade: bukti transfer + foto tambahan
+ * (opsional, maks selisih kuota) sekaligus. Foto tambahan MENUNGGU —
+ * tidak masuk lomba/galeri sebelum Admin memverifikasi semuanya di
+ * menu Verifikasi; sesudah disetujui paket + foto resmi masuk
+ * sekaligus, dan peserta tetap bisa menambah foto di sini sampai
+ * kuota baru penuh.
  * Identitas = nomor WhatsApp yang sama seperti pendaftaran (wajib
  * diisi ulang bila pencarian memakai nomor peserta).
  */
@@ -590,16 +595,18 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
   const [methodId, setMethodId] = useState('')
   const [qrisUrl, setQrisUrl] = useState('')
   const [proofFile, setProofFile] = useState<File | null>(null)
+  const [upgradePhotoFiles, setUpgradePhotoFiles] = useState<File[]>([])
   const [photoFiles, setPhotoFiles] = useState<File[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   // Penanda seketika sesudah mengajukan (lookup ulang mode lokal bisa
   // membaca state sebelum pengajuan tersimpan).
-  const [justSubmitted, setJustSubmitted] = useState<{ toPackageName: string; amountDue: number } | null>(null)
+  const [justSubmitted, setJustSubmitted] = useState<{ toPackageName: string; amountDue: number; pendingPhotoCount: number } | null>(null)
   if (!info) return null
   const latest = info.latest
   const selected = info.options.find((o) => o.id === toPackageId) ?? info.options[0]
   const remainingPhotos = Math.max(0, info.photoQuota - info.photoCount)
+  const maxAdditionalPhotos = selected ? upgradeMaxAdditionalPhotos(info.photoCount, selected.photoQuota) : 0
   const showForm = info.eligible && open
   const showAddPhotos = info.canAddPhotos && remainingPhotos > 0
   const selectedMethod = info.paymentMethods.find((m) => m.id === methodId) ?? info.paymentMethods[0]
@@ -615,6 +622,10 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
     if (!wa.trim()) { setError('Isi nomor WhatsApp yang dipakai saat mendaftar.'); return }
     if (!childBirthDate) { setError('Isi tanggal lahir anak untuk verifikasi identitas.'); return }
     if (!proofFile) { setError('Unggah bukti transfer sisa pembayaran dulu.'); return }
+    if (upgradePhotoFiles.length > maxAdditionalPhotos) {
+      setError(`Foto tambahan maksimal ${maxAdditionalPhotos} foto untuk paket ${selected.name}. Kurangi pilihan fotomu.`)
+      return
+    }
     setError('')
     setBusy(true)
     try {
@@ -630,17 +641,41 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
         })
         proofPhotoId = uploaded.photoId
       }
+      // Foto tambahan formulir daftar-ulang: diunggah sebagai foto
+      // MENUNGGU (topik staf khusus, bukan topik peserta/galeri) —
+      // resmi masuk hanya sesudah Admin menyetujui pengajuan ini.
+      let photoIds: string[] = []
+      let photoDraftId = ''
+      if (upgradePhotoFiles.length > 0) {
+        const dataUrls: string[] = []
+        for (const f of upgradePhotoFiles) dataUrls.push(await resizeImageToJpeg(f))
+        photoIds = dataUrls
+        if (isGasEnabled()) {
+          photoDraftId = `upgrade-pending-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+          photoIds = []
+          for (let i = 0; i < dataUrls.length; i++) {
+            const uploaded = await uploadPhotoToGas(dataUrls[i], {
+              caption: `Foto tambahan menunggu verifikasi upgrade ${r.childFullName}`,
+              registrationId: r.id, whatsappNumber: wa.trim(), childBirthDate,
+              draftId: photoDraftId, childName: r.childFullName,
+              photoIndex: info.photoCount + i + 1,
+            })
+            photoIds.push(uploaded.photoId)
+          }
+        }
+      }
       const result = await submitPackageUpgrade({
         registrationId: r.id, whatsappNumber: wa.trim(), childBirthDate,
         toPackageId: selected.id, proofPhotoId, draftId,
-        paymentMethodId: selectedMethod.id,
+        paymentMethodId: selectedMethod.id, photoIds, photoDraftId,
       })
       setBusy(false)
       if (!result.ok) { setError(result.message); return }
       toast(result.message)
-      setJustSubmitted({ toPackageName: selected.name, amountDue: result.amountDue ?? selected.amountDue })
+      setJustSubmitted({ toPackageName: selected.name, amountDue: result.amountDue ?? selected.amountDue, pendingPhotoCount: upgradePhotoFiles.length })
       setOpen(false)
       setProofFile(null)
+      setUpgradePhotoFiles([])
       await onRefresh()
     } catch (e) {
       setBusy(false)
@@ -701,7 +736,7 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
       {(latest?.status === 'PENDING' || justSubmitted) && (
         <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-2 text-[12px] leading-relaxed text-amber-900">
           <Clock3 size={14} className="mt-0.5 shrink-0" />
-          <span>Pengajuan upgrade ke <strong>{latest?.status === 'PENDING' ? latest.toPackageName : justSubmitted?.toPackageName}</strong> (sisa {rupiah(latest?.status === 'PENDING' ? latest.amountDue : justSubmitted?.amountDue ?? 0)}) sedang menunggu verifikasi Admin. Paketmu berubah setelah disetujui.</span>
+          <span>Pengajuan upgrade ke <strong>{latest?.status === 'PENDING' ? latest.toPackageName : justSubmitted?.toPackageName}</strong> (sisa {rupiah(latest?.status === 'PENDING' ? latest.amountDue : justSubmitted?.amountDue ?? 0)}) sedang menunggu verifikasi Admin. Paketmu berubah setelah disetujui.{(latest?.status === 'PENDING' ? latest.pendingPhotoCount : justSubmitted?.pendingPhotoCount ?? 0) > 0 ? ` ${(latest?.status === 'PENDING' ? latest.pendingPhotoCount : justSubmitted?.pendingPhotoCount)} foto tambahanmu ikut menunggu — resmi masuk lomba setelah disetujui, belum tampil di galeri.` : ''}</span>
         </p>
       )}
       {latest?.status === 'APPROVED' && (
@@ -829,6 +864,30 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
               className="w-full text-[12px] text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-brand-100 file:px-3 file:py-1.5 file:text-[12px] file:font-semibold file:text-brand-800"
             />
             {proofFile && <p className="mt-1 break-words text-[11px] text-slate-500">{proofFile.name}</p>}
+          </div>
+          <div>
+            <label className="mb-1 block text-[12px] font-semibold text-slate-700">
+              Foto tambahan untuk paket {selected.name} (opsional, maks {maxAdditionalPhotos} foto)
+            </label>
+            <p className="mb-1.5 text-[11px] leading-relaxed text-slate-500">
+              Seperti daftar ulang khusus upgrade: isi sekalian foto barumu di sini. Foto
+              menunggu verifikasi Admin bersama bukti transfer — belum masuk lomba/galeri,
+              resmi masuk setelah upgrade disetujui. Boleh dikosongkan, foto bisa ditambah
+              kemudian setelah disetujui.
+            </p>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              aria-label="Foto tambahan upgrade"
+              onChange={(e) => setUpgradePhotoFiles(Array.from(e.target.files ?? []).slice(0, maxAdditionalPhotos))}
+              className="w-full text-[12px] text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-brand-100 file:px-3 file:py-1.5 file:text-[12px] file:font-semibold file:text-brand-800"
+            />
+            {upgradePhotoFiles.length > 0 && (
+              <p className="mt-1 break-words text-[11px] text-slate-500">
+                {upgradePhotoFiles.length} foto tambahan dipilih: {upgradePhotoFiles.map((f) => f.name).join(', ')}
+              </p>
+            )}
           </div>
           {error && <p className="text-[12px] font-medium text-rose-600" role="alert">{error}</p>}
           <div className="flex flex-wrap gap-2">

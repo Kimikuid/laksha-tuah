@@ -74,6 +74,8 @@ export interface UpgradeLatest {
   fromPackageName: string
   toPackageName: string
   amountDue: number
+  /** Foto tambahan formulir upgrade yang menunggu verifikasi Admin. */
+  pendingPhotoCount: number
   rejectionReason: string
   createdAt: string
   decidedAt: string
@@ -98,6 +100,14 @@ export interface UpgradeInfo {
   canAddPhotos: boolean
   latest: UpgradeLatest | null
 }
+
+/** Maks foto tambahan dalam formulir daftar-ulang upgrade: selisih
+ *  kuota paket tujuan terhadap foto lomba yang sudah ada (server
+ *  menegakkan batas yang sama). */
+export const upgradeMaxAdditionalPhotos = (
+  photoCount: number,
+  toPhotoQuota: number,
+): number => Math.max(0, toPhotoQuota - photoCount)
 
 /** Opsi upgrade dari daftar paket lokal: aktif, event sama, lebih mahal. */
 export const upgradeOptionsFor = (
@@ -164,7 +174,9 @@ export const localUpgradeInfo = (state: AppState, reg: Registration): UpgradeInf
     latest: latest ? {
       id: latest.id, status: latest.status,
       fromPackageName: latest.fromPackageName, toPackageName: latest.toPackageName,
-      amountDue: latest.amountDue, rejectionReason: latest.rejectionReason ?? '',
+      amountDue: latest.amountDue,
+      pendingPhotoCount: latest.status === 'PENDING' ? (latest.pendingPhotoIds?.length ?? 0) : 0,
+      rejectionReason: latest.rejectionReason ?? '',
       createdAt: latest.createdAt, decidedAt: latest.decidedAt ?? '',
     } : null,
   }
@@ -212,6 +224,7 @@ export const normalizeUpgradeInfo = (raw: unknown): UpgradeInfo | null => {
       fromPackageName: str(latestRaw.fromPackageName),
       toPackageName: str(latestRaw.toPackageName),
       amountDue: num(latestRaw.amountDue),
+      pendingPhotoCount: num(latestRaw.pendingPhotoCount),
       rejectionReason: str(latestRaw.rejectionReason),
       createdAt: str(latestRaw.createdAt), decidedAt: str(latestRaw.decidedAt),
     } : null,

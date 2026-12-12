@@ -45,8 +45,11 @@ function waMessageFor(r: Registration): string {
 
 /**
  * Panel Upgrade Paket (2026-12-13) di atas antrean verifikasi:
- * pengajuan menunggu (bukti transfer sisa terlihat, setujui/tolak
- * dengan alasan) + keputusan terakhir dengan tombol WA satu ketuk.
+ * pengajuan menunggu (bukti transfer sisa + pratinjau foto tambahan
+ * yang menunggu terlihat bersama, setujui/tolak dengan alasan) +
+ * keputusan terakhir dengan tombol WA satu ketuk. Foto tambahan
+ * belum resmi — tidak masuk galeri/penjurian/topik peserta sebelum
+ * disetujui; ditolak = foto dibuang.
  * Sisa = harga paket tujuan - nilai paket awal penuh (diskon kupon/
  * promo awal tetap berlaku). Sesudah disetujui paket + kuota peserta
  * berubah, nomor peserta tetap, keuangan tidak dobel.
@@ -93,7 +96,7 @@ function UpgradePanel({ eventId }: { eventId: number }) {
     <Card>
       <SectionTitle
         title={`Upgrade Paket${pending.length > 0 ? ` (${pending.length} menunggu)` : ''}`}
-        subtitle="Peserta naik paket dengan membayar selisihnya — periksa bukti transfer sisa sebelum menyetujui"
+        subtitle="Peserta naik paket dengan membayar selisihnya — periksa bukti transfer sisa dan foto tambahan yang menunggu sebelum menyetujui"
       />
       <div className="space-y-2">
         {pending.map((u) => {
@@ -131,6 +134,28 @@ function UpgradePanel({ eventId }: { eventId: number }) {
                   <p className="text-[11px] text-slate-400">Diajukan {formatDate(u.createdAt)} · ketuk bukti untuk memperbesar</p>
                 </div>
               </div>
+              {(u.pendingPhotoIds?.length ?? 0) > 0 && (
+                <div className="mt-2.5">
+                  <p className="text-xs font-semibold text-slate-700">
+                    {u.pendingPhotoIds!.length} foto tambahan menunggu — belum resmi masuk lomba/galeri, resmi masuk bila upgrade disetujui, dibuang bila ditolak. Ketuk untuk memperbesar.
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {u.pendingPhotoIds!.map((pid, idx) => (
+                      <PhotoImg
+                        key={pid}
+                        photoId={pid.startsWith('data:') ? undefined : pid}
+                        src={pid.startsWith('data:') ? pid : undefined}
+                        alt={`Foto tambahan menunggu ${idx + 1} ${r?.childFullName ?? ''}`}
+                        className="h-16 w-16 cursor-pointer rounded-xl object-cover"
+                        onClick={() => {
+                          if (pid.startsWith('data:')) setProofLb(pid)
+                          else void fetchPhotoDataUrl(pid).then((url) => url && setProofLb(url))
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
               {rejectId === u.id ? (
                 <div className="mt-2.5 space-y-2">
                   <Input

@@ -1107,6 +1107,7 @@ export const mapGasPackageUpgradeToLocal = (
   paidBefore: toNum(row.paidBefore),
   discountKept: toNum(row.discountKept),
   proofPhotoId: optStr(row.proofPhotoId),
+  pendingPhotoIds: toStr(row.photoIds).split(',').filter(Boolean),
   paymentMethodLabel: optStr(row.paymentMethodLabel),
   status: castOr(row.status, ['PENDING', 'APPROVED', 'REJECTED'] as const, 'PENDING'),
   rejectionReason: optStr(row.rejectionReason),
