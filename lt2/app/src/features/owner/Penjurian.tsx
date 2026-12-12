@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Award, Camera, Check, Gavel, Heart, Images, MessageCircle, Pencil, Plus, Search, Star, Trash2, Trophy, Users, X } from 'lucide-react'
+import { Award, Camera, Check, Gavel, Heart, Images, ListChecks, MessageCircle, Pencil, Plus, Search, Star, Trash2, Trophy, Users, X } from 'lucide-react'
 import { useStore, type WinnerSelection } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs, Toggle } from '../../components/ui'
 import { useToast } from '../../components/ui'
@@ -8,6 +8,7 @@ import { autoGenerateJobBadge, posterJobKey } from '../../lib/autoGenerate'
 import { categoryLabel, certificateLabel, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
 import { eventApprovedCount } from './Dashboard'
 import { PenjurianFunnel } from './PenjurianFunnel'
+import { judgingCurrentRound, judgingRoundProgress } from '../../lib/judging'
 import type { Category, Prize, Registration, TrophyType, Winner } from '../../types'
 
 interface Slot {
@@ -27,6 +28,7 @@ interface Slot {
 }
 interface Picked { registrationId: string; photoId: string; name: string; photoUrl: string }
 type GroupTab = 'main' | 'lucky' | 'gt' | 'vo'
+type PanelTab = 'seleksi' | 'kandidat' | 'pemenang' | 'galeri'
 
 /** Bentuk seleksi publish dari slot + pilihan (murni, untuk test). BUG-7:
  *  awardTitle memakai slot.title (judul hadiah polos), BUKAN slot.label
@@ -95,6 +97,7 @@ export function Penjurian() {
   // ini dan pemilih header selalu sinkron, tidak reset sendiri.
   const eventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN' || e.status === 'CLOSED_JUDGING')?.id ?? state.events[0]?.id ?? 0
   const setEventId = setActiveEvent
+  const [panelTab, setPanelTab] = useState<PanelTab>('seleksi')
   const [tab, setTab] = useState<GroupTab>('main')
   const [category, setCategory] = useState('ALL')
   const [packageFilter, setPackageFilter] = useState(0)
@@ -168,9 +171,10 @@ export function Penjurian() {
   ]
 
   const pick = (regId: string, photoId: string, photoUrl: string, name: string) => {
-    if (!activeSlot) { toast('Pilih slot penghargaan terlebih dahulu.', 'info'); return }
+    if (!activeSlot) { toast('Pilih slot penghargaan dulu di tab Pemenang.', 'info'); setPanelTab('pemenang'); return }
     setSelections((prev) => ({ ...prev, [activeSlot]: { registrationId: regId, photoId, photoUrl, name } }))
     toast(`${name} ditetapkan untuk ${slots.find((s) => s.id === activeSlot)?.label ?? 'slot'}!`)
+    setPanelTab('pemenang')
   }
 
   const clearPick = (slotId: string) => {
@@ -273,6 +277,21 @@ export function Penjurian() {
     if (res.ok) setEditWinner(null)
   }
 
+  // Badge tab: sisa kerja tiap tahap sekilas.
+  const pendingCount = (['BABY', 'KIDS'] as Category[]).reduce((n, c) => {
+    const catMarks = (state.judgingMarks ?? []).filter((m) => m.eventId === eventId && m.category === c)
+    const photos = approved.filter((r) => r.category === c).flatMap((r) => r.photos.map((ph) => ({ photoId: ph.id, registrationId: r.id })))
+    return n + judgingRoundProgress(photos, catMarks, judgingCurrentRound(catMarks, c)).alive
+  }, 0)
+  const candidateCount = approved.reduce((n, r) => n + r.photos.filter((ph) =>
+    ph.isShortlisted || (state.judgingMarks ?? []).some((m) => m.eventId === eventId && m.photoId === ph.id && m.isCandidate)).length, 0)
+  const panelTabs: { id: PanelTab; label: string; icon: typeof ListChecks; badge?: string; hint: string }[] = [
+    { id: 'seleksi', label: 'Seleksi', icon: ListChecks, badge: pendingCount > 0 ? String(pendingCount) : undefined, hint: 'Babak funnel + Seleksi Fokus' },
+    { id: 'kandidat', label: 'Kandidat', icon: Star, badge: candidateCount > 0 ? String(candidateCount) : undefined, hint: 'Bandingkan & tetapkan predikat' },
+    { id: 'pemenang', label: 'Pemenang', icon: Trophy, badge: eventWinners.length > 0 ? String(eventWinners.length) : undefined, hint: 'Slot predikat & publish' },
+    { id: 'galeri', label: 'Galeri', icon: Images, badge: totalPhotos > 0 ? String(totalPhotos) : undefined, hint: 'Semua foto, favorit, Best Popular' },
+  ]
+
   const customReg = customRegId ? state.registrations.find((r) => r.id === customRegId) : undefined
   const editReg = editWinner ? state.registrations.find((r) => r.id === editWinner.registrationId) : undefined
 
@@ -311,13 +330,45 @@ export function Penjurian() {
         </div>
       </Card>
 
-      {/* Funnel seleksi = pengalaman utama penjurian: tepat di bawah
-          kepala panel, bukan tenggelam di bawah galeri slot lama. */}
-      {currentEvent && <PenjurianFunnel key={eventId} event={currentEvent} approved={approved} />}
+      {/* Tab mengikuti alur kerja juri: Seleksi → Kandidat → Pemenang,
+          Galeri sebagai pendukung. Semua panel tetap ter-mount (hanya
+          disembunyikan) supaya babak/kategori/filter tidak reset saat
+          pindah tab. Bilah tab lengket di atas saat scroll. */}
+      <div className="sticky top-0 z-30 -mx-1 bg-[var(--canvas)]/95 px-1 py-1.5 backdrop-blur-sm">
+        <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label="Tahap penjurian">
+          {panelTabs.map((t) => {
+            const active = panelTab === t.id
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-pressed={active}
+                aria-label={`Tab ${t.label}`}
+                onClick={() => setPanelTab(t.id)}
+                className={`app-press relative flex flex-col items-center gap-0.5 rounded-2xl border px-1 py-2.5 transition ${active ? 'border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-[var(--line)] bg-white text-slate-600'}`}
+              >
+                <t.icon size={18} />
+                <span className="text-[11px] font-bold leading-none">{t.label}</span>
+                <span className={`hidden text-[9px] leading-tight sm:block ${active ? 'text-brand-100' : 'text-slate-400'}`}>{t.hint}</span>
+                {t.badge && (
+                  <span className={`absolute right-1 top-1 min-w-[18px] rounded-full px-1 py-0.5 text-center text-[9px] font-black leading-none ${active ? 'bg-gold-400 text-gold-900' : 'bg-brand-50 text-brand-700'}`}>{t.badge}</span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      </div>
 
+      <div className={panelTab === 'seleksi' || panelTab === 'kandidat' ? '' : 'hidden'}>
+        {currentEvent && <PenjurianFunnel key={eventId} event={currentEvent} approved={approved} activeSection={panelTab === 'kandidat' ? 'kandidat' : 'seleksi'} />}
+      </div>
+
+      <div className={panelTab === 'pemenang' ? 'space-y-3' : 'hidden'}>
       <Card dense>
-        <SectionTitle dense title="Tetapkan Pemenang — Slot & Galeri" subtitle="Pilih slot penghargaan lalu ketuk foto di galeri; favorit dan peringkat Best Popular ada di sini" />
-        <div className="grid gap-3 lg:grid-cols-[340px_1fr]">
+        <SectionTitle dense title="Tetapkan Pemenang — Slot Predikat" subtitle="Pilih slot penghargaan, lalu pilih fotonya di tab Galeri — atau tetapkan dari tab Kandidat" />
+        <div className="mx-auto max-w-xl space-y-3">
           <div className="space-y-3">
             <Tabs tabs={groupTabs} active={tab} onChange={(id) => { setTab(id as GroupTab); setActiveSlot(null) }} />
             {tab === 'lucky' && (
@@ -359,9 +410,33 @@ export function Penjurian() {
                 )
               })}
             </div>
-            <p className="text-xs text-slate-400">Slot terpilih: <strong className="text-brand-600">{slots.find((s) => s.id === activeSlot)?.label ?? '-'}</strong>{activeSlot ? ' — ketuk foto di galeri untuk menetapkan pemenangnya.' : ''}</p>
+            <p className="text-xs text-slate-400">Slot terpilih: <strong className="text-brand-600">{slots.find((s) => s.id === activeSlot)?.label ?? '-'}</strong>{activeSlot ? ' — ketuk foto di tab Galeri untuk menetapkan pemenangnya.' : ''}</p>
+            {activeSlot && (
+              <Button className="w-full" onClick={() => setPanelTab('galeri')}><Images size={15} /> Pilih foto di Galeri untuk slot ini</Button>
+            )}
+            <Button className="w-full" variant="ghost" onClick={() => setPublishOpen(true)} disabled={pickedCount === 0}><Gavel size={15} /> Publish Winners{pickedCount > 0 ? ` (${pickedCount} pilihan)` : ''}</Button>
+            {pickedCount === 0 && eventWinners.length === 0 && (
+              <p className="text-[11px] leading-relaxed text-slate-400">Belum ada pemenang. Selesaikan seleksi di tab Seleksi, tandai kandidat, lalu tetapkan predikatnya di tab Kandidat atau lewat slot di sini.</p>
+            )}
           </div>
+        </div>
+      </Card>
+      </div>
 
+      <div className={panelTab === 'galeri' ? '' : 'hidden'}>
+      <Card dense>
+        <SectionTitle dense title="Galeri Foto Peserta" subtitle="Semua foto terverifikasi — tandai favorit, lihat peringkat Best Popular, ketuk foto untuk mengisi slot terpilih" />
+        {activeSlot ? (
+          <p className="mb-3 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-xs font-semibold text-brand-900">
+            Mengisi slot: {slots.find((sl) => sl.id === activeSlot)?.label} — ketuk foto untuk menetapkan pemenangnya.
+            <button type="button" className="ml-2 font-bold underline" onClick={() => setPanelTab('pemenang')}>Kembali ke slot</button>
+          </p>
+        ) : (
+          <p className="mb-3 rounded-xl border border-[var(--line)] bg-slate-50 px-3 py-2 text-xs text-slate-500">
+            Belum ada slot terpilih — ketuk foto hanya akan mengingatkan memilih slot. Pilih slot dulu di tab Pemenang, atau tandai favorit di sini.
+            <button type="button" className="ml-2 font-bold text-brand-700 underline" onClick={() => setPanelTab('pemenang')}>Ke tab Pemenang</button>
+          </p>
+        )}
           <div>
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <Tabs tabs={[{ id: 'ALL', label: 'Semua' }, { id: 'BABY', label: 'Baby' }, { id: 'KIDS', label: 'Kids' }]} active={category} onChange={setCategory} />
@@ -431,9 +506,10 @@ export function Penjurian() {
             )}
             <div className="mt-3 flex items-center gap-2"><Search size={14} className="text-slate-400" /><span className="text-xs text-slate-500">{items.length} foto ditampilkan · {Object.keys(selections).length} pemenang dipilih</span></div>
           </div>
-        </div>
       </Card>
+      </div>
 
+      <div className={panelTab === 'pemenang' ? 'space-y-3' : 'hidden'}>
       <Card dense>
         <SectionTitle dense title="Tambah Pemenang Predikat Baru" subtitle="Predikat bebas — ketik gelar baru apa pun, misalnya Juara Favorit Juri atau Best Kostum, lalu tautkan ke hadiah dari Daftar Hadiah" />
         {approved.length === 0 ? (
@@ -565,6 +641,8 @@ export function Penjurian() {
           </div>
         )}
       </Card>
+
+      </div>
 
       <Modal open={!!editWinner} onClose={() => setEditWinner(null)} title={`Edit Pemenang · ${editWinner?.awardTitle ?? ''}`}>
         {editWinner && (

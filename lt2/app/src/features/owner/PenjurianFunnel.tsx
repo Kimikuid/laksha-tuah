@@ -30,7 +30,9 @@ interface FunnelPhoto {
  * "Tambah Pemenang Predikat Baru". Keadaan babak tersimpan di server
  * (tabel JudgingMarks) — bisa dilanjut di perangkat lain.
  */
-export function PenjurianFunnel({ event, approved }: { event: ContestEvent; approved: Registration[] }) {
+export type PenjurianSection = 'seleksi' | 'kandidat'
+
+export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: { event: ContestEvent; approved: Registration[]; activeSection?: PenjurianSection }) {
   const { state, saveJudgingMark, addCustomWinner, toggleShortlist } = useStore()
   const toast = useToast()
   // Fase A: kategori Open belum dibuka — funnel Baby + Kids saja.
@@ -306,10 +308,12 @@ export function PenjurianFunnel({ event, approved }: { event: ContestEvent; appr
   }, [focusOpen])
 
   return (
+    <>
+    <div className={activeSection === 'seleksi' ? '' : 'hidden'}>
     <Card dense>
       <SectionTitle
         dense
-        title="Penjurian Bertahap (Funnel)"
+        title="Seleksi Bertahap (Funnel)"
         subtitle="Babak seleksi berurutan per kategori — ketuk foto untuk detail besar, tandai Lolos/Gugur, bintang untuk kandidat juara. Keadaan tersimpan di server."
       />
       <button
@@ -481,31 +485,80 @@ export function PenjurianFunnel({ event, approved }: { event: ContestEvent; appr
         </>
       )}
 
-      {candidates.length > 0 && (
-        <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-2.5">
-          <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-amber-900">
-            <Star size={14} fill="currentColor" /> Kandidat juara kategori {categoryLabel(activeCategory)} ({candidates.length})
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {candidates.map((fp) => (
-              <button
-                key={fp.photoId}
-                type="button"
-                onClick={() => openDetail(fp)}
-                className="app-press flex items-center gap-2 rounded-xl border border-amber-200 bg-white py-1 pl-1 pr-2.5 text-left"
-                aria-label={`Detail kandidat ${fp.reg.childFullName}`}
-              >
-                <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className="h-10 w-9 rounded-lg object-cover" />
-                <span className="min-w-0">
-                  <span className="block max-w-[140px] truncate text-[11px] font-semibold text-slate-800">{fp.reg.childFullName}</span>
-                  <span className="block text-[10px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</span>
-                </span>
-              </button>
-            ))}
+    </Card>
+
+    </div>
+    <div className={activeSection === 'kandidat' ? '' : 'hidden'}>
+    <Card dense>
+      <SectionTitle dense title="Kandidat Juara" subtitle="Foto berbintang dari seleksi — bandingkan dua kandidat, lalu tetapkan predikat dari slot yang masih kosong" />
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Tabs
+          tabs={categories.map((c) => ({ id: c, label: categoryLabel(c) }))}
+          active={activeCategory}
+          onChange={(id) => {
+            const next = id as Category
+            setCategory(next)
+            setViewRound(judgingCurrentRound(
+              (state.judgingMarks ?? []).filter((m) => m.eventId === event.id && m.category === next),
+              next,
+            ))
+            setTrayCompare([])
+          }}
+        />
+        <span className="text-[11px] text-slate-500">{candidates.length} kandidat {categoryLabel(activeCategory)} · slot kosong: {emptySlots.length > 0 ? emptySlots.map((sl) => sl.title).join(', ') : 'tidak ada'}</span>
+      </div>
+      {candidates.length === 0 ? (
+        <EmptyState title={`Belum ada kandidat ${categoryLabel(activeCategory)}`} description="Tandai bintang Kandidat pada foto yang menjanjikan di tab Seleksi atau Mode Fokus — mereka terkumpul di sini untuk dibandingkan dan ditetapkan predikatnya." />
+      ) : (
+        <>
+          <p className="mb-2 text-[11px] leading-relaxed text-slate-500">Ketuk dua kandidat untuk membandingkan berdampingan, atau ketuk Predikat pada kandidat untuk menetapkan gelar resminya.</p>
+          {trayCompare.length === 2 && (
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              {trayCompare.map((id) => {
+                const fp = candidates.find((c) => c.photoId === id)
+                if (!fp) return null
+                return (
+                  <div key={id} className="min-w-0 rounded-xl border border-gold-200 bg-white p-2">
+                    <button type="button" className="block w-full" onClick={() => openDetail(fp)} aria-label={`Detail kandidat ${fp.reg.childFullName}`}>
+                      <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className="aspect-[4/5] w-full rounded-lg object-cover" />
+                    </button>
+                    <p className="mt-1.5 truncate text-xs font-bold text-slate-900">{fp.reg.childFullName}</p>
+                    <p className="text-[11px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
+                    {emptySlots.length > 0 ? (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {emptySlots.map((slot) => (
+                          <button key={slot.prizeId} type="button" onClick={() => setPendingSlot({ fp, slot })} className="app-press rounded-full border border-gold-400 bg-gold-50 px-2 py-1 text-[10px] font-bold text-gold-900">
+                            <Trophy size={10} className="mr-0.5 inline" />{slot.title}
+                          </button>
+                        ))}
+                      </div>
+                    ) : <p className="mt-1.5 text-[10px] text-slate-400">Semua slot predikat utama sudah terisi.</p>}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
+            {candidates.map((fp) => {
+              const picked = trayCompare.includes(fp.photoId)
+              return (
+                <div key={fp.photoId} className={`rounded-xl border bg-white p-1.5 ${picked ? 'border-gold-400 ring-2 ring-gold-300' : 'border-[var(--line)]'}`}>
+                  <button type="button" aria-pressed={picked} aria-label={`${picked ? 'Batalkan' : 'Pilih'} kandidat ${fp.reg.childFullName} untuk dibandingkan`} className="block w-full" onClick={() => setTrayCompare((prev) => prev.includes(fp.photoId) ? prev.filter((x) => x !== fp.photoId) : [...prev.slice(-1), fp.photoId])}>
+                    <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className="aspect-[4/5] w-full rounded-lg object-cover" />
+                  </button>
+                  <p className="mt-1 truncate text-[11px] font-semibold text-slate-800">{fp.reg.childFullName}</p>
+                  <p className="text-[10px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
+                  <button type="button" onClick={() => openDetail(fp)} className="app-press mt-1 flex w-full items-center justify-center gap-1 rounded-lg bg-gold-50 px-1 py-1.5 text-[10px] font-bold text-gold-900">
+                    <Trophy size={10} /> Predikat…
+                  </button>
+                </div>
+              )
+            })}
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-amber-800">Ketuk kandidat untuk menetapkan predikat pemenang resminya di babak final.</p>
-        </div>
+        </>
       )}
+    </Card>
+    </div>
 
       <Modal open={!!detail} onClose={() => setDetailId(null)} title={detail ? `${detail.reg.childFullName} · #${padNumber(detail.reg.participantNumber ?? 0)}` : ''}>
         {detail && (
@@ -826,6 +879,6 @@ export function PenjurianFunnel({ event, approved }: { event: ContestEvent; appr
           setPendingAdvance(null)
         }}
       />
-    </Card>
+    </>
   )
 }

@@ -7565,7 +7565,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v53'), 'CACHE sw.js belum naik ke v53')
+  assert.ok(sw.includes('laksha-tuah-v54'), 'CACHE sw.js belum naik ke v53')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10132,7 +10132,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v53'), 'CACHE sw.js belum naik ke v53')
+  assert.ok(sw.includes('laksha-tuah-v54'), 'CACHE sw.js belum naik ke v53')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10843,7 +10843,7 @@ test('kategori Open nonaktif tampil tercoret Segera Hadir di Beranda + funnel pe
       <StoreProvider><ToastProvider><Penjurian /></ToastProvider></StoreProvider>
     </MemoryRouter>,
   )
-  assert.ok(penjurian.includes('Penjurian Bertahap (Funnel)'), 'seksi funnel tidak tampil')
+  assert.ok(penjurian.includes('Seleksi Bertahap (Funnel)'), 'seksi funnel tidak tampil')
   assert.ok(penjurian.includes('Babak'), 'progres babak tidak tampil')
   assert.ok(penjurian.includes('foto tersisa dari'), 'label progres funnel tidak tampil')
   assert.ok(penjurian.includes('Mode Banding'), 'tombol mode banding tidak tampil')
@@ -10852,7 +10852,7 @@ test('kategori Open nonaktif tampil tercoret Segera Hadir di Beranda + funnel pe
   // SEBELUM kartu slot+galeri lama (tidak tenggelam di bawahnya).
   assert.ok(penjurian.includes('Mulai Seleksi Fokus'), 'tombol Mulai Seleksi Fokus tidak tampil')
   assert.ok(
-    penjurian.indexOf('Penjurian Bertahap (Funnel)') < penjurian.indexOf('Tetapkan Pemenang — Slot'),
+    penjurian.indexOf('Seleksi Bertahap (Funnel)') < penjurian.indexOf('Tetapkan Pemenang — Slot'),
     'funnel harus tampil sebelum kartu slot & galeri',
   )
 })
@@ -10949,6 +10949,41 @@ test('rapikan: modal detail paket Beranda bisa memilih paket ke Daftar', () => {
   const src = readSrc('src/features/public/Beranda.tsx')
   assert.ok(src.includes('/public/daftar?paket='), 'modal paket Beranda tidak menaut ke Daftar dengan paket terpilih')
   assert.ok(src.includes('onSelect'), 'PackageDetailModal Beranda tidak diberi onSelect')
+})
+
+
+test('penjurian bertab: Seleksi/Kandidat/Pemenang/Galeri + keadaan bertahan saat pindah tab', () => {
+  const html = renderToString(
+    <MemoryRouter initialEntries={['/owner/penjurian']}>
+      <StoreProvider><ToastProvider><Penjurian /></ToastProvider></StoreProvider>
+    </MemoryRouter>,
+  )
+  for (const label of ['Seleksi', 'Kandidat', 'Pemenang', 'Galeri']) {
+    assert.ok(html.includes(`aria-label="Tab ${label}"`), `tab ${label} tidak tampil`)
+  }
+  assert.ok(html.includes('sticky'), 'bilah tab penjurian tidak lengket')
+  // Interaktif: pilih kategori Kids di tab Seleksi, pindah ke Kandidat
+  // lalu kembali — kategori/babak/filter tidak boleh reset (panel tetap
+  // ter-mount, hanya disembunyikan).
+  let r: any
+  act(() => {
+    r = TR.create(
+      <MemoryRouter initialEntries={['/owner/penjurian']}>
+        <StoreProvider><ToastProvider><Penjurian /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+  })
+  const btn = (label: string) => r.root.findAllByType('button').find((b: any) => b.props['aria-label'] === label)
+  const kidsBtn = () => r.root.findAllByType('button').find((b: any) => flatText(b.props.children).trim() === 'Kids')
+  assert.ok(btn('Tab Seleksi'), 'tombol Tab Seleksi tidak ada')
+  act(() => { kidsBtn()?.props.onClick() })
+  assert.equal(kidsBtn()?.props['aria-selected'], true, 'kategori Kids tidak terpilih')
+  act(() => { btn('Tab Kandidat')?.props.onClick() })
+  assert.equal(btn('Tab Kandidat')?.props['aria-pressed'], true, 'tab Kandidat tidak aktif')
+  act(() => { btn('Tab Pemenang')?.props.onClick() })
+  act(() => { btn('Tab Seleksi')?.props.onClick() })
+  assert.equal(kidsBtn()?.props['aria-selected'], true, 'kategori Kids reset setelah pindah tab')
+  act(() => { r.unmount() })
 })
 
 
