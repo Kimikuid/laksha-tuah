@@ -30,13 +30,15 @@ function downloadText(text: string, filename: string, mime = 'text/csv;charset=u
 const stamp = () => new Date().toISOString().slice(0, 10)
 
 export function Ekspor() {
-  const { state, recordExport, resetData, gasEnabled, gasExportBackup } = useStore()
+  const { state, setActiveEvent, recordExport, resetData, gasEnabled, gasExportBackup } = useStore()
   const toast = useToast()
   const navigate = useNavigate()
   const activeEvent = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
     ?? state.events[state.events.length - 1]
-  const [eventId, setEventId] = useState(0)
+  // Pilihan event satu sumber global (activeEventId).
+  const eventId = state.activeEventId ?? activeEvent?.id ?? 0
+  const setEventId = setActiveEvent
   const event: ContestEvent | undefined = state.events.find((e) => e.id === eventId) ?? activeEvent
   const [busy, setBusy] = useState('')
   const [backupConfirmed, setBackupConfirmed] = useState(false)

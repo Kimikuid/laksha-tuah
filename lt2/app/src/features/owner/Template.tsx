@@ -255,9 +255,12 @@ function Fold({ title, summary, children }: { title: string; summary?: string; c
 }
 
 export function Template() {
-  const { state, saveTemplate } = useStore()
+  const { state, setActiveEvent, saveTemplate } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
+  // Pilihan event satu sumber global (activeEventId) — pemilih halaman
+  // ini dan pemilih header selalu sinkron, tidak reset sendiri.
+  const eventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0
+  const setEventId = setActiveEvent
   const [type, setType] = useState<EventTemplate['templateType']>('PARTICIPANT_FRAME')
   const [draft, setDraft] = useState<EventTemplate>(() => newDraft(eventId, 'PARTICIPANT_FRAME'))
   const [layers, setLayers] = useState<PsdLayer[]>([])

@@ -37,9 +37,12 @@ const posterPreview = (poster: SopPoster, event: ContestEvent) => {
 }
 
 export function Publikasi() {
-  const { state } = useStore()
+  const { state, setActiveEvent } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
+  // Pilihan event satu sumber global (activeEventId) — pemilih halaman
+  // ini dan pemilih header selalu sinkron, tidak reset sendiri.
+  const eventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0
+  const setEventId = setActiveEvent
   const [downloading, setDownloading] = useState('')
   const event = state.events.find((e) => e.id === eventId) ?? state.events[0]
   const posters = useMemo(() => (event ? getSopPosters(event, state.prizes) : []), [event, state.prizes])

@@ -19,9 +19,12 @@ import { designForTemplate } from '../../assets/masterPsd'
 import type { EventTemplate, GeneratedDesign, Registration } from '../../types'
 
 export function AsetPeserta() {
-  const { state, markPosted, saveGeneratedDesign, removeGeneratedDesign, updateEngagement } = useStore()
+  const { state, setActiveEvent, markPosted, saveGeneratedDesign, removeGeneratedDesign, updateEngagement } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
+  // Pilihan event satu sumber global (activeEventId) — pemilih halaman
+  // ini dan pemilih header selalu sinkron, tidak reset sendiri.
+  const eventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0
+  const setEventId = setActiveEvent
   const [busy, setBusy] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
   const [progress, setProgress] = useState('')

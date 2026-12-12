@@ -31,9 +31,12 @@ type ZipEntry = { name: string; blob: Blob }
 const toZipFiles = async (entries: ZipEntry[]) => Promise.all(entries.map(async (e) => ({ name: e.name, dataUrl: await blobToDataUrl(e.blob) })))
 
 export function AsetSemua() {
-  const { state, saveGeneratedDesign, removeGeneratedDesign } = useStore()
+  const { state, setActiveEvent, saveGeneratedDesign, removeGeneratedDesign } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
+  // Pilihan event satu sumber global (activeEventId) — pemilih halaman
+  // ini dan pemilih header selalu sinkron, tidak reset sendiri.
+  const eventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0
+  const setEventId = setActiveEvent
   const [busy, setBusy] = useState('')
   const [done, setDone] = useState(0)
   const [total, setTotal] = useState(0)

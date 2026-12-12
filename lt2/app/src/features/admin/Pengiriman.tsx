@@ -85,10 +85,13 @@ function WinnerWaButtons({ w, whatsappNumber, childName, eventNumber, addressSub
 }
 
 export function Pengiriman() {
-  const { state, gasError, gasRefresh, updateWinner, deleteWinner, getTestimonialLink, regenerateTestimonialToken } = useStore()
+  const { state, setActiveEvent, gasError, gasRefresh, updateWinner, deleteWinner, getTestimonialLink, regenerateTestimonialToken } = useStore()
   const toast = useToast()
   const isOwner = state.currentRole === 'OWNER'
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0)
+  // Pilihan event satu sumber global (activeEventId) — pemilih halaman
+  // ini dan pemilih header selalu sinkron, tidak reset sendiri.
+  const eventId = state.activeEventId ?? state.events.find((e) => e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0
+  const setEventId = setActiveEvent
   const [edit, setEdit] = useState<Winner | null>(null)
   // Magic link testimoni: peta winnerId → link (di-prefetch untuk pemenang
   // COMPLETED agar tombol Salin + Kirim WA siap sebelum diketuk).

@@ -89,9 +89,12 @@ export const restoreSelections = (forEventId: number, registrations: Registratio
 }
 
 export function Penjurian() {
-  const { state, toggleShortlist, publishWinners, addCustomWinner, updateWinnerAward, deleteWinner } = useStore()
+  const { state, setActiveEvent, toggleShortlist, publishWinners, addCustomWinner, updateWinnerAward, deleteWinner } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN' || e.status === 'CLOSED_JUDGING')?.id ?? state.events[0]?.id ?? 0)
+  // Pilihan event satu sumber global (activeEventId) — pemilih halaman
+  // ini dan pemilih header selalu sinkron, tidak reset sendiri.
+  const eventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN' || e.status === 'CLOSED_JUDGING')?.id ?? state.events[0]?.id ?? 0
+  const setEventId = setActiveEvent
   const [tab, setTab] = useState<GroupTab>('main')
   const [category, setCategory] = useState('ALL')
   const [packageFilter, setPackageFilter] = useState(0)

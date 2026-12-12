@@ -30,12 +30,14 @@ const slideVisible = (s: HomeSlide) => s.visible !== false && s.isActive !== fal
  * Owner atau baku), jadi yang disimpan Owner adalah yang ia lihat.
  */
 function HomeSettingsCard() {
-  const { state, saveHomeConfig, restoreHomeConfig } = useStore()
+  const { state, setActiveEvent, saveHomeConfig, restoreHomeConfig } = useStore()
   const toast = useToast()
   const activeEvent = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
     ?? state.events[state.events.length - 1]
-  const [eventId, setEventId] = useState(0)
+  // Pilihan event satu sumber global (activeEventId).
+  const eventId = state.activeEventId ?? activeEvent?.id ?? 0
+  const setEventId = setActiveEvent
   const event = state.events.find((e) => e.id === eventId) ?? activeEvent
   // ADAPTASI: Beranda publik lt2 membaca konfigurasi dari
   // state.homeConfigs (per eventId), bukan event.homeConfig — dan

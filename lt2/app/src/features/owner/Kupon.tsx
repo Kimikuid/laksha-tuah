@@ -49,12 +49,14 @@ const emptyForm: CouponForm = {
 }
 
 export function Kupon() {
-  const { state, saveCoupon, setCouponDisabled, deleteCoupon, releaseCoupon, releaseEventCoupon } = useStore()
+  const { state, setActiveEvent, saveCoupon, setCouponDisabled, deleteCoupon, releaseCoupon, releaseEventCoupon } = useStore()
   const toast = useToast()
   const activeEvent = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
     ?? state.events[state.events.length - 1]
-  const [eventId, setEventId] = useState(0)
+  // Pilihan event satu sumber global (activeEventId).
+  const eventId = state.activeEventId ?? activeEvent?.id ?? 0
+  const setEventId = setActiveEvent
   const event = state.events.find((e) => e.id === eventId) ?? activeEvent
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Coupon | null>(null)

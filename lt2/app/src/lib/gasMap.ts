@@ -1573,9 +1573,20 @@ export const applyGasHydration = (current: AppState, hydrated: GasHydration): Ap
       ? e.templates
       : current.events.find((x) => x.id === e.id)?.templates ?? makeTemplates(e.id),
   }))
+  // Bug 2026-12-12: patch hidrasi selalu membawa activeEventId = event
+  // OPEN pertama, dan refresh latar staf (60 detik) menjalankan hidrasi
+  // berulang — pilihan event user (mis. Event Ke-7 TEST) balik sendiri
+  // ke Event Ke-1. Pilihan user bertahan selama eventnya masih ada di
+  // hasil hidrasi; fallback ke event patch hanya bila pilihan hilang
+  // (mis. publik: event TEST memang tidak ikut terhidrasi) atau belum
+  // ada pilihan sama sekali.
+  const chosenEventId = current.activeEventId != null && events.some((e) => e.id === current.activeEventId)
+    ? current.activeEventId
+    : hydrated.patch.activeEventId
   return {
     ...current,
     ...hydrated.patch,
+    activeEventId: chosenEventId,
     events,
     homeConfigs: events.map(
       (e) => current.homeConfigs?.find((c) => c.eventId === e.id) ?? defaultHomeConfig(e.id),

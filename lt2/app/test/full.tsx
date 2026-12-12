@@ -685,6 +685,31 @@ test('setActiveEvent mengubah event yang dikelola', () => {
   assert.equal(store.state.activeEventId, 2)
 })
 
+test('hidrasi GAS tidak menimpa pilihan event user (bug 2026-12-12: balik sendiri ke Event OPEN)', () => {
+  // User memilih Event Ke-2 (ANNOUNCED/TEST); patch hidrasi selalu
+  // membawa activeEventId = event OPEN pertama (Event Ke-3 di fixture).
+  // Refresh latar 60 detik staf menjalankan hidrasi ini berulang —
+  // pilihan user harus bertahan selama eventnya masih ada di hasil
+  // hidrasi, dan hanya fallback ke patch bila event pilihan hilang
+  // (mis. publik: event TEST tidak ikut terhidrasi).
+  const current = { ...demoState(), activeEventId: 2 }
+  const patch = { events: current.events, activeEventId: 3 }
+  const hydrated = { patch, packageIdMap: new Map() } as any
+  assert.equal(applyGasHydration(current, hydrated).activeEventId, 2,
+    'hidrasi tidak boleh menggeser pilihan event yang masih ada')
+  // Hidrasi kedua (refresh berikutnya) juga tidak menggeser.
+  const again = applyGasHydration(applyGasHydration(current, hydrated), hydrated)
+  assert.equal(again.activeEventId, 2, 'refresh berulang tidak boleh menggeser pilihan event')
+  // Event pilihan hilang dari hasil hidrasi → fallback ke event patch.
+  const withoutChosen = { patch: { events: current.events.filter((e) => e.id !== 2), activeEventId: 3 }, packageIdMap: new Map() } as any
+  assert.equal(applyGasHydration(current, withoutChosen).activeEventId, 3,
+    'fallback hanya bila event pilihan tidak ada lagi')
+  // Belum ada pilihan → pakai event patch (OPEN pertama).
+  const noChoice = { ...demoState(), activeEventId: undefined }
+  assert.equal(applyGasHydration(noChoice, hydrated).activeEventId, 3,
+    'tanpa pilihan user, event OPEN dari hidrasi yang dipakai')
+})
+
 test('approveRegistration memberi nomor peserta berikutnya dan menebus kupon', () => {
   resetDemo()
   const coupon = store.state.coupons[0]
@@ -7499,7 +7524,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v51'), 'CACHE sw.js belum naik ke v51')
+  assert.ok(sw.includes('laksha-tuah-v52'), 'CACHE sw.js belum naik ke v52')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10066,7 +10091,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v51'), 'CACHE sw.js belum naik ke v51')
+  assert.ok(sw.includes('laksha-tuah-v52'), 'CACHE sw.js belum naik ke v52')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

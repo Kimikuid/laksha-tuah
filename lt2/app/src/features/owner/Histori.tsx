@@ -7,9 +7,11 @@ import { formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
 import type { ContestEvent } from '../../types'
 
 export function Histori() {
-  const { state } = useStore()
+  const { state, setActiveEvent } = useStore()
   const [tab, setTab] = useState('summary')
-  const [eventId, setEventId] = useState<number>(state.events[state.events.length - 1]?.id ?? 0)
+  // Pilihan event satu sumber global (activeEventId).
+  const eventId = state.activeEventId ?? state.events[state.events.length - 1]?.id ?? 0
+  const setEventId = setActiveEvent
   const event = state.events.find((e) => e.id === eventId)
 
   const stats = (e: ContestEvent) => {

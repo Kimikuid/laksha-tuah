@@ -27,12 +27,14 @@ const emptyForm: MethodForm = {
 }
 
 export function Pembayaran() {
-  const { state, createPaymentMethod, updatePaymentMethod, setPaymentMethodActive, deletePaymentMethod } = useStore()
+  const { state, setActiveEvent, createPaymentMethod, updatePaymentMethod, setPaymentMethodActive, deletePaymentMethod } = useStore()
   const toast = useToast()
   const activeEvent = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
     ?? state.events[state.events.length - 1]
-  const [eventId, setEventId] = useState(0)
+  // Pilihan event satu sumber global (activeEventId).
+  const eventId = state.activeEventId ?? activeEvent?.id ?? 0
+  const setEventId = setActiveEvent
   const event = state.events.find((e) => e.id === eventId) ?? activeEvent
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<PaymentMethodItem | null>(null)

@@ -19,9 +19,12 @@ import { buildRowsDetailed, downloadTypeZip, effectiveTemplate, generateType, gr
 import type { GeneratedDesign, Registration, Winner } from '../../types'
 
 export function AsetPemenang() {
-  const { state, saveGeneratedDesign, removeGeneratedDesign } = useStore()
+  const { state, setActiveEvent, saveGeneratedDesign, removeGeneratedDesign } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0)
+  // Pilihan event satu sumber global (activeEventId) — pemilih halaman
+  // ini dan pemilih header selalu sinkron, tidak reset sendiri.
+  const eventId = state.activeEventId ?? state.events.find((e) => e.status === 'ANNOUNCED')?.id ?? state.events[0]?.id ?? 0
+  const setEventId = setActiveEvent
   const [busy, setBusy] = useState('')
   const [summary, setSummary] = useState('')
   const [editingDesign, setEditingDesign] = useState<GeneratedDesign | null>(null)

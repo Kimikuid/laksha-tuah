@@ -44,13 +44,16 @@ function waMessageFor(r: Registration): string {
 }
 
 export function Verifikasi() {
-  const { state, gasError, gasRefresh, approveRegistration, rejectRegistration, batchVerifyRegistrations, markPosted, unpublishRegistration, setRegistrationStatus, updateEngagement, releaseCoupon, deleteRegistration } = useStore()
+  const { state, setActiveEvent, gasError, gasRefresh, approveRegistration, rejectRegistration, batchVerifyRegistrations, markPosted, unpublishRegistration, setRegistrationStatus, updateEngagement, releaseCoupon, deleteRegistration } = useStore()
   const toast = useToast()
   const [searchParams] = useSearchParams()
   // mA-5: tab awal bisa dibuka lewat ?tab= (dipakai chip SOP Dashboard).
   const initialTab = STATUS_TABS.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab')! : 'PENDING_VERIFY'
   const [tab, setTab] = useState(initialTab)
-  const [eventId, setEventId] = useState<number>(state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0)
+  // Pilihan event satu sumber global (activeEventId) — pemilih halaman
+  // ini dan pemilih header selalu sinkron, tidak reset sendiri.
+  const eventId = state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[0]?.id ?? 0
+  const setEventId = setActiveEvent
   const [detail, setDetail] = useState<Registration | null>(null)
   const [reason, setReason] = useState('')
   const [likes, setLikes] = useState(0)
