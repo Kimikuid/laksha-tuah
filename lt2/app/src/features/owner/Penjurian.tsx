@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Award, Camera, Check, Gavel, Heart, Images, ListChecks, MessageCircle, Pencil, Plus, Search, Star, Trash2, Trophy, Users, X } from 'lucide-react'
 import { useStore, type WinnerSelection } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs, Toggle } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs, SectionTitle, Select, Tabs, Toggle } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { autoGenerateJobBadge, posterJobKey } from '../../lib/autoGenerate'
@@ -334,32 +334,7 @@ export function Penjurian() {
           Galeri sebagai pendukung. Semua panel tetap ter-mount (hanya
           disembunyikan) supaya babak/kategori/filter tidak reset saat
           pindah tab. Bilah tab lengket di atas saat scroll. */}
-      <div className="sticky top-0 z-30 -mx-1 bg-[var(--canvas)]/95 px-1 py-1.5 backdrop-blur-sm">
-        <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label="Tahap penjurian">
-          {panelTabs.map((t) => {
-            const active = panelTab === t.id
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-pressed={active}
-                aria-label={`Tab ${t.label}`}
-                onClick={() => setPanelTab(t.id)}
-                className={`app-press relative flex flex-col items-center gap-0.5 rounded-2xl border px-1 py-2.5 transition ${active ? 'border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-[var(--line)] bg-white text-slate-600'}`}
-              >
-                <t.icon size={18} />
-                <span className="text-[11px] font-bold leading-none">{t.label}</span>
-                <span className={`hidden text-[9px] leading-tight sm:block ${active ? 'text-brand-100' : 'text-slate-400'}`}>{t.hint}</span>
-                {t.badge && (
-                  <span className={`absolute right-1 top-1 min-w-[18px] rounded-full px-1 py-0.5 text-center text-[9px] font-black leading-none ${active ? 'bg-gold-400 text-gold-900' : 'bg-brand-50 text-brand-700'}`}>{t.badge}</span>
-                )}
-              </button>
-            )
-          })}
-        </div>
-      </div>
+      <PanelTabs tabs={panelTabs} active={panelTab} onChange={(id) => setPanelTab(id as PanelTab)} ariaLabel="Tahap penjurian" />
 
       <div className={panelTab === 'seleksi' || panelTab === 'kandidat' ? '' : 'hidden'}>
         {currentEvent && <PenjurianFunnel key={eventId} event={currentEvent} approved={approved} activeSection={panelTab === 'kandidat' ? 'kandidat' : 'seleksi'} />}

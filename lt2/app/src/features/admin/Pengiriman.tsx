@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Link2, Printer, RefreshCw, Send, Trash2, Truck } from 'lucide-react'
+import { Link2, Printer, RefreshCw, Send, Tags, Trash2, Trophy, Truck } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs, SectionTitle, Select, useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { isGasEnabled } from '../../lib/gas'
 import { formatDate, getEvent, participantWaLink, validateWinnerAddress, winnerTrophyLabel } from '../../lib/utils'
@@ -110,6 +110,7 @@ export function Pengiriman() {
   const [deleting, setDeleting] = useState(false)
   // Label pengiriman (2026-12-12): pemenang terpilih untuk dicetak.
   const [labelSelected, setLabelSelected] = useState<Set<string>>(new Set())
+  const [tab, setTab] = useState<'pemenang' | 'label'>('pemenang')
   const winners = state.winners.filter((w) => w.eventId === eventId)
   const event = getEvent(state.events, eventId)
   // Label hanya dari alamat terstruktur lengkap; yang belum lengkap
@@ -296,6 +297,13 @@ export function Pengiriman() {
           </div>
         </Card>
       )}
+      <div className="print:hidden">
+      <PanelTabs ariaLabel="Bagian pengiriman" active={tab} onChange={(id) => setTab(id as typeof tab)} tabs={[
+        { id: 'pemenang', label: 'Pemenang', icon: Trophy, badge: winners.length ? String(winners.length) : undefined, hint: 'Alamat, transfer, resi' },
+        { id: 'label', label: 'Label', icon: Tags, badge: labelData.labels.length ? String(labelData.labels.length) : undefined, hint: 'Cetak label A4' },
+      ]} />
+      </div>
+      <div className={tab === 'pemenang' ? '' : 'hidden'}>
       <Card dense className="print:hidden">
         <SectionTitle dense title="Pengiriman Hadiah" subtitle="Catat alamat, rekening, status transfer, dan nomor resi piala" action={
           <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-40">
@@ -459,6 +467,13 @@ export function Pengiriman() {
           cetak lembar label grid A4 lewat jendela print browser (di HP
           bisa disimpan sebagai PDF dari menu cetak). Yang alamatnya
           belum lengkap tidak bisa dipilih dan ditandai alasannya. */}
+      </div>
+      <div className={tab === 'label' ? '' : 'hidden'}>
+      {winners.length === 0 && (
+        <Card dense className="print:hidden">
+          <EmptyState icon={<Tags size={28} />} title="Belum ada label untuk dicetak" description="Label muncul setelah pemenang ditetapkan dan alamatnya lengkap. Selesaikan penjurian dulu, lalu isi alamat di tab Pemenang." />
+        </Card>
+      )}
       {winners.length > 0 && (
         <Card dense>
           <div className="print:hidden">
@@ -530,6 +545,7 @@ export function Pengiriman() {
         </Card>
       )}
 
+      </div>
       <Modal open={!!edit} onClose={() => setEdit(null)} title={`Pengiriman · ${edit?.awardTitle ?? ''}`}>
         <div className="space-y-3">
           <p className="rounded-xl border border-[var(--line)] bg-[var(--canvas)] px-3 py-2.5 text-xs leading-relaxed text-slate-500">

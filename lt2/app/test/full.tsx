@@ -7565,7 +7565,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v54'), 'CACHE sw.js belum naik ke v53')
+  assert.ok(sw.includes('laksha-tuah-v55'), 'CACHE sw.js belum naik ke v55')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10132,7 +10132,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v54'), 'CACHE sw.js belum naik ke v53')
+  assert.ok(sw.includes('laksha-tuah-v55'), 'CACHE sw.js belum naik ke v55')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10986,6 +10986,45 @@ test('penjurian bertab: Seleksi/Kandidat/Pemenang/Galeri + keadaan bertahan saat
   act(() => { r.unmount() })
 })
 
+
+
+test('tab lengket halaman lain: Konten/Akun/Keuangan/Paket/Pengiriman + keadaan bertahan', () => {
+  const pages: [string, any, string[]][] = [
+    ['/owner/konten', Konten, ['Beranda', 'Carousel', 'FAQ', 'Testimoni']],
+    ['/owner/akun', Akun, ['Staf', 'Keamanan', 'Audit']],
+    ['/owner/keuangan', Keuangan, ['Ringkasan', 'Biaya', 'Transaksi']],
+    ['/owner/paket', Paket, ['Paket', 'Promo']],
+    ['/admin/pengiriman', Pengiriman, ['Pemenang', 'Label']],
+  ]
+  for (const [route, Page, labels] of pages) {
+    const html = renderToString(
+      <MemoryRouter initialEntries={[route]}>
+        <StoreProvider><ToastProvider><Page /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+    for (const label of labels) assert.ok(html.includes(`aria-label="Tab ${label}"`), `${route}: tab ${label} tidak tampil`)
+    assert.ok(html.includes('sticky'), `${route}: bilah tab tidak lengket`)
+  }
+  // Keadaan bertahan: ubah isian di tab Beranda Konten, pindah tab, kembali.
+  let r: any
+  act(() => {
+    r = TR.create(
+      <MemoryRouter initialEntries={['/owner/konten']}>
+        <StoreProvider><ToastProvider><Konten /></ToastProvider></StoreProvider>
+      </MemoryRouter>,
+    )
+  })
+  const btn = (label: string) => r.root.findAllByType('button').find((b: any) => b.props['aria-label'] === label)
+  const firstInput = () => r.root.findAllByType('input').find((i: any) => typeof i.props.value === 'string' && i.props.onChange)
+  const inp = firstInput()
+  assert.ok(inp, 'input Konten tidak ditemukan')
+  act(() => { inp.props.onChange({ target: { value: 'Judul Uji Tab' } }) })
+  act(() => { btn('Tab FAQ')?.props.onClick() })
+  assert.equal(btn('Tab FAQ')?.props['aria-pressed'], true, 'tab FAQ tidak aktif')
+  act(() => { btn('Tab Beranda')?.props.onClick() })
+  assert.ok(r.root.findAllByType('input').some((i: any) => i.props.value === 'Judul Uji Tab'), 'isian Konten reset setelah pindah tab')
+  act(() => { r.unmount() })
+})
 
 act(() => storeRenderer.unmount())
 

@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Package, Pencil, Plus, Sparkles, Trash2, Trophy } from 'lucide-react'
+import { Package, Pencil, Percent, Plus, Sparkles, Trash2, Trophy } from 'lucide-react'
 import { useStore, type PackageInput } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
 import { isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { PACKAGE_ICON_OPTIONS, packageIconFor } from '../../lib/packageIcons'
 import { rupiah } from '../../lib/utils'
@@ -78,6 +78,7 @@ export function Paket() {
   const [editingOffer, setEditingOffer] = useState<SpecialOffer | null>(null)
   const [offerForm, setOfferForm] = useState<OfferForm>({ title: '', packageId: 0, promoPrice: 0, endsAtLocal: '', claimLimit: '', blurb: '', displayTypes: ['card', 'popup', 'bar'], isActive: true })
   const [offerSaving, setOfferSaving] = useState(false)
+  const [tab, setTab] = useState<'paket' | 'promo'>('paket')
   const [deleteOfferTarget, setDeleteOfferTarget] = useState<SpecialOffer | null>(null)
 
   if (!event) return null
@@ -239,6 +240,11 @@ export function Paket() {
 
   return (
     <div className="space-y-3">
+      <PanelTabs ariaLabel="Bagian paket" active={tab} onChange={(id) => setTab(id as typeof tab)} tabs={[
+        { id: 'paket', label: 'Paket', icon: Package, badge: packages.length ? String(packages.length) : undefined, hint: 'Harga & kuota foto' },
+        { id: 'promo', label: 'Promo', icon: Percent, badge: offers.some((o) => o.isActive) ? 'Aktif' : undefined, hint: 'Special Offer' },
+      ]} />
+      <div className={tab === 'paket' ? '' : 'hidden'}>
       <Card>
         <SectionTitle
           title="Paket Pendaftaran"
@@ -320,6 +326,8 @@ export function Paket() {
         )}
       </Card>
 
+      </div>
+      <div className={tab === 'promo' ? '' : 'hidden'}>
       <Card>
         <SectionTitle
           title="Special Offer"
@@ -373,6 +381,7 @@ export function Paket() {
         )}
       </Card>
 
+      </div>
       <Modal open={offerFormOpen} onClose={() => { setOfferFormOpen(false); setEditingOffer(null) }} title={editingOffer ? `Edit Promo — ${editingOffer.title}` : 'Buat Special Offer'} width="max-w-xl">
         <div className="space-y-3">
           <Input label="Judul promo *" value={offerForm.title} onChange={(e) => setOfferForm({ ...offerForm, title: e.target.value })} placeholder="Contoh: Promo Akhir Pekan" hint="Tampil besar di kartu promo Beranda." />

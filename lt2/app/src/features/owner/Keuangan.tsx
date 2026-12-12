@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Banknote, ExternalLink, Gift, Link2, Pencil, PieChart, Plus, Scale, Sparkles, Ticket, Trash2, Wallet } from 'lucide-react'
+import { Banknote, ExternalLink, Gift, Link2, ListOrdered, Pencil, PieChart, Plus, Receipt, Scale, Sparkles, Ticket, Trash2, Wallet } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { buildFinance, costItemTotal, financeByEvent, packageOf } from '../../lib/finance'
 import { formatDate, formatGrams, prizeGiftLabel, rupiah } from '../../lib/utils'
@@ -72,6 +72,7 @@ export function Keuangan() {
   const { state, saveCostItem, deleteCostItem } = useStore()
   const toast = useToast()
   const [eventId, setEventId] = useState<number>(0)
+  const [tab, setTab] = useState<'ringkasan' | 'biaya' | 'transaksi'>('ringkasan')
   const [selectedMonth, setSelectedMonth] = useState('')
   const [query, setQuery] = useState('')
   const [costFormOpen, setCostFormOpen] = useState(false)
@@ -232,6 +233,12 @@ export function Keuangan() {
 
   return (
     <div className="space-y-3">
+      <PanelTabs ariaLabel="Bagian keuangan" active={tab} onChange={(id) => setTab(id as typeof tab)} tabs={[
+        { id: 'ringkasan', label: 'Ringkasan', icon: PieChart, hint: 'Untung, tren, rincian' },
+        { id: 'biaya', label: 'Biaya', icon: Receipt, badge: costScope.length ? String(costScope.length) : undefined, hint: 'Buku biaya modal' },
+        { id: 'transaksi', label: 'Transaksi', icon: ListOrdered, badge: transactions.length ? String(transactions.length) : undefined, hint: 'Semua pembayaran' },
+      ]} />
+      <div className={tab === 'ringkasan' ? 'space-y-3' : 'hidden'}>
       <div className="rounded-2xl border border-[var(--line)] bg-white px-6 py-7">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -310,6 +317,8 @@ export function Keuangan() {
         </div>
       </Card>
 
+      </div>
+      <div className={tab === 'biaya' ? '' : 'hidden'}>
       <Card>
         <SectionTitle
           title="Buku Biaya Modal"
@@ -372,9 +381,11 @@ export function Keuangan() {
         </div>
       </Card>
 
+      </div>
+      <div className={tab === 'ringkasan' ? 'space-y-3' : 'hidden'}>
       <Card>
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <SectionTitle title="Tren Omzet" subtitle="Klik bulan untuk menyaring transaksi di bawah" dense />
+          <SectionTitle title="Tren Omzet" subtitle="Klik bulan untuk menyaring transaksi di tab Transaksi" dense />
           <div className="flex flex-wrap items-center gap-1.5 pb-2">
             <button onClick={() => setSelectedMonth('')} aria-pressed={!selectedMonth} className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${!selectedMonth ? 'bg-brand-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>Semua</button>
             {monthly.map((m) => (
@@ -474,6 +485,8 @@ export function Keuangan() {
         </div>
       </Card>
 
+      </div>
+      <div className={tab === 'transaksi' ? '' : 'hidden'}>
       <Card>
         <SectionTitle title="Transaksi" subtitle={`${transactions.length} transaksi ditampilkan`} action={
           <Input className="max-w-xs" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama / IG..." aria-label="Cari transaksi" />
@@ -499,6 +512,7 @@ export function Keuangan() {
         </div>
       </Card>
 
+      </div>
       <Modal open={costFormOpen} onClose={() => { setCostFormOpen(false); setCostEditing(null) }} title={costEditing ? 'Edit Item Biaya' : 'Tambah Item Biaya'}>
         <div className="space-y-3">
           <Input label="Nama item *" value={costForm.name} onChange={(e) => setCostForm((f) => ({ ...f, name: e.target.value }))} placeholder="Contoh: Piala Best of the Best (4 Kaki)" />

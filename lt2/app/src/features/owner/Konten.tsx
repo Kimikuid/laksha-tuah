@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowDown, ArrowUp, Check, ExternalLink, Eye, EyeOff, ImagePlus, MessagesSquare, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ExternalLink, Eye, EyeOff, HelpCircle, Home, ImagePlus, Images, MessagesSquare, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
 import { TestimonialMedia } from '../../components/TestimonialMedia'
 import { resolveArtwork } from '../../lib/assetStore'
 import { dedupeFaqItems } from '../../lib/gasMap'
@@ -254,6 +254,7 @@ export function Konten() {
     saveFaqItem, deleteFaqItem, moveFaqItem, setTestimonialStatus, deleteTestimonial,
   } = useStore()
   const toast = useToast()
+  const [tab, setTab] = useState<'beranda' | 'carousel' | 'faq' | 'testimoni'>('beranda')
   const fileRef = useRef<HTMLInputElement>(null)
   const [alt, setAlt] = useState('')
   const [uploading, setUploading] = useState(false)
@@ -371,7 +372,16 @@ export function Konten() {
         Banner pengumuman di Beranda diatur di{' '}
         <Link to="/owner/pengumuman" className="font-bold text-brand-700 underline">Pengumuman</Link>.
       </p>
+      <PanelTabs ariaLabel="Bagian konten" active={tab} onChange={(id) => setTab(id as typeof tab)} tabs={[
+        { id: 'beranda', label: 'Beranda', icon: Home, hint: 'Judul & bagian tampil' },
+        { id: 'carousel', label: 'Carousel', icon: Images, badge: slides.length ? String(slides.length) : undefined, hint: 'Gambar berputar' },
+        { id: 'faq', label: 'FAQ', icon: HelpCircle, badge: faqs.length ? String(faqs.length) : undefined, hint: 'Sering ditanyakan' },
+        { id: 'testimoni', label: 'Testimoni', icon: MessagesSquare, badge: pendingCount > 0 ? String(pendingCount) : undefined, hint: 'Moderasi kiriman' },
+      ]} />
+      <div className={tab === 'beranda' ? '' : 'hidden'}>
       <HomeSettingsCard />
+      </div>
+      <div className={tab === 'carousel' ? '' : 'hidden'}>
       <Card dense>
         <SectionTitle dense title="Gambar Carousel Beranda" subtitle="Tampil penuh 3:2 dengan putar otomatis 4 detik — tambah, susun ulang, sembunyikan, atau hapus" />
         <div className="space-y-1.5">
@@ -413,7 +423,8 @@ export function Konten() {
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Gunakan gambar lanskap 3:2 agar tampil utuh tanpa terpotong, sama seperti tiga gambar bawaan.</p>
       </Card>
-
+      </div>
+      <div className={tab === 'faq' ? '' : 'hidden'}>
       <Card dense>
         <SectionTitle
           dense
@@ -440,7 +451,8 @@ export function Konten() {
           {faqs.length === 0 && <p className="py-4 text-center text-sm text-slate-500">Memuat FAQ…</p>}
         </div>
       </Card>
-
+      </div>
+      <div className={tab === 'testimoni' ? '' : 'hidden'}>
       <Card dense>
         <SectionTitle
           dense
@@ -488,6 +500,7 @@ export function Konten() {
         )}
       </Card>
 
+      </div>
       <Modal open={faqFormOpen} onClose={() => setFaqFormOpen(false)} title={editingFaq ? 'Edit FAQ' : 'Tambah FAQ'}>
         <div className="space-y-3">
           <Input label="Pertanyaan" value={faqQuestion} onChange={(e) => setFaqQuestion(e.target.value)} placeholder="Contoh: Apakah foto lama boleh dipakai?" />

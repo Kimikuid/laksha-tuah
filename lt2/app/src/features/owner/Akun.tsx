@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Crown, KeyRound, LogOut, Pencil, ShieldCheck, Trash2, UserPlus } from 'lucide-react'
+import { AlertTriangle, Crown, History, KeyRound, LogOut, Pencil, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
 import { useStore, type RecoveryResult, type StaffUserInput } from '../../store/store'
 import { resolveHasRecoveryCode } from '../../lib/setupWizard'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, RecoveryCodeDisplay, SectionTitle, Select, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, RecoveryCodeDisplay, SectionTitle, Select, useToast } from '../../components/ui'
 import { formatDate } from '../../lib/utils'
 import type { AppUser, Role } from '../../types'
 
@@ -26,6 +26,7 @@ import type { AppUser, Role } from '../../types'
 export function Akun() {
   const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword, listSessions, revokeSession, gasLogout, ownerHasRecoveryCode, refreshSetupState, gasAuthStatus, setGoogleClientId } = useStore()
   const toast = useToast()
+  const [tab, setTab] = useState<'staf' | 'keamanan' | 'audit'>('staf')
   const [editing, setEditing] = useState<AppUser | null>(null)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -244,6 +245,12 @@ export function Akun() {
 
   return (
     <div className="space-y-3">
+      <PanelTabs ariaLabel="Bagian akun" active={tab} onChange={(id) => setTab(id as typeof tab)} tabs={[
+        { id: 'staf', label: 'Staf', icon: Users, badge: state.users.length ? String(state.users.length) : undefined, hint: 'Akun Owner & Admin' },
+        { id: 'keamanan', label: 'Keamanan', icon: ShieldCheck, hint: 'Sesi, kode, Google' },
+        { id: 'audit', label: 'Audit', icon: History, hint: 'Catatan aktivitas' },
+      ]} />
+      <div className={tab === 'keamanan' ? 'space-y-3' : 'hidden'}>
       <Card>
         <SectionTitle title="Sesi Login" subtitle="Siapa yang sedang masuk ke area staf saat ini" />
         <div className="grid gap-3 lg:grid-cols-2">
@@ -404,6 +411,8 @@ export function Akun() {
         </ul>
       </Card>
 
+      </div>
+      <div className={tab === 'staf' ? '' : 'hidden'}>
       <Card>
         <SectionTitle title="Akun Staf" subtitle="Akun Owner/Admin tersimpan di server — password tidak pernah ditampilkan, hanya statusnya" />
         {owners.length <= 1 && (
@@ -494,6 +503,8 @@ export function Akun() {
         </div>
       </Card>
 
+      </div>
+      <div className={tab === 'audit' ? '' : 'hidden'}>
       <Card>
         <SectionTitle title="Audit Log" subtitle="Aktivitas tercatat dari aksi nyata di aplikasi" />
         {audit.length === 0 ? <p className="text-sm text-slate-500">Belum ada aktivitas tercatat.</p> : (
@@ -509,6 +520,7 @@ export function Akun() {
         )}
       </Card>
 
+      </div>
       <ConfirmDialog
         open={!!pendingDelete}
         onClose={() => setPendingDelete(null)}

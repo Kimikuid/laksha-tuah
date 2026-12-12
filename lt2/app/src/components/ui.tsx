@@ -559,6 +559,41 @@ export const Tabs = ({ tabs, active, onChange }: { tabs: { id: string; label: st
   </div>
 )
 
+
+/** Bilah tab panel lengket (pola Panel Penjurian, dipakai halaman
+ *  berpanel banyak): ikon + label + badge sisa kerja, lengket di atas
+ *  saat scroll. Panel pemakai tetap ter-mount (hidden) supaya keadaan
+ *  tidak reset saat pindah tab. */
+export interface PanelTabDef { id: string; label: string; icon: React.ComponentType<{ size?: number | string }>; badge?: string; hint?: string }
+export const PanelTabs = ({ tabs, active, onChange, ariaLabel }: { tabs: PanelTabDef[]; active: string; onChange: (id: string) => void; ariaLabel: string }) => (
+  <div className="sticky top-0 z-30 -mx-1 bg-[var(--canvas)]/95 px-1 py-1.5 backdrop-blur-sm">
+    <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }} role="tablist" aria-label={ariaLabel}>
+      {tabs.map((t) => {
+        const isActive = active === t.id
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            aria-pressed={isActive}
+            aria-label={`Tab ${t.label}`}
+            onClick={() => onChange(t.id)}
+            className={`app-press relative flex flex-col items-center gap-0.5 rounded-2xl border px-1 py-2.5 transition ${isActive ? 'border-brand-700 bg-brand-700 text-white shadow-sm' : 'border-[var(--line)] bg-white text-slate-600'}`}
+          >
+            <t.icon size={18} />
+            <span className="text-[11px] font-bold leading-none">{t.label}</span>
+            {t.hint && <span className={`hidden text-[9px] leading-tight sm:block ${isActive ? 'text-brand-100' : 'text-slate-400'}`}>{t.hint}</span>}
+            {t.badge && (
+              <span className={`absolute right-1 top-1 min-w-[18px] rounded-full px-1 py-0.5 text-center text-[9px] font-black leading-none ${isActive ? 'bg-gold-400 text-gold-900' : 'bg-brand-50 text-brand-700'}`}>{t.badge}</span>
+            )}
+          </button>
+        )
+      })}
+    </div>
+  </div>
+)
+
 type ToastKind = 'success' | 'error' | 'info'
 interface ToastItem { id: number; kind: ToastKind; message: string; onClick?: () => void }
 const ToastContext = createContext<(message: string, kind?: ToastKind, onClick?: () => void) => void>(() => {})
