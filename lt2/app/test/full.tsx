@@ -10,14 +10,14 @@ import { GasHydrationGate, RequireStaff } from '../src/App'
 import { Accordion, AnimatedNumber, Button, Lightbox as UiLightbox, Modal, Select, ToastProvider } from '../src/components/ui'
 import { RoleSwitcher } from '../src/components/RoleSwitcher'
 import { isValidGoogleClientId, shouldShowGoogleLogin } from '../src/lib/googleLogin'
-import { activeSpecialOfferFor, isSpecialOfferLive, resolvePromoCoupon, specialOfferCountdown, specialOfferDiscount } from '../src/lib/specialOffer'
+import { activeSpecialOfferFor, dismissSpecialOfferBar, dismissSpecialOfferPopup, isSpecialOfferLive, normalizeSpecialOfferDisplayTypes, offerHasDisplayType, parseSpecialOfferDisplayTypes, resolvePromoCoupon, shouldShowSpecialOfferBar, shouldShowSpecialOfferPopup, specialOfferCountdown, specialOfferDiscount } from '../src/lib/specialOffer'
 import { canWaPaymentReminder, canWaPrizeShipped, canWaWinnerCongrats, normalizeWaNumber, waPaymentReminder, waPrizeShipped, waWinnerCongrats } from '../src/lib/waMessages'
 import { frameShareAvailability, frameShareFileName, frameShareText } from '../src/lib/shareFrame'
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../src/lib/participantCertificate'
 import { PRIVACY_SECTIONS, TERMS_SECTIONS, LEGAL_CONTACT_WA } from '../src/lib/legalContent'
 import { Privasi, Syarat } from '../src/features/public/Legal'
 import type { SpecialOffer } from '../src/types'
-import { SpecialOfferCard } from '../src/components/SpecialOfferCard'
+import { SpecialOfferBar, SpecialOfferCard, SpecialOfferPopup } from '../src/components/SpecialOfferCard'
 import { Login } from '../src/features/Login'
 import { Layout, NAV, RoleSwitch } from '../src/components/Layout'
 import { createSeedState, defaultLayout, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
@@ -7430,7 +7430,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v45'), 'CACHE sw.js belum naik ke v45')
+  assert.ok(sw.includes('laksha-tuah-v46'), 'CACHE sw.js belum naik ke v46')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10000,7 +10000,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v45'), 'CACHE sw.js belum naik ke v45')
+  assert.ok(sw.includes('laksha-tuah-v46'), 'CACHE sw.js belum naik ke v46')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -10341,6 +10341,66 @@ test('special offer Beranda: kartu aktif tampil interaktif, kedaluwarsa hilang',
     <MemoryRouter><SpecialOfferCard offer={{ ...offer, claimedCount: 10, remainingClaims: 0 }} packageName="Reguler 3 Foto" normalPrice={30000} /></MemoryRouter>,
   )
   assert.equal(soldOut.includes('Ambil Promo'), false, 'promo habis klaim tidak tampil')
+})
+
+test('special offer tipe tampilan: promo lama kartu saja, popup sekali per hari, bar bisa ditutup', () => {
+  // Promo lama tanpa kolom displayTypes = kartu saja seperti sekarang.
+  assert.deepEqual(parseSpecialOfferDisplayTypes(undefined), ['card'])
+  assert.deepEqual(parseSpecialOfferDisplayTypes(''), ['card'])
+  assert.deepEqual(parseSpecialOfferDisplayTypes('card,popup,bar'), ['card', 'popup', 'bar'])
+  assert.deepEqual(parseSpecialOfferDisplayTypes('popup,ngawur,popup'), ['popup'], 'nilai liar/duplikat dibuang')
+  assert.deepEqual(parseSpecialOfferDisplayTypes(['bar', 'card']), ['card', 'bar'], 'urutan baku kartu-popup-bar')
+  assert.deepEqual(normalizeSpecialOfferDisplayTypes([]), [], 'kosong tetap kosong agar form bisa menolak (minimal satu)')
+  const base: SpecialOffer = {
+    id: 'so-tipe', eventId: 1, title: 'Promo Tipe', packageId: 101,
+    promoPrice: 20000, endsAt: new Date(Date.now() + 2 * 86400000).toISOString(),
+    claimLimit: 0, claimedCount: 0, remainingClaims: null, blurb: '', isActive: true,
+  }
+  assert.equal(offerHasDisplayType(base, 'card'), true, 'promo lama tampil kartu')
+  assert.equal(offerHasDisplayType(base, 'popup'), false, 'promo lama tidak tiba-tiba popup')
+  assert.equal(offerHasDisplayType(base, 'bar'), false, 'promo lama tidak tiba-tiba bar')
+  const all = { ...base, displayTypes: ['card', 'popup', 'bar'] as SpecialOffer['displayTypes'] }
+  // Popup: sekali ditutup tidak muncul lagi hari itu untuk promo sama;
+  // hari baru / promo baru boleh muncul lagi.
+  const mem = new Map<string, string>()
+  const storage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v) },
+  }
+  const today = new Date('2026-12-12T10:00:00')
+  assert.equal(shouldShowSpecialOfferPopup(all, storage, today), true)
+  dismissSpecialOfferPopup(all, storage, today)
+  assert.equal(shouldShowSpecialOfferPopup(all, storage, today), false, 'popup ditutup hari ini tidak muncul lagi')
+  assert.equal(shouldShowSpecialOfferPopup(all, storage, new Date('2026-12-13T10:00:00')), true, 'hari baru popup boleh muncul lagi')
+  assert.equal(shouldShowSpecialOfferPopup({ ...all, id: 'so-baru' }, storage, today), true, 'promo baru boleh popup')
+  assert.equal(shouldShowSpecialOfferPopup(base, storage, today), false, 'tanpa tipe popup tidak tampil')
+  // Bar: ditutup = sembunyi untuk promo itu sampai berakhir/berubah
+  // (endsAt berubah → tampil lagi).
+  assert.equal(shouldShowSpecialOfferBar(all, storage), true)
+  dismissSpecialOfferBar(all, storage)
+  assert.equal(shouldShowSpecialOfferBar(all, storage), false, 'bar ditutup sembunyi')
+  assert.equal(
+    shouldShowSpecialOfferBar({ ...all, endsAt: new Date(Date.now() + 3 * 86400000).toISOString() }, storage),
+    true,
+    'promo berubah (batas waktu baru) bar tampil lagi',
+  )
+  assert.equal(shouldShowSpecialOfferBar(base, storage), false, 'tanpa tipe bar tidak tampil')
+  // Render popup + bar membawa CTA yang sama seperti kartu.
+  const popupHtml = renderToString(
+    <MemoryRouter><SpecialOfferPopup offer={all} packageName="Reguler 3 Foto" normalPrice={30000} onClose={() => {}} /></MemoryRouter>,
+  )
+  assert.ok(popupHtml.includes('Promo Tipe') && popupHtml.includes('Ambil Promo'), 'popup tampil dengan CTA')
+  assert.ok(popupHtml.includes('paket=101') && popupHtml.includes('promo=so-tipe'), 'CTA popup membawa paket+promo')
+  assert.ok(popupHtml.includes('Tutup promo'), 'popup punya tombol tutup jelas')
+  const barHtml = renderToString(
+    <MemoryRouter><SpecialOfferBar offer={all} packageName="Reguler 3 Foto" normalPrice={30000} onClose={() => {}} /></MemoryRouter>,
+  )
+  assert.ok(barHtml.includes('Promo Tipe') && barHtml.includes('Ambil'), 'bar tampil ringkas dengan CTA')
+  assert.ok(barHtml.includes('paket=101') && barHtml.includes('promo=so-tipe'), 'CTA bar membawa paket+promo')
+  const expiredBar = renderToString(
+    <MemoryRouter><SpecialOfferBar offer={{ ...all, endsAt: new Date(Date.now() - 1000).toISOString() }} packageName="Reguler 3 Foto" normalPrice={30000} onClose={() => {}} /></MemoryRouter>,
+  )
+  assert.equal(expiredBar.includes('Ambil'), false, 'promo berakhir bar hilang')
 })
 
 test('kupon: kupon server (eventCoupons) tampil di halaman Kupon & Voucher', async () => {

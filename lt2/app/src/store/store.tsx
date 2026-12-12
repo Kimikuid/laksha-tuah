@@ -2237,6 +2237,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             endsAt: offer.endsAt,
             claimLimit: offer.claimLimit,
             blurb: offer.blurb,
+            displayTypes: (offer.displayTypes ?? ['card']).join(','),
             isActive: offer.isActive,
           }, { withSession: true })
           await gasRefresh()

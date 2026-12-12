@@ -26,6 +26,7 @@ import { defaultHomeConfig, isTestEventTitle } from './utils'
 import { loadGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
 import { costItemTotal } from './finance'
 import { gas, getGasSession, isGasEnabled, resizeImageToJpeg, uploadPhotoToGas } from './gas'
+import { parseSpecialOfferDisplayTypes } from './specialOffer'
 
 /** Satu baris Sheet apa adanya (nilai sel sudah di-JSON-kan Apps Script). */
 export type GasRow = Record<string, unknown>
@@ -641,6 +642,7 @@ export const mapGasSpecialOfferToLocal = (
     ? (toNum(row.claimLimit) > 0 ? Math.max(0, toNum(row.claimLimit) - toNum(row.claimedCount)) : null)
     : toNum(row.remainingClaims),
   blurb: toStr(row.blurb),
+  displayTypes: parseSpecialOfferDisplayTypes(toStr(row.displayTypes)),
   isActive: toBool(row.isActive),
 })
 

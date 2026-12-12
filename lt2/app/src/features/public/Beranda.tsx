@@ -10,7 +10,7 @@ import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
 import { OfflineBanner } from './OfflineBanner'
 import { SpecialOfferCard } from '../../components/SpecialOfferCard'
-import { isSpecialOfferLive } from '../../lib/specialOffer'
+import { isSpecialOfferLive, offerHasDisplayType } from '../../lib/specialOffer'
 import { packageIconFor } from '../../lib/packageIcons'
 import type { Prize } from '../../types'
 import type { EventPackage } from '../../types'
@@ -315,7 +315,7 @@ export function Beranda() {
           Beranda di atas hero; hilang otomatis saat berakhir/habis/
           nonaktif. Hanya event yang sedang dibuka & bukan event TEST. ===== */}
       {isOpen && !isTestEventTitle(event.title) && (state.specialOffers ?? [])
-        .filter((o) => o.eventId === event.id && isSpecialOfferLive(o))
+        .filter((o) => o.eventId === event.id && isSpecialOfferLive(o) && offerHasDisplayType(o, 'card'))
         .map((o) => {
           const pkg = event.packages.find((x) => x.id === o.packageId && x.isActive)
           if (!pkg) return null

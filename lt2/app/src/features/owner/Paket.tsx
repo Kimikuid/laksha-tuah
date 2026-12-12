@@ -5,8 +5,14 @@ import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select,
 import { isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { PACKAGE_ICON_OPTIONS, packageIconFor } from '../../lib/packageIcons'
 import { rupiah } from '../../lib/utils'
-import type { EventPackage, SpecialOffer } from '../../types'
-import { isSpecialOfferLive } from '../../lib/specialOffer'
+import type { EventPackage, SpecialOffer, SpecialOfferDisplayType } from '../../types'
+import { isSpecialOfferLive, normalizeSpecialOfferDisplayTypes, offerDisplayTypes } from '../../lib/specialOffer'
+
+const DISPLAY_TYPE_OPTIONS: { key: SpecialOfferDisplayType; label: string; hint: string }[] = [
+  { key: 'card', label: 'Kartu Beranda', hint: 'Kartu besar di atas Beranda' },
+  { key: 'popup', label: 'Popup overlay', hint: 'Muncul sekali sehari di Beranda, bisa ditutup' },
+  { key: 'bar', label: 'Bar lengket bawah', hint: 'Strip pengingat di atas navbar, bisa ditutup' },
+]
 
 const GROUP_PRESETS = ['Paket Reguler', 'Promo Anti Zonk']
 
@@ -30,6 +36,7 @@ interface OfferForm {
   endsAtLocal: string
   claimLimit: string
   blurb: string
+  displayTypes: SpecialOfferDisplayType[]
   isActive: boolean
 }
 
@@ -67,7 +74,7 @@ export function Paket() {
   const [busyId, setBusyId] = useState<number | null>(null)
   const [offerFormOpen, setOfferFormOpen] = useState(false)
   const [editingOffer, setEditingOffer] = useState<SpecialOffer | null>(null)
-  const [offerForm, setOfferForm] = useState<OfferForm>({ title: '', packageId: 0, promoPrice: 0, endsAtLocal: '', claimLimit: '', blurb: '', isActive: true })
+  const [offerForm, setOfferForm] = useState<OfferForm>({ title: '', packageId: 0, promoPrice: 0, endsAtLocal: '', claimLimit: '', blurb: '', displayTypes: ['card', 'popup', 'bar'], isActive: true })
   const [offerSaving, setOfferSaving] = useState(false)
   const [deleteOfferTarget, setDeleteOfferTarget] = useState<SpecialOffer | null>(null)
 
@@ -164,7 +171,7 @@ export function Paket() {
       title: '', packageId: first?.id ?? 0,
       promoPrice: first ? Math.max(0, first.price - 5000) : 0,
       endsAtLocal: toLocalInput(ends.toISOString()),
-      claimLimit: '', blurb: '', isActive: true,
+      claimLimit: '', blurb: '', displayTypes: ['card', 'popup', 'bar'], isActive: true,
     })
     setOfferFormOpen(true)
   }
@@ -174,7 +181,7 @@ export function Paket() {
       title: o.title, packageId: o.packageId, promoPrice: o.promoPrice,
       endsAtLocal: toLocalInput(o.endsAt),
       claimLimit: o.claimLimit > 0 ? String(o.claimLimit) : '',
-      blurb: o.blurb, isActive: o.isActive,
+      blurb: o.blurb, displayTypes: offerDisplayTypes(o), isActive: o.isActive,
     })
     setOfferFormOpen(true)
   }
@@ -189,6 +196,8 @@ export function Paket() {
     if (offerForm.isActive && ends.getTime() <= Date.now()) { toast('Batas waktu promo aktif harus di masa depan.', 'error'); return }
     const limit = offerForm.claimLimit.trim() === '' ? 0 : Number(offerForm.claimLimit)
     if (!Number.isInteger(limit) || limit < 0) { toast('Batas klaim kosongkan (tanpa batas) atau isi angka bulat positif.', 'error'); return }
+    const displayTypes = normalizeSpecialOfferDisplayTypes(offerForm.displayTypes)
+    if (displayTypes.length === 0) { toast('Pilih minimal satu tipe tampilan promo (kartu, popup, atau bar).', 'error'); return }
     setOfferSaving(true)
     const res = await saveSpecialOffer({
       id: editingOffer?.id ?? `so-${Date.now()}`,
@@ -205,6 +214,7 @@ export function Paket() {
       claimedCount: editingOffer?.claimedCount ?? 0,
       remainingClaims: limit > 0 ? Math.max(0, limit - (editingOffer?.claimedCount ?? 0)) : null,
       blurb: offerForm.blurb.trim(),
+      displayTypes,
       isActive: offerForm.isActive,
     })
     setOfferSaving(false)
@@ -336,6 +346,9 @@ export function Paket() {
                     <p className="break-words text-sm font-bold leading-snug text-slate-900">{o.title}</p>
                     {live ? <Badge tone="green">Live di Beranda</Badge> : o.isActive ? <Badge tone="amber">Aktif tapi berakhir/habis</Badge> : <Badge tone="slate">Nonaktif</Badge>}
                     {pkg && <Badge tone="slate">{pkg.packageName}</Badge>}
+                    {offerDisplayTypes(o).map((t) => (
+                      <Badge key={t} tone="amber">{DISPLAY_TYPE_OPTIONS.find((x) => x.key === t)?.label}</Badge>
+                    ))}
                   </div>
                   <p className="mt-1 break-words text-xs leading-relaxed text-slate-500">
                     {pkg && <><span className="line-through">{rupiah(pkg.price)}</span>{' → '}</>}
@@ -375,6 +388,34 @@ export function Paket() {
           </div>
           <Input label="Batas jumlah klaim (opsional)" type="number" min={1} step={1} value={offerForm.claimLimit} onChange={(e) => setOfferForm({ ...offerForm, claimLimit: e.target.value })} placeholder="Kosong = tanpa batas jumlah" hint="Bila diisi, sisa klaim tampil di Beranda dan server menolak klaim melewati batas." />
           <Textarea label="Teks penarik singkat (opsional)" value={offerForm.blurb} onChange={(e) => setOfferForm({ ...offerForm, blurb: e.target.value })} placeholder="Contoh: Hanya akhir pekan ini — amankan harga hematnya sekarang!" className="min-h-[56px]" />
+          <div>
+            <span className="label">Tipe tampilan promo *</span>
+            <div className="space-y-1.5">
+              {DISPLAY_TYPE_OPTIONS.map((opt) => {
+                const checked = offerForm.displayTypes.includes(opt.key)
+                return (
+                  <label key={opt.key} className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition ${checked ? 'border-brand-300 bg-brand-50' : 'border-[var(--line)] bg-white'}`}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => setOfferForm({
+                        ...offerForm,
+                        displayTypes: e.target.checked
+                          ? [...offerForm.displayTypes, opt.key]
+                          : offerForm.displayTypes.filter((t) => t !== opt.key),
+                      })}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[#7c1d3e]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold leading-tight text-slate-800">{opt.label}</span>
+                      <span className="block text-[11px] leading-relaxed text-slate-500">{opt.hint}</span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">Pilih minimal satu. Popup hanya muncul sekali sehari per perangkat dan bisa ditutup; bar bisa ditutup pengunjung.</p>
+          </div>
           <Toggle checked={offerForm.isActive} onChange={(v) => setOfferForm({ ...offerForm, isActive: v })} label="Aktif (tampil di Beranda; promo aktif lain di event ini otomatis nonaktif)" />
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" onClick={() => { setOfferFormOpen(false); setEditingOffer(null) }}>Batal</Button>

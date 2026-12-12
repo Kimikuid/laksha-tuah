@@ -703,6 +703,8 @@ export interface AuditEntry {
  * id paket di Sheet untuk aksi server. claimLimit 0 = tanpa batas
  * jumlah; remainingClaims null = tanpa batas.
  */
+export type SpecialOfferDisplayType = 'card' | 'popup' | 'bar'
+
 export interface SpecialOffer {
   id: string
   eventId: number
@@ -718,6 +720,8 @@ export interface SpecialOffer {
   claimedCount: number
   remainingClaims: number | null
   blurb: string
+  /** Tipe tampilan pilihan Owner; promo lama tanpa kolom ini = ['card']. */
+  displayTypes?: SpecialOfferDisplayType[]
   isActive: boolean
 }
 

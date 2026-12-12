@@ -5,6 +5,12 @@ import { useStore } from '../store/store'
 import { Badge } from './ui'
 import { NavBadge, useAttentionItems } from './attention'
 import { attentionByRoute } from '../lib/attention'
+import { isTestEventTitle } from '../lib/utils'
+import {
+  dismissSpecialOfferBar, dismissSpecialOfferPopup, isSpecialOfferLive,
+  shouldShowSpecialOfferBar, shouldShowSpecialOfferPopup,
+} from '../lib/specialOffer'
+import { SpecialOfferBar, SpecialOfferPopup } from './SpecialOfferCard'
 import type { Role } from '../types'
 
 export const NAV: Record<Role, { to: string; label: string; icon: ReactNode }[]> = {
@@ -251,6 +257,33 @@ export function Layout({ children }: { children: ReactNode }) {
   // kontennya tidak terjangkau; seluruh Beranda harus ikut scroll <main>.
   const isFitPage = location.pathname === '/public/daftar'
 
+  // Special Offer popup + bar lengket (tipe tampilan pilihan Owner):
+  // hanya ruang publik, event OPEN non-TEST yang sama dengan Beranda.
+  // Popup hanya di Beranda; bar di halaman publik selain Daftar
+  // (wizard/pembayaran tidak diganggu) dan tidak saat popup terbuka.
+  const [offerPopupClosed, setOfferPopupClosed] = useState(false)
+  const [offerBarClosed, setOfferBarClosed] = useState(false)
+  const promoEvent = openEvent && openEvent.status === 'OPEN' && !isTestEventTitle(openEvent.title)
+    ? openEvent
+    : undefined
+  const liveOffer = role === 'PUBLIC' && promoEvent
+    ? (state.specialOffers ?? []).find((o) => o.eventId === promoEvent.id && isSpecialOfferLive(o))
+    : undefined
+  const liveOfferPkg = liveOffer && promoEvent
+    ? promoEvent.packages.find((x) => x.id === liveOffer.packageId && x.isActive)
+    : undefined
+  const offerStorage = typeof window !== 'undefined' ? window.localStorage : null
+  const showOfferPopup = !!liveOffer && !!liveOfferPkg
+    && location.pathname === '/public/beranda'
+    && !offerPopupClosed
+    && shouldShowSpecialOfferPopup(liveOffer, offerStorage)
+  const showOfferBar = !!liveOffer && !!liveOfferPkg
+    && location.pathname !== '/public/daftar'
+    && !showOfferPopup
+    && !offerBarClosed
+    && shouldShowSpecialOfferBar(liveOffer, offerStorage)
+  useEffect(() => { setOfferPopupClosed(false); setOfferBarClosed(false) }, [liveOffer?.id])
+
   return (
     <div className="flex h-dvh overflow-hidden bg-[var(--canvas)] print:block print:h-auto print:overflow-visible">
       <a href="#main" className="absolute left-0 top-0 h-px w-px overflow-hidden whitespace-nowrap [clip-path:inset(50%)] focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:h-auto focus:w-auto focus:rounded-lg focus:bg-brand-500 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:[clip-path:none]">Lewati navigasi</a>
@@ -383,6 +416,16 @@ export function Layout({ children }: { children: ReactNode }) {
         )}
         <main key={location.pathname} id="main" className={`animate-page min-h-0 flex-1 print:overflow-visible print:p-0 ${isFitPage ? 'overflow-hidden' : 'fit-scroll overflow-y-auto p-2.5 pb-3 md:p-6'}`}>{children}</main>
 
+      {/* Bar lengket Special Offer: elemen layout di atas navbar bawah
+          (bukan overlay), jadi konten menyusut dan tidak tertutup. */}
+      {showOfferBar && liveOffer && liveOfferPkg && (
+        <SpecialOfferBar
+          offer={liveOffer}
+          packageName={liveOfferPkg.packageName}
+          normalPrice={liveOfferPkg.price}
+          onClose={() => { dismissSpecialOfferBar(liveOffer, offerStorage); setOfferBarClosed(true) }}
+        />
+      )}
       {/* Bilah bawah menempati ruang layout sendiri di bawah <main> (bukan
           fixed overlay): area konten menyusut sebesar tinggi navbar, jadi
           konten — termasuk tombol di baris terakhir — tidak pernah tertutup
@@ -461,6 +504,14 @@ export function Layout({ children }: { children: ReactNode }) {
             </div>
           </div>
         </div>
+      )}
+      {showOfferPopup && liveOffer && liveOfferPkg && (
+        <SpecialOfferPopup
+          offer={liveOffer}
+          packageName={liveOfferPkg.packageName}
+          normalPrice={liveOfferPkg.price}
+          onClose={() => { dismissSpecialOfferPopup(liveOffer, offerStorage); setOfferPopupClosed(true) }}
+        />
       )}
     </div>
   )

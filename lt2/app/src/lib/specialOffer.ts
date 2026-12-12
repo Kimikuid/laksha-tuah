@@ -1,4 +1,4 @@
-import type { SpecialOffer } from '../types'
+import type { SpecialOffer, SpecialOfferDisplayType } from '../types'
 
 /**
  * Special Offer — promo terbatas Beranda (2026-12-12). Aturan yang sama
@@ -72,3 +72,83 @@ export const specialOfferCountdown = (
     expired: false,
   }
 }
+
+/** Tipe tampilan promo (2026-12-12): Owner memilih per promo —
+ *  kartu Beranda / popup overlay / bar lengket bawah, minimal satu.
+ *  Promo lama tanpa kolom displayTypes = kartu saja seperti semula. */
+export const SPECIAL_OFFER_DISPLAY_TYPES: SpecialOfferDisplayType[] = ['card', 'popup', 'bar']
+
+/** Normalisasi daftar tipe: urutan baku, liar/duplikat dibuang.
+ *  Kosong tetap kosong (form menolak — minimal satu). */
+export const normalizeSpecialOfferDisplayTypes = (
+  list: readonly string[] | undefined | null,
+): SpecialOfferDisplayType[] => {
+  const wanted = new Set((list ?? []).map((t) => String(t).trim().toLowerCase()))
+  return SPECIAL_OFFER_DISPLAY_TYPES.filter((t) => wanted.has(t))
+}
+
+/** Nilai server (daftar koma / larik / kosong) → tipe tampilan.
+ *  Kosong/tidak dikenal semua = ['card'] (promo lama). */
+export const parseSpecialOfferDisplayTypes = (
+  raw: string | readonly string[] | undefined | null,
+): SpecialOfferDisplayType[] => {
+  const list = typeof raw === 'string' ? raw.split(',') : raw
+  const out = normalizeSpecialOfferDisplayTypes(list)
+  return out.length ? out : ['card']
+}
+
+export const offerDisplayTypes = (offer: SpecialOffer): SpecialOfferDisplayType[] =>
+  parseSpecialOfferDisplayTypes(offer.displayTypes)
+
+export const offerHasDisplayType = (offer: SpecialOffer, type: SpecialOfferDisplayType): boolean =>
+  offerDisplayTypes(offer).includes(type)
+
+type DismissStorage = Pick<Storage, 'getItem' | 'setItem'> | null | undefined
+
+const safeGet = (storage: DismissStorage, key: string): string | null => {
+  try { return storage?.getItem(key) ?? null } catch { return null }
+}
+const safeSet = (storage: DismissStorage, key: string, value: string) => {
+  try { storage?.setItem(key, value) } catch { /* penyimpanan penuh/diblokir: abaikan */ }
+}
+
+const localDay = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/** Popup: sekali ditutup di perangkat itu, tidak muncul lagi hari itu
+ *  untuk promo yang sama; hari baru / promo baru boleh muncul lagi. */
+export const specialOfferPopupDismissKey = (offerId: string, now: Date = new Date()): string =>
+  `laksha-offer-popup-dismissed:${offerId}:${localDay(now)}`
+
+export const shouldShowSpecialOfferPopup = (
+  offer: SpecialOffer,
+  storage: DismissStorage,
+  now: Date = new Date(),
+): boolean =>
+  offerHasDisplayType(offer, 'popup')
+  && isSpecialOfferLive(offer, now)
+  && safeGet(storage, specialOfferPopupDismissKey(offer.id, now)) !== '1'
+
+export const dismissSpecialOfferPopup = (
+  offer: SpecialOffer,
+  storage: DismissStorage,
+  now: Date = new Date(),
+): void => safeSet(storage, specialOfferPopupDismissKey(offer.id, now), '1')
+
+/** Bar lengket: ditutup = sembunyi untuk promo itu di perangkat itu
+ *  sampai promo berakhir (hilang sendiri) atau berubah (endsAt baru
+ *  → tampil lagi). */
+export const specialOfferBarDismissKey = (offerId: string): string =>
+  `laksha-offer-bar-dismissed:${offerId}`
+
+export const shouldShowSpecialOfferBar = (
+  offer: SpecialOffer,
+  storage: DismissStorage,
+  now: Date = new Date(),
+): boolean =>
+  offerHasDisplayType(offer, 'bar')
+  && isSpecialOfferLive(offer, now)
+  && safeGet(storage, specialOfferBarDismissKey(offer.id)) !== offer.endsAt
+
+export const dismissSpecialOfferBar = (offer: SpecialOffer, storage: DismissStorage): void =>
+  safeSet(storage, specialOfferBarDismissKey(offer.id), offer.endsAt)
