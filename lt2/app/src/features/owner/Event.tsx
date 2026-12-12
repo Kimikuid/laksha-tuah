@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Copy, ImagePlus, Pencil, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, Copy, ImagePlus, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Textarea, Toggle } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { deleteArtwork, resolveArtwork, saveArtwork } from '../../lib/assetStore'
 import { categoryRangeLabel, CRITERIA, eventIg, eventWa, formatDate, getEvent, readFileAsDataURL, REQUIREMENTS, rupiah } from '../../lib/utils'
 import type { ContestEvent, EventStatus } from '../../types'
+import {
+  eventDeleteConfirmMatches, eventDeleteProgressPct, eventDeleteSummaryLines,
+  type EventDeletePreview, type EventDeleteStep,
+} from '../../lib/eventDelete'
 
 const statuses: EventStatus[] = ['DRAFT', 'OPEN', 'CLOSED_JUDGING', 'ANNOUNCED', 'ARCHIVED']
 const tone: Record<EventStatus, 'slate' | 'green' | 'amber' | 'blue' | 'purple'> = {
@@ -14,7 +18,7 @@ const tone: Record<EventStatus, 'slate' | 'green' | 'amber' | 'blue' | 'purple'>
 }
 
 export function Event() {
-  const { state, saveEvent, createEvent, setEventStatus, duplicateEvent, setActiveEvent } = useStore()
+  const { state, saveEvent, createEvent, setEventStatus, duplicateEvent, setActiveEvent, deleteEventPreview, deleteEventStep } = useStore()
   const toast = useToast()
   const [duplicatingId, setDuplicatingId] = useState<number | null>(null)
   const [editId, setEditId] = useState<number | null>(null)
@@ -26,6 +30,59 @@ export function Event() {
   const [duplicateFrom, setDuplicateFrom] = useState<number | undefined>(undefined)
   const [qrisUrl, setQrisUrl] = useState('')
   const qrisRef = useRef<HTMLInputElement>(null)
+  // Hapus Event + Telegram (2026-12-13): dialog ringkasan + konfirmasi
+  // ketik + progres bertahap (server resumable, lihat lib/eventDelete).
+  const [deleteTarget, setDeleteTarget] = useState<ContestEvent | null>(null)
+  const [deletePreview, setDeletePreview] = useState<EventDeletePreview | null>(null)
+  const [deleteConfirm, setDeleteConfirm] = useState('')
+  const [deleteRunning, setDeleteRunning] = useState(false)
+  const [deleteStep, setDeleteStep] = useState<EventDeleteStep | null>(null)
+  const [deleteTotalWork, setDeleteTotalWork] = useState(0)
+  const [deleteStalled, setDeleteStalled] = useState(false)
+  const deleteStopRef = useRef(false)
+
+  const openDelete = async (e: ContestEvent) => {
+    setDeleteTarget(e)
+    setDeletePreview(null)
+    setDeleteConfirm('')
+    setDeleteStep(null)
+    setDeleteStalled(false)
+    deleteStopRef.current = false
+    const preview = await deleteEventPreview(e.id)
+    setDeletePreview(preview)
+    setDeleteTotalWork(preview.telegramWork + preview.dataRows)
+    if (!preview.ok) toast(preview.message ?? 'Gagal memuat ringkasan hapus event.', 'error')
+  }
+
+  const runDelete = async (force = false) => {
+    if (!deleteTarget || deleteRunning) return
+    setDeleteRunning(true)
+    setDeleteStalled(false)
+    deleteStopRef.current = false
+    let confirmText = deleteConfirm
+    let lastRemaining = -1
+    let stall = 0
+    try {
+      for (let i = 0; i < 200; i++) {
+        if (deleteStopRef.current) break
+        const step = await deleteEventStep(deleteTarget.id, confirmText, force)
+        confirmText = '' // langkah lanjutan memakai job server
+        setDeleteStep(step)
+        if (!step.ok) { toast(step.message, 'error'); break }
+        if (step.done) {
+          toast(step.message)
+          setDeleteTarget(null)
+          break
+        }
+        if (step.remaining === lastRemaining) stall++
+        else { stall = 0; lastRemaining = step.remaining }
+        if (stall >= 2) { setDeleteStalled(true); break }
+        if (step.rateLimited) await new Promise((r) => setTimeout(r, 6000))
+      }
+    } finally {
+      setDeleteRunning(false)
+    }
+  }
 
   useEffect(() => {
     let alive = true
@@ -115,6 +172,9 @@ export function Event() {
                   >
                     <Copy size={14} /> {duplicatingId === e.id ? 'Menduplikasi…' : 'Duplikat jadi Event Berikutnya'}
                   </Button>
+                  <Button size="sm" variant="danger" onClick={() => void openDelete(e)}>
+                    <Trash2 size={14} /> Hapus Event
+                  </Button>
                 </div>
               </div>
               <p className="mt-2 rounded-lg bg-[var(--canvas)] px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-500">
@@ -138,6 +198,107 @@ export function Event() {
             <Button onClick={async () => { const res = await createEvent(newNumber, newTheme || 'Bebas', duplicateFrom); if (!res.ok) { toast(res.message, 'error'); return } setCreateOpen(false); toast(`Event Ke-${newNumber} dibuat.`) }}><Copy size={15} /> Buat Event</Button>
           </div>
         </div>
+      </Modal>
+
+
+      <Modal open={!!deleteTarget} onClose={() => { deleteStopRef.current = true; setDeleteTarget(null) }} title={deleteTarget ? `Hapus Event Ke-${deleteTarget.eventNumber}?` : 'Hapus Event'}>
+        {deleteTarget && (
+          <div className="space-y-3">
+            {!deletePreview && <p className="text-sm text-slate-500">Memuat ringkasan yang akan terhapus…</p>}
+            {deletePreview && !deletePreview.ok && (
+              <p className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{deletePreview.message}</p>
+            )}
+            {deletePreview?.ok && (
+              <>
+                <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm leading-relaxed text-rose-900">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                  <span>
+                    <strong>{deletePreview.title}</strong> akan dihapus permanen beserta data dan penyimpanan
+                    Telegram-nya. Tindakan ini <strong>tidak bisa dibatalkan</strong>.
+                    {deletePreview.paidRegistrations > 0 && (
+                      <> Event ini punya <strong>{deletePreview.paidRegistrations} pendaftar berbayar</strong> — pastikan memang ini yang ingin dihapus.</>
+                    )}
+                  </span>
+                </div>
+                <div>
+                  <p className="label">Yang ikut terhapus</p>
+                  <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600">
+                    {eventDeleteSummaryLines(deletePreview).map((line) => <li key={line}>{line}</li>)}
+                  </ul>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-400">
+                    Event lain dan akun staf tidak tersentuh. Disarankan unduh cadangan dulu di menu{' '}
+                    <Link to="/owner/ekspor" className="font-semibold text-brand-700 underline">Ekspor &amp; Cadangan</Link>{' '}
+                    sebelum menghapus.
+                  </p>
+                </div>
+                {deletePreview.jobInProgress && !deleteStep && (
+                  <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                    Penghapusan event ini sudah pernah dimulai dan belum selesai — lanjutkan dari titik terakhir,
+                    yang sudah terhapus tidak diulang.
+                  </p>
+                )}
+                {!deletePreview.jobInProgress && !deleteStep && (
+                  <Input
+                    label={`Ketik ${deletePreview.confirmPhrase} untuk mengonfirmasi`}
+                    value={deleteConfirm}
+                    onChange={(e) => setDeleteConfirm(e.target.value)}
+                    placeholder={deletePreview.confirmPhrase}
+                    autoComplete="off"
+                  />
+                )}
+                {deleteStep && !deleteStep.done && (
+                  <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+                      <span>{deleteStep.phase === 'telegram' ? 'Membersihkan Telegram' : 'Menghapus data event'}</span>
+                      <span>{eventDeleteProgressPct(deleteStep.remaining, deleteTotalWork)}%</span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className="h-full rounded-full bg-brand-600 transition-all"
+                        style={{ width: `${eventDeleteProgressPct(deleteStep.remaining, deleteTotalWork)}%` }}
+                      />
+                    </div>
+                    <p className="text-xs leading-relaxed text-slate-500">
+                      Sisa {deleteStep.remaining} pekerjaan · topik terhapus {deleteStep.topicsDeleted} ·
+                      pesan terhapus {deleteStep.messagesDeleted} · baris data terhapus {deleteStep.dataRowsDeleted}
+                      {deleteStep.failures > 0 && <> · gagal {deleteStep.failures} kali</>}
+                    </p>
+                    <p className="text-xs leading-relaxed text-slate-500">{deleteStep.message}</p>
+                    {deleteStep.lastError && <p className="text-xs text-rose-600">{deleteStep.lastError}</p>}
+                  </div>
+                )}
+                {deleteStalled && (
+                  <p className="rounded-xl bg-amber-50 p-3 text-sm leading-relaxed text-amber-900">
+                    Sebagian penyimpanan Telegram gagal dihapus berulang kali. Coba lagi nanti, atau tetap hapus
+                    data eventnya dan bersihkan sisa Telegram manual.
+                  </p>
+                )}
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button variant="ghost" onClick={() => { deleteStopRef.current = true; setDeleteTarget(null) }}>
+                    {deleteRunning ? 'Jeda (bisa dilanjutkan)' : 'Batal'}
+                  </Button>
+                  {deleteStalled && !deleteRunning && (
+                    <Button variant="danger" onClick={() => void runDelete(true)}>
+                      Tetap Hapus Data
+                    </Button>
+                  )}
+                  <Button
+                    variant="danger"
+                    disabled={deleteRunning || (!deletePreview.jobInProgress && !deleteStep && !eventDeleteConfirmMatches(deleteConfirm, deleteTarget.eventNumber))}
+                    onClick={() => void runDelete(false)}
+                  >
+                    <Trash2 size={14} />
+                    {deleteRunning
+                      ? 'Menghapus…'
+                      : deletePreview.jobInProgress || deleteStep
+                        ? 'Lanjutkan Penghapusan'
+                        : 'Hapus Event + Telegram'}
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </Modal>
 
       <Modal open={!!editId} onClose={() => { setEditId(null); setForm(null) }} title={`Edit Event Ke-${getEvent(state.events, editId ?? 0)?.eventNumber ?? ''}`} width="max-w-2xl">

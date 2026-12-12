@@ -23,6 +23,7 @@ import { readAssetAuditLog } from '../lib/assetAudit'
 import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KEY, type SetupProgress, type SetupServerFacts } from '../lib/setupWizard'
 import type { BatchVerifyResult } from '../lib/batchVerify'
 import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeMaxAdditionalPhotos, verifyUpgradeIdentity, type UpgradeInfo } from '../lib/packageUpgrade'
+import { eventDeleteConfirmMatches, localEventDeletePreview, type EventDeletePreview, type EventDeleteStep } from '../lib/eventDelete'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
@@ -461,6 +462,10 @@ interface StoreValue {
   seedTestData: (eventId: number) => { ok: boolean; message: string; adminPassword?: string } | Promise<{ ok: boolean; message: string; adminPassword?: string }>
   deleteRegistration: (id: string) => ActionResult | Promise<ActionResult>
   deleteTestEvent: (eventId: number) => ActionResult | Promise<ActionResult>
+  /** Hapus Event + Telegram (2026-12-13): ringkasan sebelum hapus. */
+  deleteEventPreview: (eventId: number) => Promise<EventDeletePreview>
+  /** Satu langkah hapus event (bertahap/resumable di server). */
+  deleteEventStep: (eventId: number, confirmText?: string, forceDataDelete?: boolean) => Promise<EventDeleteStep>
   saveTestReport: (report: TestReport) => void
   listTestReports: (eventId: number) => TestReport[]
   deleteTestReport: (id: string) => void
@@ -5213,6 +5218,97 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       applyLocal()
       return { ok: true, message: `Event uji ${event.title} beserta seluruh datanya dihapus.` }
+    },
+
+
+    deleteEventPreview: async (eventId) => {
+      const empty = (message: string): EventDeletePreview => ({
+        ok: false, message, eventId, eventNumber: 0, title: '', status: '', confirmPhrase: '',
+        counts: { registrations: 0, photos: 0, winners: 0, coupons: 0, promos: 0, topics: 0, sharedMessages: 0, summaryTopic: 0, skippedNoMessageId: 0 },
+        paidRegistrations: 0, dataRows: 0, telegramWork: 0, jobInProgress: false,
+      })
+      if (isGasEnabled()) {
+        try {
+          return await gas<EventDeletePreview>('deleteEventPreview', { eventId }, { withSession: true })
+        } catch (e) {
+          return empty(e instanceof Error ? e.message : 'Gagal memuat ringkasan hapus event.')
+        }
+      }
+      return localEventDeletePreview(state, eventId) ?? empty('Event tidak ditemukan.')
+    },
+
+    deleteEventStep: async (eventId, confirmText, forceDataDelete) => {
+      const fail = (message: string): EventDeleteStep => ({
+        ok: false, message, done: false, phase: 'telegram', eventId, remaining: 0,
+        telegramRemaining: 0, dataRowsRemaining: 0, topicsDeleted: 0, messagesDeleted: 0,
+        dataRowsDeleted: 0, failures: 0, failuresThisStep: 0, rateLimited: false,
+        skippedNoMessageId: 0, lastError: message,
+      })
+      const event = state.events.find((e) => e.id === eventId)
+      if (!event) return fail('Event tidak ditemukan.')
+      const applyLocalDelete = (s: AppState): AppState => {
+        const remainingEvents = s.events.filter((e) => e.id !== eventId)
+        const regIds = new Set(s.registrations.filter((r) => r.eventId === eventId).map((r) => r.id))
+        return {
+          ...s,
+          events: remainingEvents,
+          // Pemilih event berpindah aman ke event OPEN lain / event pertama.
+          activeEventId: s.activeEventId === eventId
+            ? (remainingEvents.find((e) => e.status === 'OPEN')?.id ?? remainingEvents[0]?.id)
+            : s.activeEventId,
+          registrations: s.registrations.filter((r) => r.eventId !== eventId),
+          winners: s.winners.filter((w) => w.eventId !== eventId),
+          prizes: (s.prizes ?? []).filter((x) => x.eventId !== eventId),
+          coupons: s.coupons.filter((c) => c.issuedFromEventId !== eventId),
+          eventCoupons: (s.eventCoupons ?? []).filter((c) => c.eventId !== eventId),
+          eventPackages: (s.eventPackages ?? []).filter((x) => x.eventId !== eventId),
+          paymentMethods: (s.paymentMethods ?? []).filter((m) => m.eventId !== eventId),
+          costItems: (s.costItems ?? []).filter((c) => c.eventId !== eventId),
+          announcements: (s.announcements ?? []).filter((a) => a.eventId !== eventId),
+          notifications: (s.notifications ?? []).filter((n) => !regIds.has(n.registrationId)),
+          homeSlides: (s.homeSlides ?? []).filter((x) => x.eventId !== eventId),
+          faqs: (s.faqs ?? []).filter((f) => f.eventId !== eventId),
+          faqItems: (s.faqItems ?? []).filter((f) => f.eventId !== eventId),
+          specialOffers: (s.specialOffers ?? []).filter((o) => o.eventId !== eventId),
+          judgingMarks: (s.judgingMarks ?? []).filter((m) => m.eventId !== eventId),
+          packageUpgrades: (s.packageUpgrades ?? []).filter((u) => u.eventId !== eventId),
+          testimonials: (s.testimonials ?? []).filter((t) => !(t.registrationId && regIds.has(t.registrationId))),
+          homeConfigs: (s.homeConfigs ?? []).filter((c) => c.eventId !== eventId),
+          testReports: (s.testReports ?? []).filter((t) => t.eventId !== eventId),
+          generatedDesigns: (s.generatedDesigns ?? []).filter((d) => d.eventId !== eventId),
+          auditLog: audit(s, 'Event dihapus', `${event.title} beserta data dan penyimpanan Telegram-nya`),
+        }
+      }
+      if (isGasEnabled()) {
+        try {
+          // Langkah server bisa lama (batch Telegram) — batas waktu longgar.
+          const res = await gas<EventDeleteStep>('deleteEventStep',
+            { eventId, confirmText: confirmText ?? '', forceDataDelete: !!forceDataDelete },
+            { withSession: true, timeoutMs: 180000 })
+          if (res.done) {
+            setState(applyLocalDelete)
+            void gasRefresh()
+          }
+          return res
+        } catch (e) {
+          const message = e instanceof Error ? e.message : 'Gagal menghapus event.'
+          setGasError(`Hapus event gagal: ${message}`)
+          return fail(message)
+        }
+      }
+      // Mode lokal (dummy): konfirmasi sama, hapus seluruh data event ini.
+      if (!eventDeleteConfirmMatches(confirmText ?? '', event.eventNumber)) {
+        return fail(`Konfirmasi tidak cocok. Ketik persis: HAPUS EVENT ${event.eventNumber}`)
+      }
+      const preview = localEventDeletePreview(state, eventId)
+      setState(applyLocalDelete)
+      return {
+        ok: true, done: true, phase: 'done', eventId, remaining: 0,
+        telegramRemaining: 0, dataRowsRemaining: 0, topicsDeleted: 0, messagesDeleted: 0,
+        dataRowsDeleted: preview?.dataRows ?? 0, failures: 0, failuresThisStep: 0,
+        rateLimited: false, skippedNoMessageId: 0, lastError: '',
+        message: `Event Ke-${event.eventNumber} beserta seluruh datanya sudah dihapus.`,
+      }
     },
 
     saveTestReport: (report) => setState((s) => ({

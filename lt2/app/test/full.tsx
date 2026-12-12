@@ -22,6 +22,7 @@ import { SpecialOfferBar, SpecialOfferCard, SpecialOfferPopup } from '../src/com
 import { Login } from '../src/features/Login'
 import { Layout, NAV, RoleSwitch } from '../src/components/Layout'
 import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeMaxAdditionalPhotos, upgradeOptionsFor, verifyUpgradeIdentity } from '../src/lib/packageUpgrade'
+import { eventDeleteConfirmMatches, eventDeleteConfirmPhrase, eventDeleteProgressPct, eventDeleteSummaryLines, localEventDeletePreview } from '../src/lib/eventDelete'
 import { waPackageUpgradeApproved, waPackageUpgradeRejected } from '../src/lib/waMessages'
 import { buildFinance } from '../src/lib/finance'
 import { createSeedState, defaultLayout, makeCatalogPackages, makeCostItems, makeFaqItems, makePackages, makePrizes, makeTemplates } from '../src/data/seed'
@@ -7568,7 +7569,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v59'), 'CACHE sw.js belum naik ke v59')
+  assert.ok(sw.includes('laksha-tuah-v60'), 'CACHE sw.js belum naik ke v60')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10135,7 +10136,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v59'), 'CACHE sw.js belum naik ke v59')
+  assert.ok(sw.includes('laksha-tuah-v60'), 'CACHE sw.js belum naik ke v60')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11208,6 +11209,50 @@ test('upgrade daftar-ulang: jumlah foto menunggu tampil di info peserta', () => 
     latest: { id: 'upg-9', status: 'PENDING', fromPackageName: 'A', toPackageName: 'B', amountDue: 165000, pendingPhotoCount: 3, rejectionReason: '', createdAt: '', decidedAt: '' },
   })!
   assert.equal(server.latest?.pendingPhotoCount, 3, 'pendingPhotoCount server hilang saat normalisasi')
+})
+
+
+
+// ── Hapus Event + Telegram (2026-12-13) ─────────────────────────────
+test('hapus event: frasa konfirmasi + progres + ringkasan', () => {
+  assert.equal(eventDeleteConfirmPhrase(7), 'HAPUS EVENT 7')
+  assert.equal(eventDeleteConfirmMatches(' hapus event 7 ', 7), true)
+  assert.equal(eventDeleteConfirmMatches('HAPUS EVENT 1', 7), false)
+  assert.equal(eventDeleteProgressPct(0, 0), 100)
+  assert.equal(eventDeleteProgressPct(5, 10), 50)
+  assert.equal(eventDeleteProgressPct(10, 10), 0)
+  const state = demoState()
+  const preview = localEventDeletePreview(state, 3)!
+  assert.equal(preview.confirmPhrase, 'HAPUS EVENT 3')
+  assert.ok(preview.counts.registrations > 0)
+  const lines = eventDeleteSummaryLines({
+    ...preview,
+    counts: { ...preview.counts, topics: 2, sharedMessages: 3, summaryTopic: 1, skippedNoMessageId: 1 },
+  })
+  assert.ok(lines.some((l) => l.includes('2 topik peserta')), 'ringkasan topik Telegram hilang')
+  assert.ok(lines.some((l) => l.includes('tidak bisa dihapus otomatis')), 'ringkasan foto lama hilang')
+})
+
+test('hapus event lokal: konfirmasi salah ditolak, benar menghapus data event itu saja + pemilih berpindah', async () => {
+  reset2()
+  act(() => store.login('OWNER'))
+  act(() => store.setActiveEvent(3))
+  const preview = await store.deleteEventPreview(3)
+  assert.equal(preview.ok, true)
+  assert.ok(preview.counts.registrations > 0)
+  const wrong = await store.deleteEventStep(3, 'HAPUS')
+  assert.equal(wrong.ok, false)
+  assert.equal(store.state.events.some((e) => e.id === 3), true, 'konfirmasi salah ikut menghapus event')
+  let step: Awaited<ReturnType<typeof store.deleteEventStep>> | null = null
+  await act(async () => { step = await store.deleteEventStep(3, 'HAPUS EVENT 3') })
+  assert.equal(step!.ok, true)
+  assert.equal(step!.done, true)
+  assert.equal(store.state.events.some((e) => e.id === 3), false, 'event 3 masih ada sesudah hapus')
+  assert.equal(store.state.registrations.some((r) => r.eventId === 3), false, 'pendaftar event 3 masih ada')
+  assert.equal(store.state.winners.some((w) => w.eventId === 3), false, 'pemenang event 3 masih ada')
+  assert.ok(store.state.events.length > 0, 'event lain ikut terhapus')
+  assert.notEqual(store.state.activeEventId, 3, 'pemilih masih menunjuk event terhapus')
+  assert.ok(store.state.events.some((e) => e.id === store.state.activeEventId), 'pemilih tidak berpindah ke event yang ada')
 })
 
 
