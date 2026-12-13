@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, Badge, Card, SectionTitle } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, certificateLabel, enabledCategoriesOf, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, certificateLabel, enabledCategoriesOf, adjustAgeText, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
 import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
@@ -251,7 +251,7 @@ export function Beranda() {
         : { to: '/public/status', label: ctaForStatus(event.status) }
   const prizes = mainPrizes(event.id, state.prizes)
   const giveawayPrize = eventPrizes(event.id, state.prizes).find((p) => p.awardGroup === 'GIVEAWAY_LUCKY')
-  const terms = eventTerms(event)
+  const terms = eventTerms(event).map((t) => adjustAgeText(t, event))
   const criteria = eventCriteria(event)
   // Carousel dikelola Owner (menu Konten Beranda): slide aktif dari server;
   // selama data belum tiba / kosong, tampilkan set bawaan yang sama.
@@ -347,7 +347,7 @@ export function Beranda() {
               {home.heroTitle}
             </h1>
             <p className="mt-1.5 max-w-xl break-words text-xs leading-relaxed text-slate-600 md:mt-3 md:text-base md:leading-relaxed">
-              {home.heroText ?? <>{event.description} Terbuka untuk kategori {enabledCategoriesOf(event).map(categoryLabel).join(' & ')}.</>}
+              {home.heroText ?? <>{adjustAgeText(event.description, event)} Terbuka untuk kategori {enabledCategoriesOf(event).map(categoryLabel).join(' & ')}.</>}
             </p>
             <div className="mt-2.5 flex flex-wrap items-center gap-2 md:mt-6 md:gap-3">
               <Link to={primaryCta.to} className="btn btn-primary px-3.5 py-2 text-[13px] md:px-5 md:py-3 md:text-base">

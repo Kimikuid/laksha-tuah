@@ -34,7 +34,7 @@ import {
   SOP_STATUS_LABELS, OFFICIAL_WA, OFFICIAL_IG, eventCouponDiscount, findRegistrationByWa,
   isDuplicateRegistration, validateWaNumber, checkPhotoQuota, validateAgeAtEvent,
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto, participantWaLink,
-  totalPrizeCash, prizeCashBreakdown, parseStatusQuery, parseEnabledCategories, enabledCategoriesOf, prizeSlotCount, registrationAgeError, birthDateBoundsForEvent,
+  totalPrizeCash, prizeCashBreakdown, parseStatusQuery, parseEnabledCategories, enabledCategoriesOf, adjustAgeText, prizeSlotCount, registrationAgeError, birthDateBoundsForEvent,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, gasUploadMaster, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile, GAS_REQUEST_TIMEOUT_MS, GAS_UPLOAD_TIMEOUT_MS } from '../src/lib/gas'
@@ -346,6 +346,9 @@ test('saklar kategori: parse enabledCategories (kosong = Baby+Kids lama)', () =>
   assert.deepEqual(parseEnabledCategories(['KIDS', 'OPEN']), ['KIDS', 'OPEN'])
   assert.deepEqual(enabledCategoriesOf(undefined), ['BABY', 'KIDS'])
   assert.deepEqual(enabledCategoriesOf({ enabledCategories: ['OPEN'] } as never), ['OPEN'])
+  assert.equal(adjustAgeText('tema bebas, usia 0–13 tahun.', { enabledCategories: ['BABY', 'KIDS', 'OPEN'] } as never), 'tema bebas, usia 0 tahun ke atas.')
+  assert.equal(adjustAgeText('Anak berusia 0–13 tahun.', { enabledCategories: ['OPEN'] } as never), 'Anak berusia 14 tahun ke atas.')
+  assert.equal(adjustAgeText('usia 0–13 tahun', undefined), 'usia 0 tahun – 13 tahun')
 })
 
 test('Open aktif: 14+ tanpa batas atas eligible; kategori mati ditolak', () => {
@@ -7660,7 +7663,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v62'), 'CACHE sw.js belum naik ke v62')
+  assert.ok(sw.includes('laksha-tuah-v63'), 'CACHE sw.js belum naik ke v62')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10227,7 +10230,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v62'), 'CACHE sw.js belum naik ke v62')
+  assert.ok(sw.includes('laksha-tuah-v63'), 'CACHE sw.js belum naik ke v62')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
