@@ -70,8 +70,17 @@ export const enabledAgeRangeLabel = (event?: Pick<ContestEvent, 'enabledCategori
 /** Sesuaikan frasa usia lama ("usia 0–13 tahun", "berusia 0–13 tahun")
  *  di teks tersimpan (deskripsi/syarat event) dengan saklar kategori
  *  aktif, supaya hero tidak menyebut 0–13 saat Open 14+ dibuka. */
-export const adjustAgeText = (text: string, event?: Pick<ContestEvent, 'enabledCategories' | 'babyMaxMonths' | 'kidsMaxMonths'> | null): string =>
-  text.replace(/(berusia|usia) [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, `$1 ${enabledAgeRangeLabel(event)}`)
+export const adjustAgeText = (text: string, event?: Pick<ContestEvent, 'enabledCategories' | 'babyMaxMonths' | 'kidsMaxMonths'> | null): string => {
+  const cats = enabledCategoriesOf(event)
+  if (cats.length === 3) {
+    // Baby+Kids+Open = semua usia; "0 tahun ke atas" terdengar janggal.
+    return text
+      .replace(/, usia [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, ', untuk semua usia')
+      .replace(/anak berusia [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, 'peserta dari semua usia')
+      .replace(/(berusia|usia) [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, 'semua usia')
+  }
+  return text.replace(/(berusia|usia) [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, `$1 ${enabledAgeRangeLabel(event)}`)
+}
 
 /** Klasifikasi kategori dari tanggal lahir. Baby ≤ babyMax, Kids sampai
  *  kidsMax, Open ≥14 tahun (168 bulan) tanpa batas atas. `eligible`
