@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Award, Banknote, Coins, Gem, Gift, Link2, Medal, Pencil, Plus, Trash2, Trophy, Unlink } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
-import { PRIZE_TYPES, certificateLabel, eventPrizes, formatGrams, prizeCashBreakdown, prizeGiftLabel, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { PRIZE_TYPES, categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, formatGrams, prizeCashBreakdown, prizeGiftLabel, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import type { CostItem, Prize, PrizeType } from '../../types'
 
 const TROPHY_CHIPS = ['Piala 1 Kaki', 'Piala 2 Kaki', 'Piala 4 Kaki', 'Piala Marmer']
@@ -49,10 +49,10 @@ export function Hadiah() {
   const [busyId, setBusyId] = useState<number | null>(null)
 
   const prizes = event ? eventPrizes(event.id, state.prizes) : []
-  const totalCash = totalPrizeCash(prizes)
+  const totalCash = totalPrizeCash(prizes, enabledCategoriesOf(event))
   // OC-5: rincian per predikat — tiap hadiah × jumlah slot pemenang
   // (ALL = 2 slot Baby+Kids, Baby/Kids = 1 slot). Total SOP Rp 850.000.
-  const cashBreakdown = prizeCashBreakdown(prizes)
+  const cashBreakdown = prizeCashBreakdown(prizes, enabledCategoriesOf(event))
   const linkedCostsOf = (prizeId: number) => state.costItems.filter((c) => c.eventId === event?.id && c.prizeId === prizeId)
 
   if (!event) return null
@@ -241,7 +241,7 @@ export function Hadiah() {
                         <p className="break-words text-sm font-bold text-slate-900">{p.title}</p>
                         <Badge tone={p.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'amber'}>{p.awardGroup === 'GIVEAWAY_LUCKY' ? 'Giveaway' : 'Utama'}</Badge>
                         <Badge tone="slate">{prizeTypeLabel(p.prizeType)}</Badge>
-                        <Badge tone="slate">{p.categoryScope === 'ALL' ? 'Semua kategori' : p.categoryScope === 'BABY' ? 'Baby' : 'Kids'}</Badge>
+                        <Badge tone="slate">{p.categoryScope === 'ALL' ? 'Semua kategori' : categoryLabel(p.categoryScope)}</Badge>
                         {p.usageCount > 0 && <Badge tone="amber">Dipakai {p.usageCount} pemenang</Badge>}
                       </div>
                       <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
@@ -408,6 +408,7 @@ export function Hadiah() {
               <option value="ALL">Semua kategori</option>
               <option value="BABY">Baby</option>
               <option value="KIDS">Kids</option>
+              <option value="OPEN">Open</option>
             </Select>
           </div>
           <Select label="Kelompok hadiah" value={form.awardGroup} onChange={(e) => setForm((f) => ({ ...f, awardGroup: e.target.value as Prize['awardGroup'] }))}>

@@ -15,7 +15,7 @@ import { frameShareAvailability, frameShareFileName, frameShareText } from '../s
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../src/lib/participantCertificate'
 import { PRIVACY_SECTIONS, TERMS_SECTIONS, LEGAL_CONTACT_WA } from '../src/lib/legalContent'
 import { Privasi, Syarat } from '../src/features/public/Legal'
-import { judgingPhotoState, judgingRoundPool, judgingAdvancedCount, judgingNeedsSoftLimitWarning, judgingCurrentRound, judgingCandidates, judgingFocusQueue, judgingFocusNext, judgingFocusSkip, judgingFocusProgress, judgingSwipeDecision, judgingGridFilter, judgingParticipantPhotoInfo, judgingUndoPush, judgingUndoPop, judgingEmptyPredicateSlots } from '../src/lib/judging'
+import { judgingPhotoState, judgingRoundPool, judgingAdvancedCount, judgingNeedsSoftLimitWarning, judgingCurrentRound, judgingCandidates, judgingFocusQueue, judgingFocusNext, judgingFocusSkip, judgingFocusProgress, judgingSwipeDecision, judgingGridFilter, judgingParticipantPhotoInfo, judgingUndoPush, judgingUndoPop, judgingEmptyPredicateSlots, judgingCategories } from '../src/lib/judging'
 import type { JudgingMark } from '../src/types'
 import type { SpecialOffer } from '../src/types'
 import { SpecialOfferBar, SpecialOfferCard, SpecialOfferPopup } from '../src/components/SpecialOfferCard'
@@ -34,11 +34,11 @@ import {
   SOP_STATUS_LABELS, OFFICIAL_WA, OFFICIAL_IG, eventCouponDiscount, findRegistrationByWa,
   isDuplicateRegistration, validateWaNumber, checkPhotoQuota, validateAgeAtEvent,
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto, participantWaLink,
-  totalPrizeCash, prizeCashBreakdown, parseStatusQuery,
+  totalPrizeCash, prizeCashBreakdown, parseStatusQuery, parseEnabledCategories, enabledCategoriesOf, prizeSlotCount, registrationAgeError, birthDateBoundsForEvent,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, gasUploadMaster, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile, GAS_REQUEST_TIMEOUT_MS, GAS_UPLOAD_TIMEOUT_MS } from '../src/lib/gas'
-import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, dedupeFaqItems, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasTestimonialToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, publicFaqItemsForEvent, registerGasRegistrationId, resolveGasRegistrationId, testimonialToGasRow } from '../src/lib/gasMap'
+import { applyGasHydration, applyServerPhotoIds, buildPackageIdMap, buildReversePackageIdMap, catalogPackageCode, dedupeFaqItems, eventCouponToGasRow, loadGasState, mapGasCouponToLocal, mapGasPrizeToLocal, mapGasRegistrationToLocal, mapGasTemplateToLocal, mapGasTestimonialToLocal, mapGasWinnerListItemToLocal, mapGasWinnerToLocal, mapGasEventToLocal, eventToGasRow, publicFaqItemsForEvent, registerGasRegistrationId, resolveGasRegistrationId, testimonialToGasRow } from '../src/lib/gasMap'
 import { clearPhotoCache, fetchPhotoDataUrl, fetchPhotoDataUrlTimed, fetchTestimonialMediaDataUrl, PHOTO_LOAD_TIMEOUT_MS, PHOTO_MAX_CONCURRENT, PHOTO_CACHE_TTL_MS, planPhotoCacheEviction, resetPhotoMemoryCache, setPhotoCacheBackendForTest } from '../src/lib/gasPhoto'
 import { scheduleHeavyChunkPrefetch, shouldPrefetchHeavyChunks } from '../src/lib/prefetch'
 import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../src/lib/publication'
@@ -334,6 +334,80 @@ test('kategori Open 14+ Fase A: terklasifikasi OPEN tapi belum eligible', () => 
   assert.equal(classifyAge('1990-01-01', ref).eligible, false)
   assert.equal(classifyAge('2013-06-03', ref).category, 'KIDS')
   assert.equal(classifyAge('2013-06-03', ref).eligible, false)
+})
+
+test('saklar kategori: parse enabledCategories (kosong = Baby+Kids lama)', () => {
+  assert.deepEqual(parseEnabledCategories('BABY,KIDS,OPEN'), ['BABY', 'KIDS', 'OPEN'])
+  assert.deepEqual(parseEnabledCategories('OPEN'), ['OPEN'])
+  assert.deepEqual(parseEnabledCategories(''), ['BABY', 'KIDS'])
+  assert.deepEqual(parseEnabledCategories(undefined), ['BABY', 'KIDS'])
+  assert.deepEqual(parseEnabledCategories('ngawur'), ['BABY', 'KIDS'])
+  assert.deepEqual(parseEnabledCategories('OPEN,BABY,OPEN'), ['BABY', 'OPEN'])
+  assert.deepEqual(parseEnabledCategories(['KIDS', 'OPEN']), ['KIDS', 'OPEN'])
+  assert.deepEqual(enabledCategoriesOf(undefined), ['BABY', 'KIDS'])
+  assert.deepEqual(enabledCategoriesOf({ enabledCategories: ['OPEN'] } as never), ['OPEN'])
+})
+
+test('Open aktif: 14+ tanpa batas atas eligible; kategori mati ditolak', () => {
+  const ref = new Date('2026-12-03T00:00:00Z')
+  const all = { enabledCategories: ['BABY', 'KIDS', 'OPEN'] as const }
+  assert.equal(classifyAge('2012-12-03', ref, all).eligible, true, 'tepat 14 tahun harus eligible bila Open aktif')
+  assert.equal(classifyAge('1980-01-01', ref, all).eligible, true, 'dewasa tanpa batas atas')
+  assert.equal(classifyAge('2012-12-03', ref, { enabledCategories: ['BABY', 'KIDS'] }).eligible, false)
+  // Baby mati: bayi tidak eligible walau usianya masuk rentang Baby.
+  const babyOff = classifyAge('2025-06-01', ref, { enabledCategories: ['KIDS', 'OPEN'] })
+  assert.equal(babyOff.category, 'BABY')
+  assert.equal(babyOff.eligible, false)
+  // Hanya Open: anak Kids ditolak.
+  assert.equal(classifyAge('2020-01-01', ref, { enabledCategories: ['OPEN'] }).eligible, false)
+  // Celah 13-14 tahun tetap tidak eligible di semua saklar.
+  assert.equal(classifyAge('2013-06-03', ref, all).eligible, false)
+  const err = registrationAgeError(babyOff, ['KIDS', 'OPEN'])
+  assert.ok(err && err.includes('Baby') && err.includes('tidak dibuka'), `pesan kategori mati harus jelas: ${err}`)
+  assert.equal(registrationAgeError(classifyAge('2012-12-03', ref, all), ['BABY', 'KIDS', 'OPEN']), null)
+})
+
+test('slot hadiah mengikuti kategori aktif (3 slot bila Open aktif)', () => {
+  assert.equal(prizeSlotCount({ categoryScope: 'ALL' }), 2, 'tanpa saklar = perilaku lama 2 slot')
+  assert.equal(prizeSlotCount({ categoryScope: 'ALL' }, ['BABY', 'KIDS', 'OPEN']), 3)
+  assert.equal(prizeSlotCount({ categoryScope: 'ALL' }, ['OPEN']), 1)
+  assert.equal(prizeSlotCount({ categoryScope: 'OPEN' }, ['BABY', 'KIDS', 'OPEN']), 1)
+  assert.equal(prizeSlotCount({ categoryScope: 'OPEN' }, ['BABY', 'KIDS']), 0)
+  const prizes = makePrizes(1)
+  const cash2 = totalPrizeCash(prizes)
+  assert.equal(totalPrizeCash(prizes, ['BABY', 'KIDS', 'OPEN']), Math.round(cash2 * 3 / 2))
+  assert.equal(prizeCashBreakdown(prizes, ['BABY', 'KIDS', 'OPEN'])[0].slots, 3)
+})
+
+test('penjurian: kategori aktif + kategori berpeserta/berpemenang tetap dinilai', () => {
+  assert.deepEqual(judgingCategories(['KIDS'], [{ category: 'BABY' }], []), ['BABY', 'KIDS'])
+  assert.deepEqual(judgingCategories(['BABY', 'KIDS'], [], [{ categoryScope: 'OPEN' }]), ['BABY', 'KIDS', 'OPEN'])
+  assert.deepEqual(judgingCategories(['OPEN'], [], []), ['OPEN'])
+})
+
+test('gasMap: enabledCategories round-trip event <-> baris Sheet', () => {
+  const ev = mapGasEventToLocal({ id: 9, eventNumber: 9, title: 'Event Ke-9', enabledCategories: 'KIDS,OPEN' })
+  assert.deepEqual(ev.enabledCategories, ['KIDS', 'OPEN'])
+  assert.equal(eventToGasRow(ev).enabledCategories, 'KIDS,OPEN')
+  const legacy = mapGasEventToLocal({ id: 8, eventNumber: 8, title: 'Event Ke-8' })
+  assert.deepEqual(legacy.enabledCategories, ['BABY', 'KIDS'], 'event lama tanpa kolom = Baby+Kids')
+})
+
+test('batas tanggal lahir mengikuti kategori aktif', () => {
+  const base = { openDate: '2026-12-03T00:00:00.000Z', babyMaxMonths: 30, kidsMaxMonths: 156 }
+  const today = new Date('2026-12-03T00:00:00Z')
+  const onlyOpen = birthDateBoundsForEvent({ ...base, enabledCategories: ['OPEN'] }, today)
+  assert.equal(onlyOpen.max, '2012-12-03', 'hanya Open: paling muda tepat 14 tahun saat buka')
+  const noBaby = birthDateBoundsForEvent({ ...base, enabledCategories: ['KIDS', 'OPEN'] }, today)
+  assert.ok(noBaby.max < '2024-06-03', 'Baby mati: bayi 2,5 tahun tidak bisa dipilih')
+  const legacy = birthDateBoundsForEvent({ ...base, enabledCategories: ['BABY', 'KIDS'] }, today)
+  assert.equal(legacy.min, '2013-12-03', 'Open mati: tertua 13 tahun saat buka')
+  assert.equal(legacy.max, '2026-12-03')
+})
+
+test('legal menyebut kategori Open 14+', () => {
+  const terms = TERMS_SECTIONS.flatMap((x) => [...x.paragraphs, ...(x.bullets ?? [])]).join(' ')
+  assert.ok(terms.includes('Open') && terms.includes('14'), 'Syarat harus menyebut Open 14+')
 })
 
 test('funnel penjurian: pool babak, lolos/gugur/kembali, kandidat, peringatan foto ketiga', () => {
@@ -7586,7 +7660,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v61'), 'CACHE sw.js belum naik ke v61')
+  assert.ok(sw.includes('laksha-tuah-v62'), 'CACHE sw.js belum naik ke v62')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10153,7 +10227,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v61'), 'CACHE sw.js belum naik ke v61')
+  assert.ok(sw.includes('laksha-tuah-v62'), 'CACHE sw.js belum naik ke v62')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

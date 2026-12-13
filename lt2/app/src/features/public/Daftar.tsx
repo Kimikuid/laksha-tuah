@@ -8,7 +8,7 @@ import { qrisImageSrc } from '../../lib/assetStore'
 import { handleImgError } from './imgFallback'
 import { catalogPackageCode } from '../../lib/gasMap'
 import { packageIconFor } from '../../lib/packageIcons'
-import { checkCooldown, classifyAge, couponDiscount, eventCouponClaimError, eventCouponDiscount, eventStatusLabel, mainPrizes, normalizeHandle, readFileAsDataURL, rupiah, uid, validateWaNumber } from '../../lib/utils'
+import { birthDateBoundsForEvent, categoryLabel, checkCooldown, classifyAge, couponDiscount, enabledCategoriesOf, eventCouponClaimError, eventCouponDiscount, eventStatusLabel, mainPrizes, normalizeHandle, readFileAsDataURL, registrationAgeError, rupiah, uid, validateWaNumber } from '../../lib/utils'
 import type { CatalogPackage, ContestEvent, Coupon, EventCoupon, EventPackage, RegistrationPhoto } from '../../types'
 import { activeSpecialOfferFor, resolvePromoCoupon, specialOfferDiscount } from '../../lib/specialOffer'
 
@@ -88,13 +88,15 @@ export const ddMmYyyyToIso = (text: string): string | null => {
  *  parent, jadi classifyAge / validateBirthDate / server tidak berubah.
  *  Kursor melompat ke akhir saat mengetik di tengah (mask dihitung ulang
  *  dari digit) — perilaku wajar untuk kolom tanggal bermask. */
-export function BirthDateInput({ label, value, min, max, onChange, error }: {
+export function BirthDateInput({ label, value, min, max, minError, maxError, onChange, error }: {
   label: string
   /** Nilai ISO yyyy-mm-dd ('' = kosong). */
   value: string
   /** Batas ISO (inklusif) — di luar itu tampil pesan, bukan ISO lama. */
   min?: string
   max?: string
+  minError?: string
+  maxError?: string
   onChange: (iso: string) => void
   error?: string
 }) {
@@ -127,12 +129,12 @@ export function BirthDateInput({ label, value, min, max, onChange, error }: {
         return
       }
       if (min && iso < min) {
-        setLocalError('Tanggal lahir terlalu lama untuk lomba ini.')
+        setLocalError(minError ?? 'Tanggal lahir terlalu lama untuk lomba ini.')
         emit('')
         return
       }
       if (max && iso > max) {
-        setLocalError('Tanggal lahir tidak boleh di masa depan.')
+        setLocalError(maxError ?? 'Tanggal lahir tidak boleh di masa depan.')
         emit('')
         return
       }
@@ -324,17 +326,24 @@ export function Daftar() {
     () => wizardPackagesFor(event, catalogPackages),
     [event, catalogPackages],
   )
-  const today = new Date()
-  const maxBirth = today.toISOString().slice(0, 10)
-  // Tanggal lahir lama tetap bisa dipilih supaya pendaftar 14+ melihat
-  // pesan jelas kategori Open belum dibuka (bukan mentok diam-diam di
-  // date-picker).
-  const minBirthDate = new Date(today)
-  minBirthDate.setFullYear(minBirthDate.getFullYear() - 100)
-  const minBirth = minBirthDate.toISOString().slice(0, 10)
+  // Saklar kategori per event (2026-12-14): batas tanggal lahir +
+  // klasifikasi mengikuti kategori yang dinyalakan Owner. Di luar batas
+  // tampil pesan kategori yang jelas, bukan mentok diam-diam.
+  const enabledCategories = enabledCategoriesOf(event)
+  const openEnabled = enabledCategories.includes('OPEN')
+  const birthBounds = event ? birthDateBoundsForEvent(event) : { min: undefined, max: new Date().toISOString().slice(0, 10) }
+  const minBirth = birthBounds.min
+  const maxBirth = birthBounds.max
+  const activeCategoryText = enabledCategories.map(categoryLabel).join(', ')
   // M20: klasifikasi usia memakai tanggal BUKA event (bukan hari ini) —
-  // sama seperti server (eligible 0–13 tahun dari openDate).
-  const age = birthDate ? classifyAge(birthDate, event ? new Date(event.openDate) : undefined) : null
+  // sama seperti server.
+  const age = birthDate ? classifyAge(birthDate, event ? new Date(event.openDate) : undefined, {
+    babyMaxMonths: event?.babyMaxMonths, kidsMaxMonths: event?.kidsMaxMonths, enabledCategories,
+  }) : null
+  // Label peserta: Open aktif → "Data Peserta" (peserta bisa dewasa);
+  // tanpa Open tetap "Data Anak" seperti biasa.
+  const participantWord = openEnabled ? 'Peserta' : 'Anak'
+  const stepLabels = STEPS.map((label) => (label === 'Data Anak' && openEnabled ? 'Data Peserta' : label))
   const cooldown = useMemo(
     () => checkCooldown(childName, handle, event?.eventNumber ?? 0, state.winners, state.events, state.registrations),
     [childName, handle, event, state.winners, state.events, state.registrations],
@@ -561,7 +570,7 @@ export function Daftar() {
     // packageId terisi) — dari Daftar lt2.
     if (target === 0 && !hasValidPackageSelection(packageId, wizardPackages)) errs.package = 'Pilih paket terlebih dahulu.'
     if (target === 1) {
-      if (!childName.trim()) errs.childName = 'Nama anak wajib diisi.'
+      if (!childName.trim()) errs.childName = openEnabled ? 'Nama peserta wajib diisi.' : 'Nama anak wajib diisi.'
       if (!birthDate) errs.birthDate = 'Tanggal lahir wajib diisi.'
       if (!domicile.trim()) errs.domicile = 'Domisili wajib diisi.'
       if (!normalizeHandle(handle)) errs.handle = 'Akun Instagram wajib diisi.'
@@ -571,8 +580,8 @@ export function Daftar() {
         const waCheck = validateWaNumber(whatsapp)
         if (!waCheck.ok) errs.whatsapp = waCheck.message ?? 'Nomor WhatsApp tidak valid.'
       }
-      if (age && !age.eligible && age.category === 'OPEN') errs.birthDate = 'Kategori Open (14+) belum dibuka untuk event ini. Pantau pengumuman panitia untuk pembukaannya.'
-      else if (age && !age.eligible) errs.birthDate = 'Usia di luar rentang lomba (0–13 tahun).'
+      const ageError = age ? registrationAgeError(age, enabledCategories) : null
+      if (ageError) errs.birthDate = ageError
       if (isTwin && !twinName.trim()) errs.twinName = 'Nama anak kembar kedua wajib diisi.'
       else if (isTwin && twinName.trim().toLowerCase() === childName.trim().toLowerCase()) errs.twinName = 'Nama anak kembar kedua harus berbeda dari nama pertama.'
       if (effectiveCooldown.blocked) errs.cooldown = effectiveCooldown.message ?? 'Pendaftaran diblokir.'
@@ -811,7 +820,7 @@ export function Daftar() {
           </span>
         </div>
         <div className="mt-2.5 flex items-center">
-          {STEPS.map((label, i) => (
+          {stepLabels.map((label, i) => (
             <div key={label} className="flex flex-1 items-center last:flex-none">
               <button onClick={() => { if (i < step) { setErrors({}); setStep(i) } }} aria-current={i === step ? 'step' : undefined} className="flex flex-col items-center gap-0.5" disabled={i > step}>
                 <span className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold transition-all duration-300 ${i === step ? 'scale-110 bg-brand-700 text-white ring-4 ring-brand-100' : i < step ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-500'}`}>
@@ -968,7 +977,7 @@ export function Daftar() {
                   Paket terpilih: <strong className="text-slate-900">{pkg.packageName}</strong> — <strong className={pkg.includesTrophy ? 'text-gold-700' : 'text-brand-700'}>{rupiah(pkg.price)}</strong> untuk {pkg.photoQuota} foto.
                 </p>
                 <p className="mt-2 break-words rounded-xl bg-brand-50 px-3 py-2 text-[11px] leading-relaxed text-brand-900 sm:text-xs">
-                  Anak kembar? Sepasang kembar cukup pilih satu paket di sini — nanti tandai opsi <strong>anak kembar</strong> di langkah Data Anak. Tidak perlu daftar dua kali dan tidak dihitung per anak.
+                  Anak kembar? Sepasang kembar cukup pilih satu paket di sini — nanti tandai opsi <strong>anak kembar</strong> di langkah Data {participantWord}. Tidak perlu daftar dua kali dan tidak dihitung per anak.
                 </p>
               </Card>
             )
@@ -976,10 +985,10 @@ export function Daftar() {
 
           {step === 1 && (
             <Card className="p-3.5 [&_.mb-5]:mb-2.5">
-              <SectionTitle title="Data Anak" subtitle="Kategori dihitung otomatis dari tanggal lahir" />
+              <SectionTitle title={`Data ${participantWord}`} subtitle={`Kategori dihitung otomatis dari tanggal lahir · dibuka: ${activeCategoryText}`} />
               <div className="mb-2.5 flex items-center gap-2 rounded-lg bg-brand-50 px-2.5 py-2">
                 <ShieldCheck size={16} className="shrink-0 text-brand-600" />
-                <p className="min-w-0 flex-1 break-words text-[10px] leading-relaxed text-slate-600">Pastikan nama dan IG sesuai identitas anak.</p>
+                <p className="min-w-0 flex-1 break-words text-[10px] leading-relaxed text-slate-600">Pastikan nama dan IG sesuai identitas {openEnabled ? 'peserta' : 'anak'}.</p>
               </div>
               <div className="mb-2.5 rounded-xl border border-gold-200 bg-gold-50/70 p-2.5">
                 <label className="flex cursor-pointer items-start gap-2.5">
@@ -1000,20 +1009,23 @@ export function Daftar() {
                 </label>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <Input className="col-span-2" label={isTwin ? 'Nama Anak Kembar Pertama *' : 'Nama Lengkap Anak *'} value={childName} onChange={(e) => { setChildName(e.target.value); clearError('childName') }} placeholder="Contoh: Cinta Aulia" error={errors.childName} />
+                <Input className="col-span-2" label={isTwin ? `Nama ${participantWord} Kembar Pertama *` : `Nama Lengkap ${participantWord} *`} value={childName} onChange={(e) => { setChildName(e.target.value); clearError('childName') }} placeholder="Contoh: Cinta Aulia" error={errors.childName} />
                 {isTwin && (
-                  <Input className="col-span-2" label="Nama Anak Kembar Kedua *" value={twinName} onChange={(e) => { setTwinName(e.target.value); clearError('twinName') }} placeholder="Contoh: Cahaya Aulia" error={errors.twinName} />
+                  <Input className="col-span-2" label={`Nama ${participantWord} Kembar Kedua *`} value={twinName} onChange={(e) => { setTwinName(e.target.value); clearError('twinName') }} placeholder="Contoh: Cahaya Aulia" error={errors.twinName} />
                 )}
-                <BirthDateInput label="Tanggal Lahir *" value={birthDate} min={minBirth} max={maxBirth} onChange={(iso) => { setBirthDate(iso); clearError('birthDate') }} error={errors.birthDate} />
+                <BirthDateInput label="Tanggal Lahir *" value={birthDate} min={minBirth} max={maxBirth}
+                  minError={`Usia terlalu tua untuk kategori yang dibuka di event ini (${activeCategoryText}).`}
+                  maxError={enabledCategories.includes('BABY') ? 'Tanggal lahir tidak boleh di masa depan.' : `Usia terlalu muda untuk kategori yang dibuka di event ini (${activeCategoryText}).`}
+                  onChange={(iso) => { setBirthDate(iso); clearError('birthDate') }} error={errors.birthDate} />
                 <Input label="Domisili *" value={domicile} onChange={(e) => { setDomicile(e.target.value); clearError('domicile') }} placeholder="Contoh: Surabaya" error={errors.domicile} />
                 <Input label="Instagram *" value={handle} onChange={(e) => { setHandle(e.target.value); clearError('handle') }} placeholder="@username" error={errors.handle} />
                 <Input label="WhatsApp *" value={whatsapp} onChange={(e) => { setWhatsapp(e.target.value); clearError('whatsapp') }} placeholder="08xxxxxxxxxx" inputMode="numeric" error={errors.whatsapp} />
               </div>
               {age && (
                 <div className={`mt-2.5 flex flex-wrap items-center gap-2 rounded-lg px-2.5 py-2 text-[11px] ${age.eligible ? 'bg-brand-50 text-brand-900' : 'bg-rose-50 text-rose-800'}`}>
-                  <Badge tone={age.eligible ? 'purple' : 'red'}>{age.category === 'OPEN' && !age.eligible ? <s>Open</s> : age.category === 'BABY' ? 'Baby' : age.category === 'KIDS' ? 'Kids' : 'Open'}</Badge>
+                  <Badge tone={age.eligible ? 'purple' : 'red'}>{!enabledCategories.includes(age.category) ? <s>{categoryLabel(age.category)}</s> : categoryLabel(age.category)}</Badge>
                   <span>Usia: <strong>{age.ageDisplay}</strong></span>
-                  {age.category === 'OPEN' && !age.eligible && <span className="chip bg-slate-200 text-slate-600">Segera Hadir</span>}
+                  {!age.eligible && <span className="chip bg-slate-200 text-slate-600">{registrationAgeError(age, enabledCategories)}</span>}
                   {isTwin && <span className="break-words">· Kembar — 1 entri, kategori sama untuk keduanya</span>}
                 </div>
               )}
@@ -1261,7 +1273,7 @@ export function Daftar() {
               <ArrowLeft size={15} /><span className="text-[9px] font-semibold">Kembali</span>
             </button>
             <div className="min-w-0 flex-1 text-center">
-              <p className="truncate text-xs font-bold text-slate-800">{STEPS[step]} <span className="font-semibold text-brand-600">· {Math.round(((step + 1) / STEPS.length) * 100)}%</span></p>
+              <p className="truncate text-xs font-bold text-slate-800">{stepLabels[step]} <span className="font-semibold text-brand-600">· {Math.round(((step + 1) / STEPS.length) * 100)}%</span></p>
               <div className="mx-auto mt-1 h-1.5 w-full max-w-[180px] overflow-hidden rounded-full bg-slate-100">
                 <div className="h-full rounded-full bg-brand-700 transition-[width] duration-500 ease-out" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
               </div>

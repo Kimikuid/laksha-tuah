@@ -13,7 +13,7 @@ import { useStore } from '../store/store'
 import { Button, Input, Modal, useToast } from './ui'
 import { resolveEditDefaults, saveEditedDesign } from '../lib/designEdit'
 import { effectiveTemplate, TEMPLATE_LABELS } from '../lib/assetGenerator'
-import { bytesToDataUrl, eventIg, getEvent, rupiah, totalPrizeCash } from '../lib/utils'
+import { bytesToDataUrl, enabledCategoriesOf, eventIg, getEvent, rupiah, totalPrizeCash } from '../lib/utils'
 import { formatTanggalSertifikat } from '../lib/protoEngine/generateAward'
 import type { DesignEdit, GeneratedDesign } from '../types'
 import {
@@ -90,7 +90,7 @@ export function ProtoBannerEditor({ design, onClose, onSaved }: ProtoBannerEdito
     void (async () => {
       try {
         const prizes = state.prizes.filter((p) => p.eventId === design.eventId)
-        const totalCash = prizes.length ? totalPrizeCash(prizes) : 0
+        const totalCash = prizes.length ? totalPrizeCash(prizes, enabledCategoriesOf(event)) : 0
         const harga = (trophyType: string) =>
           event?.packages.find((p) => p.trophyType === trophyType && p.isActive !== false)?.price
         const harga1 = harga('1_LEG')

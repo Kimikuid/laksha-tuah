@@ -204,7 +204,7 @@ export const makePrizes = (eventId: number): Prize[] => [
  * 'Biaya operasional event'. Piala hadiah utama qty 2 (kategori Baby & Kids);
  * Piala Anti Zonk ada 2 baris (1 Kaki + 2 Kaki). Harga diisi Owner saat belanja nyata.
  */
-export const makeCostItems = (eventId: number, prizes: Prize[]): CostItem[] => {
+export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): CostItem[] => {
   const prizeId = (title: string) => prizes.find((p) => p.title === title)?.id
   const row = (index: number, name: string, category: CostItem['category'], quantity: number, linkedPrize?: string, notes?: string): CostItem => ({
     id: eventId * 1000 + index, eventId, name, category, quantity, unitCost: 0, unitBasis: 'PER_UNIT',
@@ -212,9 +212,9 @@ export const makeCostItems = (eventId: number, prizes: Prize[]): CostItem[] => {
     prizeId: linkedPrize ? prizeId(linkedPrize) : undefined, notes,
   })
   return [
-    row(1, 'Piala Best of the Best (4 Kaki)', 'PIALA', 2, 'Best of the Best', 'Juara Best of the Best kategori Baby & Kids.'),
-    row(2, 'Piala Juara Umum (2 Kaki)', 'PIALA', 2, 'Juara Umum', 'Juara Umum kategori Baby & Kids.'),
-    row(3, 'Piala Best Popular (1 Kaki)', 'PIALA', 2, 'Best Popular', 'Best Popular kategori Baby & Kids (like + komentar terbanyak).'),
+    row(1, 'Piala Best of the Best (4 Kaki)', 'PIALA', slotCount, 'Best of the Best', 'Juara Best of the Best per kategori aktif.'),
+    row(2, 'Piala Juara Umum (2 Kaki)', 'PIALA', slotCount, 'Juara Umum', 'Juara Umum per kategori aktif.'),
+    row(3, 'Piala Best Popular (1 Kaki)', 'PIALA', slotCount, 'Best Popular', 'Best Popular kategori Baby & Kids (like + komentar terbanyak).'),
     row(4, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 1 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.'),
     row(5, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 2 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.'),
     row(6, 'E-Piagam / Sertifikat', 'SERTIFIKAT', 1, undefined, 'Biaya desain/cetak sertifikat — sesuaikan jumlah dengan kebutuhan event.'),
@@ -270,6 +270,7 @@ const makeEvent = (
     giveawayTitle: 'Giveaway 3 Piala Marmer',
     babyMaxMonths: 30,
     kidsMaxMonths: 156,
+    enabledCategories: ['BABY', 'KIDS'],
     paymentInfo: 'Transfer BCA 1234567890 a.n. Laksha Tuah Photo Contest. Setelah bayar, unggah bukti transfer di langkah pembayaran.',
     packages: makePackages(id, id * 10),
   templates: makeTemplates(id),

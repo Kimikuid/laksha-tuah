@@ -22,7 +22,7 @@ import type {
   JudgingMark, PackageUpgrade, Prize, PrizeType, Registration, RegistrationPhoto, SpecialOffer, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
 } from '../types'
 import { makeHomeSlides, makeTemplates } from '../data/seed'
-import { defaultHomeConfig, isTestEventTitle } from './utils'
+import { defaultHomeConfig, enabledCategoriesOf, isTestEventTitle, parseEnabledCategories } from './utils'
 import { loadGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
 import { costItemTotal } from './finance'
 import { gas, getGasSession, isGasEnabled, resizeImageToJpeg, uploadPhotoToGas } from './gas'
@@ -309,6 +309,7 @@ export const mapGasEventToLocal = (row: GasRow): ContestEvent => ({
   igHandle: optStr(row.igHandle),
   babyMaxMonths: toNum(row.babyMaxMonths, 30) || 30,
   kidsMaxMonths: toNum(row.kidsMaxMonths, 156) || 156,
+  enabledCategories: parseEnabledCategories(row.enabledCategories),
   termsText: splitLines(row.termsText),
   criteriaText: splitLines(row.criteriaText),
   packages: [],
@@ -343,7 +344,7 @@ export const mapGasPrizeToLocal = (row: GasRow): Prize => {
       ? undefined
       : toNum(row.goldGrams),
     certificate: certificateFromGas(row.certificate),
-    categoryScope: toStr(row.scope) === 'Baby' ? 'BABY' : toStr(row.scope) === 'Kids' ? 'KIDS' : 'ALL',
+    categoryScope: toStr(row.scope) === 'Baby' ? 'BABY' : toStr(row.scope) === 'Kids' ? 'KIDS' : toStr(row.scope) === 'Open' ? 'OPEN' : 'ALL',
     awardGroup: toStr(row.groupName) === 'Giveaway' ? 'GIVEAWAY_LUCKY' : 'MAIN_CATEGORY',
     sortOrder: toNum(row.sortOrder, 1),
     usageCount: toNum(row.usageCount),
@@ -706,7 +707,7 @@ export const mapGasWinnerToLocal = (row: GasRow, regs: Registration[] = []): Win
       ['MAIN_CATEGORY', 'GIVEAWAY_LUCKY', 'GOLDEN_TICKET', 'VOUCHER_EXTRA'] as const,
       'MAIN_CATEGORY',
     ),
-    categoryScope: castOr(row.categoryScope, ['BABY', 'KIDS', 'ALL'] as const, 'ALL'),
+    categoryScope: castOr(row.categoryScope, ['BABY', 'KIDS', 'OPEN', 'ALL'] as const, 'ALL'),
     awardTitle: toStr(row.awardTitle),
     cashPrize: toNum(row.cashPrize),
     trophyType: row.trophyType ? (toStr(row.trophyType) as TrophyType) : undefined,
@@ -766,7 +767,7 @@ export const mapGasWinnerListItemToLocal = (
       ['MAIN_CATEGORY', 'GIVEAWAY_LUCKY', 'GOLDEN_TICKET', 'VOUCHER_EXTRA'] as const,
       'MAIN_CATEGORY',
     ),
-    categoryScope: castOr(item.categoryScope, ['BABY', 'KIDS', 'ALL'] as const, 'ALL'),
+    categoryScope: castOr(item.categoryScope, ['BABY', 'KIDS', 'OPEN', 'ALL'] as const, 'ALL'),
     awardTitle: toStr(item.awardTitle),
     cashPrize: toNum(item.cashPrize),
     trophyType: item.trophyType ? (toStr(item.trophyType) as TrophyType) : undefined,
@@ -802,6 +803,7 @@ export const eventToGasRow = (e: ContestEvent): GasRow => ({
   termsText: (e.termsText ?? []).join('\n'),
   criteriaText: (e.criteriaText ?? []).join('\n'),
   createdAt: e.createdAt,
+  enabledCategories: enabledCategoriesOf(e).join(','),
 })
 
 /** Kode paket dari id katalog (`cat-<eventId>-REG_3` / `pkg-reg_3` → `REG_3`). */
@@ -843,7 +845,7 @@ export const prizeToGasRow = (p: Prize): GasRow => ({
   cash: p.cashAmount,
   trophyText: p.trophyText ?? '',
   certificate: gasCertificateFromLive(p.certificate),
-  scope: p.categoryScope === 'BABY' ? 'Baby' : p.categoryScope === 'KIDS' ? 'Kids' : 'Semua',
+  scope: p.categoryScope === 'BABY' ? 'Baby' : p.categoryScope === 'KIDS' ? 'Kids' : p.categoryScope === 'OPEN' ? 'Open' : 'Semua',
   groupName: p.awardGroup === 'GIVEAWAY_LUCKY' ? 'Giveaway' : 'Utama',
   sortOrder: p.sortOrder,
   medalMaterial: p.prizeType === 'MEDALI' ? (p.typeDetail ?? '') : '',

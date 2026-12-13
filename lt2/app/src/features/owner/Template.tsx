@@ -7,7 +7,7 @@ import { useToast } from '../../components/ui'
 import { saveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { loadMasterBytes, loadRenderSetup } from '../../lib/assetGenerator'
-import { bytesToDataUrl, downloadDataUrl, eventIg, formatBiayaRibu, isApprovedStatus, padNumber, rupiah, totalPrizeCash, uid } from '../../lib/utils'
+import { bytesToDataUrl, downloadDataUrl, eventIg, formatBiayaRibu, enabledCategoriesOf, isApprovedStatus, padNumber, rupiah, totalPrizeCash, uid } from '../../lib/utils'
 import { renderGrid20, renderTemplate } from '../../lib/canvasEngine'
 import { generateDesign, readPsdLayers, renderPsdPng, renderPsdPngFromParsedDetailed, type PsdLayer } from '../../lib/psdEngine'
 import { MASTER_PSD_DEFAULT_LAYERS, MASTER_PSD_FILE_NAME, bundledAssetKeyForFile, bundledDesignByFile, bundledMasterFile, bundledMasterFileForTemplate, customDesignIdFromName, defaultDesignForType, designById, designEngine, designForTemplate, designLabelFor, designsForType, isBundledAssetKey, loadBundledMasterBytes, visibleDesignsForType } from '../../assets/masterPsd'
@@ -497,7 +497,7 @@ export function Template() {
           // event asli (tema/hadiah/harga/tanggal/IG), tanpa foto.
           const previewEvent = state.events.find((e) => e.id === eventId)
           const previewPrizes = state.prizes.filter((p) => p.eventId === eventId)
-          const previewCash = previewPrizes.length ? totalPrizeCash(previewPrizes) : 0
+          const previewCash = previewPrizes.length ? totalPrizeCash(previewPrizes, enabledCategoriesOf(previewEvent)) : 0
           const previewHarga = (trophyType: string) =>
             previewEvent?.packages.find((p) => p.trophyType === trophyType && p.isActive !== false)?.price
           const ph1 = previewHarga('1_LEG')
@@ -1234,7 +1234,7 @@ export function Template() {
       try {
         const testEvent = state.events.find((e) => e.id === eventId) ?? null
         const testPrizes = state.prizes.filter((p) => p.eventId === eventId)
-        const testCash = testPrizes.length ? totalPrizeCash(testPrizes) : 0
+        const testCash = testPrizes.length ? totalPrizeCash(testPrizes, enabledCategoriesOf(testEvent)) : 0
         const testHarga = (trophyType: string) =>
           testEvent?.packages.find((p) => p.trophyType === trophyType && p.isActive !== false)?.price
         const th1 = testHarga('1_LEG')

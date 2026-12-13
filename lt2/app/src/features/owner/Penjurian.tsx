@@ -5,10 +5,10 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { autoGenerateJobBadge, posterJobKey } from '../../lib/autoGenerate'
-import { categoryLabel, certificateLabel, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
+import { categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
 import { eventApprovedCount } from './Dashboard'
 import { PenjurianFunnel } from './PenjurianFunnel'
-import { judgingCurrentRound, judgingRoundProgress } from '../../lib/judging'
+import { judgingCategories, judgingCurrentRound, judgingRoundProgress } from '../../lib/judging'
 import type { Category, Prize, Registration, TrophyType, Winner } from '../../types'
 
 interface Slot {
@@ -152,11 +152,18 @@ export function Penjurian() {
   }, [approved, category, packageFilter, query, shortlistOnly, sort])
 
   /** Slot juara utama dibaca dari daftar hadiah event (bukan daftar tetap):
-      setiap hadiah utama dibuka untuk Baby dan Kids. Bila daftar hadiah
-      belum termuat, dipakai daftar baku SOP sebagai cadangan tampilan. */
-  const mainSlots: Slot[] = mainPrizes(eventId, state.prizes).flatMap((p) => (['BABY', 'KIDS'] as Category[]).map((c) => ({
-    id: `main-${p.id > 0 ? p.id : p.title}-${c}`, label: `${p.title} · ${categoryLabel(c)}`, title: p.title, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
-  })))
+      satu slot per kategori AKTIF (Open aktif = slot ketiga), ditambah
+      kategori berpeserta/berpemenang yang kemudian dimatikan supaya
+      tetap bisa diumumkan. Hadiah scope kategori tertentu hanya membuka
+      slot kategori itu. */
+  const judgeCats = judgingCategories(
+    enabledCategoriesOf(currentEvent), approved,
+    state.winners.filter((w) => w.eventId === eventId),
+  )
+  const mainSlots: Slot[] = mainPrizes(eventId, state.prizes).flatMap((p) =>
+    (p.categoryScope === 'ALL' ? judgeCats : judgeCats.filter((c) => c === p.categoryScope)).map((c) => ({
+      id: `main-${p.id > 0 ? p.id : p.title}-${c}`, label: `${p.title} · ${categoryLabel(c)}`, title: p.title, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
+    })))
   const luckySlots: Slot[] = currentEvent?.isGiveawayActive === false ? [] : luckyLabels.map((label, i) => ({
     id: `lucky-${i}`, label, title: label, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: 0, trophy: '1_LEG' as const,
   }))
@@ -278,7 +285,7 @@ export function Penjurian() {
   }
 
   // Badge tab: sisa kerja tiap tahap sekilas.
-  const pendingCount = (['BABY', 'KIDS'] as Category[]).reduce((n, c) => {
+  const pendingCount = judgeCats.reduce((n, c) => {
     const catMarks = (state.judgingMarks ?? []).filter((m) => m.eventId === eventId && m.category === c)
     const photos = approved.filter((r) => r.category === c).flatMap((r) => r.photos.map((ph) => ({ photoId: ph.id, registrationId: r.id })))
     return n + judgingRoundProgress(photos, catMarks, judgingCurrentRound(catMarks, c)).alive
@@ -414,7 +421,7 @@ export function Penjurian() {
         )}
           <div>
             <div className="mb-3 flex flex-wrap items-center gap-2">
-              <Tabs tabs={[{ id: 'ALL', label: 'Semua' }, { id: 'BABY', label: 'Baby' }, { id: 'KIDS', label: 'Kids' }]} active={category} onChange={setCategory} />
+              <Tabs tabs={[{ id: 'ALL', label: 'Semua' }, ...judgeCats.map((c) => ({ id: c, label: categoryLabel(c) }))]} active={category} onChange={setCategory} />
               <Select className="w-40" value={sort} onChange={(e) => setSort(e.target.value as 'popular' | 'number' | 'name')}>
                 <option value="popular">Terpopuler</option>
                 <option value="number">Nomor Peserta</option>

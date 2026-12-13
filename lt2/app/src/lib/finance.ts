@@ -1,4 +1,4 @@
-import type { AppState, EventCoupon, EventPackage, Registration } from '../types'
+import type { AppState, CostItem, EventCoupon, EventPackage, Prize, Registration } from '../types'
 import { isApprovedStatus } from './utils'
 
 export const isAntiZonk = (pkg?: EventPackage) => !!pkg?.includesTrophy
@@ -271,3 +271,24 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
 
 export const financeByEvent = (state: AppState) =>
   state.events.map((event) => ({ event, finance: buildFinance(state, event.id) }))
+
+/** Saklar kategori berubah jumlah slot (2026-12-14): qty item buku
+ *  biaya yang tertaut hadiah UTAMA dan qty-nya persis jumlah slot lama
+ *  ikut menjadi jumlah slot baru (piala per predikat per kategori).
+ *  Item lain (giveaway qty tetap, Anti Zonk per peserta, qty manual
+ *  yang tidak sama slot lama) tidak disentuh. Harga satuan tetap. */
+export const adjustLinkedCostQuantities = (
+  costItems: CostItem[], prizes: Prize[], eventId: number, oldSlots: number, newSlots: number,
+): CostItem[] => {
+  if (oldSlots === newSlots || oldSlots < 1 || newSlots < 1) return costItems
+  const mainPrizeIds = new Set(prizes.filter((p) => p.eventId === eventId && p.awardGroup === 'MAIN_CATEGORY').map((p) => p.id))
+  return costItems.map((c) => {
+    if (c.eventId !== eventId || c.prizeId === undefined || !mainPrizeIds.has(c.prizeId)) return c
+    if (c.quantity !== oldSlots) return c
+    const quantity = newSlots
+    const totalCost = c.unitBasis === 'PER_GRAM'
+      ? Math.round(quantity * (c.gramsPerUnit ?? 1) * c.unitCost)
+      : quantity * c.unitCost
+    return { ...c, quantity, totalCost }
+  })
+}

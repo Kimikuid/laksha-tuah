@@ -10,7 +10,7 @@ import type { EventTemplate, GeneratedDesign } from '../../types'
 import { saveArtwork, saveGeneratedDesignMeta } from '../assetStore'
 import { recordAssetEvent } from '../assetAudit'
 import { designForTemplate, designLabelFor } from '../../assets/masterPsd'
-import { bytesToDataUrl, eventIg, rupiah, totalPrizeCash, uid } from '../utils'
+import { bytesToDataUrl, enabledCategoriesOf, eventIg, rupiah, totalPrizeCash, uid } from '../utils'
 import { BUILTIN_FONT_FILES, getCachedFonts, normalizeFamilyName } from '../fonts'
 import type { AssetRow, GenerateTypeOptions, GenerateTypeResult } from '../assetGenerator'
 import { createProtoBanner, exportBannerPng, type BannerArtworkLoader } from './render'
@@ -28,7 +28,7 @@ export const bannerInputFromRow = (
   _type: BannerType, row: AssetRow, opts: GenerateBannerOptions = {}, template?: EventTemplate,
 ): BannerInput => {
   const event = opts.event ?? null
-  const totalCash = opts.prizes?.length ? totalPrizeCash(opts.prizes) : 0
+  const totalCash = opts.prizes?.length ? totalPrizeCash(opts.prizes, enabledCategoriesOf(event)) : 0
   const harga = (trophyType: string) =>
     event?.packages.find((p) => p.trophyType === trophyType && p.isActive !== false)?.price
   const harga1 = harga('1_LEG')

@@ -24,11 +24,12 @@ import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KE
 import type { BatchVerifyResult } from '../lib/batchVerify'
 import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeMaxAdditionalPhotos, verifyUpgradeIdentity, type UpgradeInfo } from '../lib/packageUpgrade'
 import { eventDeleteConfirmMatches, localEventDeletePreview, type EventDeletePreview, type EventDeleteStep } from '../lib/eventDelete'
+import { adjustLinkedCostQuantities } from '../lib/finance'
 import {
-  SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, eventCouponClaimError,
+  SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, enabledCategoriesOf, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
   normalizeHandle, normalizeWa, parseStatusQuery, resolveWinnerPhoto, staleLockedCouponIds, uid,
-  validateBirthDate, validateTestimonial, validateWaNumber, validateWinnerAddress, type WinnerAddressInput as UtilsWinnerAddressInput,
+  parseEnabledCategories, registrationAgeError, validateBirthDate, validateTestimonial, validateWaNumber, validateWinnerAddress, type WinnerAddressInput as UtilsWinnerAddressInput,
 } from '../lib/utils'
 
 const STORAGE_KEY = 'laksha-tuah-studio-v1'
@@ -72,11 +73,12 @@ const validateRegistrationInput = (reg: Registration, s: AppState): ActionResult
   if (!wa.ok) return { ok: false, message: wa.message ?? 'Nomor WhatsApp tidak valid.' }
   const bd = validateBirthDate(reg.birthDate)
   if (!bd.ok) return { ok: false, message: bd.message ?? 'Tanggal lahir tidak valid.' }
-  const age = classifyAge(reg.birthDate, new Date(event.openDate))
-  if (!age.eligible && age.category === 'OPEN') {
-    return { ok: false, message: 'Kategori Open (14+) belum dibuka untuk event ini. Pantau pengumuman panitia untuk pembukaannya.' }
-  }
-  if (!age.eligible) return { ok: false, message: 'Usia anak di luar rentang lomba (0–13 tahun).' }
+  const enabled = enabledCategoriesOf(event)
+  const age = classifyAge(reg.birthDate, new Date(event.openDate), {
+    babyMaxMonths: event.babyMaxMonths, kidsMaxMonths: event.kidsMaxMonths, enabledCategories: enabled,
+  })
+  const ageError = registrationAgeError(age, enabled)
+  if (ageError) return { ok: false, message: ageError }
   // M5: duplikat nama + IG pada event yang sama (selain REJECTED).
   const dupe = s.registrations.find((r) => r.eventId === reg.eventId && r.status !== 'REJECTED'
     && r.childFullName.trim().toLowerCase() === name.toLowerCase()
@@ -1378,6 +1380,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       giveawayTitle: source?.giveawayTitle ?? 'Giveaway Piala',
       babyMaxMonths: source?.babyMaxMonths ?? 30,
       kidsMaxMonths: source?.kidsMaxMonths ?? 156,
+      enabledCategories: source ? enabledCategoriesOf(source) : ['BABY', 'KIDS'],
       paymentInfo: source?.paymentInfo,
       qrisImageKey: source?.qrisImageKey,
       packages,
@@ -1444,6 +1447,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       giveawayTitle: src.giveawayTitle,
       babyMaxMonths: src.babyMaxMonths,
       kidsMaxMonths: src.kidsMaxMonths,
+      enabledCategories: enabledCategoriesOf(src),
       paymentInfo: src.paymentInfo,
       qrisImageKey: src.qrisImageKey,
       packages: src.packages.map((p, i) => ({ ...p, id: newId * 100 + i + 1, eventId: newId })),
@@ -1952,17 +1956,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     saveEvent: (event) => {
       // OM-20: eventToGasRow mengirim nilai form apa adanya.
       // OC-3: re-OPEN lewat upsertRow tetap dijaga server.
+      // Saklar kategori (2026-12-14): minimal satu kategori aktif.
+      const enabled = parseEnabledCategories(event.enabledCategories)
+      if (event.enabledCategories !== undefined && event.enabledCategories.length === 0) {
+        return { ok: false, message: 'Minimal satu kategori harus aktif.' }
+      }
+      const normalized = { ...event, enabledCategories: enabled }
+      const previous = state.events.find((e) => e.id === event.id)
+      const oldSlots = previous ? enabledCategoriesOf(previous).length : enabled.length
+      const adjustedCosts = adjustLinkedCostQuantities(
+        state.costItems ?? [], state.prizes ?? [], event.id, oldSlots, enabled.length,
+      )
+      const changedCosts = adjustedCosts.filter((c, i) => c !== (state.costItems ?? [])[i])
       const applyLocal = () => {
         setState((s) => ({
           ...s,
-          events: s.events.map((e) => (e.id === event.id ? event : e)),
-          auditLog: audit(s, 'Event diperbarui', event.title),
+          events: s.events.map((e) => (e.id === normalized.id ? normalized : e)),
+          costItems: adjustLinkedCostQuantities(
+            s.costItems ?? [], s.prizes ?? [], normalized.id, oldSlots, enabled.length,
+          ),
+          auditLog: audit(s, 'Event diperbarui', normalized.title),
         }))
       }
       if (isGasEnabled()) {
         return (async () => {
           try {
-            await gas('upsertRow', { table: 'Events', row: eventToGasRow(event) }, { withSession: true })
+            await gas('upsertRow', { table: 'Events', row: eventToGasRow(normalized) }, { withSession: true })
+            // Qty piala tertaut predikat utama mengikuti jumlah slot baru.
+            await Promise.all(changedCosts.map((c) =>
+              gas('upsertRow', { table: 'CostItems', row: costItemToGasRow(c) }, { withSession: true })))
             applyLocal()
             return { ok: true, message: 'Event diperbarui.' }
           } catch (e) {

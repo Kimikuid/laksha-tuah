@@ -61,6 +61,7 @@ export function Galeri() {
     ALL: galleryRegs.reduce((s, r) => s + r.photos.length, 0),
     BABY: galleryRegs.filter((r) => r.category === 'BABY').reduce((s, r) => s + r.photos.length, 0),
     KIDS: galleryRegs.filter((r) => r.category === 'KIDS').reduce((s, r) => s + r.photos.length, 0),
+    OPEN: galleryRegs.filter((r) => r.category === 'OPEN').reduce((s, r) => s + r.photos.length, 0),
   }), [galleryRegs])
 
   return (
@@ -79,6 +80,7 @@ export function Galeri() {
             { id: 'ALL', label: 'Semua', count: counts.ALL },
             { id: 'BABY', label: 'Baby', count: counts.BABY },
             { id: 'KIDS', label: 'Kids', count: counts.KIDS },
+            ...(counts.OPEN > 0 ? [{ id: 'OPEN', label: 'Open', count: counts.OPEN }] : []),
           ]}
           active={category}
           onChange={setCategory}

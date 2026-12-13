@@ -6,8 +6,8 @@ import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Textarea, Togg
 import { useToast } from '../../components/ui'
 import { deleteArtwork, qrisImageSrc, saveArtwork } from '../../lib/assetStore'
 import { dataUrlToBase64, gasUploadQrisImage, isGasEnabled } from '../../lib/gas'
-import { categoryRangeLabel, CRITERIA, eventIg, eventWa, formatDate, getEvent, readFileAsDataURL, REQUIREMENTS, rupiah } from '../../lib/utils'
-import type { ContestEvent, EventStatus } from '../../types'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, CRITERIA, enabledCategoriesOf, eventIg, eventWa, formatDate, getEvent, parseEnabledCategories, readFileAsDataURL, REQUIREMENTS, rupiah } from '../../lib/utils'
+import type { Category, ContestEvent, EventStatus } from '../../types'
 import {
   eventDeleteConfirmMatches, eventDeleteProgressPct, eventDeleteSummaryLines,
   type EventDeletePreview, type EventDeleteStep,
@@ -124,7 +124,7 @@ export function Event() {
     setQrisUrl('')
   }
 
-  const openEdit = (e: ContestEvent) => { setEditId(e.id); setForm(JSON.parse(JSON.stringify(e)) as ContestEvent); setErrors({}) }
+  const openEdit = (e: ContestEvent) => { setEditId(e.id); const copy = JSON.parse(JSON.stringify(e)) as ContestEvent; copy.enabledCategories = enabledCategoriesOf(copy); setForm(copy); setErrors({}) }
   const validateForm = (f: ContestEvent): Record<string, string> => {
     const errs: Record<string, string> = {}
     if (!f.title.trim()) errs.title = 'Judul event wajib diisi.'
@@ -137,6 +137,7 @@ export function Event() {
     if (!Number.isInteger(f.babyMaxMonths) || f.babyMaxMonths < 1 || f.babyMaxMonths > 120) errs.babyMaxMonths = 'Isi 1–120 bulan.'
     if (!Number.isInteger(f.kidsMaxMonths) || f.kidsMaxMonths < 1 || f.kidsMaxMonths > 240) errs.kidsMaxMonths = 'Isi 1–240 bulan.'
     if (Number.isInteger(f.babyMaxMonths) && Number.isInteger(f.kidsMaxMonths) && f.babyMaxMonths >= f.kidsMaxMonths) errs.kidsMaxMonths = 'Batas Kids harus lebih besar dari batas Baby.'
+    if (!f.enabledCategories || f.enabledCategories.length === 0) errs.enabledCategories = 'Minimal satu kategori harus aktif.'
     if (f.waNumber && !/^\+?\d[\d\s-]*$/.test(f.waNumber.trim())) errs.waNumber = 'Nomor WhatsApp hanya boleh berisi angka (boleh diawali +).'
     return errs
   }
@@ -159,7 +160,9 @@ export function Event() {
             <Card key={e.id} className="p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex flex-wrap items-center gap-2"><h3 className="font-display text-lg font-bold text-slate-900">Event Ke-{e.eventNumber}</h3><Badge tone={tone[e.status]}>{e.status.replace(/_/g, ' ')}</Badge><Badge tone="slate"><s>Open 14+</s> Segera Hadir</Badge></div>
+                  <div className="flex flex-wrap items-center gap-2"><h3 className="font-display text-lg font-bold text-slate-900">Event Ke-{e.eventNumber}</h3><Badge tone={tone[e.status]}>{e.status.replace(/_/g, ' ')}</Badge>{ALL_CATEGORIES.map((c) => enabledCategoriesOf(e).includes(c)
+                    ? <Badge key={c} tone={c === 'OPEN' ? 'amber' : 'slate'}>{categoryLabel(c)} aktif</Badge>
+                    : <Badge key={c} tone="slate"><s>{categoryLabel(c)}</s> Segera Hadir</Badge>)}</div>
                   <p className="mt-1 text-sm text-slate-500">Tema: <strong className="text-slate-700">{e.theme}</strong> · Buka {formatDate(e.openDate)} · Tutup {formatDate(e.closeDate)} · Pengumuman {formatDate(e.announcementDate)}</p>
                   <p className="mt-1 text-xs text-slate-400">{e.packages.length} paket · {e.templates.length} template · {state.registrations.filter((r) => r.eventId === e.id).length} pendaftar · WA {eventWa(e)} · {eventIg(e)}</p>
                 </div>
@@ -344,15 +347,46 @@ export function Event() {
             </div>
 
             <div>
-              <p className="mb-2 text-sm font-bold text-slate-900">Kategori peserta (batas usia)</p>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <p className="mb-2 text-sm font-bold text-slate-900">Kategori peserta (saklar + batas usia)</p>
+              <div className="space-y-2.5 rounded-xl border border-slate-200 p-3">
+                {ALL_CATEGORIES.map((cat: Category) => {
+                  const active = enabledCategoriesOf(form).includes(cat)
+                  const participantCount = state.registrations.filter((r) => r.eventId === form.id && r.category === cat && r.status !== 'REJECTED').length
+                  return (
+                    <div key={cat} className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <Toggle
+                          checked={active}
+                          label={`${categoryLabel(cat)}${cat === 'OPEN' ? ' (14+)' : ''} — ${active ? 'dibuka' : 'ditutup'}`}
+                          onChange={(v) => {
+                            const next = v
+                              ? parseEnabledCategories([...enabledCategoriesOf(form), cat])
+                              : enabledCategoriesOf(form).filter((c) => c !== cat)
+                            setForm({ ...form, enabledCategories: next })
+                          }}
+                        />
+                        <p className="mt-0.5 pl-14 text-[11px] leading-relaxed text-slate-400">{categoryRangeLabel(form, cat)}</p>
+                        {!active && participantCount > 0 && (
+                          <p className="mt-1 flex items-start gap-1.5 pl-14 text-[11px] font-semibold leading-relaxed text-amber-700">
+                            <AlertTriangle size={13} className="mt-px shrink-0" />
+                            <span>{participantCount} peserta {categoryLabel(cat)} sudah terdaftar di event ini. Mereka tetap aman dan tetap bisa dinilai/diumumkan — saklar mati hanya memblokir pendaftaran baru kategori ini.</span>
+                          </p>
+                        )}
+                      </div>
+                      <Badge tone={active ? 'green' : 'slate'}>{active ? 'Aktif' : 'Segera Hadir'}</Badge>
+                    </div>
+                  )
+                })}
+                {errors.enabledCategories && <p className="text-xs font-semibold text-rose-600">{errors.enabledCategories}</p>}
+                <p className="text-[11px] leading-relaxed text-slate-500">
+                  Kategori mati tampil tercoret "Segera Hadir" di Beranda dan tidak bisa dipilih saat daftar. Minimal satu kategori harus aktif. Slot predikat utama mengikuti kategori aktif (tiga kategori = tiga pemenang per predikat), dan jumlah piala di buku biaya yang tertaut predikat utama ikut menyesuaikan.
+                </p>
+              </div>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <Input label="Baby — maks. usia (bulan) *" type="number" min={1} max={120} value={form.babyMaxMonths} error={errors.babyMaxMonths} onChange={(e) => setForm({ ...form, babyMaxMonths: Number(e.target.value) })} hint={categoryRangeLabel(form, 'BABY')} />
                 <Input label="Kids — maks. usia (bulan) *" type="number" min={1} max={240} value={form.kidsMaxMonths} error={errors.kidsMaxMonths} onChange={(e) => setForm({ ...form, kidsMaxMonths: Number(e.target.value) })} hint={categoryRangeLabel(form, 'KIDS')} />
               </div>
-              <p className="mt-3 rounded-xl bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-500">
-                Kategori <s>Open (14+)</s> tampil tercoret "Segera Hadir" di Beranda dan peserta 14+ belum bisa mendaftar. Aktivasi Open menyusul di fase berikutnya.
-              </p>
-              <p className="mt-1.5 text-[11px] text-slate-400">Kategori ditentukan otomatis dari tanggal lahir saat mendaftar; batas ini juga dipakai verifikasi usia di server.</p>
+              <p className="mt-1.5 text-[11px] text-slate-400">Kategori ditentukan otomatis dari tanggal lahir saat mendaftar; saklar dan batas ini juga ditegakkan di server.</p>
             </div>
 
             <div>

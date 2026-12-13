@@ -38,14 +38,35 @@ export const ageInMonths = (birthDate: string, reference = new Date()) => {
   return Math.max(0, months)
 }
 
-/** Klasifikasi kategori dari tanggal lahir. Baby ≤ babyMax, Open ≥14
- *  tahun (168 bulan) — Fase A: hanya tampil tercoret "Segera Hadir",
- *  belum eligible. Aktivasi penuh = Fase B nanti. Perilaku Baby/Kids
- *  persis lama. Cermin server classifyAge_. */
+/** Semua kategori lomba, urutan tampil baku. */
+export const ALL_CATEGORIES: Category[] = ['BABY', 'KIDS', 'OPEN']
+
+/** Saklar kategori per event (2026-12-14): parse nilai tersimpan
+ *  ("BABY,KIDS,OPEN" dari Sheet atau array lokal). Kosong/tidak dikenal
+ *  (event lama sebelum kolom ini ada) = Baby + Kids, perilaku lama utuh.
+ *  Hasil selalu urutan baku tanpa duplikat, minimal satu kategori. */
+export const parseEnabledCategories = (value: unknown): Category[] => {
+  const raw = Array.isArray(value) ? value : String(value ?? '').split(',')
+  const picked = new Set(raw.map((v) => String(v).trim().toUpperCase()))
+  const out = ALL_CATEGORIES.filter((c) => picked.has(c))
+  return out.length > 0 ? out : ['BABY', 'KIDS']
+}
+
+/** Kategori yang dibuka satu event untuk pendaftaran baru. */
+export const enabledCategoriesOf = (
+  event?: Pick<ContestEvent, 'enabledCategories'> | null,
+): Category[] => parseEnabledCategories(event?.enabledCategories)
+
+/** Klasifikasi kategori dari tanggal lahir. Baby ≤ babyMax, Kids sampai
+ *  kidsMax, Open ≥14 tahun (168 bulan) tanpa batas atas. `eligible`
+ *  hanya bila usia masuk rentang DAN kategorinya dinyalakan Owner di
+ *  event itu (enabledCategories; tanpa nilai = Baby+Kids, perilaku
+ *  lama). Celah >kidsMax dan <168 bulan tetap tidak eligible.
+ *  Cermin server classifyAge_. */
 export const classifyAge = (
   birthDate: string,
   reference = new Date(),
-  limits?: { babyMaxMonths?: number; kidsMaxMonths?: number },
+  limits?: { babyMaxMonths?: number; kidsMaxMonths?: number; enabledCategories?: readonly Category[] },
 ): { category: Category; ageDisplay: string; eligible: boolean } => {
   const months = ageInMonths(birthDate, reference)
   const years = Math.floor(months / 12)
@@ -53,9 +74,27 @@ export const classifyAge = (
   const ageDisplay = years > 0 ? `${years} tahun${rest ? ` ${rest} bulan` : ''}` : `${rest} bulan`
   const babyMax = limits?.babyMaxMonths ?? 30
   const kidsMax = limits?.kidsMaxMonths ?? 156
-  if (months <= babyMax) return { category: 'BABY', ageDisplay, eligible: true }
-  if (months >= 168) return { category: 'OPEN', ageDisplay, eligible: false }
-  return { category: 'KIDS', ageDisplay, eligible: months <= kidsMax }
+  const enabled = limits?.enabledCategories ? parseEnabledCategories([...limits.enabledCategories]) : ['BABY', 'KIDS'] as Category[]
+  const category: Category = months <= babyMax ? 'BABY' : months >= 168 ? 'OPEN' : 'KIDS'
+  const inRange = category === 'BABY' || category === 'OPEN' || months <= kidsMax
+  return { category, ageDisplay, eligible: inRange && enabled.includes(category) }
+}
+
+/** Pesan penolakan usia/kategori untuk formulir pendaftaran — null bila
+ *  eligible. Kategori mati disebut namanya supaya pendaftar paham ini
+ *  saklar event, bukan kesalahan isian. Cermin pesan server. */
+export const registrationAgeError = (
+  age: { category: Category; eligible: boolean },
+  enabledCategories?: readonly Category[],
+): string | null => {
+  if (age.eligible) return null
+  const enabled = enabledCategories ? parseEnabledCategories([...enabledCategories]) : ['BABY', 'KIDS'] as Category[]
+  if (!enabled.includes(age.category)) {
+    return age.category === 'OPEN'
+      ? 'Kategori Open (14+) belum dibuka untuk event ini. Pantau pengumuman panitia untuk pembukaannya.'
+      : `Kategori ${categoryLabel(age.category)} tidak dibuka untuk event ini. Kategori yang dibuka: ${enabled.map(categoryLabel).join(', ')}.`
+  }
+  return 'Usia di luar rentang lomba untuk kategori yang dibuka di event ini.'
 }
 
 /** Nama tampilan kategori: Baby / Kids / Open. */
@@ -627,25 +666,35 @@ export const mainPrizes = (eventId: number, prizes: Prize[]): Prize[] =>
 
 /**
  * Jumlah slot pemenang satu hadiah (OC-5 — sama seperti server
- * prizeSlotCount_): predikat Baby/Kids = 1 slot, ALL/kosong = 2 slot
- * (dua pemenang per predikat, Baby + Kids).
+ * prizeSlotCount_): scope kategori tertentu = 1 slot bila kategori itu
+ * aktif (0 bila mati); ALL/kosong = satu slot per kategori AKTIF event
+ * (Baby+Kids = 2, +Open = 3, hanya Open = 1). Tanpa enabledCategories
+ * = Baby+Kids, perilaku lama.
  */
-export const prizeSlotCount = (prize: Pick<Prize, 'categoryScope'>): number =>
-  prize.categoryScope === 'BABY' || prize.categoryScope === 'KIDS' ? 1 : 2
+export const prizeSlotCount = (
+  prize: Pick<Prize, 'categoryScope'>,
+  enabledCategories?: readonly Category[],
+): number => {
+  const enabled = enabledCategories ? parseEnabledCategories([...enabledCategories]) : ['BABY', 'KIDS'] as Category[]
+  if (prize.categoryScope === 'BABY' || prize.categoryScope === 'KIDS' || prize.categoryScope === 'OPEN') {
+    return enabled.includes(prize.categoryScope) ? 1 : 0
+  }
+  return enabled.length
+}
 
 /** Rincian total tunai per predikat (OC-5 — cermin server prizeCashBreakdown_). */
-export const prizeCashBreakdown = (prizes: Prize[]): { prizeId: Prize['id']; name: string; cashPerSlot: number; slots: number; totalCash: number }[] =>
+export const prizeCashBreakdown = (prizes: Prize[], enabledCategories?: readonly Category[]): { prizeId: Prize['id']; name: string; cashPerSlot: number; slots: number; totalCash: number }[] =>
   prizes
     .filter((p) => p.awardGroup === 'MAIN_CATEGORY')
     .map((p) => {
-      const slots = prizeSlotCount(p)
+      const slots = prizeSlotCount(p, enabledCategories)
       return { prizeId: p.id, name: p.title, cashPerSlot: p.cashAmount, slots, totalCash: p.cashAmount * slots }
     })
 
 /** Total uang tunai hadiah utama — per SLOT pemenang (OC-5), bukan sekali
  *  per hadiah: 4 hadiah tunai SOP × 2 slot = Rp 850.000. */
-export const totalPrizeCash = (prizes: Prize[]): number =>
-  prizes.filter((p) => p.awardGroup === 'MAIN_CATEGORY').reduce((s, p) => s + p.cashAmount * prizeSlotCount(p), 0)
+export const totalPrizeCash = (prizes: Prize[], enabledCategories?: readonly Category[]): number =>
+  prizes.filter((p) => p.awardGroup === 'MAIN_CATEGORY').reduce((s, p) => s + p.cashAmount * prizeSlotCount(p, enabledCategories), 0)
 
 export const certificateLabel = (c?: string | null): string =>
   c === 'PIAGAM' ? 'Piagam' : c === 'NONE' ? 'Tanpa sertifikat' : 'E-Piagam'
@@ -741,3 +790,36 @@ export const normalizeWaNumber = (whatsappNumber: string): string => {
 /** Nomor WA peserta → tautan wa.me (format internasional 62…). */
 export const participantWaLink = (whatsappNumber: string, text: string): string =>
   `https://wa.me/${normalizeWaNumber(whatsappNumber)}?text=${encodeURIComponent(text)}`
+
+/** Batas tanggal lahir formulir mengikuti kategori AKTIF event (usia
+ *  dihitung pada tanggal buka, sama seperti classifyAge): hanya Open
+ *  aktif → tanggal lahir paling muda 14 tahun sebelum buka; Baby mati
+ *  → bayi tidak bisa dipilih; Open mati → batas tertua Kids/Baby.
+ *  Celah 13–14 tahun tetap lolos batas kasar ini dan ditolak pesan
+ *  registrationAgeError yang jelas. */
+export const birthDateBoundsForEvent = (
+  event: Pick<ContestEvent, 'openDate' | 'babyMaxMonths' | 'kidsMaxMonths' | 'enabledCategories'>,
+  today = new Date(),
+): { min: string; max: string } => {
+  const enabled = enabledCategoriesOf(event)
+  const parsedOpen = new Date(event.openDate)
+  const open = Number.isNaN(parsedOpen.getTime()) ? today : parsedOpen
+  const babyMax = event.babyMaxMonths || 30
+  const kidsMax = event.kidsMaxMonths || 156
+  const shiftMonths = (base: Date, months: number) => {
+    const d = new Date(base)
+    d.setMonth(d.getMonth() - months)
+    return d.toISOString().slice(0, 10)
+  }
+  const max = enabled.includes('BABY')
+    ? today.toISOString().slice(0, 10)
+    : enabled.includes('KIDS')
+      ? shiftMonths(open, babyMax + 1)
+      : shiftMonths(open, 168)
+  const min = enabled.includes('OPEN')
+    ? shiftMonths(today, 1200)
+    : enabled.includes('KIDS')
+      ? shiftMonths(open, kidsMax)
+      : shiftMonths(open, babyMax)
+  return { min, max }
+}

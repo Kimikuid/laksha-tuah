@@ -19,7 +19,7 @@ export const LEGAL_CONTACT_WA = '085113742889'
 export const LEGAL_CONTACT_WA_LINK = 'https://wa.me/6285113742889'
 export const LEGAL_INSTAGRAM = '@lakshaphotocontest'
 /** Tanggal isi halaman ini terakhir diperbarui (tampil di halaman). */
-export const LEGAL_UPDATED_AT = '12 Desember 2026'
+export const LEGAL_UPDATED_AT = '14 Desember 2026'
 
 export interface LegalSection {
   heading: string
@@ -31,20 +31,20 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: 'Siapa kami',
     paragraphs: [
-      'Laksha Tuah Photo Contest adalah lomba foto anak yang diselenggarakan panitia Laksha Tuah. Halaman ini menjelaskan data apa yang kami kumpulkan saat Anda mendaftarkan anak, untuk apa data itu dipakai, di mana disimpan, dan bagaimana Anda bisa meminta data dihapus.',
+      'Laksha Tuah Photo Contest adalah lomba foto yang diselenggarakan panitia Laksha Tuah, dengan kategori Baby, Kids, dan Open (14 tahun ke atas) yang dibuka per event. Halaman ini menjelaskan data apa yang kami kumpulkan saat Anda mendaftar atau mendaftarkan anak, untuk apa data itu dipakai, di mana disimpan, dan bagaimana Anda bisa meminta data dihapus.',
       `Pertanyaan soal data pribadi bisa disampaikan ke panitia lewat WhatsApp resmi ${LEGAL_CONTACT_WA} atau Instagram ${LEGAL_INSTAGRAM}.`,
     ],
   },
   {
     heading: 'Data yang kami kumpulkan',
     paragraphs: [
-      'Saat mendaftar, formulir pendaftaran meminta data berikut. Data ini diisi oleh orang tua atau wali yang mendaftarkan anak.',
+      'Saat mendaftar, formulir pendaftaran meminta data berikut. Untuk kategori Baby dan Kids data diisi oleh orang tua atau wali yang mendaftarkan anak; untuk kategori Open (14+) data diisi peserta sendiri atau wali/orang tua bila peserta belum dewasa.',
     ],
     bullets: [
-      'Data anak: nama lengkap anak, tanggal lahir (untuk menentukan kategori usia Baby/Kids), domisili, dan foto anak yang dilombakan.',
+      'Data peserta: nama lengkap peserta, tanggal lahir (untuk menentukan kategori usia Baby/Kids/Open), domisili, dan foto yang dilombakan.',
       'Data orang tua/wali: nomor WhatsApp yang aktif (dipakai untuk verifikasi, kabar status, dan pengumuman), serta nama akun Instagram bila diisi.',
       'Data pembayaran: paket yang dipilih, metode pembayaran, dan foto bukti pembayaran yang Anda unggah.',
-      'Data pemenang: bila anak menjadi pemenang, nama penerima, alamat pengiriman hadiah, dan nomor telepon penerima yang Anda isi sendiri di halaman Cek Status.',
+      'Data pemenang: bila peserta menjadi pemenang, nama penerima, alamat pengiriman hadiah, dan nomor telepon penerima yang Anda isi sendiri di halaman Cek Status.',
       'Data testimoni: bila Anda mengirim testimoni, isi testimoni serta foto/video dan tautan postingan Instagram yang Anda kirimkan.',
     ],
   },
@@ -53,7 +53,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     paragraphs: [],
     bullets: [
       'Memverifikasi pendaftaran dan pembayaran, lalu menerbitkan nomor peserta.',
-      'Memposting foto peserta yang sudah disetujui ke Instagram @lakshaphotocontest dalam bingkai resmi lomba, lengkap dengan nama anak, nomor peserta, dan kategori — inilah inti lombanya, dan foto dinilai dari postingan tersebut (termasuk jumlah like dan komentar untuk kategori Best Popular).',
+      'Memposting foto peserta yang sudah disetujui ke Instagram @lakshaphotocontest dalam bingkai resmi lomba, lengkap dengan nama peserta, nomor peserta, dan kategori — inilah inti lombanya, dan foto dinilai dari postingan tersebut (termasuk jumlah like dan komentar untuk predikat Best Popular).',
       'Menghubungi orang tua/wali lewat WhatsApp soal status pendaftaran, pengumuman pemenang, dan pengiriman hadiah.',
       'Mengirim hadiah pemenang ke alamat yang diisi pemenang.',
       'Menampilkan galeri peserta, daftar pemenang, dan testimoni yang sudah disetujui panitia di situs ini.',
@@ -72,14 +72,14 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     paragraphs: [],
     bullets: [
       'Admin dan Owner panitia yang masuk dengan akun staf: melihat data pendaftaran untuk verifikasi, penjurian, dan pengiriman hadiah. Bukti pembayaran dan alamat pemenang hanya untuk staf.',
-      'Publik: hanya yang memang ditampilkan lomba — foto peserta yang sudah diposting (galeri dan Instagram), nama anak, nomor peserta, kategori, daftar pemenang, dan testimoni yang disetujui. Nomor WhatsApp, tanggal lahir lengkap, bukti pembayaran, dan alamat pengiriman tidak ditampilkan ke publik.',
+      'Publik: hanya yang memang ditampilkan lomba — foto peserta yang sudah diposting (galeri dan Instagram), nama peserta, nomor peserta, kategori, daftar pemenang, dan testimoni yang disetujui. Nomor WhatsApp, tanggal lahir lengkap, bukti pembayaran, dan alamat pengiriman tidak ditampilkan ke publik.',
       'Halaman Cek Status hanya menampilkan pendaftaran yang nomor WhatsApp atau nomor pesertanya cocok persis dengan yang dicari.',
     ],
   },
   {
-    heading: 'Persetujuan orang tua',
+    heading: 'Persetujuan peserta dan orang tua',
     paragraphs: [
-      'Dengan mendaftarkan anak dan mencentang pernyataan pada formulir, orang tua atau wali menyetujui data dan foto anak dipakai sebagaimana dijelaskan di halaman ini, termasuk diposting ke Instagram @lakshaphotocontest. Bila Anda tidak setuju foto anak diposting, jangan selesaikan pendaftaran dan hubungi panitia lewat WhatsApp.',
+      'Dengan mendaftar dan mencentang pernyataan pada formulir, peserta (kategori Open) atau orang tua/wali (kategori Baby dan Kids, serta peserta Open yang belum dewasa) menyetujui data dan foto peserta dipakai sebagaimana dijelaskan di halaman ini, termasuk diposting ke Instagram @lakshaphotocontest. Bila Anda tidak setuju foto diposting, jangan selesaikan pendaftaran dan hubungi panitia lewat WhatsApp.',
     ],
   },
   {
@@ -107,14 +107,14 @@ export const TERMS_SECTIONS: LegalSection[] = [
   {
     heading: 'Tentang lomba',
     paragraphs: [
-      'Laksha Tuah Photo Contest adalah lomba foto anak yang diadakan berkala per event. Setiap event punya tema, jadwal pendaftaran, paket, dan hadiah sendiri yang ditampilkan di Beranda situs ini. Dengan mendaftar, orang tua atau wali dianggap membaca dan menyetujui syarat ini serta Kebijakan Privasi.',
+      'Laksha Tuah Photo Contest adalah lomba foto yang diadakan berkala per event. Setiap event punya tema, jadwal pendaftaran, paket, hadiah, dan kategori yang dibuka (Baby, Kids, dan/atau Open) sendiri, yang ditampilkan di Beranda situs ini. Dengan mendaftar, peserta atau orang tua/wali dianggap membaca dan menyetujui syarat ini serta Kebijakan Privasi.',
     ],
   },
   {
     heading: 'Kategori dan peserta',
     paragraphs: [],
     bullets: [
-      'Kategori Baby: anak berusia 0 sampai 2,5 tahun. Kategori Kids: anak berusia di atas 2,5 sampai 13 tahun. Kategori ditentukan dari tanggal lahir yang diisi saat mendaftar.',
+      'Kategori Baby: berusia 0 sampai 2,5 tahun. Kategori Kids: berusia di atas 2,5 sampai 13 tahun. Kategori Open: berusia 14 tahun ke atas, tanpa batas usia atas. Kategori ditentukan dari tanggal lahir yang diisi saat mendaftar, dan hanya kategori yang dibuka pada event tersebut yang bisa didaftari — kategori yang ditutup tampil tercoret "Segera Hadir" di Beranda.',
       'Satu pendaftaran adalah satu nomor peserta untuk semua foto dalam paket yang dipilih. Anak kembar boleh didaftarkan sebagai satu entri: satu paket, satu nomor peserta, satu kuota foto, dan satu harga.',
       'Pemenang gelar Best of the Best boleh mendaftar lagi setelah jeda minimal 3 event sejak meraih gelar tersebut.',
     ],
@@ -123,11 +123,11 @@ export const TERMS_SECTIONS: LegalSection[] = [
     heading: 'Foto yang dilombakan',
     paragraphs: [],
     bullets: [
-      'Foto harus foto asli milik sendiri atau keluarga kandung — bukan foto anak orang lain, bukan hasil unduhan, dan bukan foto hasil rekayasa atau generasi kecerdasan buatan (AI).',
+      'Foto harus foto asli milik sendiri atau keluarga kandung — bukan foto orang lain tanpa izin, bukan hasil unduhan, dan bukan foto hasil rekayasa atau generasi kecerdasan buatan (AI).',
       'Koleksi foto lama diperbolehkan. Foto boleh dari kamera ponsel maupun kamera profesional, termasuk hasil pemotretan studio.',
-      'Penyuntingan ringan diperbolehkan (potong, putar, penyesuaian cahaya). Foto tidak boleh ditambah kolase, stiker, tulisan, atau bingkai tambahan, tidak buram, kepala anak tidak terpotong, dan wajah anak tidak membelakangi kamera.',
+      'Penyuntingan ringan diperbolehkan (potong, putar, penyesuaian cahaya). Foto tidak boleh ditambah kolase, stiker, tulisan, atau bingkai tambahan, tidak buram, kepala peserta tidak terpotong, dan wajah peserta tidak membelakangi kamera.',
       'Foto yang sudah pernah memenangkan gelar pada event Laksha Tuah sebelumnya tidak boleh didaftarkan lagi.',
-      'Dengan mengirim foto, orang tua/wali memberi izin panitia memposting foto tersebut dalam bingkai resmi lomba di Instagram @lakshaphotocontest dan menampilkannya di galeri situs ini.',
+      'Dengan mengirim foto, peserta atau orang tua/wali memberi izin panitia memposting foto tersebut dalam bingkai resmi lomba di Instagram @lakshaphotocontest dan menampilkannya di galeri situs ini.',
     ],
   },
   {
@@ -165,7 +165,7 @@ export const TERMS_SECTIONS: LegalSection[] = [
     heading: 'Larangan dan diskualifikasi',
     paragraphs: [],
     bullets: [
-      'Mengirim foto anak orang lain, foto AI, atau data yang tidak benar.',
+      'Mengirim foto orang lain tanpa izin, foto AI, atau data yang tidak benar.',
       'Membeli like/komentar atau memanipulasi interaksi untuk kategori Best Popular.',
       'Bersikap tidak sportif, mengganggu peserta lain, atau melanggar aturan panitia.',
       'Panitia berhak menolak pendaftaran atau mendiskualifikasi peserta yang melanggar, tanpa kewajiban mengembalikan biaya pendaftaran.',

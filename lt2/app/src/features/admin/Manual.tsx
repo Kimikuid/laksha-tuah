@@ -4,7 +4,7 @@ import { useStore } from '../../store/store'
 import { Button, Card, Input, SectionTitle, Select } from '../../components/ui'
 import { BirthDateInput } from '../../features/public/Daftar'
 import { useToast } from '../../components/ui'
-import { checkCooldown, classifyAge, normalizeHandle, readFileAsDataURL, rupiah, uid, validateBirthDate, validateWaNumber } from '../../lib/utils'
+import { birthDateBoundsForEvent, categoryLabel, checkCooldown, classifyAge, enabledCategoriesOf, normalizeHandle, readFileAsDataURL, registrationAgeError, rupiah, uid, validateBirthDate, validateWaNumber } from '../../lib/utils'
 import type { Registration, RegistrationPhoto } from '../../types'
 
 const PAYMENT_METHODS: Registration['paymentMethod'][] = ['QRIS', 'TRANSFER', 'EWALLET']
@@ -49,9 +49,11 @@ export function Manual() {
   const pkg = activePackages.find((p) => p.id === packageId) ?? activePackages.find((p) => p.isFeatured) ?? activePackages[0]
   if (!pkg) return <Card><p className="text-sm text-slate-500">Paket pendaftaran belum tersedia untuk event ini.</p></Card>
   // M20: klasifikasi usia memakai tanggal BUKA event (bukan hari ini).
-  const age = birth ? classifyAge(birth, new Date(event.openDate), { babyMaxMonths: event.babyMaxMonths, kidsMaxMonths: event.kidsMaxMonths }) : null
-  // Batas atas tanggal lahir = hari ini (validateBirthDate menolak masa depan).
-  const maxBirth = new Date().toISOString().slice(0, 10)
+  const enabledCategories = enabledCategoriesOf(event)
+  const openEnabled = enabledCategories.includes('OPEN')
+  const participantWord = openEnabled ? 'Peserta' : 'Anak'
+  const age = birth ? classifyAge(birth, new Date(event.openDate), { babyMaxMonths: event.babyMaxMonths, kidsMaxMonths: event.kidsMaxMonths, enabledCategories }) : null
+  const birthBounds = birthDateBoundsForEvent(event)
 
   const onFiles = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
@@ -78,8 +80,8 @@ export function Manual() {
     const birthCheck = validateBirthDate(birth)
     if (!birthCheck.ok) { toast(birthCheck.message ?? 'Tanggal lahir tidak valid.', 'error'); return }
     if (isTwin && !twinName.trim()) { toast('Nama anak kembar kedua wajib diisi.', 'error'); return }
-    if (age && !age.eligible && age.category === 'OPEN') { toast('Kategori Open (14+) belum dibuka untuk event ini.', 'error'); return }
-    if (age && !age.eligible) { toast('Usia di luar rentang lomba (Baby 0–2,5 tahun / Kids 2,6–13 tahun).', 'error'); return }
+    const ageError = age ? registrationAgeError(age, enabledCategories) : null
+    if (ageError) { toast(ageError, 'error'); return }
     const cooldown = checkCooldown(name, handle, event.eventNumber, state.winners, state.events, state.registrations)
     if (cooldown.blocked) { toast(cooldown.message ?? 'Pendaftar sedang menjalani masa jeda.', 'error'); return }
     // Server mewajibkan jumlah foto TEPAT sama dengan kuota paket.
@@ -118,9 +120,12 @@ export function Manual() {
           </span>
         </label>
         <div className="grid gap-4 md:grid-cols-2">
-          <Input label={isTwin ? 'Nama Anak Kembar Pertama *' : 'Nama Lengkap Anak *'} value={name} onChange={(e) => setName(e.target.value)} />
-          {isTwin && <Input label="Nama Anak Kembar Kedua *" value={twinName} onChange={(e) => setTwinName(e.target.value)} />}
-          <BirthDateInput label="Tanggal Lahir *" value={birth} max={maxBirth} onChange={(iso) => setBirth(iso)} />
+          <Input label={isTwin ? `Nama ${participantWord} Kembar Pertama *` : `Nama Lengkap ${participantWord} *`} value={name} onChange={(e) => setName(e.target.value)} />
+          {isTwin && <Input label={`Nama ${participantWord} Kembar Kedua *`} value={twinName} onChange={(e) => setTwinName(e.target.value)} />}
+          <BirthDateInput label="Tanggal Lahir *" value={birth} min={birthBounds.min} max={birthBounds.max}
+            minError={`Usia terlalu tua untuk kategori yang dibuka (${enabledCategories.map(categoryLabel).join(', ')}).`}
+            maxError={enabledCategories.includes('BABY') ? 'Tanggal lahir tidak boleh di masa depan.' : `Usia terlalu muda untuk kategori yang dibuka (${enabledCategories.map(categoryLabel).join(', ')}).`}
+            onChange={(iso) => setBirth(iso)} />
           <Input label="Domisili *" value={domicile} onChange={(e) => setDomicile(e.target.value)} />
           <Input label="Akun Instagram *" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@username" />
           <Input label="Nomor WhatsApp *" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
@@ -131,7 +136,7 @@ export function Manual() {
             {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
           </Select>
         </div>
-        {age && <p className={`mt-3 text-sm ${age.eligible ? 'text-slate-500' : 'font-semibold text-rose-600'}`}>Kategori otomatis: <strong>{age.category === 'OPEN' && !age.eligible ? <s>Open</s> : age.category}</strong> · {age.ageDisplay}{age.eligible ? '' : age.category === 'OPEN' ? ' · Kategori Open (14+) belum dibuka — Segera Hadir' : ' · Usia di luar rentang lomba'}</p>}
+        {age && <p className={`mt-3 text-sm ${age.eligible ? 'text-slate-500' : 'font-semibold text-rose-600'}`}>Kategori otomatis: <strong>{!enabledCategories.includes(age.category) ? <s>{categoryLabel(age.category)}</s> : categoryLabel(age.category)}</strong> · {age.ageDisplay}{age.eligible ? '' : ` · ${registrationAgeError(age, enabledCategories)}`}</p>}
       </Card>
 
       <Card>

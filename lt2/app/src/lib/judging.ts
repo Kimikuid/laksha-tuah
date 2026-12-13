@@ -225,3 +225,18 @@ export const judgingEmptyPredicateSlots = (
     .filter((p) => p.categoryScope === 'ALL' || p.categoryScope === category)
     .filter((p) => !winners.some((w) => w.awardTitle === p.title && w.categoryScope === category))
     .map((p) => ({ prizeId: p.id, title: p.title, category }))
+
+/** Kategori yang tampil di penjurian satu event: kategori AKTIF ditambah
+ *  kategori yang sudah punya peserta terverifikasi atau pemenang —
+ *  kategori yang dimatikan sesudah ada pesertanya tetap bisa dinilai
+ *  dan diumumkan (saklar hanya memblokir pendaftaran baru). */
+export const judgingCategories = (
+  enabled: readonly Category[],
+  registrations: { category: Category }[],
+  winners: { categoryScope: Category | 'ALL' }[],
+): Category[] => {
+  const present = new Set<Category>(enabled)
+  for (const r of registrations) present.add(r.category)
+  for (const w of winners) if (w.categoryScope !== 'ALL') present.add(w.categoryScope)
+  return (['BABY', 'KIDS', 'OPEN'] as Category[]).filter((c) => present.has(c))
+}

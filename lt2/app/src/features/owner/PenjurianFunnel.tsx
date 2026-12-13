@@ -5,9 +5,9 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
-import { categoryLabel, eventPrizes, mainPrizes, padNumber, prizeGiftLabel, rupiah, uid } from '../../lib/utils'
+import { categoryLabel, enabledCategoriesOf, eventPrizes, mainPrizes, padNumber, prizeGiftLabel, rupiah, uid } from '../../lib/utils'
 import {
-  judgingCurrentRound, judgingEmptyPredicateSlots, judgingFocusNext, judgingFocusProgress, judgingFocusQueue,
+  judgingCategories, judgingCurrentRound, judgingEmptyPredicateSlots, judgingFocusNext, judgingFocusProgress, judgingFocusQueue,
   judgingFocusSkip, judgingGridFilter, judgingNeedsSoftLimitWarning, judgingParticipantPhotoInfo,
   judgingPhotoState, judgingRoundPool, judgingRoundProgress, judgingSwipeDecision,
   judgingUndoPop, judgingUndoPush, type JudgingGridFilter, type JudgingPredicateSlot,
@@ -35,17 +35,21 @@ export type PenjurianSection = 'seleksi' | 'kandidat'
 export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: { event: ContestEvent; approved: Registration[]; activeSection?: PenjurianSection }) {
   const { state, saveJudgingMark, addCustomWinner, toggleShortlist } = useStore()
   const toast = useToast()
-  // Fase A: kategori Open belum dibuka — funnel Baby + Kids saja.
-  const categories: Category[] = ['BABY', 'KIDS']
-  const [category, setCategory] = useState<Category>('BABY')
-  const activeCategory = categories.includes(category) ? category : 'BABY'
+  // Kategori funnel = kategori aktif event + kategori berpeserta/
+  // berpemenang (dimatikan sesudah ada peserta tetap dinilai).
+  const categories: Category[] = judgingCategories(
+    enabledCategoriesOf(event), approved,
+    (state.winners ?? []).filter((w) => w.eventId === event.id),
+  )
+  const [category, setCategory] = useState<Category>(categories[0] ?? 'BABY')
+  const activeCategory = categories.includes(category) ? category : (categories[0] ?? 'BABY')
   // Babak yang sedang dilihat: mulai dari babak berjalan saat halaman
   // dibuka, lalu TIDAK ikut meloncat saat foto pertama lolos — juri
   // pindah babak hanya lewat tombol Lanjut / chip babak.
   const [viewRound, setViewRound] = useState<number>(() =>
     judgingCurrentRound(
-      (state.judgingMarks ?? []).filter((m) => m.eventId === event.id && m.category === 'BABY'),
-      'BABY',
+      (state.judgingMarks ?? []).filter((m) => m.eventId === event.id && m.category === (categories[0] ?? 'BABY')),
+      categories[0] ?? 'BABY',
     ))
   const [detailId, setDetailId] = useState<string | null>(null)
   const [compareMode, setCompareMode] = useState(false)

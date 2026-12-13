@@ -352,6 +352,9 @@ export interface ContestEvent {
   /** Batas usia kategori dalam bulan (default Baby 30, Kids 156). */
   babyMaxMonths: number
   kidsMaxMonths: number
+  /** Saklar kategori per event (2026-12-14): kategori yang dibuka untuk
+   *  pendaftaran baru. Kosong/tidak ada (event lama) = Baby + Kids. */
+  enabledCategories?: Category[]
   /** Pengaturan tampilan Beranda dari Owner; null = tampilan baku. */
   homeConfig?: HomeConfig | null
   /** Syarat & kriteria per event, sudah dipecah per baris (tanpa nomor). Null = pakai teks baku SOP. */

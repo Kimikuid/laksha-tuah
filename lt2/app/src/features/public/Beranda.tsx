@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, Badge, Card, SectionTitle } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { categoryRangeLabel, certificateLabel, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, monthsToYearsLabel, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, certificateLabel, enabledCategoriesOf, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
 import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
@@ -347,7 +347,7 @@ export function Beranda() {
               {home.heroTitle}
             </h1>
             <p className="mt-1.5 max-w-xl break-words text-xs leading-relaxed text-slate-600 md:mt-3 md:text-base md:leading-relaxed">
-              {home.heroText ?? <>{event.description} Terbuka untuk kategori Baby &amp; Kids, usia 0–{monthsToYearsLabel(event.kidsMaxMonths)}.</>}
+              {home.heroText ?? <>{event.description} Terbuka untuk kategori {enabledCategoriesOf(event).map(categoryLabel).join(' & ')}.</>}
             </p>
             <div className="mt-2.5 flex flex-wrap items-center gap-2 md:mt-6 md:gap-3">
               <Link to={primaryCta.to} className="btn btn-primary px-3.5 py-2 text-[13px] md:px-5 md:py-3 md:text-base">
@@ -378,7 +378,7 @@ export function Beranda() {
                 <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Sudah terverifikasi</p>
               </div>
               <div>
-                <p className="font-display text-base font-extrabold leading-none text-brand-700 md:text-xl">{rupiah(totalPrizeCash(prizes))}</p>
+                <p className="font-display text-base font-extrabold leading-none text-brand-700 md:text-xl">{rupiah(totalPrizeCash(prizes, enabledCategoriesOf(event)))}</p>
                 <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Total hadiah uang tunai</p>
               </div>
             </div>
@@ -471,32 +471,32 @@ export function Beranda() {
 
             {home.showCategories && (
             <Card dense>
-              <SectionTitle dense title="Kategori Peserta" subtitle="Ditentukan otomatis dari tanggal lahir anak" />
+              <SectionTitle dense title="Kategori Peserta" subtitle="Ditentukan otomatis dari tanggal lahir peserta" />
               <div className="grid gap-1.5 sm:grid-cols-2">
-                <div className="flex items-center gap-2 rounded-xl border border-brand-100 bg-brand-50 p-2.5">
-                  <span className="icon-tile h-8 w-8 bg-white text-brand-600 ring-1 ring-brand-100"><Baby size={16} /></span>
-                  <div>
-                    <p className="font-display text-[13px] font-bold text-slate-900">Baby</p>
-                    <p className="text-[11px] text-slate-600">{categoryRangeLabel(event, 'BABY')}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 rounded-xl border border-gold-200 bg-gold-50 p-2.5">
-                  <span className="icon-tile h-8 w-8 bg-white text-gold-600 ring-1 ring-gold-200"><Users size={16} /></span>
-                  <div>
-                    <p className="font-display text-[13px] font-bold text-slate-900">Kids</p>
-                    <p className="text-[11px] text-slate-600">{categoryRangeLabel(event, 'KIDS')}</p>
-                  </div>
-                </div>
-                {/* Fase A: Open hanya tampil tercoret "Segera Hadir" —
-                    aktivasi penuh Fase B nanti. */}
-                <div className="flex items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-2.5 opacity-75 sm:col-span-2" aria-label="Kategori Open 14 tahun ke atas, segera hadir">
-                    <span className="icon-tile h-8 w-8 bg-white text-slate-400 ring-1 ring-slate-200"><Star size={16} /></span>
-                    <div className="min-w-0 flex-1">
-                      <p className="font-display text-[13px] font-bold text-slate-500"><s>Open</s></p>
-                      <p className="text-[11px] text-slate-500"><s>{categoryRangeLabel(event, 'OPEN')}</s></p>
+                {ALL_CATEGORIES.map((cat) => {
+                  const active = enabledCategoriesOf(event).includes(cat)
+                  const Icon = cat === 'BABY' ? Baby : cat === 'KIDS' ? Users : Star
+                  const tone = cat === 'BABY'
+                    ? 'border-brand-100 bg-brand-50'
+                    : cat === 'KIDS' ? 'border-gold-200 bg-gold-50' : 'border-brand-200 bg-brand-50/70'
+                  const iconTone = cat === 'BABY'
+                    ? 'text-brand-600 ring-brand-100'
+                    : cat === 'KIDS' ? 'text-gold-600 ring-gold-200' : 'text-brand-700 ring-brand-200'
+                  return (
+                    <div
+                      key={cat}
+                      className={`flex items-center gap-2 rounded-xl border p-2.5 ${active ? tone : 'border-dashed border-slate-300 bg-slate-50 opacity-75'} ${cat === 'OPEN' ? 'sm:col-span-2' : ''}`}
+                      aria-label={active ? `Kategori ${categoryLabel(cat)}` : `Kategori ${categoryLabel(cat)}, segera hadir`}
+                    >
+                      <span className={`icon-tile h-8 w-8 bg-white ring-1 ${active ? iconTone : 'text-slate-400 ring-slate-200'}`}><Icon size={16} /></span>
+                      <div className="min-w-0 flex-1">
+                        <p className={`font-display text-[13px] font-bold ${active ? 'text-slate-900' : 'text-slate-500'}`}>{active ? categoryLabel(cat) : <s>{categoryLabel(cat)}</s>}</p>
+                        <p className={`text-[11px] ${active ? 'text-slate-600' : 'text-slate-500'}`}>{active ? categoryRangeLabel(event, cat) : <s>{categoryRangeLabel(event, cat)}</s>}</p>
+                      </div>
+                      {!active && <span className="chip shrink-0 bg-slate-200 text-slate-600">Segera Hadir</span>}
                     </div>
-                  <span className="chip shrink-0 bg-slate-200 text-slate-600">Segera Hadir</span>
-                </div>
+                  )
+                })}
               </div>
               <p className="mt-2 flex items-start gap-1.5 break-words text-[10px] leading-relaxed text-slate-500 md:text-xs md:leading-relaxed">
                 <CheckCircle2 size={12} className="mt-px shrink-0 text-brand-500" />
