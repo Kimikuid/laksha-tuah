@@ -1339,8 +1339,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    * dari snapshot `state` — tanpa efek samping — sehingga bisa dipanggil
    * dua kali (draf untuk create server, lalu final dengan id balikan).
    */
-  const buildNewEvent = (eventNumber: number, theme: string, duplicateFrom: number | undefined, id: number): { newEvent: ContestEvent; catalogPackages: CatalogPackage[]; homeConfig: HomeConfig } => {
+  const buildNewEvent = (eventNumber: number, theme: string, duplicateFrom: number | undefined, id: number): { newEvent: ContestEvent; catalogPackages: CatalogPackage[]; homeConfig: HomeConfig; paymentMethods: PaymentMethodItem[] } => {
     const source = state.events.find((e) => e.id === duplicateFrom)
+    // Metode bayar default (keputusan user 2026-12-13: QRIS+DANA+BNI):
+    // event baru menyalin metode AKTIF dari event sumber duplikat, atau
+    // dari event OPEN terakhir yang punya metode aktif (fallback event
+    // terakhir ber-metode aktif) — Owner tidak mengisi ulang tiap event.
+    const activeMethodsOf = (eventId: number) => (state.paymentMethods ?? []).filter((m) => m.eventId === eventId && m.isActive)
+    const defaultSource = source && activeMethodsOf(source.id).length > 0
+      ? source
+      : [...state.events].sort((a, b) => b.eventNumber - a.eventNumber).find((e) => e.status === 'OPEN' && activeMethodsOf(e.id).length > 0)
+        ?? [...state.events].sort((a, b) => b.eventNumber - a.eventNumber).find((e) => activeMethodsOf(e.id).length > 0)
+    const maxMethodId = (state.paymentMethods ?? []).reduce((mx, m) => Math.max(mx, m.id), 0)
+    const paymentMethods: PaymentMethodItem[] = defaultSource
+      ? activeMethodsOf(defaultSource.id).map((m, i) => ({ ...m, id: maxMethodId + i + 1, eventId: id, usageCount: 0 }))
+      : []
     const now = new Date().toISOString()
     const packages = source
       ? source.packages.map((p, i) => ({ ...p, id: id * 100 + i + 1, eventId: id }))
@@ -1371,7 +1384,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       templates,
       createdAt: now,
     }
-    return { newEvent, catalogPackages: makeCatalogPackages(id), homeConfig: defaultHomeConfig(id) }
+    return { newEvent, catalogPackages: makeCatalogPackages(id), homeConfig: defaultHomeConfig(id), paymentMethods }
   }
 
   /**
@@ -1978,6 +1991,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const subResults = await Promise.allSettled([
               ...built.catalogPackages.map((p) => gas('upsertRow', { table: 'Packages', row: catalogPackageToGasRow(p) }, { withSession: true })),
               ...built.newEvent.templates.map((t) => gas('upsertRow', { table: 'Templates', row: templateToGasRow(t) }, { withSession: true })),
+              ...built.paymentMethods.map((m) => gas('upsertRow', { table: 'PaymentMethods', row: paymentMethodToGasRow(m) }, { withSession: true })),
             ])
             const failed = subResults.filter((r) => r.status === 'rejected').length
             setState((s) => ({
@@ -1985,6 +1999,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               events: [...s.events, built.newEvent],
               activeEventId: serverId,
               eventPackages: [...(s.eventPackages ?? []), ...built.catalogPackages],
+              paymentMethods: [...(s.paymentMethods ?? []), ...built.paymentMethods],
               homeConfigs: [...(s.homeConfigs ?? []), built.homeConfig],
               auditLog: audit(s, 'Event dibuat', built.newEvent.title),
             }))
@@ -2008,6 +2023,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         events: [...s.events, built.newEvent],
         activeEventId: id,
         eventPackages: [...(s.eventPackages ?? []), ...built.catalogPackages],
+        paymentMethods: [...(s.paymentMethods ?? []), ...built.paymentMethods],
         homeConfigs: [...(s.homeConfigs ?? []), built.homeConfig],
         auditLog: audit(s, 'Event dibuat', built.newEvent.title),
       }))

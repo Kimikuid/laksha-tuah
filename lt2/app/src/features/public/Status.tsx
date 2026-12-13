@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowUpCircle, Award, Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, ImagePlus, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, ShieldCheck, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, Lightbox, Select, Textarea, useToast, type LightboxImage } from '../../components/ui'
-import { resolveArtwork } from '../../lib/assetStore'
+import { qrisImageSrc, resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
 import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { isGasEnabled, isInstagramPostUrl, normalizePostUrl, readFileAsDataUrl, resizeImageToJpeg, uploadPhotoToGas, uploadTestimonialMediaToGas, validateTestimonialMediaFile } from '../../lib/gas'
@@ -612,7 +612,7 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
   const selectedMethod = info.paymentMethods.find((m) => m.id === methodId) ?? info.paymentMethods[0]
   useEffect(() => {
     let alive = true
-    void resolveArtwork(selectedMethod?.qrisImageKey || undefined).then((url) => { if (alive) setQrisUrl(url ?? '') })
+    void qrisImageSrc(selectedMethod?.qrisImageKey || undefined).then((url) => { if (alive) setQrisUrl(url ?? '') })
     return () => { alive = false }
   }, [selectedMethod?.qrisImageKey])
 

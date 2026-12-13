@@ -40,6 +40,18 @@ export const saveArtwork = async (file: Blob, fallbackDataUrl: string): Promise<
   return key
 }
 
+/**
+ * Sumber gambar QRIS dari `qrisImageKey` metode bayar/event.
+ * Bentuk baru (2026-12-13): URL Pages hasil unggah GAS ke repo GitHub —
+ * tampil di semua perangkat. Bentuk lama: kunci artwork IndexedDB yang
+ * hanya ada di browser pengunggah — tetap dicoba sebagai cadangan.
+ */
+export const qrisImageSrc = async (key?: string): Promise<string | undefined> => {
+  if (!key) return undefined
+  if (/^(https?:|data:)/i.test(key)) return key
+  return resolveArtwork(key)
+}
+
 export const resolveArtwork = async (key?: string): Promise<string | undefined> => {
   if (!key) return undefined
   const cached = memory.get(key)

@@ -4,7 +4,8 @@ import { AlertTriangle, Copy, ImagePlus, Pencil, Plus, Trash2 } from 'lucide-rea
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Textarea, Toggle } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { deleteArtwork, resolveArtwork, saveArtwork } from '../../lib/assetStore'
+import { deleteArtwork, qrisImageSrc, saveArtwork } from '../../lib/assetStore'
+import { dataUrlToBase64, gasUploadQrisImage, isGasEnabled } from '../../lib/gas'
 import { categoryRangeLabel, CRITERIA, eventIg, eventWa, formatDate, getEvent, readFileAsDataURL, REQUIREMENTS, rupiah } from '../../lib/utils'
 import type { ContestEvent, EventStatus } from '../../types'
 import {
@@ -86,7 +87,7 @@ export function Event() {
 
   useEffect(() => {
     let alive = true
-    void resolveArtwork(form?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
+    void qrisImageSrc(form?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
     return () => { alive = false }
   }, [form?.qrisImageKey])
 
@@ -97,6 +98,19 @@ export function Event() {
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { toast('Gunakan PNG, JPG, atau WEBP.', 'error'); return }
     const dataUrl = await readFileAsDataURL(file)
     const previous = form.qrisImageKey
+    if (isGasEnabled()) {
+      // Unggah ke repo lewat GAS: URL Pages-nya disimpan supaya peserta
+      // di perangkat lain ikut melihat QRIS event ini.
+      try {
+        const up = await gasUploadQrisImage(file.name, dataUrlToBase64(dataUrl))
+        setForm({ ...form, qrisImageKey: up.pagesUrl })
+        setQrisUrl(dataUrl)
+        toast('Gambar QRIS terunggah — tampil ke peserta sesudah deploy Pages (±2 menit).')
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Unggah gambar QRIS gagal.', 'error')
+      }
+      return
+    }
     const key = await saveArtwork(file, dataUrl)
     setForm({ ...form, qrisImageKey: key })
     setQrisUrl(dataUrl)

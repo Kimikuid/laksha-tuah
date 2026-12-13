@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { CreditCard, ImagePlus, Landmark, Pencil, Plus, QrCode, Trash2, Wallet } from 'lucide-react'
 import { useStore, type PaymentMethodInput } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Toggle, useToast } from '../../components/ui'
-import { resolveArtwork, saveArtwork } from '../../lib/assetStore'
+import { qrisImageSrc, saveArtwork } from '../../lib/assetStore'
+import { dataUrlToBase64, gasUploadQrisImage, isGasEnabled } from '../../lib/gas'
 import { readFileAsDataURL } from '../../lib/utils'
 import type { PaymentMethodItem, PaymentMethodType } from '../../types'
 
@@ -52,11 +53,28 @@ export function Pembayaran() {
   useEffect(() => {
     if (!formOpen || !editing?.qrisImageKey) return
     let alive = true
-    void resolveArtwork(editing.qrisImageKey).then((url) => {
+    void qrisImageSrc(editing.qrisImageKey).then((url) => {
       if (alive && url) setForm((f) => ({ ...f, qrisPreview: f.qrisPreview || url }))
     })
     return () => { alive = false }
   }, [formOpen, editing])
+
+  // Thumbnail QRIS daftar: selesaikan qrisImageKey (URL Pages bentuk baru,
+  // kunci artwork lama sebagai cadangan). Label daftar memakai keberadaan
+  // qrisImageKey — bukan qrisUrl yang tidak pernah terhidrasi.
+  const [qrisThumbs, setQrisThumbs] = useState<Record<number, string>>({})
+  const qrisKeys = methods.filter((m) => m.methodType === 'QRIS' && m.qrisImageKey).map((m) => `${m.id}:${m.qrisImageKey}`).join('|')
+  useEffect(() => {
+    let alive = true
+    void Promise.all(methods.filter((m) => m.methodType === 'QRIS' && m.qrisImageKey).map(async (m) => {
+      const url = await qrisImageSrc(m.qrisImageKey)
+      return url ? [m.id, url] as const : null
+    })).then((pairs) => {
+      if (alive) setQrisThumbs(Object.fromEntries(pairs.filter(Boolean) as [number, string][]))
+    })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qrisKeys])
 
   if (!event) return null
 
@@ -74,7 +92,7 @@ export function Pembayaran() {
       detail: m.detail ?? '',
       accountName: m.accountName ?? '',
       qrisKey: m.qrisImageKey ?? null,
-      qrisPreview: m.qrisUrl ?? '',
+      qrisPreview: '',
       isActive: m.isActive,
     })
     setFormOpen(true)
@@ -89,6 +107,19 @@ export function Pembayaran() {
       return
     }
     const dataUrl = await readFileAsDataURL(file)
+    if (isGasEnabled()) {
+      // Unggah ke repo lewat GAS supaya peserta di perangkat lain ikut
+      // melihat gambarnya; URL Pages-nya yang disimpan sebagai kunci.
+      try {
+        const up = await gasUploadQrisImage(file.name, dataUrlToBase64(dataUrl))
+        setForm((f) => ({ ...f, qrisKey: up.pagesUrl, qrisPreview: dataUrl }))
+        toast('Gambar QRIS terunggah — jangan lupa simpan. Gambar tampil ke peserta sesudah deploy Pages (±2 menit).')
+        return
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Unggah gambar QRIS gagal.', 'error')
+        return
+      }
+    }
     const key = await saveArtwork(file, dataUrl)
     setForm((f) => ({ ...f, qrisKey: key, qrisPreview: dataUrl }))
     toast('Gambar QRIS terunggah — jangan lupa simpan.')
@@ -180,8 +211,8 @@ export function Pembayaran() {
               return (
                 <div key={m.id} className={`rounded-2xl border p-3 transition-colors duration-200 sm:p-4 ${m.isActive ? 'border-[var(--line)] bg-white' : 'border-[var(--line)] bg-slate-50/70 opacity-80'}`}>
                   <div className="flex items-start gap-3">
-                    {m.methodType === 'QRIS' && m.qrisUrl
-                      ? <img src={m.qrisUrl} alt={`QRIS ${m.label}`} className="h-14 w-14 shrink-0 rounded-xl border border-slate-200 bg-white object-contain" />
+                    {m.methodType === 'QRIS' && qrisThumbs[m.id]
+                      ? <img src={qrisThumbs[m.id]} alt={`QRIS ${m.label}`} className="h-14 w-14 shrink-0 rounded-xl border border-slate-200 bg-white object-contain" />
                       : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-brand-100"><Meta.icon size={19} /></span>}
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -191,7 +222,7 @@ export function Pembayaran() {
                         {m.usageCount > 0 && <Badge tone="amber">Dipakai {m.usageCount} pendaftaran</Badge>}
                       </div>
                       <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
-                        {m.detail || (m.methodType === 'QRIS' ? (m.qrisUrl ? 'Gambar QRIS terunggah' : 'Gambar QRIS belum diunggah') : 'Detail belum diisi')}
+                        {m.detail || (m.methodType === 'QRIS' ? (m.qrisImageKey ? 'Gambar QRIS terunggah' : 'Gambar QRIS belum diunggah') : 'Detail belum diisi')}
                         {m.accountName ? ` · a.n. ${m.accountName}` : ''}
                       </p>
                       {m.usageCount > 0 && (

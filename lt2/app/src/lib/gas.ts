@@ -473,3 +473,20 @@ export const gasDeleteMaster = async (fileName: string): Promise<{ message: stri
     { fileName },
     { withSession: true, timeoutMs: GAS_UPLOAD_TIMEOUT_MS },
   )
+
+/**
+ * Unggah gambar QRIS metode bayar (uploadQrisImage — Owner saja, butuh
+ * sesi). Backend memvalidasi PNG/JPG/WEBP asli maks 2 MB lalu commit ke
+ * `lt2/app/public/qris/`; URL Pages yang dikembalikan disimpan sebagai
+ * `qrisImageKey` supaya peserta di perangkat mana pun melihat gambarnya
+ * (sesudah deploy Pages ~2 menit).
+ */
+export const gasUploadQrisImage = async (
+  fileName: string,
+  base64: string,
+): Promise<{ file: string; pagesUrl: string; status: string }> =>
+  gas<{ file: string; pagesUrl: string; status: string }>(
+    'uploadQrisImage',
+    { fileName, base64 },
+    { withSession: true, timeoutMs: GAS_UPLOAD_TIMEOUT_MS },
+  )

@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, Chev
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Lightbox, Modal, SectionTitle, useToast } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { resolveArtwork } from '../../lib/assetStore'
+import { qrisImageSrc } from '../../lib/assetStore'
 import { handleImgError } from './imgFallback'
 import { catalogPackageCode } from '../../lib/gasMap'
 import { packageIconFor } from '../../lib/packageIcons'
@@ -407,9 +407,26 @@ export function Daftar() {
 
   useEffect(() => {
     let alive = true
-    void resolveArtwork(event?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
+    void qrisImageSrc(event?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
     return () => { alive = false }
   }, [event?.qrisImageKey])
+
+  // Gambar QRIS tiap metode Owner: qrisImageKey bentuk baru adalah URL
+  // Pages (tampil di semua perangkat); kunci artwork lama cadangan lokal.
+  const [methodQris, setMethodQris] = useState<Record<number, string>>({})
+  const methodQrisKeys = ownerMethods.filter((m) => m.methodType === 'QRIS' && m.qrisImageKey).map((m) => `${m.id}:${m.qrisImageKey}`).join('|')
+  useEffect(() => {
+    let alive = true
+    void Promise.all(ownerMethods.filter((m) => m.methodType === 'QRIS' && m.qrisImageKey).map(async (m) => {
+      const url = await qrisImageSrc(m.qrisImageKey)
+      return url ? [m.id, url] as const : null
+    })).then((pairs) => {
+      if (alive) setMethodQris(Object.fromEntries(pairs.filter(Boolean) as [number, string][]))
+    })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [methodQrisKeys])
+  const selectedQrisUrl = selectedMethod?.methodType === 'QRIS' ? methodQris[selectedMethod.id] : undefined
 
   useEffect(() => {
     if (selectedMethod && selectedMethod.id !== paymentMethodId) setPaymentMethodId(selectedMethod.id)
@@ -1099,8 +1116,8 @@ export function Daftar() {
                             onClick={() => { setPaymentMethodId(m.id); clearError('paymentMethod') }}
                             className={`app-press flex w-full items-center gap-2.5 rounded-lg border-2 px-2.5 py-2 text-left transition-colors duration-200 ${active ? 'border-brand-700 bg-brand-50 shadow-[0_6px_16px_-10px_rgba(94,20,46,0.5)]' : 'border-[var(--line)] hover:border-brand-200'}`}
                           >
-                            {m.methodType === 'QRIS' && m.qrisUrl
-                              ? <img src={m.qrisUrl} alt={`QRIS ${m.label}`} onError={handleImgError} className="h-9 w-9 shrink-0 rounded-md border border-slate-200 bg-white object-contain" />
+                            {m.methodType === 'QRIS' && methodQris[m.id]
+                              ? <img src={methodQris[m.id]} alt={`QRIS ${m.label}`} onError={handleImgError} className="h-9 w-9 shrink-0 rounded-md border border-slate-200 bg-white object-contain" />
                               : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-700"><Icon size={15} /></span>}
                             <span className="min-w-0 flex-1">
                               <span className="block break-words text-xs font-bold leading-snug text-slate-800">{m.label}</span>
@@ -1118,18 +1135,18 @@ export function Daftar() {
                     {errors.paymentMethod && <p className="mt-1.5 text-[11px] font-medium text-rose-600" role="alert">{errors.paymentMethod}</p>}
                     {selectedMethod?.methodType === 'QRIS' && (
                       <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-slate-50 p-2">
-                        {selectedMethod.qrisUrl
-                          ? <img src={selectedMethod.qrisUrl} alt={`QRIS ${selectedMethod.label}`} onError={handleImgError} className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
+                        {selectedQrisUrl
+                          ? <img src={selectedQrisUrl} alt={`QRIS ${selectedMethod.label}`} onError={handleImgError} className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
                           : <span className="flex h-14 w-14 items-center justify-center rounded-lg border-2 border-dashed border-brand-300 text-brand-400"><QrCode size={22} /></span>}
                         <div className="min-w-0 flex-1">
-                          <p className="break-words text-[11px] font-semibold text-slate-800">{selectedMethod.qrisUrl ? `${selectedMethod.label} siap dipakai` : selectedMethod.label}</p>
+                          <p className="break-words text-[11px] font-semibold text-slate-800">{selectedQrisUrl ? `${selectedMethod.label} siap dipakai` : selectedMethod.label}</p>
                           <p className="break-words text-[11px] leading-relaxed text-slate-500">
-                            {selectedMethod.qrisUrl
+                            {selectedQrisUrl
                               ? 'Scan QRIS ini lalu simpan bukti transaksi untuk diunggah di bawah'
                               : 'Gambar QRIS belum diunggah panitia — bayar sesuai keterangan metode atau hubungi admin'}
                           </p>
                         </div>
-                        {selectedMethod.qrisUrl && <Button size="sm" variant="ghost" onClick={() => setQrisOpen(true)}>Lihat</Button>}
+                        {selectedQrisUrl && <Button size="sm" variant="ghost" onClick={() => setQrisOpen(true)}>Lihat</Button>}
                       </div>
                     )}
                     {selectedMethod && selectedMethod.methodType !== 'QRIS' && (selectedMethod.detail || selectedMethod.accountName) && (
@@ -1295,9 +1312,9 @@ export function Daftar() {
 
       <Modal open={qrisOpen} onClose={() => setQrisOpen(false)} title="QRIS Panitia">
         <div className="text-center">
-          {selectedMethod?.methodType === 'QRIS' && selectedMethod.qrisUrl ? (
+          {selectedMethod?.methodType === 'QRIS' && selectedQrisUrl ? (
             <>
-              <img src={selectedMethod.qrisUrl} alt={`QRIS ${selectedMethod.label}`} onError={handleImgError} className="mx-auto max-h-80 rounded-xl border border-slate-200" />
+              <img src={selectedQrisUrl} alt={`QRIS ${selectedMethod.label}`} onError={handleImgError} className="mx-auto max-h-80 rounded-xl border border-slate-200" />
               <p className="mt-3 break-words text-xs font-semibold text-slate-800">{selectedMethod.label}</p>
               <p className="mt-0.5 break-words text-xs text-slate-600">
                 {selectedMethod.detail ?? 'Scan QRIS ini dengan aplikasi pembayaran apa pun.'}

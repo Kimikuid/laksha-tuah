@@ -4774,6 +4774,23 @@ test('metode bayar: terpakai dan aktif-terakhir dilindungi', () => {
   assert.equal(call(() => store.setPaymentMethodActive(String(remaining[2].id), false)).ok, false)
 })
 
+test('metode bayar default: event baru menyalin QRIS+DANA+BNI aktif dari event OPEN, nomor 0 di depan utuh', async () => {
+  reset2()
+  act(() => store.login('OWNER'))
+  const open = store.state.events.find((e) => e.status === 'OPEN')!
+  await act(async () => { await store.createPaymentMethod({ eventId: open.id, methodType: 'QRIS', label: 'QRIS Laksha Tuah', detail: '', accountName: 'Laksha Tuah', qrisKey: 'https://kimikuid.github.io/laksha-tuah/qris/qris-uji.png', isActive: true }) })
+  await act(async () => { await store.createPaymentMethod({ eventId: open.id, methodType: 'EWALLET', label: 'DANA', detail: '0895324577770', accountName: 'Laksha Tuah', qrisKey: null, isActive: true }) })
+  await act(async () => { await store.createPaymentMethod({ eventId: open.id, methodType: 'TRANSFER', label: 'BNI', detail: '2145523986', accountName: 'Laksha Tuah', qrisKey: null, isActive: true }) })
+  await act(async () => { await store.createPaymentMethod({ eventId: open.id, methodType: 'TRANSFER', label: 'Bank Nonaktif', detail: '999', accountName: '', qrisKey: null, isActive: false }) })
+  act(() => store.createEvent(9, 'Bebas'))
+  const created = store.state.events.find((e) => e.eventNumber === 9)!
+  const copied = store.state.paymentMethods.filter((m) => m.eventId === created.id)
+  assert.deepEqual(copied.map((m) => m.label), ['QRIS Laksha Tuah', 'DANA', 'BNI'])
+  assert.equal(copied.find((m) => m.label === 'DANA')?.detail, '0895324577770')
+  assert.equal(copied.find((m) => m.methodType === 'QRIS')?.qrisImageKey, 'https://kimikuid.github.io/laksha-tuah/qris/qris-uji.png')
+  assert.ok(copied.every((m) => m.isActive && m.usageCount === 0))
+})
+
 test('submitWinnerAddress: WA harus cocok eksak, validasi field, terkunci setelah COMPLETED', () => {
   reset2()
   const winner = store.state.winners.find((w) => w.awardTitle === 'Juara Umum')!
@@ -7569,7 +7586,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v60'), 'CACHE sw.js belum naik ke v60')
+  assert.ok(sw.includes('laksha-tuah-v61'), 'CACHE sw.js belum naik ke v61')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10136,7 +10153,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v60'), 'CACHE sw.js belum naik ke v60')
+  assert.ok(sw.includes('laksha-tuah-v61'), 'CACHE sw.js belum naik ke v61')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
