@@ -8,7 +8,8 @@ import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTit
 import { useToast } from '../../components/ui'
 import { buildFinance, effectiveCostItemTotal, financeByEvent, packageOf, paymentMethodLabelOf } from '../../lib/finance'
 import { enabledCategoriesOf, formatDate, formatGrams, prizeGiftLabel, prizeSlotCount, rupiah } from '../../lib/utils'
-import { COST_QTY_BASIS_META, COST_QTY_BASIS_ORDER, automaticCostQty, costNeedsOwnerCheck, costQtySourceLabel, deriveCostQtyBasis, effectiveCostQty, effectiveCostRowTotal } from '../../lib/costBasis'
+import { automaticCostQty, costNeedsOwnerCheck, deriveCostQtyBasis, effectiveCostQty, effectiveCostRowTotal } from '../../lib/costBasis'
+import { KATALOG_KIND_META, katalogGroups } from '../../lib/katalogHadiah'
 import type { CostCategory, CostItem, CostQtyBasis, CostStatus, CostUnitBasis } from '../../types'
 
 export const COST_CATEGORIES: { id: CostCategory; label: string }[] = [
@@ -160,9 +161,9 @@ export function Keuangan() {
       packageBuyers: azBuyersOf(c),
     }
   }
-  const costGroups = COST_QTY_BASIS_ORDER
-    .map((basis) => ({ basis, items: costScope.filter((c) => basisOf(c) === basis) }))
-    .filter((g) => g.items.length > 0)
+  // Katalog hadiah datar per JENIS (Piala / Golden Ticket & Voucher /
+  // Piagam / Lainnya) — bukan basis jumlah (protes Owner 2026-12-14).
+  const costGroups = katalogGroups(costScope)
   const costFormGrams = Number(costForm.gramsPerUnit.replace(',', '.')) || 0
   const costFormTotal = costForm.unitBasis === 'PER_GRAM'
     ? Math.round((Number(costForm.quantity) || 0) * costFormGrams * (Number(costForm.unitCost) || 0))
@@ -237,7 +238,13 @@ export function Keuangan() {
     // Per peserta tanpa timpaan: quantity tersimpan penanda 1 (jumlah
     // sebenarnya pembeli paket); total tersimpan = 1 x harga satuan
     // supaya total tab/laba tidak berubah hanya karena membuka form.
-    const azMarker = costForm.qtyBasis === 'PER_PESERTA' && !costForm.qtyManual
+    // Basis jumlah internal diturunkan dari jenis + predikat pemakai;
+    // Owner tidak lagi memilihnya (katalog hadiah datar).
+    const derivedBasis = deriveCostQtyBasis(
+      { category: costForm.category, prizeId: costForm.prizeId ? Number(costForm.prizeId) : undefined, qtyBasis: undefined },
+      formPrize,
+    )
+    const azMarker = derivedBasis === 'PER_PESERTA' && !costForm.qtyManual
     const formQty = Math.max(0, Math.floor(Number(costForm.quantity) || 0))
     const formUnit = Math.max(0, Math.floor(Number(costForm.unitCost) || 0))
     const item: CostItem = {
@@ -246,8 +253,8 @@ export function Keuangan() {
       name: costForm.name.trim(),
       category: costForm.category,
       prizeId: costForm.prizeId ? Number(costForm.prizeId) : undefined,
-      qtyBasis: costForm.qtyBasis,
-      qtyManual: costForm.qtyManual || undefined,
+      qtyBasis: derivedBasis,
+      qtyManual: (costForm.qtyManual && derivedBasis !== 'RENCANA') || undefined,
       quantity: azMarker ? 1 : formQty,
       unitCost: formUnit,
       unitBasis: costForm.unitBasis,
@@ -287,7 +294,7 @@ export function Keuangan() {
         { id: 'laba', label: 'Laba Rugi', icon: Scale, hint: 'Income statement' },
         { id: 'impas', label: 'Impas', icon: Landmark, hint: 'BEP & margin paket' },
         { id: 'kas', label: 'Arus Kas', icon: Wallet, hint: 'Uang masuk harian' },
-        { id: 'biaya', label: 'Biaya', icon: Receipt, badge: costScope.length ? String(costScope.length) : undefined, hint: 'Buku biaya modal' },
+        { id: 'biaya', label: 'Biaya', icon: Receipt, badge: costScope.length ? String(costScope.length) : undefined, hint: 'Katalog hadiah' },
         { id: 'transaksi', label: 'Transaksi', icon: ListOrdered, badge: transactions.length ? String(transactions.length) : undefined, hint: 'Semua pembayaran' },
       ]} />
       <div className="rounded-2xl border border-[var(--line)] bg-white px-4 py-3.5">
@@ -314,24 +321,25 @@ export function Keuangan() {
       <div className={tab === 'biaya' ? '' : 'hidden'}>
       <Card>
         <SectionTitle
-          title="Buku Modal — Harga Satuan"
-          subtitle="Satu baris = satu jenis barang, harga per biji. Jumlahnya ditentukan per event: otomatis dari slot pemenang/peserta, atau kamu atur sendiri untuk event ini — mengubah jumlah tidak mengubah harga satuan dan tidak memengaruhi event lain."
-          action={<span data-fokus="tambah-biaya"><Button size="sm" onClick={openCostCreate}><Plus size={14} /> Tambah Biaya</Button></span>}
+          title="Buku Modal — Katalog Hadiah"
+          subtitle="Seluruh katalog hadiah dengan harga modalnya: varian piala, Golden Ticket, voucher, piagam, dan hadiah lain. Satu baris = satu jenis hadiah + harga modal per biji. Hadiah event ini — predikat mana pakai piala yang mana, uang tunainya berapa — kamu tentukan di menu Hadiah."
+          action={<span data-fokus="tambah-biaya"><Button size="sm" onClick={openCostCreate}><Plus size={14} /> Tambah ke Katalog</Button></span>}
         />
         {!eventId && <p className="-mt-1 mb-2 text-[11px] text-slate-400">Menampilkan semua event. Item baru ditambahkan ke event yang sedang dibuka/aktif — pilih event di atas untuk mempersempit.</p>}
         {costScope.length === 0 ? (
-          <p className="py-4 text-center text-sm text-slate-500">Belum ada item biaya pada cakupan ini.</p>
+          <p className="py-4 text-center text-sm text-slate-500">Katalog hadiah masih kosong pada cakupan ini.</p>
         ) : (
           <div className="space-y-4">
-            {costGroups.map(({ basis, items }) => (
-              <section key={basis} aria-label={`Kelompok biaya ${COST_QTY_BASIS_META[basis].label}`}>
+            {costGroups.map(({ kind, items }) => (
+              <section key={kind} aria-label={`Katalog ${KATALOG_KIND_META[kind].label}`}>
                 <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2">
-                  <h3 className="text-[13px] font-extrabold text-brand-800">{COST_QTY_BASIS_META[basis].label}</h3>
-                  <span className="text-[11px] text-slate-400">{items.length} item</span>
+                  <h3 className="text-[13px] font-extrabold text-brand-800">{KATALOG_KIND_META[kind].label}</h3>
+                  <span className="text-[11px] text-slate-400">{items.length} varian</span>
                 </div>
-                <p className="mb-2 text-[11px] leading-relaxed text-slate-500">{COST_QTY_BASIS_META[basis].desc}</p>
+                <p className="mb-2 text-[11px] leading-relaxed text-slate-500">{KATALOG_KIND_META[kind].desc}</p>
                 <div className="space-y-2">
                   {items.map((c) => {
+                    const basis = basisOf(c)
                     const ctx = qtyCtxOf(c)
                     const qty = effectiveCostQty(basis, c, ctx)
                     const rowTotal = effectiveCostRowTotal(basis, c, ctx)
@@ -351,24 +359,24 @@ export function Keuangan() {
                               {costNeedsOwnerCheck(c) && <Badge tone="red">Perlu dicek Owner</Badge>}
                             </div>
                             <p className="mt-1 text-sm text-slate-700">
-                              Harga satuan <strong className="font-display text-base font-extrabold text-brand-700">{rupiah(c.unitCost)}</strong>
-                              <span className="text-xs text-slate-500"> {c.unitBasis === 'PER_GRAM' ? 'per gram' : COST_QTY_BASIS_META[basis].unitLabel}</span>
-                              {c.unitCost === 0 && <span className="text-xs text-amber-700"> · harga satuan belum diisi Owner</span>}
+                              Harga modal <strong className="font-display text-base font-extrabold text-brand-700">{rupiah(c.unitCost)}</strong>
+                              <span className="text-xs text-slate-500"> {c.unitBasis === 'PER_GRAM' ? 'per gram' : 'per biji'}</span>
+                              {c.unitCost === 0 && <span className="text-xs text-amber-700"> · harga modal belum diisi Owner</span>}
                             </p>
                             <p className="mt-0.5 text-xs text-slate-500">
                               {c.unitBasis === 'PER_GRAM'
                                 ? <>{qty} keping × {formatGrams(c.gramsPerUnit ?? 0)} gram × {rupiah(c.unitCost)}/gram = <strong className="text-slate-800">{rupiah(rowTotal)}</strong></>
                                 : <>{qty} × {rupiah(c.unitCost)} = <strong className="text-slate-800">{rupiah(rowTotal)}</strong></>}
-                              <span className="text-slate-400"> · jumlah {costQtySourceLabel(basis, ctx, c.qtyManual)}</span>
+                              <span className="text-slate-400"> · dipakai di event ini</span>
                             </p>
-                            {basis === 'PER_PESERTA' && c.qtyManual && (
-                              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Jumlah ini rencana pesan untuk event ini; laba tetap dihitung per peserta paket yang benar-benar masuk.</p>
+                            {basis === 'PER_PESERTA' && (
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Jumlahnya mengikuti peserta paket Anti Zonk yang masuk.</p>
                             )}
                             {costNeedsOwnerCheck(c) && (
                               <p className="mt-0.5 text-[11px] leading-relaxed text-rose-600">Item ini belum jelas klasifikasinya — cek apakah memang biaya barang, atau hadiah tunai yang sudah dihitung di menu Hadiah. Tidak dihapus otomatis.</p>
                             )}
                             {(c.category === 'VOUCHER' || c.category === 'GOLDEN_TICKET') && (
-                              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Harga satuan = nilai {c.category === 'VOUCHER' ? 'potongan' : 'hadiah'} per klaim; jumlahnya kamu tentukan per event (mis. 20 atau 40).</p>
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Harga modal = nilai {c.category === 'VOUCHER' ? 'potongan' : 'hadiah'} per klaim; berapa biji untuk event ini diatur di menu Hadiah (mis. 20 atau 40).</p>
                             )}
                             {c.notes && <p className="mt-0.5 break-words text-[11px] leading-relaxed text-slate-400">{c.notes}</p>}
                             {c.purchaseUrl && (
@@ -378,8 +386,8 @@ export function Keuangan() {
                             )}
                           </div>
                           <div className="flex shrink-0 gap-1.5">
-                            <Button size="sm" variant="ghost" onClick={() => openCostEdit(c)} aria-label={`Edit biaya ${c.name}`}><Pencil size={13} /> Edit</Button>
-                            <Button size="sm" variant="ghost" onClick={() => setCostDelete(c)} aria-label={`Hapus biaya ${c.name}`} className="text-rose-600 hover:text-rose-700"><Trash2 size={13} /></Button>
+                            <Button size="sm" variant="ghost" onClick={() => openCostEdit(c)} aria-label={`Edit katalog ${c.name}`}><Pencil size={13} /> Edit</Button>
+                            <Button size="sm" variant="ghost" onClick={() => setCostDelete(c)} aria-label={`Hapus katalog ${c.name}`} className="text-rose-600 hover:text-rose-700"><Trash2 size={13} /></Button>
                           </div>
                         </div>
                       </div>
@@ -559,38 +567,35 @@ export function Keuangan() {
       </Card>
 
       </div>
-      <Modal open={costFormOpen} onClose={() => { setCostFormOpen(false); setCostEditing(null) }} title={costEditing ? 'Edit Item Biaya' : 'Tambah Item Biaya'}>
+      <Modal open={costFormOpen} onClose={() => { setCostFormOpen(false); setCostEditing(null) }} title={costEditing ? 'Edit Katalog Hadiah' : 'Tambah ke Katalog Hadiah'}>
         <div className="space-y-3">
-          <Input label="Nama item *" value={costForm.name} onChange={(e) => setCostForm((f) => ({ ...f, name: e.target.value }))} placeholder="Contoh: Piala Best of the Best (4 Kaki)" />
-          <Select label="Tertaut ke hadiah (opsional)" value={costForm.prizeId} onChange={(e) => pickFormPrize(e.target.value)}>
-            <option value="">Tanpa tautan — biaya mandiri (mis. operasional)</option>
+          <Input label="Nama hadiah / varian *" value={costForm.name} onChange={(e) => setCostForm((f) => ({ ...f, name: e.target.value }))} placeholder="Contoh: Piala 4 Kaki, Piala Marmer, Golden Ticket" />
+          <Select label="Dipakai untuk predikat (opsional)" value={costForm.prizeId} onChange={(e) => pickFormPrize(e.target.value)}>
+            <option value="">Belum dipakai predikat mana pun</option>
             {formPrizes.map((p) => (
               <option key={p.id} value={p.id}>{p.title}{(p.trophyText?.trim() || prizeGiftLabel(p)) ? ` — ${p.trophyText?.trim() || prizeGiftLabel(p)}` : ''}{p.cashAmount > 0 ? ` · tunai ${rupiah(p.cashAmount)}` : ''}</option>
             ))}
           </Select>
           {formPrize && (
             <p className="rounded-lg bg-brand-50 px-3 py-2 text-[11px] leading-relaxed text-brand-900">
-              Item ini tertaut ke hadiah <strong>"{formPrize.title}"</strong> — totalnya tampil di kartu hadiah itu di Daftar Hadiah dan terhitung satu kali di untung/rugi.
+              Hadiah ini dipakai untuk predikat <strong>"{formPrize.title}"</strong> — modalnya tampil di kartu predikat itu di menu Hadiah dan terhitung satu kali di untung/rugi.
               {formPrize.prizeType === 'EMAS' && ' Karena hadiahnya emas, biayanya dihitung per gram.'}
               {formPrize.prizeType === 'MEDALI' && ' Harga modal medali diisi per keping.'}
             </p>
           )}
           <div className="grid grid-cols-2 gap-2">
-            <Select label="Kategori" value={costForm.category} onChange={(e) => setCostForm((f) => ({ ...f, category: e.target.value as CostCategory }))}>
+            <Select label="Jenis hadiah" value={costForm.category} onChange={(e) => setCostForm((f) => ({ ...f, category: e.target.value as CostCategory }))}>
               {COST_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </Select>
             <Select label="Status" value={costForm.status} onChange={(e) => setCostForm((f) => ({ ...f, status: e.target.value as CostStatus }))}>
               {COST_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
             </Select>
           </div>
-          <Select label="Jumlahnya dari mana?" value={costForm.qtyBasis} onChange={(e) => setCostForm((f) => ({ ...f, qtyBasis: e.target.value as CostQtyBasis, qtyManual: false }))}>
-            {COST_QTY_BASIS_ORDER.map((b) => <option key={b} value={b}>{COST_QTY_BASIS_META[b].label} — {COST_QTY_BASIS_META[b].desc}</option>)}
-          </Select>
           <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600">
-            Buku modal hanya menyimpan <strong>harga satuan</strong>. Jumlah di bawah adalah jumlah <strong>untuk event ini saja</strong> — mengubahnya tidak mengubah harga satuan dan tidak memengaruhi event lain.
-            {costForm.qtyBasis !== 'RENCANA' && (costForm.qtyManual
-              ? <> Jumlah ini sedang kamu atur sendiri untuk event ini. <button type="button" className="font-bold text-brand-700 underline" onClick={() => setCostForm((f) => ({ ...f, qtyManual: false, quantity: costEditing ? String(automaticCostQty(f.qtyBasis, costEditing, qtyCtxOf(costEditing))) : f.quantity }))}>Kembali ke jumlah otomatis</button></>
-              : <> Jumlah mengikuti hitungan otomatis; ubah angkanya bila event ini butuh jumlah lain.</>)}
+            Katalog hanya menyimpan <strong>harga modal per biji</strong>. Jumlah di bawah adalah jumlah <strong>di event ini</strong> — untuk piala predikat mengikuti slot kategori, untuk Anti Zonk mengikuti peserta paketnya; ubah angkanya bila event ini butuh jumlah lain.
+            {costForm.qtyBasis !== 'RENCANA' && costForm.qtyManual && (
+              <> Jumlah ini sedang kamu atur sendiri untuk event ini. <button type="button" className="font-bold text-brand-700 underline" onClick={() => setCostForm((f) => ({ ...f, qtyManual: false, quantity: costEditing ? String(automaticCostQty(f.qtyBasis, costEditing, qtyCtxOf(costEditing))) : f.quantity }))}>Kembali ke jumlah otomatis</button></>
+            )}
           </p>
           {(costForm.category === 'VOUCHER' || costForm.category === 'GOLDEN_TICKET') && (
             <p className="rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200">
@@ -605,7 +610,7 @@ export function Keuangan() {
           {costForm.unitBasis === 'PER_GRAM' ? (
             <>
               <div className="grid grid-cols-3 gap-2">
-                <Input label="Jumlah untuk event ini" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value, qtyManual: f.qtyBasis === 'RENCANA' ? f.qtyManual : true }))} />
+                <Input label="Jumlah di event ini" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value, qtyManual: f.qtyBasis === 'RENCANA' ? f.qtyManual : true }))} />
                 <Input label="Gram per keping" type="number" min={0} step="0.1" value={costForm.gramsPerUnit} onChange={(e) => setCostForm((f) => ({ ...f, gramsPerUnit: e.target.value }))} />
                 <Input label={unitCostLabel(costForm.category, 'PER_GRAM')} type="number" min={0} value={costForm.unitCost} onChange={(e) => setCostForm((f) => ({ ...f, unitCost: e.target.value }))} />
               </div>
@@ -616,7 +621,7 @@ export function Keuangan() {
           ) : (
             <>
               <div className="grid grid-cols-2 gap-2">
-                <Input label="Jumlah untuk event ini" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value, qtyManual: f.qtyBasis === 'RENCANA' ? f.qtyManual : true }))} />
+                <Input label="Jumlah di event ini" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value, qtyManual: f.qtyBasis === 'RENCANA' ? f.qtyManual : true }))} />
                 <Input label={unitCostLabel(costForm.category)} type="number" min={0} value={costForm.unitCost} onChange={(e) => setCostForm((f) => ({ ...f, unitCost: e.target.value }))} />
               </div>
               <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
@@ -631,7 +636,7 @@ export function Keuangan() {
           </label>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" onClick={() => { setCostFormOpen(false); setCostEditing(null) }}>Batal</Button>
-            <Button onClick={saveCost} disabled={costSaving}>{costSaving ? 'Menyimpan…' : costEditing ? 'Simpan Perubahan' : 'Tambah Biaya'}</Button>
+            <Button onClick={saveCost} disabled={costSaving}>{costSaving ? 'Menyimpan…' : costEditing ? 'Simpan Perubahan' : 'Tambah ke Katalog'}</Button>
           </div>
         </div>
       </Modal>
@@ -639,8 +644,8 @@ export function Keuangan() {
       <ConfirmDialog
         open={!!costDelete}
         onClose={() => setCostDelete(null)}
-        title="Hapus item biaya?"
-        message={costDelete ? `Item "${costDelete.name}" (${rupiah(effectiveCostItemTotal(state, costDelete))}) akan dihapus dari buku biaya. Ringkasan untung/rugi ikut berubah.` : ''}
+        title="Hapus dari katalog?"
+        message={costDelete ? `Item "${costDelete.name}" (${rupiah(effectiveCostItemTotal(state, costDelete))}) akan dihapus dari katalog hadiah. Ringkasan untung/rugi ikut berubah.` : ''}
         confirmLabel="Ya, hapus"
         danger
         onConfirm={confirmDeleteCost}

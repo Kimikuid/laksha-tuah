@@ -30,7 +30,7 @@ export interface SetupStepMeta {
 export const SETUP_STEPS: SetupStepMeta[] = [
   { id: 'akun', title: 'Akun & keamanan', desc: 'Kode pemulihan Owner, kata sandi staf, dan Owner cadangan.', to: '/owner/akun', tab: 'keamanan' },
   { id: 'pembayaran', title: 'Pembayaran', desc: 'Metode bayar asli (QRIS / transfer / e-wallet) dan instruksi pembayaran.', to: '/owner/pembayaran' },
-  { id: 'biaya', title: 'Harga satuan buku modal', desc: 'Harga satuan per biji tiap hadiah & operasional supaya laba benar — jumlahnya ditentukan per event.', to: '/owner/keuangan', tab: 'biaya' },
+  { id: 'biaya', title: 'Katalog hadiah buku modal', desc: 'Seluruh katalog hadiah dengan harga modal per biji — varian piala, Golden Ticket, voucher, piagam — supaya laba benar. Hadiah event dipilih dari katalog ini di menu Hadiah.', to: '/owner/keuangan', tab: 'biaya' },
   { id: 'event', title: 'Event & paket', desc: 'Cek preset default (paket, hadiah, FAQ, template) lalu tema & tanggal event.', to: '/owner/event' },
   { id: 'desain', title: 'Desain per event', desc: 'Tiap event punya desain Frame Peserta yang berbeda.', to: '/owner/template' },
   { id: 'beranda', title: 'Beranda & konten', desc: 'Hero, Cara Ikut, dan FAQ yang tampil ke publik.', to: '/owner/konten', tab: 'faq' },
@@ -235,12 +235,12 @@ export const computeSetupStatus = (
   const zeroCost = costItems.filter((c) => !(c.unitCost > 0))
   const biayaMissing: string[] = []
   if (costItems.length === 0) biayaMissing.push('Belum ada item biaya untuk event ini')
-  if (zeroCost.length > 0) biayaMissing.push(`${zeroCost.length} harga satuan masih Rp 0: ${zeroCost.slice(0, 3).map((c) => c.name).join(', ')}${zeroCost.length > 3 ? '…' : ''}`)
+  if (zeroCost.length > 0) biayaMissing.push(`${zeroCost.length} harga modal katalog masih Rp 0: ${zeroCost.slice(0, 3).map((c) => c.name).join(', ')}${zeroCost.length > 3 ? '…' : ''}`)
   const biayaTasks: SetupTask[] = costItems.length === 0
     ? [{ id: 'biaya-kosong', label: 'Belum ada item biaya untuk event ini', ke: wizardTaskUrl('/owner/keuangan', 'biaya', { tab: 'biaya', fokus: 'tambah-biaya', aksi: 'tambah-biaya' }), tujuanLabel: 'Ke Keuangan · tab Biaya' }]
-    : zeroCost.map((c) => ({ id: `biaya-${c.id}`, label: `Harga satuan masih Rp 0: ${c.name}`, ke: wizardTaskUrl('/owner/keuangan', 'biaya', { tab: 'biaya', fokus: `biaya-${c.id}`, aksi: `edit-biaya-${c.id}` }), tujuanLabel: 'Ke Keuangan · tab Biaya' }))
+    : zeroCost.map((c) => ({ id: `biaya-${c.id}`, label: `Harga modal katalog masih Rp 0: ${c.name}`, ke: wizardTaskUrl('/owner/keuangan', 'biaya', { tab: 'biaya', fokus: `biaya-${c.id}`, aksi: `edit-biaya-${c.id}` }), tujuanLabel: 'Ke Keuangan · tab Biaya' }))
   const biayaDetail: string[] = costItems.length > 0
-    ? [`${costItems.length} harga satuan · ${zeroCost.length} belum diisi`]
+    ? [`${costItems.length} hadiah di katalog · ${zeroCost.length} belum diisi`]
     : []
 
   // --- 4. Event & paket ----------------------------------------------------

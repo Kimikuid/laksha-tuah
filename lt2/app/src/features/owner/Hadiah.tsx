@@ -4,6 +4,7 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
 import { PRIZE_TYPES, categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, formatGrams, prizeCashBreakdown, prizeGiftLabel, prizeSlotCount, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import type { CostItem, Prize, PrizeType } from '../../types'
+import { katalogPiala, katalogVariantName } from '../../lib/katalogHadiah'
 
 const TROPHY_CHIPS = ['Piala 1 Kaki', 'Piala 2 Kaki', 'Piala 4 Kaki', 'Piala Marmer']
 
@@ -23,12 +24,16 @@ interface PrizeForm {
   awardGroup: Prize['awardGroup']
   sortOrder: number
   createCostItem: boolean
+  /** Id baris katalog piala yang dipilih untuk predikat ini ('' = tanpa piala katalog). */
+  katalogPialaId: string
+  goldenTicketQty: string
+  voucherQty: string
 }
 
 const emptyForm = (sortOrder: number): PrizeForm => ({
   title: '', cashAmount: 0, prizeType: 'PIALA', trophyText: '', typeDetail: '', goldGrams: '',
   certificate: 'E_PIAGAM', categoryScope: 'ALL', awardGroup: 'MAIN_CATEGORY', sortOrder,
-  createCostItem: true,
+  createCostItem: true, katalogPialaId: '', goldenTicketQty: '', voucherQty: '',
 })
 
 export function Hadiah() {
@@ -69,11 +74,20 @@ export function Hadiah() {
     ? Math.round(c.quantity * (c.gramsPerUnit ?? 1) * c.unitCost)
     : c.quantity * c.unitCost
 
+  const katalogPialaEvent = event ? katalogPiala(state.costItems, event.id) : []
+  const katalogItem = (cat: CostItem['category']) => state.costItems.find(
+    (c) => Number(c.eventId) === Number(event?.id) && c.category === cat,
+  )
+
   if (!event) return null
 
   const openCreate = () => {
     setEditing(null)
-    setForm(emptyForm(prizes.length + 1))
+    setForm({
+      ...emptyForm(prizes.length + 1),
+      goldenTicketQty: String(katalogItem('GOLDEN_TICKET')?.quantity ?? ''),
+      voucherQty: String(katalogItem('VOUCHER')?.quantity ?? ''),
+    })
     setFormOpen(true)
   }
 
@@ -91,6 +105,9 @@ export function Hadiah() {
       awardGroup: p.awardGroup,
       sortOrder: p.sortOrder,
       createCostItem: false,
+      katalogPialaId: String(linkedCostsOf(p.id).find((c) => c.category === 'PIALA' || c.category === 'PIALA_ANTI_ZONK')?.id ?? ''),
+      goldenTicketQty: String(katalogItem('GOLDEN_TICKET')?.quantity ?? ''),
+      voucherQty: String(katalogItem('VOUCHER')?.quantity ?? ''),
     })
     setFormOpen(true)
   }
@@ -128,12 +145,29 @@ export function Hadiah() {
     }
     const res = await savePrize(prize)
     if (!res.ok) { setSaving(false); toast(res.message, 'error'); return }
+    // Pilihan katalog: piala varian mana untuk predikat ini. Tautan
+    // lama dilepas, pilihan baru ditautkan; teks piala mengikuti nama
+    // varian katalog. Jumlah Golden Ticket/Voucher event ini disimpan
+    // ke baris katalognya (harga modal per biji tidak berubah).
+    if (form.katalogPialaId) {
+      for (const c of linkedCostsOf(prizeId).filter((x) => (x.category === 'PIALA' || x.category === 'PIALA_ANTI_ZONK') && String(x.id) !== form.katalogPialaId)) {
+        await saveCostItem({ ...c, prizeId: undefined })
+      }
+      await linkPrizeCost(String(prizeId), form.katalogPialaId)
+    }
+    for (const [cat, qtyText] of [['GOLDEN_TICKET', form.goldenTicketQty], ['VOUCHER', form.voucherQty]] as const) {
+      const item = katalogItem(cat)
+      const qty = Math.max(0, Math.floor(Number(qtyText) || 0))
+      if (item && qtyText.trim() !== '' && qty !== item.quantity) {
+        await saveCostItem({ ...item, quantity: qty, qtyManual: true, totalCost: qty * item.unitCost })
+      }
+    }
     // ADAPTASI: checkbox "sekalian buat baris biaya" — live server
     // membuatnya (Rp 0 / RENCANA, per-gram untuk emas); savePrize lt2
     // tidak melakukannya, jadi dibuat di sini lewat saveCostItem +
     // linkPrizeCost dengan konvensi yang sama seperti server live.
     let costFailed = false
-    if (!editing && form.createCostItem && (form.prizeType !== 'UANG_TUNAI' || form.trophyText.trim())) {
+    if (!editing && !form.katalogPialaId && form.createCostItem && (form.prizeType !== 'UANG_TUNAI' || form.trophyText.trim())) {
       const gift = prize.trophyText?.trim() || prizeGiftLabel(prize)
       const costCategory = form.prizeType === 'PIALA' || form.trophyText.trim() ? 'PIALA' as const
         : form.prizeType === 'MEDALI' ? 'MEDALI' as const
@@ -215,7 +249,7 @@ export function Hadiah() {
         />
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <Badge tone="amber">Total hadiah uang tunai: {rupiah(totalCash)}</Badge>
-          <span>Dihitung otomatis dari hadiah utama di daftar ini — <strong className="text-slate-700">per slot pemenang</strong>: hadiah untuk semua kategori ({activeCategoryNames}) dihitung {activeCategories.length}× (satu slot per kategori aktif), hadiah satu kategori 1×. Angka yang sama tampil sebagai total hadiah uang tunai di Beranda. Jenis hadiah tidak harus piala — medali, emas, uang tunai, piagam, atau lainnya. Modal barangnya tercatat di Buku Biaya (Keuangan) lewat item biaya yang tertaut ke tiap hadiah.</span>
+          <span>Dihitung otomatis dari hadiah utama di daftar ini — <strong className="text-slate-700">per slot pemenang</strong>: hadiah untuk semua kategori ({activeCategoryNames}) dihitung {activeCategories.length}× (satu slot per kategori aktif), hadiah satu kategori 1×. Angka yang sama tampil sebagai total hadiah uang tunai di Beranda. Jenis hadiah tidak harus piala — medali, emas, uang tunai, piagam, atau lainnya. Modal barangnya dari katalog hadiah (Keuangan → tab Biaya): tiap predikat memilih varian katalognya di form Edit Hadiah.</span>
         </div>
         {cashBreakdown.length > 0 && (
           <div className="mb-3 flex flex-wrap gap-1.5">
@@ -285,7 +319,7 @@ export function Hadiah() {
                       <div className="mt-2 rounded-xl bg-slate-50 px-3 py-2">
                         {linked.length > 0 ? (
                           <>
-                            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600"><Link2 size={11} /> Biaya tertaut di Buku Biaya</p>
+                            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600"><Link2 size={11} /> Dari katalog hadiah</p>
                             <ul className="mt-1 space-y-0.5">
                               {linked.map((c) => (
                                 <li key={c.id} className="flex items-baseline justify-between gap-2 text-[11px] leading-relaxed text-slate-500">
@@ -295,7 +329,7 @@ export function Hadiah() {
                               ))}
                             </ul>
                             {linked.some((c) => c.unitCost === 0) && (
-                              <p className="mt-1 text-[11px] leading-relaxed text-amber-700">Sudah tertaut, tetapi harga modalnya belum diisi (masih Rp 0) — isi di Owner → Keuangan → tab Biaya agar laba nyata.</p>
+                              <p className="mt-1 text-[11px] leading-relaxed text-amber-700">Sudah tertaut, tetapi harga modalnya belum diisi (masih Rp 0) — isi harga modalnya di katalog (Keuangan → tab Biaya) agar laba nyata.</p>
                             )}
                             <div className="mt-1.5 space-y-0.5 border-t border-slate-200 pt-1.5 text-[11px] leading-relaxed text-slate-500">
                               <p className="flex justify-between gap-2"><span>Modal barang tertaut (total event)</span><strong className="text-slate-800">{rupiah(modalBarang)}</strong></p>
@@ -308,9 +342,9 @@ export function Hadiah() {
                           </>
                         ) : hasPhysicalGift ? (
                           <p className="text-[11px] leading-relaxed text-amber-700">
-                            Belum ada biaya tertaut untuk {gift || 'hadiah fisik ini'}. Modal barang hadiah ini: <strong>{rupiah(0)}</strong>
+                            Belum memilih katalog untuk {gift || 'hadiah fisik ini'}. Modal barang hadiah ini: <strong>{rupiah(0)}</strong>
                             {p.cashAmount > 0 && <> · uang tunai {rupiah(p.cashAmount)} per slot{slots > 1 ? ` × ${slots} slot = ${rupiah(totalTunai)}` : ''} menjadi biaya bila pemenang ditetapkan</>}.
-                            Tautkan item biayanya dari Owner → Keuangan → tab Biaya.
+                            Pilih variannya lewat Edit Hadiah → Piala dari katalog.
                           </p>
                         ) : (
                           <p className="text-[11px] leading-relaxed text-slate-500">
@@ -347,6 +381,22 @@ export function Hadiah() {
           <Select label="Jenis hadiah" value={form.prizeType} onChange={(e) => setForm((f) => ({ ...f, prizeType: e.target.value as PrizeType }))}>
             {PRIZE_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
           </Select>
+
+          {(form.prizeType === 'PIALA' || form.prizeType === 'UANG_TUNAI') && (
+            <Select
+              label="Piala dari katalog"
+              value={form.katalogPialaId}
+              onChange={(e) => {
+                const item = katalogPialaEvent.find((c) => String(c.id) === e.target.value)
+                setForm((f) => ({ ...f, katalogPialaId: e.target.value, trophyText: item ? katalogVariantName(item.name) : f.trophyText }))
+              }}
+            >
+              <option value="">Tanpa piala dari katalog</option>
+              {katalogPialaEvent.map((c) => (
+                <option key={c.id} value={c.id}>{katalogVariantName(c.name)} — modal {rupiah(c.unitCost)}/biji</option>
+              ))}
+            </Select>
+          )}
 
           {(form.prizeType === 'PIALA' || form.prizeType === 'UANG_TUNAI') && (
             <div>
@@ -449,6 +499,20 @@ export function Hadiah() {
               <option value="OPEN">Open</option>
             </Select>
           </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              label="Golden Ticket di event ini (biji)"
+              type="number" min={0} value={form.goldenTicketQty}
+              onChange={(e) => setForm((f) => ({ ...f, goldenTicketQty: e.target.value }))}
+              hint={katalogItem('GOLDEN_TICKET') ? `Modal ${rupiah(katalogItem('GOLDEN_TICKET')!.unitCost)}/biji dari katalog.` : 'Belum ada Golden Ticket di katalog.'}
+            />
+            <Input
+              label="Voucher di event ini (biji)"
+              type="number" min={0} value={form.voucherQty}
+              onChange={(e) => setForm((f) => ({ ...f, voucherQty: e.target.value }))}
+              hint={katalogItem('VOUCHER') ? `Modal ${rupiah(katalogItem('VOUCHER')!.unitCost)}/biji dari katalog.` : 'Belum ada voucher di katalog.'}
+            />
+          </div>
           <Select label="Kelompok hadiah" value={form.awardGroup} onChange={(e) => setForm((f) => ({ ...f, awardGroup: e.target.value as Prize['awardGroup'] }))}>
             <option value="MAIN_CATEGORY">Utama — tampil di tabel hadiah Beranda</option>
             <option value="GIVEAWAY_LUCKY">Giveaway — hadiah undian di luar juara utama</option>
@@ -464,7 +528,7 @@ export function Hadiah() {
               />
               <span className="text-xs leading-relaxed text-slate-600">
                 <strong className="text-slate-800">Sekalian buat baris biaya tertaut di Buku Biaya.</strong>{' '}
-                Barisnya dibuat dengan harga modal Rp 0 dan status Rencana — isi harga modalnya kapan saja di Owner → Keuangan
+                Baris katalognya dibuat dengan harga modal Rp 0 — isi harga modalnya kapan saja di Owner → Keuangan → tab Biaya
                 {form.prizeType === 'EMAS' ? ' (dihitung per gram × berat emas hadiah ini)' : form.prizeType === 'MEDALI' ? ' (harga modal per keping)' : ''}.
               </span>
             </label>
@@ -472,7 +536,7 @@ export function Hadiah() {
 
           {editing && linkedCostsOf(editing.id).length > 0 && (
             <div className="rounded-xl bg-slate-50 px-3 py-2">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600"><Coins size={11} /> Biaya tertaut hadiah ini</p>
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600"><Coins size={11} /> Katalog hadiah ini</p>
               <ul className="mt-1 space-y-0.5">
                 {linkedCostsOf(editing.id).map((c) => (
                   <li key={c.id} className="flex items-baseline justify-between gap-2 text-[11px] leading-relaxed text-slate-500">
@@ -481,7 +545,7 @@ export function Hadiah() {
                   </li>
                 ))}
               </ul>
-              <p className="mt-1 text-[11px] text-slate-400">Ubah tautan & harga modalnya di Owner → Keuangan → Buku Modal — Harga Satuan.</p>
+              <p className="mt-1 text-[11px] text-slate-400">Harga modal per biji diubah di katalog (Owner → Keuangan → tab Biaya); varian yang dipakai diganti di form ini.</p>
             </div>
           )}
 
@@ -508,11 +572,11 @@ export function Hadiah() {
         onConfirm={() => { if (deleteTarget && !deleteBlocked) void confirmDelete() }}
       />
 
-      <Modal open={deleteNeedsChoice} onClose={() => setDeleteTarget(null)} title="Hapus hadiah — ada biaya tertaut">
+      <Modal open={deleteNeedsChoice} onClose={() => setDeleteTarget(null)} title="Hapus hadiah — ada katalog tertaut">
         {deleteTarget && (
           <div className="space-y-3">
             <p className="text-sm leading-relaxed text-slate-600">
-              Hadiah <strong className="text-slate-900">"{deleteTarget.title}"</strong> punya {deleteLinked.length} item biaya tertaut di Buku Biaya:
+              Hadiah <strong className="text-slate-900">"{deleteTarget.title}"</strong> memakai {deleteLinked.length} item katalog hadiah:
             </p>
             <ul className="space-y-1 rounded-xl bg-slate-50 px-3 py-2">
               {deleteLinked.map((c) => (

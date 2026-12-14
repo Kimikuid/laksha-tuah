@@ -1,7 +1,7 @@
 import type ExcelJS from 'exceljs'
 import { formatDate } from './utils'
 import { laporanFileBase, type LaporanKeuanganData } from './laporanKeuangan'
-import { COST_QTY_BASIS_META, deriveCostQtyBasis } from './costBasis'
+import { KATALOG_KIND_META, katalogKindOf } from './katalogHadiah'
 
 /**
  * Workbook Excel (.xlsx) PROFESIONAL + RUMUS HIDUP untuk Laporan Keuangan.
@@ -523,8 +523,8 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
     { width: 5 }, { width: 34 }, { width: 16 }, { width: 24 }, { width: 9 },
     { width: 16 }, { width: 16 }, { width: 13 }, { width: 24 },
   ]
-  kop(biaya, data, 'BUKU MODAL (BIAYA)', 9)
-  const costHeader = ['No', 'Item', 'Kategori', 'Hadiah Tertaut', 'Jumlah (event ini)', 'Harga Satuan', 'Total', 'Status', 'Basis Jumlah']
+  kop(biaya, data, 'BUKU MODAL — KATALOG HADIAH', 9)
+  const costHeader = ['No', 'Hadiah / Varian', 'Jenis', 'Dipakai Untuk', 'Jumlah (event ini)', 'Harga Modal per Biji', 'Total', 'Status', 'Catatan'] 
   biaya.getRow(4).values = costHeader
   styleHeaderRow(biaya, 4, costHeader.length)
   data.costRows.forEach((c, i) => {
@@ -547,14 +547,13 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
     const diff = c.total - baseValue
     formulaCell(row.getCell(7), diff ? `${base}${diff > 0 ? '+' : ''}${diff}` : base, c.total)
     row.getCell(8).value = c.item.status
-    const basisLabel = COST_QTY_BASIS_META[deriveCostQtyBasis(c.item)].label
-      + (c.item.qtyManual ? ' (diatur untuk event ini)' : '')
+    const basisLabel = KATALOG_KIND_META[katalogKindOf(c.item)].label
     row.getCell(9).value = c.excludedFromPL
       ? `${basisLabel} — tidak masuk hitung laba (sudah sebagai biaya kupon)`
       : c.item.unitBasis === 'PER_GRAM'
         ? `${basisLabel} — ${c.item.gramsPerUnit ?? 1} gram/unit`
         : c.item.unitCost === 0
-          ? `${basisLabel} — harga satuan belum diisi`
+          ? `${basisLabel} — harga modal belum diisi`
           : basisLabel
   })
   if (nCost) borderRange(biaya, costFirst, costLast, 1, 9)

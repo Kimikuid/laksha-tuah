@@ -215,13 +215,13 @@ export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): 
     prizeId: linkedPrize ? prizeId(linkedPrize) : undefined, notes,
   })
   return [
-    row(1, 'Piala Best of the Best (4 Kaki)', 'PIALA', slotCount, 'Best of the Best', 'Juara Best of the Best per kategori aktif.', 'PER_PEMENANG'),
-    row(2, 'Piala Juara Umum (2 Kaki)', 'PIALA', slotCount, 'Juara Umum', 'Juara Umum per kategori aktif.', 'PER_PEMENANG'),
-    row(3, 'Piala Best Popular (1 Kaki)', 'PIALA', slotCount, 'Best Popular', 'Best Popular per kategori aktif (like + komentar terbanyak).', 'PER_PEMENANG'),
+    row(1, 'Piala 4 Kaki', 'PIALA', slotCount, 'Best of the Best', 'Juara Best of the Best per kategori aktif.', 'PER_PEMENANG'),
+    row(2, 'Piala 2 Kaki', 'PIALA', slotCount, 'Juara Umum', 'Juara Umum per kategori aktif.', 'PER_PEMENANG'),
+    row(3, 'Piala 1 Kaki', 'PIALA', slotCount, 'Best Popular', 'Best Popular per kategori aktif (like + komentar terbanyak).', 'PER_PEMENANG'),
     row(4, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 1 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.', 'PER_PESERTA'),
     row(5, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 2 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.', 'PER_PESERTA'),
     row(6, 'E-Piagam / Sertifikat', 'SERTIFIKAT', 1, undefined, 'Biaya desain/cetak sertifikat — sesuaikan jumlah dengan kebutuhan event.', 'RENCANA'),
-    row(7, 'Giveaway 3 Piala Marmer', 'PIALA', 3, 'Giveaway 3 Piala Marmer', 'Tepat 3 Piala Marmer untuk 3 Lucky Winners (SOP).', 'RENCANA'),
+    row(7, 'Piala Marmer', 'PIALA', 3, 'Giveaway 3 Piala Marmer', 'Tepat 3 Piala Marmer untuk 3 Lucky Winners (SOP).', 'RENCANA'),
     row(8, 'Voucher Potongan', 'VOUCHER', 20, undefined, 'Nilai potongan per klaim untuk catatan Owner (maksimal 20 klaim). Tidak dihitung sebagai biaya di untung/rugi — pemasukan bersih sudah terpotong diskon kupon.', 'RENCANA'),
     row(9, 'Golden Ticket', 'GOLDEN_TICKET', 20, undefined, 'Nilai hadiah per klaim untuk catatan Owner (maksimal 20 klaim). Tidak dihitung sebagai biaya di untung/rugi — pemasukan bersih sudah terpotong diskon kupon.', 'RENCANA'),
   ]

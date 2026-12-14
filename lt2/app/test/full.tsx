@@ -47,6 +47,7 @@ import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesi
 import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
 import { buildFinance, costItemTotal, effectiveCostItemTotal } from '../src/lib/finance'
 import { costNeedsOwnerCheck, costQtySourceLabel, deriveCostQtyBasis, effectiveCostQty } from '../src/lib/costBasis'
+import { katalogGroups, katalogKindOf, katalogPiala, katalogVariantName } from '../src/lib/katalogHadiah'
 import { buildLaporanCsv, buildLaporanData, laporanFileBase } from '../src/lib/laporanKeuangan'
 import { buildLaporanWorkbook } from '../src/lib/laporanExcel'
 import ExcelJS from 'exceljs'
@@ -4729,7 +4730,7 @@ test('seed data fondasi live: 6 hadiah SOP (Harapan/Favorite tanpa piala), 9 bar
   assert.equal(s.costItems.some((c) => c.name === 'Piala Juara Harapan'), false)
   assert.equal(s.costItems.some((c) => c.name === 'Piala Juara Favorite'), false)
   assert.equal(s.costItems.some((c) => c.name === 'Biaya operasional event'), false)
-  assert.equal(s.costItems.find((c) => c.name === 'Piala Best of the Best (4 Kaki)')?.quantity, 3, 'qty piala = 3 kategori aktif')
+  assert.equal(s.costItems.find((c) => c.name === 'Piala 4 Kaki')?.quantity, 3, 'qty piala = 3 kategori aktif')
   assert.equal(s.costItems.filter((c) => c.category === 'PIALA_ANTI_ZONK').length, 2)
   assert.equal(s.faqItems.length, 5)
   assert.equal(s.faqItems[0].question, 'Bagaimana cara mendaftar?')
@@ -6882,7 +6883,7 @@ test('exportCsv buku biaya berisi baris seed dan mencatat waktu ekspor terakhir'
   assert.equal(store.state.appMeta?.lastExportAt, null)
   const result = call(() => store.exportCsv('costs', 3))
   assert.equal(result.filename, 'buku-biaya-event-3.csv')
-  assert.ok(result.content.includes('Piala Best of the Best'))
+  assert.ok(result.content.includes('Piala 4 Kaki'))
   assert.ok(result.content.includes('Voucher'))
   assert.ok(store.state.appMeta?.lastExportAt, 'lastExportAt harus tercatat setelah ekspor')
 })
@@ -6996,9 +6997,31 @@ test('keuangan: panel P&L dan buku biaya modal tampil', () => {
   const html = renderOwner(Keuangan, '/owner/keuangan')
   // Keuangan bisnis 2026-12-14: KPI + laba rugi akuntansi + titik impas
   // + arus kas; buku biaya modal tetap ada di tab Biaya.
-  for (const marker of ['KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas (Break-Even Point)', 'Arus Kas (Cash Flow)', 'Buku Modal — Harga Satuan', 'Per pemenang', 'Piala Best of the Best', 'Tren Omzet']) {
+  for (const marker of ['KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas (Break-Even Point)', 'Arus Kas (Cash Flow)', 'Buku Modal — Katalog Hadiah', 'Golden Ticket &amp; Voucher', 'Piala 4 Kaki', 'Tren Omzet']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Keuangan`)
   }
+})
+
+test('katalog hadiah: buku modal datar per jenis, bukan basis jumlah', () => {
+  // Keputusan Owner 2026-12-14 21:37: katalog seluruh hadiah + harga
+  // modal; kelompok hanya jenis hadiah.
+  assert.equal(katalogKindOf({ category: 'PIALA' } as never), 'PIALA')
+  assert.equal(katalogKindOf({ category: 'PIALA_ANTI_ZONK' } as never), 'PIALA')
+  assert.equal(katalogKindOf({ category: 'GOLDEN_TICKET' } as never), 'TIKET_VOUCHER')
+  assert.equal(katalogKindOf({ category: 'VOUCHER' } as never), 'TIKET_VOUCHER')
+  assert.equal(katalogKindOf({ category: 'SERTIFIKAT' } as never), 'PIAGAM')
+  assert.equal(katalogVariantName('Piala Best of the Best (4 Kaki)'), 'Piala 4 Kaki')
+  assert.equal(katalogVariantName('Giveaway 3 Piala Marmer'), 'Piala Marmer')
+  assert.equal(katalogVariantName('Piala Anti Zonk 1 Kaki'), 'Piala Anti Zonk 1 Kaki')
+  const s = demoState()
+  const katalogEventId = s.costItems[0].eventId
+  const groups = katalogGroups(s.costItems.filter((c) => c.eventId === katalogEventId))
+  assert.deepEqual(groups.map((g) => g.kind), ['PIALA', 'TIKET_VOUCHER', 'PIAGAM'])
+  assert.equal(groups[0].items.length, 6, 'varian piala katalog preset')
+  assert.ok(katalogPiala(s.costItems, katalogEventId).every((c) => katalogKindOf(c) === 'PIALA'))
+  const html = renderOwner(Keuangan, '/owner/keuangan')
+  assert.ok(!html.includes('Per pemenang'), 'kelompok basis jumlah tidak tampil lagi')
+  assert.ok(!html.includes('Jumlah rencana'), 'kelompok jumlah rencana tidak tampil lagi')
 })
 
 test('laporan: total laporan sama dengan buildFinance (satu definisi)', () => {
@@ -8026,7 +8049,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v77'), 'CACHE sw.js belum naik ke v77')
+  assert.ok(sw.includes('laksha-tuah-v78'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10425,7 +10448,7 @@ test('wizard: normalizeSetupProgress membersihkan masukan liar dari server/local
 test('wizard: halaman Setup merender 7 langkah + tombol aksi', () => {
   const html = renderOwner(Setup, '/owner/setup')
   // renderToString meng-escape '&' menjadi '&amp;' (konvensi file ini, lih. tes Kupon).
-  for (const marker of ['Wizard Setup Owner', 'Akun &amp; keamanan', 'Pembayaran', 'Harga satuan buku modal', 'Event &amp; paket', 'Desain per event', 'Beranda &amp; konten', 'Cek akhir']) {
+  for (const marker of ['Wizard Setup Owner', 'Akun &amp; keamanan', 'Pembayaran', 'Katalog hadiah buku modal', 'Event &amp; paket', 'Desain per event', 'Beranda &amp; konten', 'Cek akhir']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada di halaman Setup`)
   }
 })
@@ -10646,7 +10669,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v77'), 'CACHE sw.js belum naik ke v77')
+  assert.ok(sw.includes('laksha-tuah-v78'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
