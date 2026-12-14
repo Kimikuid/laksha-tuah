@@ -5,7 +5,7 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, SectionTitle, StatCard } from '../../components/ui'
 import { RefreshingPill, StatCardSkeleton } from '../../components/StatSkeleton'
 import { computeSetupStatus, defaultSetupProgress } from '../../lib/setupWizard'
-import { formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
+import { formatDate, isApprovedStatus, rupiah, eventStatusLabel } from '../../lib/utils'
 import { couponViews } from '../../lib/couponView'
 import type { AppState } from '../../types'
 
@@ -216,12 +216,12 @@ export function Dashboard() {
 
       <div className="grid gap-3 md:grid-cols-2">
         <Card>
-          <SectionTitle dense title="Event Berjalan" subtitle={openEvent ? `${openEvent.title} · ${openEvent.theme}` : 'Tidak ada event OPEN'} />
+          <SectionTitle dense title="Event Berjalan" subtitle={openEvent ? `${openEvent.title} · ${openEvent.theme}` : 'Tidak ada event yang sedang dibuka'} />
           {openEvent && (
             <div className="space-y-2 text-[13px] sm:space-y-3 sm:text-sm">
               <div className="flex justify-between"><span className="text-slate-500">Tutup</span><span className="font-semibold">{formatDate(openEvent.closeDate)}</span></div>
               <div className="flex justify-between"><span className="text-slate-500">Pengumuman</span><span className="font-semibold">{formatDate(openEvent.announcementDate)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-500">Status</span><Badge tone="green">{openEvent.status}</Badge></div>
+              <div className="flex justify-between"><span className="text-slate-500">Status</span><Badge tone="green">{eventStatusLabel(openEvent.status)}</Badge></div>
               <Link to="/owner/event" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-brand-600 sm:mt-3">Kelola event <ArrowRight size={13} /></Link>
             </div>
           )}

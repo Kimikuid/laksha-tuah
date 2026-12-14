@@ -6,9 +6,9 @@ import { CashflowPanel, IncomeStatementPanel, KpiPanel, PackageBreakEvenPanel } 
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, useFokusSorot, useTabDariUrl } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { buildFinance, effectiveCostItemTotal, financeByEvent, packageOf, paymentMethodLabelOf } from '../../lib/finance'
+import { buildFinance, catalogUsage, financeByEvent, packageOf, paymentMethodLabelOf } from '../../lib/finance'
 import { enabledCategoriesOf, formatDate, formatGrams, prizeGiftLabel, prizeSlotCount, rupiah } from '../../lib/utils'
-import { automaticCostQty, costNeedsOwnerCheck, deriveCostQtyBasis, effectiveCostQty, effectiveCostRowTotal } from '../../lib/costBasis'
+import { automaticCostQty, costNeedsOwnerCheck, deriveCostQtyBasis, effectiveCostQty } from '../../lib/costBasis'
 import { KATALOG_KIND_META, katalogGroups } from '../../lib/katalogHadiah'
 import type { CostCategory, CostItem, CostQtyBasis, CostStatus, CostUnitBasis } from '../../types'
 import { gasFetchPurchaseImage, isGasEnabled } from '../../lib/gas'
@@ -74,10 +74,22 @@ interface CostForm {
 
 const emptyCostForm: CostForm = { name: '', category: 'PIALA', prizeId: '', qtyBasis: 'RENCANA', qtyManual: false, quantity: '1', unitCost: '0', unitBasis: 'PER_UNIT', gramsPerUnit: '', status: 'RENCANA', purchaseUrl: '', purchaseImageUrl: '', notes: '' }
 
+/** Buang parameter pelacakan iklan dari link pembelian tersimpan. */
+export const cleanPurchaseUrl = (raw: string): string => {
+  if (!raw) return raw
+  try {
+    const u = new URL(raw)
+    for (const k of [...u.searchParams.keys()]) {
+      if (/^(gads_|utm_|fbclid|gclid|msclkid|sp_atk|smtt|_ga)/i.test(k)) u.searchParams.delete(k)
+    }
+    return u.toString()
+  } catch { return raw }
+}
+
 export function Keuangan() {
   const { state, saveCostItem, deleteCostItem } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState<number>(0)
+  const [eventId, setEventId] = useState<number>(() => state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[state.events.length - 1]?.id ?? 0)
   const location = useLocation()
   const deep = parseDeepLink(location.search)
   const [tab, setTab] = useTabDariUrl(['kpi', 'laba', 'impas', 'kas', 'biaya', 'transaksi'] as const, 'kpi')
@@ -131,14 +143,12 @@ export function Keuangan() {
   // saat ditebus — menghitung baris ini lagi = dobel). Dulu satu total
   // "Semua biaya modal" mencampur keduanya sehingga terlihat lebih besar
   // dari biaya yang benar-benar mengurangi laba.
-  const isExcludedCost = (c: CostItem) => c.category === 'VOUCHER' || c.category === 'GOLDEN_TICKET'
-  const sumCost = (items: CostItem[]) => items.reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
-  const countedPlannedCost = sumCost(costScope.filter((c) => !isExcludedCost(c) && c.status === 'RENCANA'))
-  const countedRealizedCost = sumCost(costScope.filter((c) => !isExcludedCost(c) && c.status !== 'RENCANA'))
-  const countedCost = countedPlannedCost + countedRealizedCost
-  const excludedPlannedCost = sumCost(costScope.filter((c) => isExcludedCost(c) && c.status === 'RENCANA'))
-  const excludedRealizedCost = sumCost(costScope.filter((c) => isExcludedCost(c) && c.status !== 'RENCANA'))
-  const excludedCost = excludedPlannedCost + excludedRealizedCost
+  const usageLines = catalogUsage(state, eventId)
+  const usageOf = (c: CostItem) => usageLines.find((l) => String(l.item.id) === String(c.id))
+  const countedCost = usageLines.filter((l) => !l.excludedFromPL).reduce((s, l) => s + l.forecastTotal, 0)
+  const countedActualCost = usageLines.filter((l) => !l.excludedFromPL).reduce((s, l) => s + l.actualTotal, 0)
+  const excludedCost = usageLines.filter((l) => l.excludedFromPL).reduce((s, l) => s + l.forecastTotal, 0)
+  const excludedActualCost = usageLines.filter((l) => l.excludedFromPL).reduce((s, l) => s + l.actualTotal, 0)
   // Buku modal = harga satuan murni; jumlah hidup per event.
   // Basis menentukan default otomatis jumlah; Owner boleh menimpanya
   // per event (qtyManual) tanpa mengubah harga satuan/event lain.
@@ -263,11 +273,11 @@ export function Keuangan() {
       gramsPerUnit: costForm.unitBasis === 'PER_GRAM' ? costFormGrams : undefined,
       totalCost: azMarker ? formUnit : costFormTotal,
       status: costForm.status,
-      purchaseUrl: costForm.purchaseUrl.trim() || undefined,
+      purchaseUrl: cleanPurchaseUrl(costForm.purchaseUrl.trim()) || undefined,
       purchaseImageUrl: costForm.purchaseImageUrl.trim() || undefined,
       notes: costForm.notes.trim() || undefined,
     }
-    const link = costForm.purchaseUrl.trim()
+    const link = cleanPurchaseUrl(costForm.purchaseUrl.trim())
     if (link && !/^https?:\/\//i.test(link)) { toast('Link pembelian harus diawali http:// atau https://', 'error'); return }
     const fotoManual = costForm.purchaseImageUrl.trim()
     if (fotoManual && !/^https?:\/\//i.test(fotoManual)) { toast('Link foto produk harus diawali http:// atau https://', 'error'); return }
@@ -356,9 +366,9 @@ export function Keuangan() {
                 <div className="space-y-2">
                   {items.map((c) => {
                     const basis = basisOf(c)
-                    const ctx = qtyCtxOf(c)
-                    const qty = effectiveCostQty(basis, c, ctx)
-                    const rowTotal = effectiveCostRowTotal(basis, c, ctx)
+                    const usage = usageOf(c)
+                    const qty = usage?.forecastQty ?? 0
+                    const rowTotal = usage?.forecastTotal ?? 0
                     const linkedPrize = linkedPrizeOf(c)
                     return (
                       <div key={c.id} data-fokus={`biaya-${c.id}`} className="rounded-xl border border-[var(--line)] p-3">
@@ -390,7 +400,7 @@ export function Keuangan() {
                               {c.unitBasis === 'PER_GRAM'
                                 ? <>{qty} keping × {formatGrams(c.gramsPerUnit ?? 0)} gram × {rupiah(c.unitCost)}/gram = <strong className="text-slate-800">{rupiah(rowTotal)}</strong></>
                                 : <>{qty} × {rupiah(c.unitCost)} = <strong className="text-slate-800">{rupiah(rowTotal)}</strong></>}
-                              <span className="text-slate-400"> · dipakai di event ini</span>
+                              <span className="text-slate-400"> · {usage && usage.forecastQty > 0 ? `dipakai: ${usage.usedBy.join(', ')}` : 'belum dipakai hadiah/paket mana pun — tidak dihitung biaya'}</span>
                             </p>
                             {basis === 'PER_PESERTA' && (
                               <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Jumlahnya mengikuti peserta paket Anti Zonk yang masuk.</p>
@@ -404,7 +414,7 @@ export function Keuangan() {
                             {c.notes && <p className="mt-0.5 break-words text-[11px] leading-relaxed text-slate-400">{c.notes}</p>}
                             {c.purchaseUrl && (
                               <a href={c.purchaseUrl} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-700 ring-1 ring-brand-200 hover:bg-brand-100">
-                                <ExternalLink size={11} /> Lihat di toko
+                                <ExternalLink size={11} /> Lihat di toko — cek produknya sesuai varian ini
                               </a>
                             )}
                           </div>
@@ -425,12 +435,12 @@ export function Keuangan() {
           <div className="rounded-xl bg-brand-50/70 px-3 py-2.5 text-center ring-1 ring-brand-100">
             <p className="text-[10px] font-semibold text-slate-500">Total rencana + terealisasi — dihitung laba</p>
             <p className="mt-0.5 font-display text-base font-extrabold text-brand-700">{rupiah(countedCost)}</p>
-            <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">Rencana {rupiah(countedPlannedCost)} · Sudah dibeli/dibayar {rupiah(countedRealizedCost)} · sama dengan jumlah baris tampil di atas dan yang mengurangi laba prakiraan</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">Prakiraan pemakaian {rupiah(countedCost)} · Sudah pasti/dibeli {rupiah(countedActualCost)} · varian yang tidak dipakai tidak dihitung</p>
           </div>
           <div className="rounded-xl bg-slate-50 px-3 py-2.5 text-center ring-1 ring-slate-200">
             <p className="text-[10px] font-semibold text-slate-500">Voucher / Golden Ticket — tidak dihitung laba</p>
             <p className="mt-0.5 font-display text-base font-extrabold text-slate-700">{rupiah(excludedCost)}</p>
-            <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">Rencana {rupiah(excludedPlannedCost)} · Sudah dibeli/dibayar {rupiah(excludedRealizedCost)} · hanya catatan — nilainya sudah mengurangi pendapatan sebagai diskon kupon saat ditebus</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">Prakiraan {rupiah(excludedCost)} · Sudah ditebus {rupiah(excludedActualCost)} · hanya catatan — nilainya sudah mengurangi pendapatan sebagai diskon kupon saat ditebus</p>
           </div>
         </div>
       </Card>
@@ -545,17 +555,20 @@ export function Keuangan() {
       <div className={tab === 'transaksi' ? '' : 'hidden'}>
       <Card>
         <SectionTitle title="Transaksi" subtitle={`${transactions.length} transaksi ditampilkan`} action={
-          <Input className="max-w-xs" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama / IG..." aria-label="Cari transaksi" />
+          <Input className="max-w-xs" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama peserta atau Instagram" aria-label="Cari transaksi" />
         } />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-sm">
+          <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-              <tr><th className="py-3">Peserta</th><th>Paket</th><th>Metode</th><th>Tanggal</th><th className="text-right">Total</th></tr>
+              <tr><th className="py-3">Peserta</th><th>Nomor</th><th>Event</th><th>Status</th><th>Paket</th><th>Metode</th><th>Tanggal</th><th className="text-right">Total</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {transactions.map((r) => (
                 <tr key={r.id} className="transition hover:bg-slate-50">
                   <td className="py-3 font-semibold text-slate-800">{r.childFullName}</td>
+                  <td className="text-slate-500">{r.participantNumber ? `#${String(r.participantNumber).padStart(3, '0')}` : '-'}</td>
+                  <td className="text-slate-500">Ke-{state.events.find((e) => e.id === r.eventId)?.eventNumber ?? r.eventId}</td>
+                  <td className="text-slate-500">{r.status}</td>
                   <td className="text-slate-500">{packageOf(state, r)?.packageName ?? '-'}</td>
                   <td className="text-slate-500">{paymentMethodLabelOf(state, r)}</td>
                   <td className="text-slate-500">{formatDate(r.approvedAt ?? r.createdAt)}</td>
@@ -676,7 +689,7 @@ export function Keuangan() {
         open={!!costDelete}
         onClose={() => setCostDelete(null)}
         title="Hapus dari katalog?"
-        message={costDelete ? `Item "${costDelete.name}" (${rupiah(effectiveCostItemTotal(state, costDelete))}) akan dihapus dari katalog hadiah. Ringkasan untung/rugi ikut berubah.` : ''}
+        message={costDelete ? `Item "${costDelete.name}" (${rupiah(usageOf(costDelete)?.forecastTotal ?? 0)} terpakai) akan dihapus dari katalog hadiah. Ringkasan untung/rugi ikut berubah.` : ''}
         confirmLabel="Ya, hapus"
         danger
         onConfirm={confirmDeleteCost}

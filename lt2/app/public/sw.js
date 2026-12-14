@@ -1,4 +1,4 @@
-const CACHE = 'laksha-tuah-v81'
+const CACHE = 'laksha-tuah-v82'
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-v2.svg']
 
 self.addEventListener('install', (event) => {

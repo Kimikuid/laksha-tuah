@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Archive, RefreshCw, Send } from 'lucide-react'
 import { Badge, Button, Card, SectionTitle, useToast } from './ui'
 import { isGasEnabled } from '../lib/gas'
+import { formatDate } from '../lib/utils'
 import {
   ARCHIVE_KIND_LABELS,
   archiveSettingKey,
@@ -134,7 +135,14 @@ export function TelegramArchivePanel() {
                     <span className="min-w-0 flex-1 truncate text-slate-700">
                       {r.fileName || r.caption.split('\n')[0]}
                     </span>
-                    {r.lastError && <span className="w-full text-[11px] text-red-600">{r.lastError}</span>}
+                    <span className="shrink-0 text-[11px] text-slate-400">{r.createdAt ? formatDate(r.createdAt, true) : ''}{r.attempts ? ` · ${r.attempts}× coba` : ''}</span>
+                    {(r.status === 'PENDING' || r.status === 'FAILED') && (
+                      <Button size="sm" variant="ghost" disabled={busy === 'queue'} onClick={() => void processQueue()}>
+                        {r.status === 'PENDING' ? 'Proses sekarang' : 'Coba lagi'}
+                      </Button>
+                    )}
+                    {r.status === 'PENDING' && !r.lastError && <span className="w-full text-[11px] text-amber-700">Menunggu antrean diproses — tekan Proses sekarang.</span>}
+                    {r.lastError && <span className="w-full text-[11px] text-red-600">Alasan: {r.lastError}</span>}
                   </li>
                 ))}
               </ul>

@@ -239,6 +239,11 @@ export const computeSetupStatus = (
   const biayaTasks: SetupTask[] = costItems.length === 0
     ? [{ id: 'biaya-kosong', label: 'Belum ada item biaya untuk event ini', ke: wizardTaskUrl('/owner/keuangan', 'biaya', { tab: 'biaya', fokus: 'tambah-biaya', aksi: 'tambah-biaya' }), tujuanLabel: 'Ke Keuangan · tab Biaya' }]
     : zeroCost.map((c) => ({ id: `biaya-${c.id}`, label: `Harga modal katalog masih Rp 0: ${c.name}`, ke: wizardTaskUrl('/owner/keuangan', 'biaya', { tab: 'biaya', fokus: `biaya-${c.id}`, aksi: `edit-biaya-${c.id}` }), tujuanLabel: 'Ke Keuangan · tab Biaya' }))
+  const unlinkedPrizes = event ? state.prizes.filter((pr) => pr.eventId === event.id && pr.prizeType !== 'UANG_TUNAI' && !pr.swapTrophyText?.trim()
+    && !costItems.some((c) => c.name.trim().toLowerCase() === (pr.trophyText ?? '').trim().toLowerCase()
+      || (pr.prizeType === 'GOLDEN_TICKET' && c.category === 'GOLDEN_TICKET')
+      || (pr.prizeType === 'VOUCHER' && c.category === 'VOUCHER'))) : []
+  if (unlinkedPrizes.length > 0) biayaMissing.push(`${unlinkedPrizes.length} hadiah belum tertaut katalog: ${unlinkedPrizes.slice(0, 3).map((pr) => pr.title).join(', ')}`)
   const biayaDetail: string[] = costItems.length > 0
     ? [`${costItems.length} hadiah di katalog · ${zeroCost.length} belum diisi`]
     : []
@@ -336,12 +341,16 @@ export const computeSetupStatus = (
   ]
 
   // --- Backup (bagian dari Cek akhir) --------------------------------------
-  const backupDone = !!(facts.lastExportAt || facts.lastTelegramBackupAt)
+  const backupAt = [facts.lastTelegramBackupAt, facts.lastExportAt].filter(Boolean).sort().pop() ?? null
+  const backupAgeDays = backupAt ? (Date.now() - new Date(backupAt).getTime()) / 86400000 : Infinity
+  const backupStale = !!backupAt && backupAgeDays > 3
+  const backupDone = !!backupAt && !backupStale
   const backupDetail = facts.lastTelegramBackupAt
     ? `Backup Telegram terakhir ${fmtDate(facts.lastTelegramBackupAt)}`
     : facts.lastExportAt
       ? `Cadangan penuh terakhir diunduh ${fmtDate(facts.lastExportAt)}`
       : 'Belum ada cadangan — unduh cadangan penuh atau kirim ke Telegram'
+  const backupDetailFull = backupStale ? `${backupDetail} — sudah lebih dari 3 hari, buat cadangan baru` : backupDetail
 
   /** Dilewati ≠ beres: langkah yang dilewati tercatat (`skipped`) tapi
    *  `done`-nya false sampai benar-benar terpenuhi — gate peluncuran tetap
@@ -381,7 +390,7 @@ export const computeSetupStatus = (
   const checksDone = steps.filter((s) => s.done).length
   const peluncuranMissing: string[] = [
     ...steps.filter((s) => !s.done).map((s) => `${s.title}: ${s.missing[0] ?? 'belum beres'}`),
-    ...(backupDone ? [] : ['Cadangan pertama belum ada']),
+    ...(backupDone ? [] : [backupStale ? 'Cadangan sudah basi (>3 hari)' : 'Cadangan pertama belum ada']),
   ]
   steps.push({
     id: 'peluncuran', title: SETUP_STEPS[6].title,
@@ -392,13 +401,13 @@ export const computeSetupStatus = (
       ...steps.filter((s) => !s.done).flatMap((s) => s.tasks.slice(0, 1)),
       ...(backupDone ? [] : [{ id: 'cadangan', label: 'Cadangan pertama belum ada', ke: '/owner/setup?langkah=peluncuran', tujuanLabel: 'Di langkah ini · unduh cadangan' }]),
     ],
-    detail: [backupDetail],
+    detail: [backupDetailFull],
   })
 
   const doneCount = steps.filter((s) => s.done).length
   const ready = doneCount === SETUP_STEP_IDS.length
   return {
-    event, eventLabel, steps, backupDone, backupDetail,
+    event, eventLabel, steps, backupDone, backupDetail: backupDetailFull,
     doneCount, total: SETUP_STEP_IDS.length, ready,
     launchReady: ready && !!progress.launchReadyAt,
     launchStale: !ready && !!progress.launchReadyAt,

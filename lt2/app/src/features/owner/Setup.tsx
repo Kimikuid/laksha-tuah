@@ -57,11 +57,17 @@ export function Setup() {
     [setupFacts, ownerHasRecoveryCode, state.lastExportAt, googleLoginActive],
   )
   const status = useMemo(() => computeSetupStatus(state, facts, progress), [state, facts, progress])
+  const [stepTouched, setStepTouched] = useState(false)
+  useEffect(() => {
+    if (stepTouched || langkahAwal >= 0) return
+    const firstOpen = status.steps.findIndex((s) => !s.done)
+    setStep(firstOpen >= 0 ? firstOpen : SETUP_STEPS.length - 1)
+  }, [status.doneCount]) // eslint-disable-line react-hooks/exhaustive-deps
   const current = SETUP_STEPS[step]
   const currentStatus = status.steps[step]
   const passwordless = state.users.filter((u) => u.isActive && !u.hasPassword)
 
-  const goTo = (i: number) => {
+  const goTo = (i: number) => { setStepTouched(true)
     const next = Math.min(SETUP_STEPS.length - 1, Math.max(0, i))
     setStep(next)
     void saveSetupProgress({ currentStep: next })
@@ -261,7 +267,7 @@ export function Setup() {
                     <Input
                       type="password"
                       aria-label={`Kata sandi baru untuk ${u.name}`}
-                      placeholder="Kata sandi baru (min. 8 karakter)"
+                      placeholder="Min. 8 karakter"
                       value={pwByUser[u.id] ?? ''}
                       onChange={(e) => setPwByUser((m) => ({ ...m, [u.id]: e.target.value }))}
                       className="w-full sm:w-56"

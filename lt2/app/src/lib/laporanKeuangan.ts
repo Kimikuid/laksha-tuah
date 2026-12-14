@@ -1,4 +1,4 @@
-import { buildFinance, effectiveCostItemQty, effectiveCostItemTotal, packageOf, type FinanceSummary } from './finance'
+import { buildFinance, catalogUsage, packageOf, paymentMethodLabelOf, type FinanceSummary } from './finance'
 import { formatDate } from './utils'
 import type { AppState, ContestEvent, CostItem, Registration, Winner } from '../types'
 
@@ -64,12 +64,6 @@ export interface LaporanKeuanganData {
   allCost: number
 }
 
-const isPromoCategory = (category: string) =>
-  category === 'VOUCHER' || category === 'GOLDEN_TICKET'
-  || category === 'Voucher' || category === 'Golden Ticket'
-
-const isPlannedStatus = (status: string) => status === 'RENCANA' || status === 'Rencana'
-
 const toTransactionRow = (state: AppState, r: Registration): LaporanTransactionRow => {
   const event = state.events.find((e) => e.id === r.eventId)
   return {
@@ -78,7 +72,7 @@ const toTransactionRow = (state: AppState, r: Registration): LaporanTransactionR
     participantNumber: r.participantNumber,
     category: r.category,
     packageName: packageOf(state, r)?.packageName ?? '-',
-    method: r.paymentMethodLabel ?? r.paymentMethod ?? 'Lainnya',
+    method: paymentMethodLabelOf(state, r),
     date: (r.approvedAt ?? r.createdAt).slice(0, 10),
     status: r.status,
     original: r.originalAmount,
@@ -95,16 +89,16 @@ export function buildLaporanData(state: AppState, eventId: number): LaporanKeuan
   const transactions = [...finance.approved].sort(byDate).map((r) => toTransactionRow(state, r))
   const csvRows = [...finance.registrations].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((r) => toTransactionRow(state, r))
 
-  const costItems = (state.costItems ?? []).filter((c) => !eventId || c.eventId === eventId)
-  const costRows: LaporanCostRow[] = costItems.map((item) => ({
-    item,
-    prizeTitle: item.prizeId ? state.prizes.find((p) => p.id === item.prizeId)?.title : undefined,
-    qty: effectiveCostItemQty(state, item),
-    total: effectiveCostItemTotal(state, item),
-    excludedFromPL: isPromoCategory(item.category),
+  const usage = catalogUsage(state, eventId)
+  const costRows: LaporanCostRow[] = usage.map((l) => ({
+    item: l.item,
+    prizeTitle: l.usedBy.join(', ') || undefined,
+    qty: l.forecastQty,
+    total: l.forecastTotal,
+    excludedFromPL: l.excludedFromPL,
   }))
-  const plannedCost = costRows.filter((c) => isPlannedStatus(c.item.status)).reduce((s, c) => s + c.total, 0)
-  const realizedCost = costRows.filter((c) => !isPlannedStatus(c.item.status)).reduce((s, c) => s + c.total, 0)
+  const plannedCost = costRows.filter((c) => !c.excludedFromPL).reduce((s, c) => s + c.total, 0)
+  const realizedCost = usage.filter((l) => !l.excludedFromPL).reduce((s, l) => s + l.actualTotal, 0)
 
   const winners = state.winners.filter((w) => !eventId || w.eventId === eventId)
   const winnerRows: LaporanWinnerRow[] = winners.map((winner) => {
@@ -133,7 +127,7 @@ export function buildLaporanData(state: AppState, eventId: number): LaporanKeuan
     csvRows,
     plannedCost,
     realizedCost,
-    allCost: plannedCost + realizedCost,
+    allCost: plannedCost,
   }
 }
 

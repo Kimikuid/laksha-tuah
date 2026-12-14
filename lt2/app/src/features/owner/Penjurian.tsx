@@ -109,7 +109,7 @@ export function Penjurian() {
   // BUG-5: kegagalan publish / tambah pemenang juga ditampilkan menetap di
   // halaman (bukan hanya toast sesaat) supaya tidak terlewat diam-diam.
   const [actionError, setActionError] = useState('')
-  const [luckyLabels, setLuckyLabels] = useState(['Lucky Winners Kids', 'Lucky Winners Baby', 'Lucky Winners Special'])
+  const [luckyLabels, setLuckyLabels] = useState(['Giveaway Baby', 'Giveaway Kids', 'Giveaway Open'])
   const [publishOpen, setPublishOpen] = useState(false)
   // Tambah pemenang predikat baru (bebas).
   const [customRegId, setCustomRegId] = useState('')
@@ -173,21 +173,27 @@ export function Penjurian() {
         }
       })
     })
-  const luckySlots: Slot[] = currentEvent?.isGiveawayActive === false ? [] : luckyLabels.map((label, i) => ({
-    id: `lucky-${i}`, label, title: label, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: 0, trophy: '1_LEG' as const,
-  }))
+  const giveawayPrizes = eventPrizes(eventId, state.prizes).filter((p) => p.awardGroup === 'GIVEAWAY_LUCKY')
+  const luckySlots: Slot[] = currentEvent?.isGiveawayActive === false ? [] : giveawayPrizes.length
+    ? giveawayPrizes.flatMap((p) => Array.from({ length: prizeSlotCount(p, judgeCats) }, (_, i) => ({
+        id: `lucky-${p.id}-${i}`, label: `${p.title}${prizeSlotCount(p, judgeCats) > 1 ? ` #${i + 1}` : ''} · ${prizeCategories(p, judgeCats).map(categoryLabel).join(' + ') || 'Semua kategori'}`,
+        title: p.title, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: p.cashAmount, prizeId: p.id > 0 ? p.id : undefined,
+      })))
+    : luckyLabels.map((label, i) => ({
+        id: `lucky-${i}`, label, title: label, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: 0, trophy: '1_LEG' as const,
+      }))
   const gtPrize = mainPrizes(eventId, state.prizes).find((p) => p.prizeType === 'GOLDEN_TICKET')
   const voPrize = mainPrizes(eventId, state.prizes).find((p) => p.prizeType === 'VOUCHER')
-  const gtCount = gtPrize ? prizeSlotCount(gtPrize, judgeCats) : 20
-  const voCount = voPrize ? prizeSlotCount(voPrize, judgeCats) : 20
+  const gtCount = gtPrize ? prizeSlotCount(gtPrize, judgeCats) : 0
+  const voCount = voPrize ? prizeSlotCount(voPrize, judgeCats) : 0
   const gtSlots: Slot[] = Array.from({ length: gtCount }, (_, i) => ({ id: `gt-${i}`, label: `Golden Ticket #${i + 1}`, title: `Golden Ticket #${i + 1}`, group: 'GOLDEN_TICKET' as const, scope: 'ALL' as const, cash: 0 }))
   const voSlots: Slot[] = Array.from({ length: voCount }, (_, i) => ({ id: `vo-${i}`, label: `Voucher 10rb #${i + 1}`, title: `Voucher 10rb #${i + 1}`, group: 'VOUCHER_EXTRA' as const, scope: 'ALL' as const, cash: 0 }))
   const slots = tab === 'main' ? mainSlots : tab === 'lucky' ? luckySlots : tab === 'gt' ? gtSlots : voSlots
   const groupTabs = [
     { id: 'main', label: 'Utama' },
     ...(currentEvent?.isGiveawayActive === false ? [] : [{ id: 'lucky', label: 'Lucky' }]),
-    { id: 'gt', label: `GT ${gtCount}` },
-    { id: 'vo', label: `Voucher ${voCount}` },
+    ...(gtCount > 0 ? [{ id: 'gt', label: `GT ${gtCount}` }] : []),
+    ...(voCount > 0 ? [{ id: 'vo', label: `Voucher ${voCount}` }] : []),
   ]
 
   const pick = (regId: string, photoId: string, photoUrl: string, name: string) => {
@@ -328,7 +334,7 @@ export function Penjurian() {
             <Select value={eventId} onChange={(e) => { const id = Number(e.target.value); setEventId(id); setSelections(restoreSelections(id, state.registrations)); setActiveSlot(null); setActionError('') }} className="w-44">
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
             </Select>
-            <Button onClick={() => setPublishOpen(true)} disabled={pickedCount === 0}><Gavel size={16} /> Publish Winners{pickedCount > 0 ? ` (${pickedCount})` : ''}</Button>
+            <span className="flex flex-col items-end gap-0.5"><Button onClick={() => setPublishOpen(true)} disabled={pickedCount === 0}><Gavel size={16} /> Terbitkan Pemenang{pickedCount > 0 ? ` (${pickedCount})` : ''}</Button>{pickedCount === 0 && <span className="text-[10px] text-slate-400">Tetapkan pemenang di slot dulu</span>}</span>
           </div>
         } />
         {actionError && (
@@ -414,7 +420,7 @@ export function Penjurian() {
             {activeSlot && (
               <Button className="w-full" onClick={() => setPanelTab('galeri')}><Images size={15} /> Pilih foto di Galeri untuk slot ini</Button>
             )}
-            <Button className="w-full" variant="ghost" onClick={() => setPublishOpen(true)} disabled={pickedCount === 0}><Gavel size={15} /> Publish Winners{pickedCount > 0 ? ` (${pickedCount} pilihan)` : ''}</Button>
+            <Button className="w-full" variant="ghost" onClick={() => setPublishOpen(true)} disabled={pickedCount === 0}><Gavel size={15} /> Terbitkan Pemenang{pickedCount > 0 ? ` (${pickedCount} pilihan)` : ''}</Button>
             {pickedCount === 0 && eventWinners.length === 0 && (
               <p className="text-[11px] leading-relaxed text-slate-400">Belum ada pemenang. Selesaikan seleksi di tab Seleksi, tandai kandidat, lalu tetapkan predikatnya di tab Kandidat atau lewat slot di sini.</p>
             )}
@@ -562,7 +568,7 @@ export function Penjurian() {
             <Input label="Catatan (opsional)" value={customNotes} onChange={(e) => setCustomNotes(e.target.value)} placeholder="Contoh: Kostum paling kreatif menurut dewan juri" />
             <div className="flex flex-wrap items-center gap-2">
               <Button onClick={saveCustomWinner} disabled={customSaving}><Plus size={15} /> {customSaving ? 'Menyimpan…' : 'Tambah Pemenang'}</Button>
-              <p className="text-[11px] leading-relaxed text-slate-400">Peserta langsung masuk tahap Dinilai. Pemenang custom tidak hilang saat Publish Winners ditekan.</p>
+              <p className="text-[11px] leading-relaxed text-slate-400">Peserta langsung masuk tahap Dinilai. Pemenang custom tidak hilang saat Terbitkan Pemenang ditekan.</p>
             </div>
           </div>
         )}

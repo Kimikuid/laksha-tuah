@@ -30,6 +30,23 @@ export const formatDate = (value: string, withTime = false) => {
   })
 }
 
+/** Tanggal kalender WIB (YYYY-MM-DD) dari timestamp tersimpan —
+ *  form Edit Event wajib memakai ini, bukan slice(0,10) UTC yang
+ *  selisih sehari (2026-12-02T17:00Z = 3 Des di WIB). */
+export const wibDateInputValue = (value: string): string => {
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return value.slice(0, 10)
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d)
+  const get = (type: string) => parts.find((x) => x.type === type)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}`
+}
+
+/** Tanggal kalender pilihan Owner -> timestamp awal hari WIB.
+ *  Tanggal tutup memakai akhir hari WIB agar pendaftaran tutup
+ *  23.59 pada tanggal yang tampil, bukan awal harinya. */
+export const wibDateToIso = (date: string, endOfDay = false): string =>
+  new Date(`${date}T${endOfDay ? '23:59:59' : '00:00:00'}+07:00`).toISOString()
+
 export const ageInMonths = (birthDate: string, reference = new Date()) => {
   const birth = new Date(birthDate)
   if (Number.isNaN(birth.getTime())) return 0
@@ -63,7 +80,7 @@ export const enabledAgeRangeLabel = (event?: Pick<ContestEvent, 'enabledCategori
   const cats = enabledCategoriesOf(event)
   const min = cats.includes('BABY') ? '0 tahun' : cats.includes('KIDS') ? '2,6 tahun' : '14 tahun'
   if (cats.includes('OPEN')) return `${min} ke atas`
-  const max = cats.includes('KIDS') ? '13 tahun' : '2,5 tahun'
+  const max = cats.includes('KIDS') ? 'sebelum 14 tahun' : '2,5 tahun'
   return `${min} – ${max}`
 }
 
@@ -76,7 +93,8 @@ export const adjustAgeText = (text: string, event?: Pick<ContestEvent, 'enabledC
     // Baby+Kids+Open = semua usia; "0 tahun ke atas" terdengar janggal.
     return text
       .replace(/, usia [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, ', untuk semua usia')
-      .replace(/anak berusia [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, 'peserta dari semua usia')
+      .replace(/anak berusia [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, 'Peserta dari semua usia')
+      .replace(/^peserta dari semua usia/, 'Peserta dari semua usia')
       .replace(/(berusia|usia) [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, 'semua usia')
   }
   return text.replace(/(berusia|usia) [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, `$1 ${enabledAgeRangeLabel(event)}`)
@@ -86,7 +104,7 @@ export const adjustAgeText = (text: string, event?: Pick<ContestEvent, 'enabledC
  *  kidsMax, Open ≥14 tahun (168 bulan) tanpa batas atas. `eligible`
  *  hanya bila usia masuk rentang DAN kategorinya dinyalakan Owner di
  *  event itu (enabledCategories; tanpa nilai = Baby+Kids, perilaku
- *  lama). Celah >kidsMax dan <168 bulan tetap tidak eligible.
+ *  lama). Kids sampai sebelum 14 tahun (167 bulan), Open 14+ — tidak ada celah usia.
  *  Cermin server classifyAge_. */
 export const classifyAge = (
   birthDate: string,
@@ -98,7 +116,7 @@ export const classifyAge = (
   const rest = months % 12
   const ageDisplay = years > 0 ? `${years} tahun${rest ? ` ${rest} bulan` : ''}` : `${rest} bulan`
   const babyMax = limits?.babyMaxMonths ?? 30
-  const kidsMax = limits?.kidsMaxMonths ?? 156
+  const kidsMax = Math.max(limits?.kidsMaxMonths ?? 167, 167)
   const enabled = limits?.enabledCategories ? parseEnabledCategories([...limits.enabledCategories]) : ['BABY', 'KIDS'] as Category[]
   const category: Category = months <= babyMax ? 'BABY' : months >= 168 ? 'OPEN' : 'KIDS'
   const inRange = category === 'BABY' || category === 'OPEN' || months <= kidsMax
@@ -277,13 +295,13 @@ export const OFFICIAL_WA_LINK = 'https://wa.me/6285113742889'
 
 /** 7 syarat mengikuti lomba — VERBATIM dari SOP Bagian I butir 3. */
 export const REQUIREMENTS = [
-  'Anak berusia 0–13 tahun dan diperbolehkan menggunakan koleksi foto lama.',
+  'Peserta dari semua usia sesuai kategori yang dibuka (Baby, Kids, dan Open 14+) dan diperbolehkan menggunakan koleksi foto lama.',
   'Wajib menyelesaikan pembayaran biaya pendaftaran sesuai paket yang dipilih.',
   'Foto yang dikirimkan merupakan milik sendiri atau keluarga kandung.',
   'Tidak mendaftarkan foto yang sudah pernah memenangkan gelar pada event Laksha Tuah sebelumnya.',
   'Peserta bersikap sportif dan memahami bahwa dalam setiap perlombaan terdapat pihak yang menang dan kalah.',
   'Wajib mematuhi seluruh aturan yang telah ditetapkan oleh panitia penyelenggara.',
-  'Pemenang gelar Best of the Best diperbolehkan mendaftar kembali minimal setelah jeda 3x event sejak meraih Juara 1.',
+  'Pemenang gelar Best of the Best diperbolehkan mendaftar kembali minimal setelah jeda 3x event sejak meraih gelar tersebut.',
 ]
 
 /** 12 kriteria penilaian & standar teknis foto — VERBATIM dari SOP Bagian I butir 4. */
@@ -810,8 +828,8 @@ export const monthsToYearsLabel = (months: number): string => {
 export const categoryRangeLabel = (event: ContestEvent, category: Category): string => {
   if (category === 'BABY') return `Usia 0 – ${monthsToYearsLabel(event.babyMaxMonths)} (0–${event.babyMaxMonths} bulan)`
   if (category === 'OPEN') return 'Usia 14 tahun ke atas (14+)'
-  const kidsMax = event.kidsMaxMonths
-  return `Usia ${monthsToYearsLabel(event.babyMaxMonths + 1)} – ${monthsToYearsLabel(kidsMax)} (${event.babyMaxMonths + 1}–${kidsMax} bulan)`
+  const kidsMax = Math.max(event.kidsMaxMonths, 167)
+  return `Usia ${monthsToYearsLabel(event.babyMaxMonths + 1)} – sebelum 14 tahun (${event.babyMaxMonths + 1}–${kidsMax} bulan)`
 }
 
 /** Syarat event (per baris) — pakai pengaturan event bila ada, kalau tidak teks baku SOP. */
@@ -861,7 +879,7 @@ export const birthDateBoundsForEvent = (
   const parsedOpen = new Date(event.openDate)
   const open = Number.isNaN(parsedOpen.getTime()) ? today : parsedOpen
   const babyMax = event.babyMaxMonths || 30
-  const kidsMax = event.kidsMaxMonths || 156
+  const kidsMax = Math.max(event.kidsMaxMonths || 167, 167)
   const shiftMonths = (base: Date, months: number) => {
     const d = new Date(base)
     d.setMonth(d.getMonth() - months)

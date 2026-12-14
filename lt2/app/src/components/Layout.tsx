@@ -8,7 +8,7 @@ import { attentionByRoute } from '../lib/attention'
 import { eventStatusLabel, isTestEventTitle } from '../lib/utils'
 import {
   dismissSpecialOfferBar, dismissSpecialOfferPopup, isSpecialOfferLive,
-  shouldShowSpecialOfferBar, shouldShowSpecialOfferPopup,
+  offerHasDisplayType, shouldShowSpecialOfferBar, shouldShowSpecialOfferPopup,
 } from '../lib/specialOffer'
 import { SpecialOfferBar, SpecialOfferPopup } from './SpecialOfferCard'
 import type { Role } from '../types'
@@ -304,6 +304,7 @@ export function Layout({ children }: { children: ReactNode }) {
     && shouldShowSpecialOfferPopup(liveOffer, offerStorage)
   const showOfferBar = !!liveOffer && !!liveOfferPkg
     && location.pathname !== '/public/daftar'
+    && !(location.pathname === '/public/beranda' && offerHasDisplayType(liveOffer, 'card'))
     && !showOfferPopup
     && !offerBarClosed
     && shouldShowSpecialOfferBar(liveOffer, offerStorage)

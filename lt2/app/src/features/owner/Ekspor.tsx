@@ -245,8 +245,8 @@ export function Ekspor() {
               <p className="flex items-center gap-1.5 text-sm font-bold text-slate-900"><FileSpreadsheet size={15} className="text-brand-600" /> {x.label}</p>
               <p className="mt-0.5 flex-1 text-[11px] leading-relaxed text-slate-500">{x.desc}</p>
               <p className="mt-1 text-[11px] font-semibold text-slate-600">{x.count} baris data</p>
-              <Button size="sm" variant="ghost" className="mt-2" disabled={busy === x.section} onClick={() => void exportCsv(x.section, `laksha-${x.section.toLowerCase()}-event-${ev.eventNumber}-${stamp()}.csv`, x.build())}>
-                <Download size={13} /> {busy === x.section ? 'Menyiapkan…' : 'Unduh CSV'}
+              <Button size="sm" variant="ghost" className="mt-2" disabled={busy === x.section || x.count === 0} onClick={() => void exportCsv(x.section, `laksha-${x.section.toLowerCase()}-event-${ev.eventNumber}-${stamp()}.csv`, x.build())}>
+                <Download size={13} /> {busy === x.section ? 'Menyiapkan…' : x.count === 0 ? 'Belum ada data' : 'Unduh CSV'}
               </Button>
             </div>
           ))}

@@ -282,7 +282,7 @@ export function Daftar() {
     // Tombol "Ambil Promo" Beranda: ?paket=<id>&promo=<id promo>.
     const wanted = Number(searchParams.get('paket'))
     if (wanted && ps.some((p) => p.id === wanted)) return wanted
-    return (ps.find((p) => p.isFeatured) ?? ps[1] ?? ps[0])?.id ?? 0
+    return 0 // tidak ada paket terpilih sebelum user memilih (kecuali dari promo)
   })
   // Special Offer: menyala otomatis untuk paket terpilih yang sedang
   // promo; pendaftar bisa mematikannya. promoGone = pesan server saat
@@ -314,7 +314,7 @@ export function Daftar() {
   const [hasDraft, setHasDraft] = useState(false)
   const [draftPhotoNames, setDraftPhotoNames] = useState<string[]>([])
 
-  const pkg = event?.packages.find((p) => p.id === packageId)
+  const pkg = event?.packages.find((p) => p.id === packageId) ?? event?.packages[0] // fallback render saja; pilihan user tetap packageId (0 = belum memilih)
   // ADAPTASI PORT (W3): paket katalog aktif event ini + paket katalog
   // yang bersesuaian dengan paket legacy terpilih (lewat kode) — dipakai
   // kupon event, yang cakupannya dinyatakan dalam id katalog.
@@ -438,7 +438,7 @@ export function Daftar() {
     if (!event) return
     const visible = wizardPackages
     if (visible.length > 0 && !visible.some((p) => p.id === packageId)) {
-      setPackageId((visible.find((p) => p.isFeatured) ?? visible[0] as EventPackage).id)
+      setPackageId(0)
     }
   }, [event, wizardPackages, packageId])
 

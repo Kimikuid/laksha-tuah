@@ -123,7 +123,7 @@ export function IncomeStatementPanel({ f }: { f: FinanceSummary }) {
               <th className="py-2 pr-2">Uraian</th>
               <th className="py-2 text-right">Prakiraan</th>
               <th className="py-2 text-right">Aktual</th>
-              <th className="hidden py-2 text-right sm:table-cell">Selisih</th>
+              <th className="hidden py-2 text-right sm:table-cell">Selisih (aktual−prakiraan)</th>
               <th className="py-2 text-right">% Pendapatan</th>
             </tr>
           </thead>
@@ -140,7 +140,7 @@ export function IncomeStatementPanel({ f }: { f: FinanceSummary }) {
                   </td>
                   <td className={`py-2 text-right tabular-nums ${bold ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>{fmt(row.forecast)}</td>
                   <td className={`py-2 text-right tabular-nums ${bold ? 'font-extrabold text-slate-900' : 'text-slate-700'}`}>{fmt(row.actual)}</td>
-                  <td className="hidden py-2 text-right tabular-nums text-slate-500 sm:table-cell">{signed(row.actual - row.forecast)}</td>
+                  <td className="hidden py-2 text-right tabular-nums text-slate-500 sm:table-cell">{signed(negative ? row.forecast - row.actual : row.actual - row.forecast)}</td>
                   <td className="py-2 text-right tabular-nums text-slate-500">{pctOf(row.forecast)}</td>
                 </tr>
               )

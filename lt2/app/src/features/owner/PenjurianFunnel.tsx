@@ -390,19 +390,12 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
               Babak {r}{r === currentRound + 1 ? ' (berikutnya)' : ''}
             </button>
           ))}
-          <Button
-            size="sm"
-            className="ml-auto"
-            onClick={() => {
-              if (progress.advanced === 0) {
-                toast(`Belum ada foto yang lolos dari Babak ${round} — tandai Lolos dulu sebelum lanjut.`, 'info')
-                return
-              }
-              setViewRound(round + 1)
-            }}
-          >
-            Lanjut Babak Berikutnya <ArrowRight size={14} />
-          </Button>
+          <span className="ml-auto flex flex-col items-end gap-0.5">
+            <Button size="sm" disabled={progress.advanced === 0} onClick={() => setViewRound(round + 1)}>
+              Lanjut Babak Berikutnya <ArrowRight size={14} />
+            </Button>
+            {progress.advanced === 0 && <span className="text-[10px] text-slate-400">Tandai foto Lolos dulu</span>}
+          </span>
         </div>
         {round < currentRound && (
           <p className="mt-1.5 text-[11px] text-brand-800">Babak sebelumnya bisa dibuka lagi lewat chip babak — foto gugur bisa dikembalikan, foto lolos bisa dibatalkan.</p>

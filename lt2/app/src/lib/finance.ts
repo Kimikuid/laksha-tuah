@@ -1,6 +1,7 @@
 import type { AppState, CostItem, EventCoupon, EventPackage, Prize, Registration } from '../types'
 import { deriveCostQtyBasis, effectiveCostQty, effectiveCostRowTotal, type CostQtyContext } from './costBasis'
 import { enabledCategoriesOf, isApprovedStatus, prizeCashBreakdown, prizeSlotCount } from './utils'
+import { katalogVariantName } from './katalogHadiah'
 
 export const isAntiZonk = (pkg?: EventPackage) => !!pkg?.includesTrophy
 
@@ -67,6 +68,152 @@ export const effectiveCostItemTotal = (state: AppState, c: CostItem): number => 
   return effectiveCostRowTotal(deriveCostQtyBasis(c, prize), c, costQtyContextOf(state, c))
 }
 
+/** Pemakaian katalog hadiah yang SEBENARNYA (review 2026-12-15).
+ *  Katalog hanya daftar varian + harga modal; biaya event lahir dari
+ *  pemakaian: slot hadiah yang memilih varian itu, peserta paket Anti
+ *  Zonk, sertifikat penerima hadiah, dan operasional sekali event.
+ *  Varian yang tidak dipakai siapa pun (mis. Piala Anti Zonk 4 Kaki
+ *  tanpa paket/hadiah 4 kaki) TIDAK masuk biaya — sebelumnya sekadar
+ *  ada di katalog sudah terhitung, dan satu baris katalog hanya bisa
+ *  tertaut satu hadiah sehingga Juara Umum kedua modalnya Rp0. */
+export interface CatalogUsageLine {
+  item: CostItem
+  forecastQty: number
+  actualQty: number
+  forecastTotal: number
+  actualTotal: number
+  usedBy: string[]
+  kind: 'prize' | 'participant' | 'certificate' | 'ticket' | 'operational' | 'unused'
+  excludedFromPL: boolean
+}
+
+const normVariant = (s: string) => katalogVariantName(s).toLowerCase().replace(/\s+/g, ' ').trim()
+const isTicketCat = (c: CostItem) => c.category === 'VOUCHER' || c.category === 'GOLDEN_TICKET'
+  || (c.category as string) === 'Voucher' || (c.category as string) === 'Golden Ticket'
+const isSpent = (c: CostItem) => ['DIBELI', 'DIBAYAR', 'Sudah dibeli', 'Sudah dibayar'].includes(c.status)
+
+export const catalogUsage = (state: AppState, eventId = 0): CatalogUsageLine[] => {
+  const items = (state.costItems ?? []).filter((c) => !eventId || c.eventId === eventId)
+  const lines = new Map<string, CatalogUsageLine>()
+  const lineOf = (item: CostItem) => {
+    const key = String(item.id)
+    if (!lines.has(key)) lines.set(key, {
+      item, forecastQty: 0, actualQty: 0, forecastTotal: 0, actualTotal: 0,
+      usedBy: [], kind: 'unused', excludedFromPL: isTicketCat(item),
+    })
+    return lines.get(key)!
+  }
+  items.forEach(lineOf)
+  const add = (item: CostItem, forecastQty: number, actualQty: number, usedBy: string, kind: CatalogUsageLine['kind']) => {
+    if (forecastQty <= 0 && actualQty <= 0) return
+    const line = lineOf(item)
+    line.forecastQty += forecastQty
+    line.actualQty += actualQty
+    if (!line.usedBy.includes(usedBy)) line.usedBy.push(usedBy)
+    if (line.kind === 'unused') line.kind = kind
+  }
+  const prizes = (state.prizes ?? []).filter((p) => !eventId || p.eventId === eventId)
+  const winners = state.winners.filter((w) => !eventId || w.eventId === eventId)
+  const winnerCountOf = (prize: Prize) => winners.filter((w) => Number(w.prizeId) === Number(prize.id)).length
+
+  for (const prize of prizes) {
+    const ev = state.events.find((e) => e.id === prize.eventId)
+    const slots = prizeSlotCount(prize, ev ? enabledCategoriesOf(ev) : undefined)
+    const won = winnerCountOf(prize)
+    const evItems = items.filter((c) => c.eventId === prize.eventId)
+    if (prize.prizeType === 'GOLDEN_TICKET' || prize.prizeType === 'VOUCHER') {
+      const row = evItems.find((c) => c.category === prize.prizeType)
+      if (row) add(row, slots, won, prize.title, 'ticket')
+    } else {
+      // Piala: cocokkan teks piala hadiah ke nama varian katalog —
+      // satu varian boleh dipakai banyak predikat (dua Juara Umum).
+      const trophy = (prize.trophyText ?? '').trim()
+      let row = trophy
+        ? evItems.find((c) => (c.category === 'PIALA' || c.category === 'PIALA_ANTI_ZONK') && normVariant(c.name) === normVariant(trophy))
+        : undefined
+      // Baris kustom tertaut (medali/emas/lainnya) tetap dihormati.
+      const linked = evItems.filter((c) => c.prizeId != null && Number(c.prizeId) === Number(prize.id) && !isTicketCat(c) && c.category !== 'SERTIFIKAT')
+      if (!row && linked.length) row = linked[0]
+      if (row) add(row, slots, won, prize.title, 'prize')
+      for (const extra of linked.filter((c) => c !== row && c.category !== 'PIALA' && c.category !== 'PIALA_ANTI_ZONK')) {
+        add(extra, slots, won, prize.title, 'prize')
+      }
+      // Tukar piala yang sudah dipilih pemenang: modal piala tukar.
+      const swapped = winners.filter((w) => Number(w.prizeId) === Number(prize.id) && w.prizeChoice === 'TROPHY').length
+      if (swapped > 0 && prize.swapTrophyText) {
+        const swapRow = evItems.find((c) => normVariant(c.name) === normVariant(prize.swapTrophyText!))
+        if (swapRow) add(swapRow, swapped, swapped, `${prize.title} (ditukar piala)`, 'prize')
+      }
+    }
+    // Sertifikat penerima hadiah: E-Piagam per slot, Piagam fisik per slot.
+    if (prize.certificate === 'E_PIAGAM' || prize.certificate === 'PIAGAM') {
+      const wantE = prize.certificate === 'E_PIAGAM'
+      const row = evItems.find((c) => c.category === 'SERTIFIKAT'
+        && (wantE ? /e-?piagam|sertifikat/i.test(c.name) : /piagam/i.test(c.name) && !/e-?piagam/i.test(c.name)))
+        ?? (wantE ? evItems.find((c) => c.category === 'SERTIFIKAT') : undefined)
+      if (row) add(row, slots, won, prize.title, 'certificate')
+    }
+  }
+
+  // Peserta paket Anti Zonk: piala sesuai kaki paketnya. Prakiraan =
+  // peserta belum ditolak; aktual = peserta terverifikasi (kewajiban
+  // pialanya sudah pasti, bukan menunggu status baris katalog).
+  const regs = state.registrations.filter((r) => !eventId || r.eventId === eventId)
+  for (const item of items) {
+    if (item.category !== 'PIALA_ANTI_ZONK') continue
+    const kaki = /(\d+)\s*kaki/i.exec(item.name)?.[1]
+    if (!kaki) continue
+    const buyers = regs.filter((r) => {
+      if (r.eventId !== item.eventId || r.status === 'REJECTED') return false
+      const pkg = packageOf(state, r)
+      if (!pkg?.includesTrophy) return false
+      const pkgKaki = pkg.trophyType === '2_LEGS' || /2\s*kaki/i.test(pkg.trophyText ?? '') ? '2' : '1'
+      return pkgKaki === kaki
+    })
+    add(item, buyers.length, buyers.filter((r) => isApprovedStatus(r.status)).length,
+      `Peserta Anti Zonk ${kaki} Kaki`, 'participant')
+  }
+  // Ongkir piala peserta (bila Owner mencatat barisnya): per peserta AZ.
+  for (const item of items) {
+    if (!/ongkir|ongkos kirim|pengiriman/i.test(item.name)) continue
+    const buyers = regs.filter((r) => r.eventId === item.eventId && r.status !== 'REJECTED' && packageOf(state, r)?.includesTrophy)
+    add(item, buyers.length, buyers.filter((r) => isApprovedStatus(r.status)).length, 'Ongkir piala peserta', 'participant')
+  }
+  // Operasional sekali event tetap biaya walau tidak tertaut hadiah.
+  for (const item of items) {
+    if (item.category === 'OPERASIONAL') {
+      add(item, Math.max(1, item.quantity || 1), isSpent(item) ? Math.max(1, item.quantity || 1) : 0, 'Operasional event', 'operational')
+    }
+  }
+  for (const line of lines.values()) {
+    const perUnit = line.item.unitBasis === 'PER_GRAM'
+      ? Math.round((line.item.gramsPerUnit ?? 1) * line.item.unitCost)
+      : line.item.unitCost
+    // Sudah dibeli/dibayar walau tak terpakai: uangnya benar-benar keluar.
+    if (line.forecastQty === 0 && isSpent(line.item) && !line.excludedFromPL) {
+      line.actualQty = Math.max(line.actualQty, line.item.quantity || 0)
+      line.forecastQty = Math.max(line.forecastQty, line.actualQty)
+      if (line.kind === 'unused') line.usedBy.push('Sudah dibeli/dibayar')
+    }
+    line.forecastTotal = line.forecastQty * perUnit
+    line.actualTotal = line.actualQty * perUnit
+  }
+  return [...lines.values()]
+}
+
+/** Baris katalog satu hadiah + modalnya per slot (menu Hadiah). */
+export const prizeCatalogCost = (state: AppState, prize: Prize): { rows: CatalogUsageLine[]; modalPerSlot: number; modalTotal: number; missing: boolean } => {
+  const ev = state.events.find((e) => e.id === prize.eventId)
+  const slots = Math.max(1, prizeSlotCount(prize, ev ? enabledCategoriesOf(ev) : undefined))
+  const usage = catalogUsage(state, prize.eventId)
+  const rows = usage.filter((l) => l.usedBy.includes(prize.title))
+  const perSlot = rows.reduce((s, l) => s + (l.item.unitBasis === 'PER_GRAM'
+    ? Math.round((l.item.gramsPerUnit ?? 1) * l.item.unitCost) : l.item.unitCost), 0)
+  const needsPhysical = !!(prize.trophyText?.trim())
+    || ['PIALA', 'MEDALI', 'EMAS', 'GOLDEN_TICKET', 'VOUCHER'].includes(prize.prizeType)
+  return { rows, modalPerSlot: perSlot, modalTotal: perSlot * slots, missing: needsPhysical && rows.length === 0 }
+}
+
 /** Pembacaan defensif dua bentuk (jembatan migrasi F1): data runtime
  *  (seed/test) masih berbentuk lt2 lama (kategori/status Indonesia,
  *  tanpa totalCost, Prize.name/cash, id string), sedangkan tipe kini
@@ -75,10 +222,6 @@ export const effectiveCostItemTotal = (state: AppState, c: CostItem): number => 
 const isPromoCategory = (category: string) =>
   category === 'VOUCHER' || category === 'GOLDEN_TICKET'
   || category === 'Voucher' || category === 'Golden Ticket'
-const isSpentStatus = (status: string) =>
-  status === 'DIBELI' || status === 'DIBAYAR'
-  || status === 'Sudah dibeli' || status === 'Sudah dibayar'
-const isPlannedStatus = (status: string) => status === 'RENCANA' || status === 'Rencana'
 
 /** Satu baris Laporan Laba Rugi (Income Statement). forecast = prakiraan
  *  komitmen penuh (hadiah tunai semua slot + semua biaya buku modal);
@@ -97,6 +240,8 @@ export interface PackageMarginRow {
   code: string
   name: string
   price: number
+  listPrice?: number
+  promoPrice?: number
   /** Biaya modal langsung per peserta (piala Anti Zonk + ongkir bila ada barisnya). */
   directCost: number
   directCostLabel: string
@@ -354,36 +499,23 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const eventRedeemed = eventCoupons.filter((c) => c.status === 'REDEEMED').length
 
   const costItems = (state.costItems ?? []).filter((c) => !eventId || c.eventId === eventId)
-  const spent = costItems.filter((c) => isSpentStatus(c.status))
-  const costItemsTotal = spent
-    .filter((c) => !isPromoCategory(c.category))
-    .reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
-  const excludedCosts = spent
-    .filter((c) => isPromoCategory(c.category))
-    .reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
-  const plCosts = costItems.filter((c) => !isPromoCategory(c.category))
-  const costForecast = plCosts.reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
-  const costActual = plCosts
-    .filter((c) => !isPlannedStatus(c.status))
-    .reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
-  const couponCostExcluded = costItems
-    .filter((c) => isPromoCategory(c.category))
-    .reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
+  // Biaya = pemakaian katalog sebenarnya, bukan keberadaan barisnya.
+  const usage = catalogUsage(state, eventId)
+  const usagePL = usage.filter((l) => !l.excludedFromPL)
+  const costItemsTotal = usagePL.reduce((s, l) => s + l.actualTotal, 0)
+  const excludedCosts = usage.filter((l) => l.excludedFromPL).reduce((s, l) => s + l.actualTotal, 0)
+  const costForecast = usagePL.reduce((s, l) => s + l.forecastTotal, 0)
+  const costActual = usagePL.reduce((s, l) => s + l.actualTotal, 0)
+  const couponCostExcluded = usage.filter((l) => l.excludedFromPL).reduce((s, l) => s + l.forecastTotal, 0)
   // Tukar piala: pemenang Harapan/Favorite memilih Piala 1 Kaki —
   // uang tunainya tidak keluar, modalnya harga katalog piala itu.
   const swappedWinners = winners.filter((w) => w.prizeChoice === 'TROPHY')
-  const swapTrophyUnit = (eventIdForSwap: number) => {
-    const row = (state.costItems ?? []).find((c) => c.eventId === eventIdForSwap && /piala 1 kaki/i.test(c.name) && c.category === 'PIALA')
-      ?? (state.costItems ?? []).find((c) => c.eventId === eventIdForSwap && /piala 1 kaki/i.test(c.name))
-    return row?.unitCost ?? 0
-  }
-  const swapTrophyCost = swappedWinners.reduce((s, w) => s + swapTrophyUnit(w.eventId), 0)
   const swapCashSaved = swappedWinners.reduce((s, w) => {
     const prize = (state.prizes ?? []).find((p) => Number(p.id) === Number(w.prizeId))
     return s + (prize?.cashAmount ?? w.cashPrize ?? 0)
   }, 0)
-  const profitForecast = grossIncome - couponCost - promoDiscount - cashPrizes - costForecast - swapTrophyCost
-  const profitActual = grossIncome - couponCost - promoDiscount - cashPrizes - costActual - swapTrophyCost
+  const profitForecast = grossIncome - couponCost - promoDiscount - cashPrizes - costForecast
+  const profitActual = grossIncome - couponCost - promoDiscount - cashPrizes - costActual
 
   const avgOrder = approved.length ? Math.round(net / approved.length) : 0
   const scopedEvent = eventId ? state.events.find((e) => e.id === eventId) : undefined
@@ -456,17 +588,18 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   // hanya penanda 1 — biaya sebenarnya unit × jumlah peserta paketnya);
   // sisanya (piala pemenang, sertifikat, medali, emas) = HPP tetap.
   // Voucher/Golden Ticket tetap dikecualikan (sudah sebagai diskon kupon).
-  const isOpex = (c: CostItem) => c.category === 'OPERASIONAL' || c.category === 'LAINNYA'
   const isAzCost = (c: CostItem) => c.category === 'PIALA_ANTI_ZONK'
   const plItems = costItems.filter((c) => !isPromoCategory(c.category))
-  const sumItems = (items: CostItem[]) => items.reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
-  const fixedCogsItems = plItems.filter((c) => !isOpex(c) && !isAzCost(c))
-  const opexItems = plItems.filter(isOpex)
   const azCostItems = plItems.filter(isAzCost)
-  const fixedCogsForecast = sumItems(fixedCogsItems)
-  const fixedCogsActual = sumItems(fixedCogsItems.filter((c) => !isPlannedStatus(c.status)))
-  const opexForecast = sumItems(opexItems)
-  const opexActual = sumItems(opexItems.filter((c) => !isPlannedStatus(c.status)))
+  const sumLines = (lines: CatalogUsageLine[], actual = false) =>
+    lines.reduce((s, l) => s + (actual ? l.actualTotal : l.forecastTotal), 0)
+  const fixedLines = usagePL.filter((l) => l.kind === 'prize' || l.kind === 'certificate')
+  const opexLines = usagePL.filter((l) => l.kind === 'operational' || (l.kind === 'unused' && l.actualTotal > 0))
+  const participantLines = usagePL.filter((l) => l.kind === 'participant')
+  const fixedCogsForecast = sumLines(fixedLines)
+  const fixedCogsActual = sumLines(fixedLines, true)
+  const opexForecast = sumLines(opexLines)
+  const opexActual = sumLines(opexLines, true)
 
   const scopedPackages = scopedEvents.flatMap((e) => e.packages)
   const azUnitFor = (pkg?: EventPackage): { unit: number; label: string; missing: boolean } => {
@@ -493,11 +626,11 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   // peserta di sini membuat laba bisa beda dari total buku modal
   // (timpaan jumlah, baris kaki lain) atau dobel dengan baris ongkir
   // yang sudah terhitung di HPP tetap/operasional.
-  const azVariableForecast = sumItems(azCostItems)
-  const azVariableActual = sumItems(azCostItems.filter((c) => !isPlannedStatus(c.status)))
+  const azVariableForecast = sumLines(participantLines)
+  const azVariableActual = sumLines(participantLines, true)
 
-  const cogsForecast = cashPrizeCommitment + fixedCogsForecast + azVariableForecast + swapTrophyCost
-  const cogsActual = cashPrizes + fixedCogsActual + azVariableActual + swapTrophyCost
+  const cogsForecast = cashPrizeCommitment + fixedCogsForecast + azVariableForecast
+  const cogsActual = cashPrizes + fixedCogsActual + azVariableActual
   const grossProfitForecast = netIncome - cogsForecast
   const grossProfitActual = netIncome - cogsActual
   const netProfitForecast = grossProfitForecast - opexForecast
@@ -514,10 +647,15 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
     .map((p) => {
       const direct = directCostFor(p)
       const sold = counted.filter((r) => r.packageId === p.id).length
+      const promo = (state.specialOffers ?? [])
+        .filter((o) => o.eventId === p.eventId && (o.packageId === p.id || o.packageCode === p.packageCode) && o.promoPrice < p.price)
+        .sort((a, b) => a.promoPrice - b.promoPrice)[0]
+      const effectivePrice = promo ? promo.promoPrice : p.price
       return {
-        packageId: p.id, code: p.packageCode, name: p.packageName, price: p.price,
-        directCost: direct.total, directCostLabel: direct.label,
-        margin: p.price - direct.total, marginPct: pct1(p.price - direct.total, p.price),
+        packageId: p.id, code: p.packageCode, name: p.packageName, price: effectivePrice,
+        listPrice: p.price, promoPrice: promo?.promoPrice,
+        directCost: direct.total, directCostLabel: promo ? `${direct.label} · harga promo` : direct.label,
+        margin: effectivePrice - direct.total, marginPct: pct1(effectivePrice - direct.total, effectivePrice),
         sold, sharePct: pct1(sold, counted.length), costMissing: direct.missing,
       }
     })
@@ -578,7 +716,7 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const cashOutRealized = fixedCogsActual + opexActual + azVariableActual
   const cashBalance = cashInVerified - cashOutRealized - cashPrizes
 
-  const zeroCostItems = plItems.filter((c) => c.unitCost === 0)
+  const zeroCostItems = usagePL.filter((l) => l.forecastQty > 0 && l.item.unitCost === 0).map((l) => l.item)
   const warnings: string[] = []
   if (plItems.length === 0) warnings.push('Buku modal kosong — laba terlihat lebih besar dari sebenarnya. Isi harga modal piala, piagam, dan operasional di tab Biaya.')
   else if (zeroCostItems.length) warnings.push(`${zeroCostItems.length} item buku modal harga modalnya masih Rp0 (${zeroCostItems.slice(0, 3).map((c) => c.name).join(', ')}${zeroCostItems.length > 3 ? ', …' : ''}) — laba belum bisa dipercaya penuh sampai harga modalnya diisi.`)

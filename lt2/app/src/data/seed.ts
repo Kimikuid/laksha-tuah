@@ -237,8 +237,8 @@ export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): 
 export const makeFaqItems = (eventId: number): FaqItem[] => [
   { id: uid('faq'), eventId, question: 'Bagaimana cara mendaftar?', answer: 'Pilih paket di tab Paket, lalu buka halaman Daftar: isi data peserta, unggah foto sesuai kuota paket, pilih metode pembayaran (QRIS, transfer, atau e-wallet), dan unggah bukti bayar. Setelah admin memverifikasi, peserta mendapat 1 nomor peserta resmi.', sortOrder: 1, isActive: true },
   { id: uid('faq'), eventId, question: 'Satu pendaftaran bisa untuk berapa peserta?', answer: 'Satu pendaftaran berlaku untuk satu peserta dan menghasilkan satu nomor peserta, yang dipakai untuk semua foto di dalam paketnya. Pengecualian untuk anak kembar: sepasang kembar boleh jadi satu — satu paket, satu nomor peserta untuk berdua, harga tetap dihitung satu paket (bukan per anak), dan keduanya boleh berfoto berdua dalam satu frame. Tandai opsi anak kembar pada langkah Data Peserta saat mendaftar. Untuk peserta lain yang bukan kembar, buat pendaftaran terpisah.', sortOrder: 2, isActive: true },
-  { id: uid('faq'), eventId, question: 'Apa itu Golden Ticket dan Voucher?', answer: 'Kupon apresiasi dari event sebelumnya. Nilai potongan dan paket yang berlaku mengikuti ketentuan kupon yang kamu terima — tidak ada nominal tetap: Golden Ticket bisa menutup sebagian atau seluruh harga paket yang berlaku untuknya, dan Voucher memotong harga sesuai nilai pada kuponmu. Masukkan kodenya pada langkah Pembayaran saat mendaftar; potongannya dihitung otomatis.', sortOrder: 3, isActive: true },
-  { id: uid('faq'), eventId, question: 'Apa bedanya paket Anti Zonk?', answer: 'Paket Promo Anti Zonk sudah termasuk piala sesuai paketnya, jadi peserta pasti membawa pulang piala apa pun hasil penilaian juri. Semua paket Anti Zonk juga termasuk gratis ongkos kirim untuk wilayah Pulau Jawa.', sortOrder: 4, isActive: true },
+  { id: uid('faq'), eventId, question: 'Apa itu Golden Ticket dan Voucher?', answer: 'Kupon apresiasi dari event sebelumnya. Nilai potongan dan paket yang berlaku mengikuti ketentuan kupon yang kamu terima — Golden Ticket dan Voucher hadiah event bernilai sesuai katalog hadiah event (lihat tab Hadiah); kupon yang kamu terima memotong harga sesuai nilai pada kuponmu. Masukkan kodenya pada langkah Pembayaran saat mendaftar; potongannya dihitung otomatis.', sortOrder: 3, isActive: true },
+  { id: uid('faq'), eventId, question: 'Apa bedanya paket Anti Zonk?', answer: 'Paket Promo Anti Zonk sudah termasuk piala sesuai paketnya, jadi peserta pasti membawa pulang piala apa pun hasil penilaian juri. Ongkos kirim piala mengikuti ketentuan panitia saat pengiriman.', sortOrder: 4, isActive: true },
   { id: uid('faq'), eventId, question: 'Kapan e-sertifikat bisa diunduh?', answer: 'E-sertifikat peserta tersedia di halaman Cek Status setelah foto peserta diposting panitia. Cari pendaftaran memakai nomor WhatsApp atau nomor peserta (harus sama persis dengan data pendaftaran).', sortOrder: 5, isActive: true },
 ]
 
@@ -275,7 +275,7 @@ const makeEvent = (
     isGiveawayActive: true,
     giveawayTitle: 'Giveaway 3 Piala Marmer',
     babyMaxMonths: 30,
-    kidsMaxMonths: 156,
+    kidsMaxMonths: 167,
     enabledCategories: ['BABY', 'KIDS', 'OPEN'],
     paymentInfo: 'Pilih QRIS, DANA, atau transfer BNI a.n. Laksha Tuah, lalu unggah bukti bayar di langkah pembayaran.',
     packages: makePackages(id, id * 10),

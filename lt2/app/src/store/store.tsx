@@ -1385,7 +1385,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       isGiveawayActive: source?.isGiveawayActive ?? true,
       giveawayTitle: source?.giveawayTitle ?? DEFAULT_GIVEAWAY_TITLE,
       babyMaxMonths: source?.babyMaxMonths ?? 30,
-      kidsMaxMonths: source?.kidsMaxMonths ?? 156,
+      kidsMaxMonths: source?.kidsMaxMonths ?? 167,
       enabledCategories: source ? enabledCategoriesOf(source) : [...DEFAULT_ENABLED_CATEGORIES],
       paymentInfo: source?.paymentInfo ?? DEFAULT_PAYMENT_INFO,
       qrisImageKey: source?.qrisImageKey,

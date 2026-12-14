@@ -1368,7 +1368,7 @@ export function Template() {
   if (typeof window === 'undefined') {
     return (
       <Card>
-        <SectionTitle title="Visual Template Builder" subtitle="Master PSD asli → petakan layer → generate otomatis" />
+        <SectionTitle title="Visual Template Builder" subtitle="15 jenis template · desain bawaan memakai mesin prototipe; master PSD unggahan memakai pemetaan layer" />
         <p className="text-sm text-slate-500">Token teks dinamis: {TOKENS.filter((t) => t.key !== 'foto').map((t) => `{{${t.key}}}`).join(', ')}. Live Preview tersedia di browser.</p>
       </Card>
     )
@@ -1377,7 +1377,7 @@ export function Template() {
   return (
     <div className="space-y-2" data-fokus="template-designer">
       <Card dense>
-        <SectionTitle dense title="Visual Template Builder" subtitle="Master PSD → petakan layer → generate otomatis" action={
+        <SectionTitle dense title="Visual Template Builder" subtitle="15 jenis template · desain bawaan mesin prototipe; master unggahan pemetaan layer" action={
           <div className="flex w-full gap-2">
             <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="min-w-0 flex-1">
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
@@ -1513,7 +1513,7 @@ export function Template() {
             </label>
             <p className="mb-2 text-[10px] leading-relaxed text-slate-500">Label contoh = teks generik; pilih peserta untuk melihat data aslinya.</p>
             {preview
-              ? <img src={preview} alt="Preview template" className="mx-auto max-h-56 rounded-lg border border-slate-200" />
+              ? <><a href={preview} target="_blank" rel="noreferrer" title="Ketuk untuk memperbesar preview"><img src={preview} alt="Preview template — ketuk untuk memperbesar" className="mx-auto max-h-56 cursor-zoom-in rounded-lg border border-slate-200" /></a><p className="mt-1 text-center text-[10px] text-slate-400">Ketuk preview untuk memperbesar</p></>
               : previewError
                 ? (
                   <div className="flex h-32 flex-col items-center justify-center gap-2 rounded-lg bg-rose-50 px-3 text-center">

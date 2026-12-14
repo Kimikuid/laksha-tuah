@@ -315,7 +315,7 @@ export const mapGasEventToLocal = (row: GasRow): ContestEvent => ({
   waNumber: optStr(row.waNumber),
   igHandle: optStr(row.igHandle),
   babyMaxMonths: toNum(row.babyMaxMonths, 30) || 30,
-  kidsMaxMonths: toNum(row.kidsMaxMonths, 156) || 156,
+  kidsMaxMonths: toNum(row.kidsMaxMonths, 167) || 167,
   enabledCategories: parseEnabledCategories(row.enabledCategories),
   homeConfig: parseHomeConfig(typeof row.homeConfigJson === 'string' ? row.homeConfigJson : null),
   termsText: splitLines(row.termsText),
@@ -1793,6 +1793,8 @@ export const mirrorRegistrationToGas = async (
       specialOfferId: opts.specialOfferId ?? '',
       expectedPromoPrice: opts.expectedPromoPrice ?? '',
       paymentMethodId: reg.paymentMethodId ?? '',
+      paymentMethodKind: reg.paymentMethod ?? '',
+      paymentMethodLabel: reg.paymentMethodLabel ?? '',
       paymentProofPhotoId: paymentProofPhotoId ?? '',
       // draftId yang sama dengan unggahan foto → GAS mengaitkan topik
       // Telegram peserta ini ke baris pendaftaran GAS yang baru dibuat.

@@ -21,7 +21,7 @@ import { COST_STATUSES, costCategoryLabel, costStatusLabel } from './Keuangan'
 export function LaporanKeuangan() {
   const { state } = useStore()
   const toast = useToast()
-  const [eventId, setEventId] = useState(0)
+  const [eventId, setEventId] = useState(() => state.activeEventId ?? state.events.find((e) => e.status === 'OPEN')?.id ?? state.events[state.events.length - 1]?.id ?? 0)
   const [excelBusy, setExcelBusy] = useState(false)
   const [archiveBusy, setArchiveBusy] = useState(false)
 

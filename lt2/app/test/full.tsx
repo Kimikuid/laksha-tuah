@@ -35,7 +35,7 @@ import {
   SOP_STATUS_LABELS, OFFICIAL_WA, OFFICIAL_IG, eventCouponDiscount, findRegistrationByWa,
   isDuplicateRegistration, validateWaNumber, checkPhotoQuota, validateAgeAtEvent,
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto, participantWaLink,
-  totalPrizeCash, prizeCashBreakdown, parseStatusQuery, parseEnabledCategories, enabledCategoriesOf, adjustAgeText, prizeSlotCount, prizeCategories, prizePublicLabel, registrationAgeError, birthDateBoundsForEvent,
+  totalPrizeCash, prizeCashBreakdown, parseStatusQuery, parseEnabledCategories, enabledCategoriesOf, adjustAgeText, prizeSlotCount, prizeCategories, prizePublicLabel, registrationAgeError, birthDateBoundsForEvent, wibDateInputValue, wibDateToIso,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, gasUploadMaster, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile, GAS_REQUEST_TIMEOUT_MS, GAS_UPLOAD_TIMEOUT_MS } from '../src/lib/gas'
@@ -46,7 +46,7 @@ import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../sr
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx, clearBundledMasterBytesCache } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
 import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
-import { buildFinance, costItemTotal, effectiveCostItemTotal } from '../src/lib/finance'
+import { buildFinance, catalogUsage, costItemTotal, effectiveCostItemTotal, prizeCatalogCost } from '../src/lib/finance'
 import { costNeedsOwnerCheck, costQtySourceLabel, deriveCostQtyBasis, effectiveCostQty } from '../src/lib/costBasis'
 import { katalogGroups, katalogKindOf, katalogPiala, katalogVariantName } from '../src/lib/katalogHadiah'
 import { buildLaporanCsv, buildLaporanData, laporanFileBase } from '../src/lib/laporanKeuangan'
@@ -343,7 +343,7 @@ test('kategori Open 14+ Fase A: terklasifikasi OPEN tapi belum eligible', () => 
   assert.equal(classifyAge('1990-01-01', ref).category, 'OPEN')
   assert.equal(classifyAge('1990-01-01', ref).eligible, false)
   assert.equal(classifyAge('2013-06-03', ref).category, 'KIDS')
-  assert.equal(classifyAge('2013-06-03', ref).eligible, false)
+  assert.equal(classifyAge('2013-06-03', ref).eligible, true, '13,5 tahun masuk Kids (sebelum 14), tidak ada celah')
 })
 
 test('saklar kategori: parse enabledCategories (kosong = Baby+Kids lama)', () => {
@@ -357,9 +357,9 @@ test('saklar kategori: parse enabledCategories (kosong = Baby+Kids lama)', () =>
   assert.deepEqual(enabledCategoriesOf(undefined), ['BABY', 'KIDS'])
   assert.deepEqual(enabledCategoriesOf({ enabledCategories: ['OPEN'] } as never), ['OPEN'])
   assert.equal(adjustAgeText('tema bebas, usia 0–13 tahun.', { enabledCategories: ['BABY', 'KIDS', 'OPEN'] } as never), 'tema bebas, untuk semua usia.')
-  assert.equal(adjustAgeText('Anak berusia 0–13 tahun dan boleh foto lama.', { enabledCategories: ['BABY', 'KIDS', 'OPEN'] } as never), 'peserta dari semua usia dan boleh foto lama.')
+  assert.equal(adjustAgeText('Anak berusia 0–13 tahun dan boleh foto lama.', { enabledCategories: ['BABY', 'KIDS', 'OPEN'] } as never), 'Peserta dari semua usia dan boleh foto lama.')
   assert.equal(adjustAgeText('Anak berusia 0–13 tahun.', { enabledCategories: ['OPEN'] } as never), 'Anak berusia 14 tahun ke atas.')
-  assert.equal(adjustAgeText('usia 0–13 tahun', undefined), 'usia 0 tahun – 13 tahun')
+  assert.equal(adjustAgeText('usia 0–13 tahun', undefined), 'usia 0 tahun – sebelum 14 tahun')
 })
 
 test('Open aktif: 14+ tanpa batas atas eligible; kategori mati ditolak', () => {
@@ -374,8 +374,8 @@ test('Open aktif: 14+ tanpa batas atas eligible; kategori mati ditolak', () => {
   assert.equal(babyOff.eligible, false)
   // Hanya Open: anak Kids ditolak.
   assert.equal(classifyAge('2020-01-01', ref, { enabledCategories: ['OPEN'] }).eligible, false)
-  // Celah 13-14 tahun tetap tidak eligible di semua saklar.
-  assert.equal(classifyAge('2013-06-03', ref, all).eligible, false)
+  // Celah 13-14 tahun tertutup: Kids sampai sebelum 14.
+  assert.equal(classifyAge('2013-06-03', ref, all).eligible, true)
   const err = registrationAgeError(babyOff, ['KIDS', 'OPEN'])
   assert.ok(err && err.includes('Baby') && err.includes('tidak dibuka'), `pesan kategori mati harus jelas: ${err}`)
   assert.equal(registrationAgeError(classifyAge('2012-12-03', ref, all), ['BABY', 'KIDS', 'OPEN']), null)
@@ -415,7 +415,7 @@ test('batas tanggal lahir mengikuti kategori aktif', () => {
   const noBaby = birthDateBoundsForEvent({ ...base, enabledCategories: ['KIDS', 'OPEN'] }, today)
   assert.ok(noBaby.max < '2024-06-03', 'Baby mati: bayi 2,5 tahun tidak bisa dipilih')
   const legacy = birthDateBoundsForEvent({ ...base, enabledCategories: ['BABY', 'KIDS'] }, today)
-  assert.equal(legacy.min, '2013-12-03', 'Open mati: tertua 13 tahun saat buka')
+  assert.equal(legacy.min, '2013-01-03', 'Open mati: tertua sebelum 14 tahun saat buka')
   assert.equal(legacy.max, '2026-12-03')
 })
 
@@ -4128,7 +4128,7 @@ const pages: [string, () => ReactElement, string[]][] = [
   ['/owner/dashboard', OwnerDashboard, ['Owner Control Center']],
   ['/owner/event', Event, ['Manajemen Seri Event', 'Event Baru']],
   ['/owner/template', Template, ['Visual Template Builder', 'Live Preview']],
-  ['/owner/penjurian', Penjurian, ['Panel Penjurian', 'Publish Winners']],
+  ['/owner/penjurian', Penjurian, ['Panel Penjurian', 'Terbitkan Pemenang']],
   ['/owner/histori', Histori, ['Histori Lintas Event']],
   ['/owner/keuangan', Keuangan, ['Pusat Keuangan', 'KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas (Break-Even Point)', 'Arus Kas (Cash Flow)', 'Metode Pembayaran']],
   ['/owner/akun', Akun, ['Daftar Akun']],
@@ -4182,7 +4182,7 @@ test('halaman Penjurian menyediakan 20 slot GT dan 20 slot voucher', () => {
   )
   assert.ok(html.includes('GT 20'))
   assert.ok(html.includes('Voucher 20'))
-  assert.ok(html.includes('Publish Winners'))
+  assert.ok(html.includes('Terbitkan Pemenang'))
 })
 
 test('halaman Aset Pemenang menyediakan semua tombol unduh', () => {
@@ -4944,7 +4944,7 @@ test('P&L: biaya Voucher/Golden Ticket dikecualikan, hadiah tunai hanya bila ada
   }
   const f = buildFinance(withCosts, 2)
   assert.equal(f.costItemsTotal, 100000)
-  assert.equal(f.excludedCosts, 200000)
+  assert.equal(f.excludedCosts, 0, 'katalog voucher tak terpakai hadiah tidak dihitung')
   // OC-6: definisi tunggal cara KOTOR — gross 80.000, kupon 0, tunai
   // 300.000, barang 100.000 → laba prakiraan & aktual −320.000.
   assert.equal(f.grossIncome, 80000)
@@ -5355,6 +5355,8 @@ test('Daftar: opsi kembar, kupon event tanpa hardcode, grup paket, tombol Detail
     const btn = r.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Lanjut'))
     act(() => { btn.props.onClick() })
   }
+  const pkgBtn = r.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Reguler 3 Foto'))
+  act(() => { pkgBtn.props.onClick() })
   clickLanjut()
   assert.ok(text().includes('Anak kembar — daftarkan sebagai satu'), 'opsi kembar tidak ada')
   const setInput = (placeholder: string, value: string) => {
@@ -5419,6 +5421,8 @@ test('Daftar: draft wizard tersimpan ke localStorage dan dipulihkan saat kembali
   try {
     const r1 = await mount()
     const text1 = () => textOf(r1.toJSON())
+    const pkgBtn1 = r1.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Reguler 3 Foto'))
+    act(() => { pkgBtn1.props.onClick() })
     const lanjut1 = r1.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Lanjut'))
     assert.ok(lanjut1, 'tombol Lanjut tidak ada di langkah Paket')
     act(() => { lanjut1.props.onClick() })
@@ -6691,7 +6695,7 @@ test('keuangan bisnis: KPI, laba rugi, BEP, margin paket — 100 peserta campura
     ...s, events: [ev], registrations: regs, winners: [], eventCoupons: [],
     prizes: makePrizes(9),
     costItems: [
-      cost(1, 'Piala pemenang semua predikat', 'PIALA', 1, 300000),
+      cost(1, 'Piala 4 Kaki', 'PIALA', 1, 50000), cost(11, 'Piala 2 Kaki', 'PIALA', 1, 30000), cost(12, 'Piala 1 Kaki', 'PIALA', 1, 20000),
       cost(2, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, 25000),
       cost(3, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, 40000),
       cost(4, 'Operasional event', 'OPERASIONAL', 1, 200000),
@@ -6717,11 +6721,11 @@ test('keuangan bisnis: KPI, laba rugi, BEP, margin paket — 100 peserta campura
   assert.equal(b.breakEven[2].participants, 33, 'semua Anti Zonk promo 80rb − modal 25rb')
   assert.equal(b.breakEvenRemaining, 0)
   const az1 = b.packageMargins.find((p) => p.code === 'ANTI_ZONK_1LEG')!
-  assert.equal(az1.margin, 75000)
-  assert.equal(az1.marginPct, 75)
+  assert.equal(az1.margin, 55000, 'margin memakai harga promo 80rb')
+  assert.equal(az1.marginPct, 68.8)
   assert.equal(az1.sold, 20)
   assert.equal(b.cashInVerified, 5150000)
-  assert.equal(b.cashBalance, 5150000, 'belum ada biaya terealisasi/pemenang')
+  assert.equal(b.cashBalance, 4250000, 'kas bersih kewajiban piala Anti Zonk peserta terverifikasi 900rb')
   assert.equal(b.cashPrizePayable, 1275000)
   assert.equal(b.reliable, true)
   assert.equal(b.incomeStatement.find((r) => r.key === 'netProfit')!.forecast, 2475000)
@@ -6840,15 +6844,15 @@ test('total tab Biaya = jumlah baris tampil = pengurang laba (regresi live 2026-
   const footer = rowTotals.reduce((a, b) => a + b, 0)
   assert.equal(footer, 1260000, 'footer = jumlah baris tampil, bukan Rp1.110.000 basi')
   const f = buildFinance(state, 9)
-  assert.equal(f.costForecast, 1260000, 'total dihitung laba = footer tab Biaya')
+  assert.equal(f.costForecast, 990000, 'usage: piala 780rb + AZ 45rb + E-Piagam 12x5rb + marmer 105rb; baris tak terpakai 0')
   assert.equal(f.business.cashPrizeCommitment, 1275000)
   assert.equal(f.business.netRevenue, 100000, '120rb kotor - 20rb promo')
   // Laba prakiraan = bersih - komitmen tunai - total buku modal, sekali.
-  assert.equal(f.business.netProfitForecast, 100000 - 1275000 - 1260000, 'laba konsisten dengan total, tanpa dobel/hilang')
+  assert.equal(f.business.netProfitForecast, 100000 - 1275000 - 990000, 'laba konsisten dengan total, tanpa dobel/hilang')
   assert.equal(f.couponCostExcluded, 400000, 'voucher+GT tetap di luar laba')
-  // Status terealisasi jujur: semua RENCANA -> aktual 0.
-  assert.equal(f.costActual, 0)
-  assert.equal(f.business.netProfitActual, 100000)
+  // Aktual mengakui kewajiban piala Anti Zonk peserta terverifikasi.
+  assert.equal(f.costActual, 45000)
+  assert.equal(f.business.netProfitActual, 55000)
 })
 
 test('keuangan bisnis: harga modal Rp0 → peringatan jujur, laba tidak reliable', () => {
@@ -6909,7 +6913,7 @@ test('penjurian: ringkasan 4 angka, daftar pemenang berbingkai, dan tombol predi
   // Label ringkasan live (Penjurian.tsx:209-212): 'Pilihan belum diterbitkan'
   // dan 'Pemenang sudah ditetapkan' — bukan 'belum terbit'/'ditetapkan'.
   // Tombol Publish live tanpa hitungan saat belum ada pilihan (selections {}).
-  for (const marker of ['Peserta terverifikasi', 'Foto dinilai', 'Pilihan belum diterbitkan', 'Pemenang sudah ditetapkan', 'Pemenang yang Sudah Ditetapkan', 'Tambah Pemenang Predikat Baru', 'Publish Winners']) {
+  for (const marker of ['Peserta terverifikasi', 'Foto dinilai', 'Pilihan belum diterbitkan', 'Pemenang sudah ditetapkan', 'Pemenang yang Sudah Ditetapkan', 'Tambah Pemenang Predikat Baru', 'Terbitkan Pemenang']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Penjurian`)
   }
 })
@@ -7181,7 +7185,7 @@ test('laporan: Excel rumus hidup — formula + nilai cache = buildFinance (100 p
       ...Array.from({ length: 10 }, (_, i) => mk(90 + i, 95, 185000)),
     ],
     costItems: [
-      cost(1, 'Piala pemenang semua predikat', 'PIALA', 1, 300000),
+      cost(1, 'Piala 4 Kaki', 'PIALA', 1, 50000), cost(11, 'Piala 2 Kaki', 'PIALA', 1, 30000), cost(12, 'Piala 1 Kaki', 'PIALA', 1, 20000),
       cost(2, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, 25000),
       cost(3, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, 40000),
       cost(4, 'Operasional event', 'OPERASIONAL', 1, 200000),
@@ -7233,24 +7237,24 @@ test('laporan: Excel rumus hidup — formula + nilai cache = buildFinance (100 p
   // Margin paket Anti Zonk 1 Kaki: margin = harga − modal, % dari margin/harga.
   const azRow = findRow('KPI & Impas', b.packageMargins.find((p) => p.code === 'ANTI_ZONK_1LEG')!.name)
   assert.equal(cell('KPI & Impas', `D${azRow}`).formula, `B${azRow}-C${azRow}`)
-  assert.equal(cell('KPI & Impas', `D${azRow}`).result, 75000)
-  assert.equal(cell('KPI & Impas', `E${azRow}`).result, 75)
+  assert.equal(cell('KPI & Impas', `D${azRow}`).result, 55000)
+  assert.equal(cell('KPI & Impas', `E${azRow}`).result, 68.8)
   // Transaksi: total baris + SUM kolom.
   assert.equal(cell('Transaksi', 'J5').formula, 'H5-I5')
   assert.deepEqual(cell('Transaksi', 'J105'), { formula: 'SUM(J5:J104)', result: 5150000 })
   assert.equal(cell('Transaksi', 'H105').formula, 'SUM(H5:H104)')
   // Biaya Modal: total baris qty × harga, total rencana SUMIF, semua SUM.
   assert.equal(cell('Biaya Modal', 'G5').formula, 'E5*F5')
-  assert.equal(cell('Biaya Modal', 'G9').formula, 'SUMIF(H5:H8,"RENCANA",G5:G8)')
-  assert.equal(cell('Biaya Modal', 'G9').result, data.plannedCost)
-  assert.equal(cell('Biaya Modal', 'G11').formula, 'SUM(G5:G8)')
-  assert.equal(cell('Biaya Modal', 'G11').result, data.allCost)
+  assert.equal(cell('Biaya Modal', 'G11').formula, 'SUMIF(H5:H10,"RENCANA",G5:G10)')
+  assert.equal(cell('Biaya Modal', 'G11').result, data.plannedCost)
+  assert.equal(cell('Biaya Modal', 'G13').formula, 'SUM(G5:G10)')
+  assert.equal(cell('Biaya Modal', 'G13').result, data.allCost)
   // Hidup antar-sheet: HPP/operasional Laba Rugi merujuk klasifikasi
   // Biaya Modal; modal langsung paket merujuk harga satuan piala;
   // HPP Anti Zonk = SUMPRODUCT(modal langsung × terjual) di KPI.
-  assert.equal(cell('Laba Rugi', 'B10').formula, "'Biaya Modal'!G13")
+  assert.equal(cell('Laba Rugi', 'B10').formula, "'Biaya Modal'!G15")
   assert.equal(cell('Laba Rugi', 'B10').result, 300000)
-  assert.equal(cell('Laba Rugi', 'B14').formula, "'Biaya Modal'!G15")
+  assert.equal(cell('Laba Rugi', 'B14').formula, "'Biaya Modal'!G17")
   assert.ok(cell('Laba Rugi', 'B11').formula.startsWith("SUMPRODUCT('KPI & Impas'!C"), 'HPP Anti Zonk hidup dari margin paket')
   assert.equal(cell('Laba Rugi', 'B11').result, 900000)
   assert.ok(cell('KPI & Impas', `C${azRow}`).formula.includes("'Biaya Modal'!F"), 'modal langsung merujuk buku modal')
@@ -8149,7 +8153,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v81'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v82'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -9956,6 +9960,8 @@ test('Daftar (mode GAS): setelah hidrasi, wizard menampilkan 5 paket Event Ke-1 
     // Lanjut tidak diblokir bila paket valid terpilih (default paket ke-2).
     // Tombol Lanjut live TIDAK punya prop disabled — guard-nya ada di
     // validate(0): klik hanya maju bila paket valid (hasValidPackageSelection).
+    const pkgBtn2 = r.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Reguler 3 Foto'))
+    act(() => { pkgBtn2.props.onClick() })
     const lanjut = r.root.findAllByType('button').find((b: any) => textOf(b.props.children).includes('Lanjut'))
     act(() => { lanjut.props.onClick() })
     assert.ok(text().includes('Anak kembar — daftarkan sebagai satu'), 'Lanjut harus sampai ke langkah Data Anak')
@@ -10468,7 +10474,7 @@ const setupDoneState = (): AppState => {
   frame4.layoutConfig = { ...frame4.layoutConfig, designId: 'custom-biru', customDesigns: [{ id: 'custom-biru', name: 'Biru', file: 'master-frame-biru.psd' }] }
   return s
 }
-const setupFactsDone: SetupServerFacts = { hasRecoveryCode: true, lastExportAt: '2026-12-11T00:00:00.000Z', lastTelegramBackupAt: null }
+const setupFactsDone: SetupServerFacts = { hasRecoveryCode: true, lastExportAt: new Date().toISOString(), lastTelegramBackupAt: null }
 
 test('wizard: demoState belum siap — langkah 1, 2, 3, 5 belum beres; 4 dan 6 beres', () => {
   // demoState: Owner + Dina tanpa password/kode, tanpa metode bayar,
@@ -10769,7 +10775,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v81'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v82'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11992,6 +11998,36 @@ test('arsip telegram: RBAC jenis + label topik', () => {
   assert.ok(ARCHIVE_KIND_LABELS.GENERATED.includes('Hasil Generate'))
   assert.ok(ARCHIVE_KIND_LABELS.AUDIT.includes('Log Audit'))
 })
+
+test('review-2: katalog dari pemakaian — dua Juara Umum satu varian, AZ 4 Kaki tak terpakai Rp0, E-Piagam per slot', () => {
+  const s = demoState()
+  const ev = s.events[0]
+  const mkPrize = (id: number, title: string, extra: object = {}) => ({
+    id, eventId: ev.id, title, cashAmount: 100000, prizeType: 'UANG_TUNAI', certificate: 'E_PIAGAM',
+    categoryScope: 'ALL', awardGroup: 'MAIN_CATEGORY', sortOrder: id, slotCount: 2, categories: ['BABY', 'KIDS'],
+    trophyText: 'Piala 2 Kaki', usageCount: 0, linkedCostCount: 0, linkedCostTotal: 0, ...extra,
+  }) as never
+  const state = { ...s, prizes: [mkPrize(901, 'Juara Umum'), mkPrize(902, 'Juara Umum')],
+    costItems: [
+      { id: 'k2', eventId: ev.id, name: 'Piala 2 Kaki', category: 'PIALA', quantity: 1, unitCost: 60000, status: 'RENCANA' },
+      { id: 'k4', eventId: ev.id, name: 'Piala Anti Zonk 4 Kaki', category: 'PIALA_ANTI_ZONK', quantity: 1, unitCost: 200000, status: 'RENCANA' },
+      { id: 'ke', eventId: ev.id, name: 'E-Piagam', category: 'SERTIFIKAT', quantity: 1, unitCost: 5000, status: 'RENCANA' },
+    ] as never, winners: [] }
+  const usage = catalogUsage(state as never, ev.id)
+  const byId = Object.fromEntries(usage.map((l) => [String(l.item.id), l]))
+  assert.equal(byId.k2.forecastQty, 4, '2 predikat x 2 slot memakai varian yang sama')
+  assert.equal(byId.k2.forecastTotal, 240000)
+  assert.equal(byId.k4.forecastTotal, 0, 'varian tak terpakai tidak masuk biaya')
+  assert.equal(byId.ke.forecastQty, 4, 'E-Piagam per penerima/slot')
+  assert.equal(prizeCatalogCost(state as never, (state.prizes as never[])[0] as never).modalPerSlot, 65000)
+})
+
+test('review-2: tanggal form WIB = tanggal tampil, tutup akhir hari', () => {
+  assert.equal(wibDateInputValue('2026-12-02T17:00:00.000Z'), '2026-12-03')
+  assert.equal(wibDateInputValue(wibDateToIso('2027-01-02', true)), '2027-01-02')
+  assert.ok(new Date(wibDateToIso('2027-01-02', true)).getTime() > new Date('2027-01-02T12:00:00+07:00').getTime())
+})
+
 
 act(() => storeRenderer.unmount())
 

@@ -153,6 +153,11 @@ function HomeSettingsCard() {
         <div>
           <Textarea label="Teks pembuka di bawah judul" value={form.heroText} onChange={(e) => setForm({ ...form, heroText: e.target.value })} rows={3} placeholder="Kosongkan untuk memakai deskripsi event + rentang usia otomatis" />
           <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Bila diisi, teks ini menggantikan paragraf pembuka Beranda apa adanya.</p>
+          <div className="mt-2 rounded-xl border border-[var(--line)] bg-[var(--canvas)] p-3" aria-label="Pratinjau hero Beranda">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Pratinjau hero (persis yang tampil)</p>
+            <p className="font-display mt-1 text-lg font-bold text-slate-900">{form.heroTitle.trim() || 'Lomba Foto Laksha Tuah'}</p>
+            <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-slate-600">{form.heroText.trim() || '(paragraf otomatis dari deskripsi event + kategori aktif)'}</p>
+          </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Input label="Label tombol utama" value={form.ctaPrimaryLabel} onChange={(e) => setForm({ ...form, ctaPrimaryLabel: e.target.value })} placeholder="Daftar Sekarang" />
@@ -476,7 +481,7 @@ export function Konten() {
                     {t.status === 'APPROVED' ? 'Tampil' : t.status === 'PENDING' ? 'Menunggu persetujuan' : 'Disembunyikan'}
                   </Badge>
                 </div>
-                <p className="mt-1 break-words text-xs leading-relaxed text-slate-600">“{t.quote}”</p>
+                {t.quote?.trim() || t.mediaType ? <p className="mt-1 break-words text-xs leading-relaxed text-slate-600">“{t.quote}”</p> : <p className="mt-1 rounded-lg bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800">Testimoni kosong (tanpa isi) — disembunyikan dari publik sampai dilengkapi/dihapus.</p>}
                 {t.mediaType && (
                   <TestimonialMedia testimonialId={t.id} mediaType={t.mediaType} alt={`Media testimoni ${t.name}`} withSession className="mt-2 h-48 w-full max-w-sm overflow-hidden rounded-xl bg-slate-100" />
                 )}

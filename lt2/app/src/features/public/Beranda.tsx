@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, Badge, Card, SectionTitle } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, enabledCategoriesOf, adjustAgeText, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeDetailLine, prizeGiftLabel, prizePublicLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, enabledCategoriesOf, adjustAgeText, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeCategories, prizeDetailLine, prizeGiftLabel, prizePublicLabel, prizeSlotCount, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
 import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
@@ -34,7 +34,10 @@ const prizeRowIcon = (p: Prize) =>
  *  '' untuk jenis itu, jadi gabungkan trophyText bila belum tercakup. */
 const prizeDetail = (p: Prize) => {
   const line = prizeDetailLine(p)
-  const trophy = p.trophyText?.trim() ?? ''
+  // Hadiah bisa-ditukar (Harapan/Favorite): piala BUKAN termasuk —
+  // pemenang memilih uang ATAU piala tukar, jangan tampilkan teks
+  // piala lama seolah dapat keduanya.
+  const trophy = p.swapTrophyText?.trim() ? '' : (p.trophyText?.trim() ?? '')
   if (trophy && !line.includes(trophy)) return line ? `${trophy} · ${line}` : trophy
   return line || 'Hadiah juara'
 }
@@ -745,14 +748,22 @@ export function Beranda() {
             ) : (
             <div className="divide-y divide-[var(--line)] overflow-hidden rounded-xl border border-[var(--line)] border-t-[3px] border-t-gold-400">
               {prizes.map((a, i) => (
-                <div key={a.title} className={`flex items-center justify-between gap-2.5 px-2.5 py-1.5 md:px-4 md:py-3 ${i === 0 ? 'bg-gold-50' : 'bg-white'}`}>
+                <div key={a.id} className={`flex items-center justify-between gap-2.5 px-2.5 py-1.5 md:px-4 md:py-3 ${i === 0 ? 'bg-gold-50' : 'bg-white'}`}>
                   <div className="flex min-w-0 items-center gap-2 md:gap-3">
                     <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full md:h-8 md:w-8 ${i === 0 ? 'bg-gold-500 text-white' : 'bg-brand-50 text-brand-600'}`}>
                       {(() => { const RowIcon = prizeRowIcon(a); return <RowIcon size={13} /> })()}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-xs font-bold leading-snug text-slate-900 md:text-sm">{a.title}</p>
-                      <p className="break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">{prizeDetail(a)}</p>
+                      <p className="break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">
+                        {prizeDetail(a)} · {prizeCategories(a, activeCategories).map(categoryLabel).join(' + ') || 'Semua kategori'} · {prizeSlotCount(a, activeCategories)} slot
+                        {(a.prizeType === 'GOLDEN_TICKET' || a.prizeType === 'VOUCHER') && (() => {
+                          const row = state.costItems.find((c) => c.eventId === event.id && c.category === a.prizeType)
+                          return row && row.unitCost > 0
+                            ? <> · nilai {rupiah(row.unitCost)} per {a.prizeType === 'VOUCHER' ? 'potongan pendaftaran event berikutnya' : 'tiket pendaftaran gratis event berikutnya'}</>
+                            : <> · ketentuan mengikuti kupon yang diterima pemenang</>
+                        })()}
+                      </p>
                     </div>
                   </div>
                   <span className="font-display text-[13px] font-extrabold text-brand-700 md:text-base">{prizePublicLabel(a, activeCategories)}</span>
@@ -762,8 +773,8 @@ export function Beranda() {
             )}
             {totalCash > 0 && (
               <p className="mt-2.5 rounded-xl bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200 md:text-xs">
-                Nilai tunai tiap predikat di atas adalah <strong>per kategori</strong> — setiap predikat dimenangkan
-                terpisah di kategori {activeCategoryNames}. Total hadiah uang tunai event ini{' '}
+                Nilai tunai di atas adalah <strong>per slot pemenang</strong> — jumlah slot dan kategori tiap
+                predikat tertulis di barisnya. Total hadiah uang tunai event ini{' '}
                 <strong>{rupiah(totalCash)}</strong>{cashIsPerCategory ? <> = {rupiah(perCategoryCash)} per kategori × {activeCategories.length} kategori</> : ''}.
               </p>
             )}

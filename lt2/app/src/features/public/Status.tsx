@@ -1048,7 +1048,7 @@ export function Status() {
 
       <Card className="p-3 sm:p-4">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Input className="flex-1" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void onSearch()} placeholder="Contoh: 081234567890 atau #001" />
+          <Input label="Nomor WhatsApp atau nomor peserta" className="flex-1" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void onSearch()} placeholder="Contoh: 081234567890 atau #001" />
           <div className="flex items-end"><Button onClick={() => void onSearch()} disabled={searching} className="w-full sm:w-auto"><Search size={16} /> {searching ? 'Mencari…' : 'Cari Status'}</Button></div>
         </div>
         <p className="mt-2 text-[11px] leading-snug text-slate-400">Tekan Enter atau tombol Cari. Gunakan nomor WhatsApp persis seperti saat mendaftar, atau nomor peserta (contoh: #001) — pencarian nama anak tidak tersedia demi privasi peserta.</p>

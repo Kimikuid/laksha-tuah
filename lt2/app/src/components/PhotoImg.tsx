@@ -32,6 +32,7 @@ interface PhotoImgProps {
 export function PhotoImg({ photoId, src, alt, className, eager = false, onClick }: PhotoImgProps) {
   const [url, setUrl] = useState<string | null>(src ?? null)
   const [failed, setFailed] = useState(false)
+  const [retryTick, setRetryTick] = useState(0)
   const [loading, setLoading] = useState(!src && !!photoId)
   const [inView, setInView] = useState(eager)
   const ref = useRef<HTMLImageElement | null>(null)
@@ -88,10 +89,20 @@ export function PhotoImg({ photoId, src, alt, className, eager = false, onClick 
       cancelled = true
       if (timer !== undefined) clearTimeout(timer)
     }
-  }, [inView, photoId, src])
+  }, [inView, photoId, src, retryTick])
 
   if (failed || (!src && !photoId)) {
-    return <img ref={ref} src={IMG_FALLBACK_SRC} alt={alt} className={className} onClick={onClick} />
+    return (
+      <span className={`relative inline-flex items-center justify-center overflow-hidden bg-slate-100 ${className ?? ''}`}>
+        <img ref={ref} src={IMG_FALLBACK_SRC} alt={alt} className="absolute inset-0 h-full w-full object-cover opacity-60" />
+        {photoId && (
+          <button type="button" onClick={(e) => { e.stopPropagation(); setFailed(false); setRetryTick((x) => x + 1) }}
+            className="relative z-10 rounded-full bg-white/90 px-2 py-1 text-[10px] font-bold text-brand-700 shadow">
+            Foto gagal dimuat · Coba lagi
+          </button>
+        )}
+      </span>
+    )
   }
   return (
     <img

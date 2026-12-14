@@ -5,6 +5,7 @@ import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select,
 import { PRIZE_TYPES, categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, formatGrams, prizeCashBreakdown, prizeCategories, prizeGiftLabel, prizePublicLabel, prizeSlotCount, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import type { Category, CostItem, Prize, PrizeType } from '../../types'
 import { katalogPiala, katalogVariantName } from '../../lib/katalogHadiah'
+import { prizeCatalogCost } from '../../lib/finance'
 
 const TROPHY_CHIPS = ['Piala 1 Kaki', 'Piala 2 Kaki', 'Piala 4 Kaki', 'Piala Marmer']
 
@@ -106,7 +107,7 @@ export function Hadiah() {
       awardGroup: p.awardGroup,
       sortOrder: p.sortOrder,
       createCostItem: false,
-      katalogPialaId: String(linkedCostsOf(p.id).find((c) => c.category === 'PIALA' || c.category === 'PIALA_ANTI_ZONK')?.id ?? ''),
+      katalogPialaId: String(katalogPialaEvent.find((c) => katalogVariantName(c.name).toLowerCase() === (p.trophyText ?? '').trim().toLowerCase())?.id ?? linkedCostsOf(p.id).find((c) => c.category === 'PIALA' || c.category === 'PIALA_ANTI_ZONK')?.id ?? ''),
       slotCount: p.slotCount ? String(p.slotCount) : '',
       categories: prizeCategories(p, activeCategories),
       swapTrophy: !!p.swapTrophyText?.trim(),
@@ -154,12 +155,9 @@ export function Hadiah() {
     // lama dilepas, pilihan baru ditautkan; teks piala mengikuti nama
     // varian katalog. Jumlah Golden Ticket/Voucher event ini disimpan
     // ke baris katalognya (harga modal per biji tidak berubah).
-    if (form.katalogPialaId) {
-      for (const c of linkedCostsOf(prizeId).filter((x) => (x.category === 'PIALA' || x.category === 'PIALA_ANTI_ZONK') && String(x.id) !== form.katalogPialaId)) {
-        await saveCostItem({ ...c, prizeId: undefined })
-      }
-      await linkPrizeCost(String(prizeId), form.katalogPialaId)
-    }
+    // Varian katalog ditautkan lewat trophyText hadiah (nama varian),
+    // bukan prizeId baris katalog — satu varian boleh dipakai banyak
+    // predikat tanpa saling mencuri tautan.
     // Satu-satunya pengaturan jumlah GT/Voucher = Jumlah slot hadiah
     // ini (protes Owner 2026-12-14: field biji GT/Voucher muncul di
     // semua hadiah). Jumlah katalog mengikuti slot supaya keuangan
@@ -283,7 +281,7 @@ export function Hadiah() {
           </div>
         ) : (
           <div className="space-y-2">
-            {prizes.map((p) => {
+            {prizes.map((p, prizeIndex) => {
               const Icon = p.trophyText?.trim() ? Trophy : prizeTypeIcon(p.prizeType)
               // trophyText tampil apa adanya seperti Beranda publik —
               // prizeGiftLabel kosong untuk UANG_TUNAI, padahal Best of
@@ -291,8 +289,8 @@ export function Hadiah() {
               const giftLabel = prizeGiftLabel(p)
               const trophy = p.trophyText?.trim() ?? ''
               const gift = [trophy, giftLabel].filter((x, i, arr) => !!x && arr.indexOf(x) === i).join(' · ')
-              const linked = linkedCostsOf(p.id)
-              const modalBarang = linked.reduce((s, c) => s + linkedCostTotal(c), 0)
+              const catalogCost = prizeCatalogCost(state, p)
+              const modalBarang = catalogCost.modalTotal
               // Uang tunai cashAmount adalah PER SLOT pemenang (hadiah ALL
               // = satu slot per kategori aktif; giveaway dihitung sekali,
               // sama seperti finance). Modal barang tertaut adalah total
@@ -300,9 +298,9 @@ export function Hadiah() {
               // total modal WAJIB memakai tunai × slot — bukan tunai
               // 1 slot + barang 3 slot (Rp 200rb + Rp 450rb = Rp 650rb
               // yang menyesatkan; yang benar Rp 600rb + Rp 450rb).
-              const slots = p.awardGroup === 'GIVEAWAY_LUCKY' ? 1 : prizeSlotCount(p, activeCategories)
+              const slots = prizeSlotCount(p, activeCategories)
               const totalTunai = p.cashAmount * slots
-              const hasPhysicalGift = !!gift || p.prizeType !== 'UANG_TUNAI'
+              const hasPhysicalGift = catalogCost.missing
               return (
                 <div key={p.id} className="rounded-2xl border border-[var(--line)] bg-white p-3 sm:p-4">
                   <div className="flex items-start gap-3">
@@ -321,25 +319,25 @@ export function Hadiah() {
                       </div>
                       <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
                         {prizePublicLabel(p, activeCategories)}
-                        {gift ? ` · ${gift}` : ''}
+                        {gift && !prizePublicLabel(p, activeCategories).includes(gift) ? ` · ${gift}` : ''}
                         {` · ${certificateLabel(p.certificate)}`}
                       </p>
                       {p.usageCount > 0 && (
                         <p className="mt-1 text-[11px] leading-relaxed text-amber-700">Sudah dipakai pemenang — hadiah ini tidak bisa dihapus sampai pemenangnya dihapus atau dipindahkan.</p>
                       )}
                       <div className="mt-2 rounded-xl bg-slate-50 px-3 py-2">
-                        {linked.length > 0 ? (
+                        {catalogCost.rows.length > 0 ? (
                           <>
                             <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600"><Link2 size={11} /> Dari katalog hadiah</p>
                             <ul className="mt-1 space-y-0.5">
-                              {linked.map((c) => (
-                                <li key={c.id} className="flex items-baseline justify-between gap-2 text-[11px] leading-relaxed text-slate-500">
-                                  <span className="min-w-0 break-words">{c.name}</span>
-                                  <span className="shrink-0 font-semibold text-slate-700">{rupiah(linkedCostTotal(c))}</span>
+                              {catalogCost.rows.map((l) => (
+                                <li key={l.item.id} className="flex items-baseline justify-between gap-2 text-[11px] leading-relaxed text-slate-500">
+                                  <span className="min-w-0 break-words">{l.item.name} · {rupiah(l.item.unitCost)}/biji × {slots} slot</span>
+                                  <span className="shrink-0 font-semibold text-slate-700">{rupiah(l.item.unitCost * slots)}</span>
                                 </li>
                               ))}
                             </ul>
-                            {linked.some((c) => c.unitCost === 0) && (
+                            {catalogCost.rows.some((l) => l.item.unitCost === 0) && (
                               <p className="mt-1 text-[11px] leading-relaxed text-amber-700">Sudah tertaut, tetapi harga modalnya belum diisi (masih Rp 0) — isi harga modalnya di katalog (Keuangan → tab Biaya) agar laba nyata.</p>
                             )}
                             <div className="mt-1.5 space-y-0.5 border-t border-slate-200 pt-1.5 text-[11px] leading-relaxed text-slate-500">
@@ -355,17 +353,21 @@ export function Hadiah() {
                           <p className="text-[11px] leading-relaxed text-amber-700">
                             Belum memilih katalog untuk {gift || 'hadiah fisik ini'}. Modal barang hadiah ini: <strong>{rupiah(0)}</strong>
                             {p.cashAmount > 0 && <> · uang tunai {rupiah(p.cashAmount)} per slot{slots > 1 ? ` × ${slots} slot = ${rupiah(totalTunai)}` : ''} menjadi biaya bila pemenang ditetapkan</>}.
-                            Pilih variannya lewat Edit Hadiah → Piala dari katalog.
+                            {p.prizeType === 'GOLDEN_TICKET' || p.prizeType === 'VOUCHER'
+                              ? 'Baris katalognya belum ada — tambahkan di Keuangan → tab Biaya.'
+                              : 'Pilih variannya lewat Edit Hadiah → Piala dari katalog.'}
                           </p>
                         ) : (
                           <p className="text-[11px] leading-relaxed text-slate-500">
-                            Hadiah uang tunai murni — tidak ada modal barang yang perlu ditautkan
+                            {p.swapTrophyText?.trim()
+                              ? `Tanpa piala — pemenang boleh menukar uangnya jadi ${p.swapTrophyText.trim()} (modal ${rupiah(catalogCost.modalPerSlot)}/biji dari katalog bila ditukar)`
+                              : 'Hadiah uang tunai murni — tidak ada modal barang yang perlu ditautkan'}
                             {p.cashAmount > 0 && <>. Uang tunai {rupiah(p.cashAmount)} per slot menjadi biaya bila pemenang ditetapkan</>}.
                           </p>
                         )}
                       </div>
                     </div>
-                    <span className="shrink-0 text-[11px] font-semibold text-slate-400">#{p.sortOrder}</span>
+                    <span className="shrink-0 text-[11px] font-semibold text-slate-400">#{prizeIndex + 1}</span>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-2.5">
                     <span className="flex-1" />

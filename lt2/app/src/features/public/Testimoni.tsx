@@ -38,7 +38,7 @@ export function Testimoni() {
   const { totalPendaftar, totalEvent, totalPemenang } = publicTestimonialStats(state)
   // M11 + OM-34: hanya testimoni APPROVED yang tampil, dan bukan
   // testimoni dummy Mode Uji (seed menulis eventLabel 'Event Uji').
-  const approved = state.testimonials.filter((t) => t.status === 'APPROVED' && t.eventLabel !== 'Event Uji' && !isTestEventTitle(t.eventLabel))
+  const approved = state.testimonials.filter((t) => t.status === 'APPROVED' && t.eventLabel !== 'Event Uji' && !isTestEventTitle(t.eventLabel) && t.name?.trim() && (t.quote?.trim() || t.mediaType))
   // CTA mengikuti status event: "Daftar" hanya ditawarkan saat ada event
   // yang pendaftarannya benar-benar terbuka; selain itu arahkan ke
   // halaman pemenang / cek status yang relevan.

@@ -153,7 +153,11 @@ export function Akun() {
   const sessionLifetimeText = sessionExpiry
     ? `sesi ini berlaku s.d. ${formatDate(sessionExpiry, true)}`
     : 'sesi berlaku 24 jam sejak login'
-  const audit = state.auditLog.slice(-12).reverse()
+  const [auditFilter, setAuditFilter] = useState('SEMUA')
+  const audit = [...state.auditLog]
+    .sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
+    .filter((a) => auditFilter === 'SEMUA' || String(a.action ?? '').toUpperCase().includes(auditFilter))
+    .slice(0, 50)
 
   // Akun Owner diurutkan server berdasarkan waktu dibuat — yang pertama
   // adalah Owner utama, sisanya cadangan. Bila Owner utama dihapus dan
@@ -185,8 +189,8 @@ export function Akun() {
 
   const submit = async () => {
     if (!name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim())) { toast('Nama dan email valid wajib diisi.', 'error'); return }
-    if (!editing && password.length < 4) { toast('Akun baru wajib punya password/PIN (minimal 4 karakter) agar bisa login.', 'error'); return }
-    if (password && password.length < 4) { toast('Password/PIN minimal 4 karakter.', 'error'); return }
+    if (!editing && password.length < 8) { toast('Akun baru wajib punya password/PIN (minimal 8 karakter) agar bisa login.', 'error'); return }
+    if (password && password.length < 8) { toast('Password/PIN minimal 8 karakter.', 'error'); return }
     const dupe = state.users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase() && u.id !== editing?.id)
     if (dupe) { toast('Email sudah dipakai akun lain.', 'error'); return }
     const input: StaffUserInput = {
@@ -224,7 +228,7 @@ export function Akun() {
   }
 
   const submitOwnPassword = async () => {
-    if (newPw.length < 4) { toast('Password baru minimal 4 karakter.', 'error'); return }
+    if (newPw.length < 8) { toast('Password baru minimal 8 karakter.', 'error'); return }
     setPwBusy(true)
     // ADAPTASI PORT: `changeOwnPassword` live 2 argumen (server); shim lt2
     // 3 argumen sinkron `(userId, lama, baru)` dan TIDAK menerbitkan kode
@@ -483,7 +487,7 @@ export function Akun() {
                 </p>
               )}
               <Input
-                label={editing ? 'Password/PIN baru (kosongkan bila tidak diganti)' : 'Password/PIN (wajib, minimal 4 karakter)'}
+                label={editing ? 'Password/PIN baru (kosongkan bila tidak diganti)' : 'Password/PIN (wajib, minimal 8 karakter)'}
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -560,7 +564,15 @@ export function Akun() {
       </div>
       <div className={tab === 'audit' ? '' : 'hidden'}>
       <Card>
-        <SectionTitle title="Audit Log" subtitle="Aktivitas tercatat dari aksi nyata di aplikasi" />
+        <SectionTitle title="Audit Log" subtitle="Aktivitas tercatat dari aksi nyata di aplikasi — terbaru di atas" />
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {['SEMUA', 'LOGIN', 'EVENT', 'PRIZE', 'FINANCE', 'GENERATE'].map((f) => (
+            <button key={f} type="button" onClick={() => setAuditFilter(f)} aria-pressed={auditFilter === f}
+              className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${auditFilter === f ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-200 bg-white text-slate-600'}`}>
+              {f === 'SEMUA' ? 'Semua' : f === 'LOGIN' ? 'Login' : f === 'EVENT' ? 'Event' : f === 'PRIZE' ? 'Hadiah' : f === 'FINANCE' ? 'Keuangan' : 'Generate'}
+            </button>
+          ))}
+        </div>
         {audit.length === 0 ? <p className="text-sm text-slate-500">Belum ada aktivitas tercatat.</p> : (
           <div className="space-y-2">
             {audit.map((a) => (

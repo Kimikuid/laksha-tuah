@@ -84,13 +84,13 @@ export const getSopPosters = (event: ContestEvent, prizes: Prize[] = []): SopPos
       lines: [
         `${eventLabel(event)} · Tema: ${themeLabel(event)}`,
         'Abadikan momen spontan penuh cerita dan emosi yang natural!',
-        'Kategori Baby (0–2,5 th) & Kids (2,6–13 th) dipisah',
+        'Kategori Baby (0–2,5 th) & Kids (2,6–sebelum 14 th) dipisah',
         ...prizeLines(event, prizes),
         'Bonus: 20 Golden Ticket & 20 Voucher Rp 10.000',
         ...packageLines(event),
         `Daftar via WA ${OFFICIAL_WA} atau DM ${OFFICIAL_IG}`,
       ],
-      caption: `OPEN REGISTRATION! Laksha Tuah Photo Contest Event Ke-${n} (Tema: ${themeLabel(event).toUpperCase()}). Terbuka untuk Baby (0–2,5 th) & Kids (2,6–13 th). Hadiah uang tunai, piala eksklusif, & piagam! Daftar via WA ${OFFICIAL_WA} atau DM sekarang!`,
+      caption: `OPEN REGISTRATION! Laksha Tuah Photo Contest Event Ke-${n} (Tema: ${themeLabel(event).toUpperCase()}). Terbuka untuk Baby (0–2,5 th) & Kids (2,6–sebelum 14 th). Hadiah uang tunai, piala eksklusif, & piagam! Daftar via WA ${OFFICIAL_WA} atau DM sekarang!`,
     },
     {
       id: 'syarat', no: 3, title: 'Slide Syarat Lomba', waktuTayang: 'Hari-1 (Carousel Slide 2)',
@@ -168,7 +168,7 @@ export const getSopPosters = (event: ContestEvent, prizes: Prize[] = []): SopPos
  */
 export const buildParticipantCaption = (reg: Registration, event: ContestEvent): string => {
   const firstName = reg.childFullName.trim().split(/\s+/)[0] ?? reg.childFullName
-  const categoryLabel = reg.category === 'BABY' ? 'BABY (0–2,5 Th)' : reg.category === 'OPEN' ? 'OPEN (14+ Th)' : 'KIDS (2,6–13 Th)'
+  const categoryLabel = reg.category === 'BABY' ? 'BABY (0–2,5 Th)' : reg.category === 'OPEN' ? 'OPEN (14+ Th)' : 'KIDS (2,6–sebelum 14 Th)'
   return [
     `✨ LAKSHA TUAH PHOTO CONTEST — EVENT KE-${event.eventNumber} ✨`,
     `Tema: ${event.theme.toUpperCase()}`,

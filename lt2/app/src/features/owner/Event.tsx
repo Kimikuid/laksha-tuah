@@ -1,14 +1,12 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { parseDeepLink } from '../../lib/deepLink'
-import { AlertTriangle, CalendarDays, Copy, Gift, ImagePlus, Package, Pencil, Plus, Sparkles, Trash2, Users } from 'lucide-react'
+import { AlertTriangle, CalendarDays, Copy, Gift, Package, Pencil, Plus, Sparkles, Trash2, Users } from 'lucide-react'
 import { eventFormDirty, registrationDays, validateEventForm } from '../../lib/eventForm'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Textarea, Toggle, useFokusSorot } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { deleteArtwork, qrisImageSrc, saveArtwork } from '../../lib/assetStore'
-import { dataUrlToBase64, gasUploadQrisImage, isGasEnabled } from '../../lib/gas'
-import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, CRITERIA, enabledCategoriesOf, eventIg, eventWa, formatDate, getEvent, parseEnabledCategories, readFileAsDataURL, REQUIREMENTS, rupiah } from '../../lib/utils'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, CRITERIA, enabledCategoriesOf, eventIg, eventWa, formatDate, getEvent, eventStatusLabel, parseEnabledCategories, REQUIREMENTS, rupiah, wibDateInputValue, wibDateToIso } from '../../lib/utils'
 import type { Category, ContestEvent, EventStatus } from '../../types'
 import {
   eventDeleteConfirmMatches, eventDeleteProgressPct, eventDeleteSummaryLines,
@@ -34,8 +32,6 @@ export function Event() {
   const [newNumber, setNewNumber] = useState(state.events.length + 1)
   const [newTheme, setNewTheme] = useState('Bebas')
   const [duplicateFrom, setDuplicateFrom] = useState<number | undefined>(undefined)
-  const [qrisUrl, setQrisUrl] = useState('')
-  const qrisRef = useRef<HTMLInputElement>(null)
   // Hapus Event + Telegram (2026-12-13): dialog ringkasan + konfirmasi
   // ketik + progres bertahap (server resumable, lihat lib/eventDelete).
   const [deleteTarget, setDeleteTarget] = useState<ContestEvent | null>(null)
@@ -90,45 +86,6 @@ export function Event() {
     }
   }
 
-  useEffect(() => {
-    let alive = true
-    void qrisImageSrc(form?.qrisImageKey).then((url) => { if (alive) setQrisUrl(url ?? '') })
-    return () => { alive = false }
-  }, [form?.qrisImageKey])
-
-  const onQris = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file || !form) return
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { toast('Gunakan PNG, JPG, atau WEBP.', 'error'); return }
-    const dataUrl = await readFileAsDataURL(file)
-    const previous = form.qrisImageKey
-    if (isGasEnabled()) {
-      // Unggah ke repo lewat GAS: URL Pages-nya disimpan supaya peserta
-      // di perangkat lain ikut melihat QRIS event ini.
-      try {
-        const up = await gasUploadQrisImage(file.name, dataUrlToBase64(dataUrl))
-        updateForm({ ...form, qrisImageKey: up.pagesUrl })
-        setQrisUrl(dataUrl)
-        toast('Gambar QRIS terunggah — tampil ke peserta sesudah deploy Pages (±2 menit).')
-      } catch (e) {
-        toast(e instanceof Error ? e.message : 'Unggah gambar QRIS gagal.', 'error')
-      }
-      return
-    }
-    const key = await saveArtwork(file, dataUrl)
-    updateForm({ ...form, qrisImageKey: key })
-    setQrisUrl(dataUrl)
-    if (previous && previous !== key) void deleteArtwork(previous)
-  }
-
-  const removeQris = () => {
-    if (!form) return
-    if (form.qrisImageKey) void deleteArtwork(form.qrisImageKey)
-    updateForm({ ...form, qrisImageKey: undefined })
-    setQrisUrl('')
-  }
-
   const location = useLocation()
   const deep = parseDeepLink(location.search)
   useFokusSorot(deep.fokus)
@@ -180,7 +137,7 @@ export function Event() {
             <Card key={e.id} className="p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-display text-lg font-bold text-slate-900">Event Ke-{e.eventNumber}</h3>
-                <Badge tone={tone[e.status]}>{e.status.replace(/_/g, ' ')}</Badge>
+                <Badge tone={tone[e.status]}>{eventStatusLabel(e.status)}</Badge>
                 {state.activeEventId === e.id && <Badge tone="green">Sedang dikelola</Badge>}
               </div>
               <p className="mt-1 text-sm text-slate-600">Tema <strong className="text-slate-800">{e.theme}</strong> · {ALL_CATEGORIES.map((c) => enabledCategoriesOf(e).includes(c) ? categoryLabel(c) : null).filter(Boolean).join(' + ') || 'Belum ada kategori aktif'}</p>
@@ -189,13 +146,13 @@ export function Event() {
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Users size={13} /> {peserta} peserta</span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Package size={13} /> {e.packages.filter((x) => x.isActive).length} paket aktif</span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Gift size={13} /> {hadiah} hadiah</span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Sparkles size={13} /> {promo.length ? promo.map((x) => x.title).join(', ') : 'Tanpa promo'}</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Sparkles size={13} /> {promo.length ? promo.map((x) => `${x.title}${x.claimLimit > 0 ? ` · sisa ${x.remainingClaims ?? 0}/${x.claimLimit}` : ''} · s/d ${formatDate(x.endsAt)}`).join(', ') : 'Tanpa promo'}</span>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Button size="sm" onClick={() => openEdit(e)}><Pencil size={14} /> Edit Event</Button>
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">Status
                   <Select aria-label={`Status Event Ke-${e.eventNumber}`} value={e.status} onChange={async (ev) => { const res = await setEventStatus(e.id, ev.target.value as EventStatus); toast(res.message, res.ok ? 'success' : 'error') }} className="w-40">
-                    {statuses.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
+                    {statuses.map((s) => <option key={s} value={s}>{eventStatusLabel(s)}</option>)}
                   </Select>
                 </label>
                 <Button
@@ -214,8 +171,9 @@ export function Event() {
                 >
                   <Copy size={14} /> {duplicatingId === e.id ? 'Menduplikasi…' : 'Duplikat'}
                 </Button>
-                <Button size="sm" variant="danger" onClick={() => void openDelete(e)}>
-                  <Trash2 size={14} /> Hapus
+                <span className="mx-1 hidden h-6 w-px bg-slate-200 sm:block" aria-hidden="true" />
+                <Button size="sm" variant="danger" className="ml-auto" onClick={() => void openDelete(e)}>
+                  <Trash2 size={14} /> Hapus Event
                 </Button>
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
@@ -359,7 +317,7 @@ export function Event() {
                 <div data-fokus="edit-event"><Input label="Judul event *" value={form.title} error={errors.title} onChange={(e) => updateForm({ ...form, title: e.target.value })} /></div>
                 <Input label="Tema lomba *" value={form.theme} error={errors.theme} onChange={(e) => updateForm({ ...form, theme: e.target.value })} placeholder="Contoh: Sadar Kamera" />
                 <Select label="Status event" value={form.status} onChange={(e) => updateForm({ ...form, status: e.target.value as EventStatus })}>
-                  {statuses.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
+                  {statuses.map((s) => <option key={s} value={s}>{eventStatusLabel(s)}</option>)}
                 </Select>
               </div>
             </section>
@@ -367,13 +325,13 @@ export function Event() {
             <section>
               <p className="text-sm font-bold text-slate-900">Tanggal pendaftaran</p>
               <p className="mb-2 text-[11px] text-slate-400">
-                Urutannya: buka → tutup → pengumuman.
+                Tanggal WIB, sama persis dengan yang tampil publik. Pendaftaran tutup 23.59 pada tanggal tutup. Urutannya: buka → tutup → pengumuman.
                 {registrationDays(form) ? ` Pendaftaran berjalan ${registrationDays(form)} hari.` : ''}
               </p>
               <div className="grid gap-3 sm:grid-cols-3" data-fokus="tanggal-event">
-                <Input label="Tanggal buka *" type="date" value={form.openDate.slice(0, 10)} error={errors.openDate} onChange={(e) => updateForm({ ...form, openDate: e.target.value ? new Date(e.target.value).toISOString() : '' })} />
-                <Input label="Tanggal tutup *" type="date" value={form.closeDate.slice(0, 10)} error={errors.closeDate} onChange={(e) => updateForm({ ...form, closeDate: e.target.value ? new Date(e.target.value).toISOString() : '' })} />
-                <Input label="Tanggal pengumuman *" type="date" value={form.announcementDate.slice(0, 10)} error={errors.announcementDate} onChange={(e) => updateForm({ ...form, announcementDate: e.target.value ? new Date(e.target.value).toISOString() : '' })} />
+                <Input label="Tanggal buka *" type="date" value={wibDateInputValue(form.openDate)} error={errors.openDate} onChange={(e) => updateForm({ ...form, openDate: e.target.value ? wibDateToIso(e.target.value) : '' })} />
+                <Input label="Tanggal tutup *" type="date" value={wibDateInputValue(form.closeDate)} error={errors.closeDate} onChange={(e) => updateForm({ ...form, closeDate: e.target.value ? wibDateToIso(e.target.value, true) : '' })} />
+                <Input label="Tanggal pengumuman *" type="date" value={wibDateInputValue(form.announcementDate)} error={errors.announcementDate} onChange={(e) => updateForm({ ...form, announcementDate: e.target.value ? wibDateToIso(e.target.value) : '' })} />
               </div>
             </section>
 
@@ -426,16 +384,24 @@ export function Event() {
                 <Input label="Akun Instagram panitia" value={form.igHandle ?? ''} onChange={(e) => updateForm({ ...form, igHandle: e.target.value })} placeholder="lakshaphotocontest" hint="Kosong = pakai akun baku @lakshaphotocontest." />
               </div>
               <p className="mt-1.5 text-[11px] text-slate-400">Tampil di Beranda: WA {eventWa(form)} · IG {eventIg(form)}</p>
-              <label className="mt-3 block" data-fokus="instruksi-pembayaran"><span className="label">Instruksi pembayaran</span><textarea className="input min-h-[72px]" value={form.paymentInfo ?? ''} onChange={(e) => updateForm({ ...form, paymentInfo: e.target.value })} placeholder="Contoh: Transfer BCA 123... a.n. Panitia" /></label>
-              <div className="mt-3 rounded-xl border border-slate-200 p-4">
-                <p className="label">QRIS panitia (opsional)</p>
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <Button size="sm" variant="ghost" onClick={() => qrisRef.current?.click()}><ImagePlus size={14} /> Upload QRIS</Button>
-                  <input ref={qrisRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={onQris} />
-                  {qrisUrl && <img src={qrisUrl} alt="QRIS panitia" className="h-20 w-20 rounded-lg border border-slate-200 object-contain" />}
-                  {qrisUrl && <button onClick={removeQris} className="text-xs font-semibold text-rose-500 hover:text-rose-700"><Trash2 size={13} className="inline" /> Hapus</button>}
-                </div>
-                <p className="mt-2 text-[11px] text-slate-400">Gambar QRIS asli milik panitia. Jika kosong, pendaftar tetap bisa memilih transfer/e-wallet.</p>
+              <div className="mt-3 rounded-xl border border-slate-200 p-3" data-fokus="instruksi-pembayaran">
+                <p className="text-xs font-bold text-slate-800">Metode pembayaran event ini</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                  Satu sumber: QRIS, DANA, BNI, dan instruksi yang dilihat peserta diatur di menu Pembayaran —
+                  tidak ada isian QRIS/instruksi terpisah di sini agar tidak bentrok.
+                </p>
+                <ul className="mt-2 space-y-1">
+                  {state.paymentMethods.filter((m) => m.eventId === form.id).map((m) => (
+                    <li key={m.id} className="flex items-baseline justify-between gap-2 text-xs">
+                      <span className="min-w-0 break-words font-semibold text-slate-700">{m.label}{m.isActive ? '' : ' · nonaktif'}</span>
+                      <span className="shrink-0 text-slate-500">{m.methodType}</span>
+                    </li>
+                  ))}
+                  {state.paymentMethods.filter((m) => m.eventId === form.id).length === 0 && (
+                    <li className="text-xs text-amber-700">Belum ada metode pembayaran — tambahkan di menu Pembayaran.</li>
+                  )}
+                </ul>
+                <Link to="/owner/pembayaran" className="btn btn-ghost mt-2.5 px-3 py-1.5 text-xs">Kelola Pembayaran</Link>
               </div>
               <div className="mt-3">
                 <p className="label">Paket pendaftaran event ini</p>

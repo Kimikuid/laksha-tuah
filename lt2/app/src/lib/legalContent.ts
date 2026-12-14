@@ -114,7 +114,7 @@ export const TERMS_SECTIONS: LegalSection[] = [
     heading: 'Kategori dan peserta',
     paragraphs: [],
     bullets: [
-      'Kategori Baby: berusia 0 sampai 2,5 tahun. Kategori Kids: berusia di atas 2,5 sampai 13 tahun. Kategori Open: berusia 14 tahun ke atas, tanpa batas usia atas. Kategori ditentukan dari tanggal lahir yang diisi saat mendaftar, dan hanya kategori yang dibuka pada event tersebut yang bisa didaftari — kategori yang ditutup tampil tercoret "Segera Hadir" di Beranda.',
+      'Kategori Baby: berusia 0 sampai 2,5 tahun. Kategori Kids: berusia di atas 2,5 sampai sebelum 14 tahun. Kategori Open: berusia 14 tahun ke atas, tanpa batas usia atas. Kategori ditentukan dari tanggal lahir yang diisi saat mendaftar, dan hanya kategori yang dibuka pada event tersebut yang bisa didaftari — kategori yang ditutup tampil tercoret "Segera Hadir" di Beranda.',
       'Satu pendaftaran adalah satu nomor peserta untuk semua foto dalam paket yang dipilih. Anak kembar boleh didaftarkan sebagai satu entri: satu paket, satu nomor peserta, satu kuota foto, dan satu harga.',
       'Pemenang gelar Best of the Best boleh mendaftar lagi setelah jeda minimal 3 event sejak meraih gelar tersebut.',
     ],
