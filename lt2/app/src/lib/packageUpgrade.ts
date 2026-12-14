@@ -40,6 +40,7 @@ export interface UpgradePaymentMethod {
   accountName: string
   /** Kunci gambar QRIS metode ini (kosong untuk transfer biasa). */
   qrisImageKey: string
+  sortOrder?: number
 }
 
 /**
@@ -164,7 +165,7 @@ export const localUpgradeInfo = (state: AppState, reg: Registration): UpgradeInf
       .map((m) => ({
         id: String(m.id), kind: m.methodType, label: m.label,
         accountNumber: m.detail ?? '', accountName: m.accountName ?? '',
-        qrisImageKey: m.qrisImageKey ?? '',
+        qrisImageKey: m.qrisImageKey ?? '', sortOrder: m.sortOrder,
       })),
     photoCount: reg.photos.length,
     photoQuota,
@@ -202,7 +203,7 @@ export const normalizeUpgradeInfo = (raw: unknown): UpgradeInfo | null => {
     return {
       id: str(x.id), kind: str(x.kind), label: str(x.label),
       accountNumber: str(x.accountNumber), accountName: str(x.accountName),
-      qrisImageKey: str(x.qrisImageKey),
+      qrisImageKey: str(x.qrisImageKey), sortOrder: num(x.sortOrder) || undefined,
     }
   }).filter((m) => m.id) : []
   const latestRaw = (r.latest && typeof r.latest === 'object')

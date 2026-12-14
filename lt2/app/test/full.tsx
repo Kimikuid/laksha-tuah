@@ -86,7 +86,7 @@ import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../src/lib/p
 import { mapGasPaymentMethodToLocal } from '../src/lib/gasMap'
 import { saveLastRegistration, readLastRegistration, clearLastRegistration } from '../src/lib/lastRegistration'
 import { UploadPhotoGrid } from '../src/components/UploadPhotoGrid'
-import { PaymentMethodPicker, copyTextToClipboard, qrisDownloadFileName } from '../src/components/PaymentMethodPicker'
+import { PaymentMethodPicker, copyTextToClipboard, filterPickerMethods, groupPickerMethods, normalizePickerMethods, qrisDownloadFileName } from '../src/components/PaymentMethodPicker'
 import { computeSetupStatus, defaultSetupProgress, isPlaceholderPaymentInfo, normalizeSetupProgress, resolveHasRecoveryCode, resolveSetupEvent, SETUP_STEPS, type SetupProgress, type SetupServerFacts } from '../src/lib/setupWizard'
 import { Setup } from '../src/features/owner/Setup'
 import { downloadCertificate } from '../src/lib/certificate'
@@ -7689,7 +7689,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v67'), 'CACHE sw.js belum naik ke v67')
+  assert.ok(sw.includes('laksha-tuah-v68'), 'CACHE sw.js belum naik ke v68')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10256,7 +10256,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v67'), 'CACHE sw.js belum naik ke v67')
+  assert.ok(sw.includes('laksha-tuah-v68'), 'CACHE sw.js belum naik ke v68')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11433,6 +11433,38 @@ test('pemilih pembayaran bersama: QRIS unduh/perbesar + salin nominal, DANA/BNI 
   assert.equal(qrisDownloadFileName('https://x/qris-1.jpg?v=2', 'QRIS Laksha Tuah'), 'qris-laksha-tuah.jpg')
   assert.equal(qrisDownloadFileName('data:image/png;base64,xx', 'QRIS'), 'qris.jpg')
   assert.equal(typeof copyTextToClipboard, 'function')
+})
+
+
+test('pemilih pembayaran banyak metode: kelompok, cari, urutan Owner, detail terpilih', () => {
+  const many = [
+    { id: 'q1', kind: 'QRIS', label: 'QRIS Laksha Tuah', accountName: 'Laksha Tuah', qrisImageKey: 'qris/x.jpg', sortOrder: 1 },
+    { id: 'q2', kind: 'QRIS', label: 'QRIS Cadangan', accountName: 'Laksha Tuah', sortOrder: 2 },
+    { id: 'd1', kind: 'EWALLET', label: 'DANA', accountNumber: '0895324577770', accountName: 'Laksha Tuah', sortOrder: 3 },
+    { id: 'o1', kind: 'EWALLET', label: 'OVO', accountNumber: '081200000001', accountName: 'Laksha Tuah', sortOrder: 4 },
+    { id: 'g1', kind: 'EWALLET', label: 'GoPay', accountNumber: '081200000002', accountName: 'Laksha Tuah', sortOrder: 5 },
+    { id: 's1', kind: 'EWALLET', label: 'ShopeePay', accountNumber: '081200000003', accountName: 'Laksha Tuah', sortOrder: 6 },
+    { id: 'bni', kind: 'TRANSFER', label: 'BNI', accountNumber: '2145523986', accountName: 'Laksha Tuah', sortOrder: 7 },
+    { id: 'bca', kind: 'TRANSFER', label: 'BCA', accountNumber: '1234567890', accountName: 'Laksha Tuah', sortOrder: 8 },
+    { id: 'bri', kind: 'TRANSFER', label: 'BRI', accountNumber: '0987654321', accountName: 'Laksha Tuah', sortOrder: 9 },
+    { id: 'mdr', kind: 'TRANSFER', label: 'Mandiri', accountNumber: '1112223334', accountName: 'Laksha Tuah', sortOrder: 10 },
+    { id: 'bsi', kind: 'TRANSFER', label: 'BSI', accountNumber: '5556667778', accountName: 'Laksha Tuah', sortOrder: 11 },
+    { id: 'cimb', kind: 'TRANSFER', label: 'CIMB Niaga', accountNumber: '9998887776', accountName: 'Laksha Tuah', sortOrder: 12 },
+  ]
+  const html = renderToString(<PaymentMethodPicker methods={many} selectedId="bca" onSelect={() => {}} amount={10000} />)
+  assert.ok(html.includes('Cari metode pembayaran'), 'pencarian tidak muncul untuk 12 metode')
+  assert.ok(html.includes('E-Wallet') && html.includes('Transfer Bank'), 'judul kelompok hilang')
+  assert.ok(html.includes('max-h-[19rem]'), 'tinggi daftar tidak dibatasi')
+  assert.ok(html.includes('Terpilih:') && html.includes('BCA'), 'ringkasan terpilih hilang')
+  assert.ok(html.includes('1234567890') && html.includes('Salin nomor'), 'detail BCA terpilih/salin hilang')
+  const norm = normalizePickerMethods([...many].reverse())
+  assert.equal(norm[0].id, 'q1', 'sortOrder Owner tidak dihormati')
+  assert.deepEqual(groupPickerMethods(norm).map((g) => g.methods.length), [2, 4, 6])
+  assert.deepEqual(filterPickerMethods(norm, 'bca').map((m) => m.id), ['bca'], 'cari bca gagal')
+  assert.deepEqual(filterPickerMethods(norm, 'transfer').length, 6, 'cari jenis gagal')
+  const three = renderToString(<PaymentMethodPicker methods={many.slice(0, 3)} selectedId="q1" onSelect={() => {}} amount={10000} />)
+  assert.ok(!three.includes('Cari metode pembayaran'), 'pencarian muncul untuk 3 metode')
+  assert.ok(!three.includes('max-h-[19rem]'), 'daftar 3 metode ikut dibatasi')
 })
 
 act(() => storeRenderer.unmount())

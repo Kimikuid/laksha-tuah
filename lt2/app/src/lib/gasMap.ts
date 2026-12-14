@@ -879,6 +879,7 @@ export const paymentMethodToGasRow = (m: PaymentMethodItem): GasRow => ({
   accountName: m.accountName ?? '',
   qrisImageKey: m.qrisImageKey ?? '',
   active: m.isActive,
+  sortOrder: m.sortOrder,
 })
 
 /** `CostItem` live → baris Sheet CostItems (`id` + `prizeId` dikembalikan

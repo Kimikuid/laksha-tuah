@@ -383,6 +383,7 @@ interface StoreValue {
   updatePaymentMethod: (input: PaymentMethodInput & { id: number | string }) => Promise<ActionResult>
   deletePaymentMethod: (id: string) => ActionResult | Promise<ActionResult>
   setPaymentMethodActive: (id: string, active: boolean) => ActionResult | Promise<ActionResult>
+  movePaymentMethod: (id: string, direction: -1 | 1) => Promise<ActionResult>
   saveCostItem: (item: CostItem) => ActionResult | Promise<ActionResult>
   deleteCostItem: (id: string) => ActionResult | Promise<ActionResult>
   // --- Fondasi baru: kupon event ---
@@ -3718,7 +3719,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               kind: method.methodType === 'TRANSFER' ? 'Bank' : method.methodType === 'EWALLET' ? 'E-Wallet' : 'QRIS',
               label: method.label, accountNumber: method.detail ?? '',
               accountName: method.accountName ?? '', qrisImageKey: method.qrisImageKey ?? '',
-              active: method.isActive,
+              active: method.isActive, sortOrder: method.sortOrder,
             },
           }, { withSession: true })
         } catch (e) {
@@ -3757,7 +3758,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               kind: method.methodType === 'TRANSFER' ? 'Bank' : method.methodType === 'EWALLET' ? 'E-Wallet' : 'QRIS',
               label: method.label, accountNumber: method.detail ?? '',
               accountName: method.accountName ?? '', qrisImageKey: method.qrisImageKey ?? '',
-              active: method.isActive,
+              active: method.isActive, sortOrder: method.sortOrder,
             },
           }, { withSession: true })
         } catch (e) {
@@ -3833,6 +3834,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       applyLocal()
       return { ok: true, message: active ? 'Metode bayar diaktifkan.' : 'Metode bayar dinonaktifkan.' }
+    },
+
+
+    movePaymentMethod: async (id, direction) => {
+      const all = state.paymentMethods ?? []
+      const method = all.find((m) => String(m.id) === id)
+      if (!method) return { ok: false, message: 'Metode bayar tidak ditemukan.' }
+      const siblings = all.filter((m) => m.eventId === method.eventId)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
+      const idx = siblings.findIndex((m) => m.id === method.id)
+      const swap = idx + direction
+      if (swap < 0 || swap >= siblings.length) return { ok: true, message: 'Sudah di ujung urutan.' }
+      const reordered = [...siblings]
+      ;[reordered[idx], reordered[swap]] = [reordered[swap], reordered[idx]]
+      const renumbered = reordered.map((m, i) => ({ ...m, sortOrder: i + 1 }))
+      if (isGasEnabled()) {
+        try {
+          for (const m of renumbered) {
+            await gas('upsertRow', { table: 'PaymentMethods', row: { id: resolveGasId('PaymentMethods', m.id), sortOrder: m.sortOrder } }, { withSession: true })
+          }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : 'Gagal mengubah urutan metode bayar.'
+          setGasError(`Urut metode bayar gagal: ${message}`)
+          return { ok: false, message }
+        }
+      }
+      const byId = new Map(renumbered.map((m) => [m.id, m]))
+      setState((st) => ({
+        ...st,
+        paymentMethods: (st.paymentMethods ?? []).map((m) => byId.get(m.id) ?? m),
+        auditLog: audit(st, 'Urutan metode bayar diubah', `${method.label} · Event #${method.eventId}`),
+      }))
+      return { ok: true, message: 'Urutan metode pembayaran diubah.' }
     },
 
     // --- Buku biaya ---

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { CreditCard, ImagePlus, Landmark, Pencil, Plus, QrCode, Trash2, Wallet } from 'lucide-react'
+import { ArrowDown, ArrowUp, CreditCard, ImagePlus, Landmark, Pencil, Plus, QrCode, Trash2, Wallet } from 'lucide-react'
 import { useStore, type PaymentMethodInput } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Toggle, useToast } from '../../components/ui'
 import { qrisImageSrc, saveArtwork } from '../../lib/assetStore'
@@ -29,7 +29,7 @@ const emptyForm: MethodForm = {
 }
 
 export function Pembayaran() {
-  const { state, setActiveEvent, createPaymentMethod, updatePaymentMethod, setPaymentMethodActive, deletePaymentMethod } = useStore()
+  const { state, setActiveEvent, createPaymentMethod, updatePaymentMethod, setPaymentMethodActive, deletePaymentMethod, movePaymentMethod } = useStore()
   const toast = useToast()
   const activeEvent = state.events.find((e) => e.id === state.activeEventId)
     ?? state.events.find((e) => e.status === 'OPEN')
@@ -49,6 +49,7 @@ export function Pembayaran() {
   const methods = event
     ? state.paymentMethods.filter((m) => m.eventId === event.id)
       .map((m) => ({ ...m, methodType: normalizePaymentMethodType(m.methodType, m.label) }))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id)
     : []
   const activeCount = methods.filter((m) => m.isActive).length
 
@@ -190,7 +191,7 @@ export function Pembayaran() {
         />
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <Badge tone={activeCount > 0 ? 'green' : 'amber'}>{activeCount} metode aktif</Badge>
-          <span>Minimal satu metode harus tetap aktif. Metode yang sudah dipakai pendaftaran tidak bisa dihapus permanen — hanya dinonaktifkan agar riwayat pembayaran tetap utuh.</span>
+          <span>Urutan di daftar ini = urutan tampil ke peserta (tombol naik/turun). Minimal satu metode harus tetap aktif. Metode yang sudah dipakai pendaftaran tidak bisa dihapus permanen — hanya dinonaktifkan agar riwayat pembayaran tetap utuh.</span>
         </div>
 
         {methods.length === 0 ? (
@@ -208,7 +209,7 @@ export function Pembayaran() {
           </div>
         ) : (
           <div className="space-y-2">
-            {methods.map((m) => {
+            {methods.map((m, mi) => {
               const Meta = METHOD_META[m.methodType]
               return (
                 <div key={m.id} className={`rounded-2xl border p-3 transition-colors duration-200 sm:p-4 ${m.isActive ? 'border-[var(--line)] bg-white' : 'border-[var(--line)] bg-slate-50/70 opacity-80'}`}>
@@ -234,6 +235,8 @@ export function Pembayaran() {
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-2.5">
                     <Toggle checked={m.isActive} onChange={() => void toggleActive(m)} label={m.isActive ? 'Aktif' : 'Nonaktif'} />
+                    <Button size="sm" variant="ghost" aria-label={`Naikkan urutan ${m.label}`} disabled={mi === 0 || busyId === m.id} onClick={() => void movePaymentMethod(String(m.id), -1).then((r) => toast(r.message, r.ok ? 'success' : 'error'))}><ArrowUp size={13} /></Button>
+                    <Button size="sm" variant="ghost" aria-label={`Turunkan urutan ${m.label}`} disabled={mi === methods.length - 1 || busyId === m.id} onClick={() => void movePaymentMethod(String(m.id), 1).then((r) => toast(r.message, r.ok ? 'success' : 'error'))}><ArrowDown size={13} /></Button>
                     <span className="flex-1" />
                     <Button size="sm" variant="ghost" onClick={() => openEdit(m)} disabled={busyId === m.id}><Pencil size={13} /> Edit</Button>
                     <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(m)} disabled={busyId === m.id} className="text-rose-600 hover:text-rose-700">

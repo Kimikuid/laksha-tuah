@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, Download, Landmark, Maximize2, QrCode, Wallet } from 'lucide-react'
+import { Check, ChevronDown, Copy, Download, Landmark, Maximize2, QrCode, Search, Wallet, X } from 'lucide-react'
 import { Button, Lightbox } from './ui'
 import { qrisImageSrc } from '../lib/assetStore'
 import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../lib/paymentMethod'
@@ -24,6 +24,35 @@ export interface PickerPaymentMethod {
   accountNumber?: string
   accountName?: string
   qrisImageKey?: string
+  /** Urutan tampil yang diatur Owner (kecil = lebih dulu). */
+  sortOrder?: number
+}
+
+export interface NormalizedPickerMethod extends PickerPaymentMethod { type: PaymentMethodType; index: number }
+
+const GROUP_ORDER: PaymentMethodType[] = ['QRIS', 'EWALLET', 'TRANSFER']
+export const PAYMENT_GROUP_LABEL: Record<PaymentMethodType, string> = {
+  QRIS: 'QRIS', EWALLET: 'E-Wallet', TRANSFER: 'Transfer Bank',
+}
+
+/** Normalisasi + urutkan sesuai sortOrder Owner (stabil untuk seri). */
+export const normalizePickerMethods = (methods: PickerPaymentMethod[]): NormalizedPickerMethod[] =>
+  methods
+    .map((m, index) => ({ ...m, index, type: normalizePaymentMethodType(m.kind, m.label) }))
+    .sort((a, b) => (a.sortOrder ?? a.index + 1) - (b.sortOrder ?? b.index + 1) || a.index - b.index)
+
+/** Kelompokkan per jenis; urutan Owner dihormati di dalam kelompok. */
+export const groupPickerMethods = (methods: NormalizedPickerMethod[]) =>
+  GROUP_ORDER
+    .map((type) => ({ type, label: PAYMENT_GROUP_LABEL[type], methods: methods.filter((m) => m.type === type) }))
+    .filter((g) => g.methods.length > 0)
+
+/** Cari metode: label, jenis, nomor, nama pemilik (tanpa peka huruf). */
+export const filterPickerMethods = (methods: NormalizedPickerMethod[], query: string) => {
+  const q = query.trim().toLowerCase()
+  if (!q) return methods
+  return methods.filter((m) => [m.label, PAYMENT_GROUP_LABEL[m.type], paymentMethodTypeLabel(m.type), m.accountNumber ?? '', m.accountName ?? '']
+    .join(' ').toLowerCase().includes(q))
 }
 
 const TYPE_ICON: Record<PaymentMethodType, typeof QrCode> = {
@@ -123,8 +152,12 @@ export function PaymentMethodPicker({ methods, selectedId, onSelect, amount, amo
   amountLabel?: string
   ariaLabel?: string
 }) {
-  const normalized = methods.map((m) => ({ ...m, type: normalizePaymentMethodType(m.kind, m.label) }))
+  const normalized = normalizePickerMethods(methods)
   const selected = normalized.find((m) => m.id === selectedId) ?? normalized[0]
+  const many = normalized.length > 4
+  const searchable = normalized.length > 6
+  const [query, setQuery] = useState('')
+  const [openGroups, setOpenGroups] = useState<Partial<Record<PaymentMethodType, boolean>>>({})
   const [qrisUrls, setQrisUrls] = useState<Record<string, string>>({})
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -142,9 +175,18 @@ export function PaymentMethodPicker({ methods, selectedId, onSelect, amount, amo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qrisKeys])
 
+  // Kelompok metode terpilih selalu terbuka agar pilihan terlihat.
+  const selectedType = selected?.type
+  useEffect(() => {
+    if (selectedType) setOpenGroups((g) => (g[selectedType] ? g : { ...g, [selectedType]: true }))
+  }, [selectedType])
+
   if (!selected) return null
   const selectedQrisUrl = selected.type === 'QRIS' ? qrisUrls[selected.id] : undefined
   const amountText = String(Math.max(0, Math.round(amount)))
+  const visible = searchable ? filterPickerMethods(normalized, query) : normalized
+  const groups = groupPickerMethods(visible)
+  const searching = searchable && query.trim().length > 0
 
   const onDownload = async () => {
     if (!selectedQrisUrl || downloading) return
@@ -153,42 +195,95 @@ export function PaymentMethodPicker({ methods, selectedId, onSelect, amount, amo
     setDownloading(false)
   }
 
+  const renderMethod = (m: NormalizedPickerMethod) => {
+    const active = selected.id === m.id
+    const Icon = TYPE_ICON[m.type]
+    return (
+      <button
+        key={m.id}
+        type="button"
+        role="radio"
+        aria-checked={active}
+        onClick={() => onSelect(m.id)}
+        className={`app-press flex w-full items-center gap-2.5 rounded-xl border-2 px-2.5 text-left transition-colors duration-200 ${many ? 'min-h-11 py-1.5' : 'py-2'} ${active ? 'border-brand-700 bg-brand-50 shadow-[0_6px_16px_-10px_rgba(94,20,46,0.5)]' : 'border-[var(--line)] bg-white/70 hover:border-brand-200'}`}
+      >
+        {m.type === 'QRIS' && qrisUrls[m.id]
+          ? <img src={qrisUrls[m.id]} alt={`QRIS ${m.label}`} className="h-9 w-9 shrink-0 rounded-md border border-slate-200 bg-white object-contain" />
+          : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-700"><Icon size={15} /></span>}
+        <span className="min-w-0 flex-1">
+          <span className="block break-words text-[13px] font-bold leading-snug text-slate-800">
+            {m.label}{!many && <span className="font-semibold text-slate-400"> · {paymentMethodTypeLabel(m.type)}</span>}
+          </span>
+          {(m.accountNumber || m.accountName) && (
+            <span className="block break-words text-[12px] leading-snug text-slate-600">
+              {m.accountNumber ? <strong className="font-mono">{m.accountNumber}</strong> : ''}
+              {m.accountName ? `${m.accountNumber ? ' ' : ''}a.n. ${m.accountName}` : ''}
+            </span>
+          )}
+        </span>
+        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-transparent'}`}>
+          <Check size={11} strokeWidth={3.5} />
+        </span>
+      </button>
+    )
+  }
+
   return (
     <div>
-      <div className="grid gap-1.5" role="radiogroup" aria-label={ariaLabel}>
-        {normalized.map((m) => {
-          const active = selected.id === m.id
-          const Icon = TYPE_ICON[m.type]
-          return (
-            <button
-              key={m.id}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              onClick={() => onSelect(m.id)}
-              className={`app-press flex w-full items-center gap-2.5 rounded-xl border-2 px-2.5 py-2 text-left transition-colors duration-200 ${active ? 'border-brand-700 bg-brand-50 shadow-[0_6px_16px_-10px_rgba(94,20,46,0.5)]' : 'border-[var(--line)] bg-white/70 hover:border-brand-200'}`}
-            >
-              {m.type === 'QRIS' && qrisUrls[m.id]
-                ? <img src={qrisUrls[m.id]} alt={`QRIS ${m.label}`} className="h-9 w-9 shrink-0 rounded-md border border-slate-200 bg-white object-contain" />
-                : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-700"><Icon size={15} /></span>}
-              <span className="min-w-0 flex-1">
-                <span className="block break-words text-[13px] font-bold leading-snug text-slate-800">
-                  {m.label} <span className="font-semibold text-slate-400">· {paymentMethodTypeLabel(m.type)}</span>
-                </span>
-                {(m.accountNumber || m.accountName) && (
-                  <span className="block break-words text-[12px] leading-snug text-slate-600">
-                    {m.accountNumber ? <strong className="font-mono">{m.accountNumber}</strong> : ''}
-                    {m.accountName ? `${m.accountNumber ? ' ' : ''}a.n. ${m.accountName}` : ''}
-                  </span>
-                )}
-              </span>
-              <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-transparent'}`}>
-                <Check size={11} strokeWidth={3.5} />
-              </span>
+      {searchable && (
+        <div className="relative mb-1.5">
+          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Cari metode, mis. BCA atau DANA"
+            aria-label="Cari metode pembayaran"
+            className="min-h-11 w-full rounded-xl border border-[var(--line)] bg-white py-2 pl-8 pr-9 text-[13px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-brand-400"
+          />
+          {query && (
+            <button type="button" onClick={() => setQuery('')} aria-label="Hapus pencarian" className="app-press absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-400">
+              <X size={14} />
             </button>
-          )
-        })}
-      </div>
+          )}
+        </div>
+      )}
+      {!many ? (
+        <div className="grid gap-1.5" role="radiogroup" aria-label={ariaLabel}>
+          {normalized.map(renderMethod)}
+        </div>
+      ) : (
+        <div className="max-h-[19rem] overflow-y-auto overscroll-contain pr-0.5" role="radiogroup" aria-label={ariaLabel}>
+          {groups.length === 0 ? (
+            <p className="rounded-xl bg-slate-50 px-3 py-3 text-center text-[12px] text-slate-500">
+              Tidak ada metode yang cocok dengan “{query.trim()}”. Coba kata lain atau hapus pencarian.
+            </p>
+          ) : groups.map((g) => {
+            const open = searching || !!openGroups[g.type]
+            const hasSelected = g.methods.some((m) => m.id === selected.id)
+            return (
+              <div key={g.type} className="mb-1.5 last:mb-0">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setOpenGroups((prev) => ({ ...prev, [g.type]: !open }))}
+                  className="app-press sticky top-0 z-10 flex min-h-9 w-full items-center gap-1.5 rounded-lg bg-[#FAF6EF] px-2 py-1.5 text-left"
+                >
+                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-brand-800">{g.label}</span>
+                  <span className="rounded-full bg-brand-100 px-1.5 py-px text-[10px] font-bold text-brand-800">{g.methods.length}</span>
+                  {hasSelected && !open && <span className="truncate text-[11px] font-semibold text-slate-500">· terpilih: {selected.label}</span>}
+                  <ChevronDown size={14} className={`ml-auto shrink-0 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+                </button>
+                {open && <div className="grid gap-1.5 pt-1">{g.methods.map(renderMethod)}</div>}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {many && (
+        <p className="mt-1 text-[11px] font-semibold text-slate-500" aria-live="polite">
+          Terpilih: <span className="text-brand-800">{selected.label}</span> · {PAYMENT_GROUP_LABEL[selected.type]}
+        </p>
+      )}
 
       {selected.type === 'QRIS' ? (
         <div className="mt-2 rounded-xl bg-slate-50 p-2.5">

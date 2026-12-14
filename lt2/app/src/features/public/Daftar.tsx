@@ -1094,7 +1094,7 @@ export function Daftar() {
                 {ownerMethods.length > 0 ? (
                   <>
                     <PaymentMethodPicker
-                      methods={ownerMethods.map((m) => ({ id: String(m.id), kind: m.methodType, label: m.label, accountNumber: m.detail, accountName: m.accountName, qrisImageKey: m.qrisImageKey }))}
+                      methods={ownerMethods.map((m) => ({ id: String(m.id), kind: m.methodType, label: m.label, accountNumber: m.detail, accountName: m.accountName, qrisImageKey: m.qrisImageKey, sortOrder: m.sortOrder }))}
                       selectedId={String(selectedMethod?.id ?? '')}
                       onSelect={(id) => { setPaymentMethodId(Number(id)); clearError('paymentMethod') }}
                       amount={finalAmount}
