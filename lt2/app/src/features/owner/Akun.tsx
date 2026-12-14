@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { parseDeepLink, tabAwalDariUrl } from '../../lib/deepLink'
+import { parseDeepLink } from '../../lib/deepLink'
 import { AlertTriangle, Crown, History, KeyRound, LogOut, Pencil, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
 import { useStore, type RecoveryResult, type StaffUserInput } from '../../store/store'
 import { resolveHasRecoveryCode } from '../../lib/setupWizard'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, RecoveryCodeDisplay, SectionTitle, Select, useFokusSorot, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, RecoveryCodeDisplay, SectionTitle, Select, useFokusSorot, useToast, useTabDariUrl } from '../../components/ui'
 import { formatDate } from '../../lib/utils'
 import type { AppUser, Role } from '../../types'
 
@@ -29,7 +29,7 @@ export function Akun() {
   const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword, listSessions, revokeSession, gasLogout, ownerHasRecoveryCode, refreshSetupState, gasAuthStatus, setGoogleClientId } = useStore()
   const toast = useToast()
   const location = useLocation()
-  const [tab, setTab] = useState<'staf' | 'keamanan' | 'audit'>(() => tabAwalDariUrl(location.search, ['staf', 'keamanan', 'audit'] as const, 'staf'))
+  const [tab, setTab] = useTabDariUrl(['staf', 'keamanan', 'audit'] as const, 'staf')
   useFokusSorot(parseDeepLink(location.search).fokus)
   const [editing, setEditing] = useState<AppUser | null>(null)
   const [name, setName] = useState('')

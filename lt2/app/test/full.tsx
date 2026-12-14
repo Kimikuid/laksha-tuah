@@ -7889,7 +7889,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v71'), 'CACHE sw.js belum naik ke v71')
+  assert.ok(sw.includes('laksha-tuah-v72'), 'CACHE sw.js belum naik ke v72')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10339,6 +10339,23 @@ test('deep-link: tab awal dari URL valid saja, sisanya bawaan', async () => {
   assert.deepEqual(parseDeepLink('?tab=faq&fokus=tambah-faq&dari=wizard&langkah=beranda'),
     { tab: 'faq', fokus: 'tambah-faq', aksi: undefined, dari: 'wizard', langkah: 'beranda' }, 'parse deep-link utuh')
   assert.equal(wizardTaskUrl('/owner/konten', 'beranda', { tab: 'faq' }), '/owner/konten?tab=faq&dari=wizard&langkah=beranda', 'URL tugas membawa asal+langkah')
+  // Bug live 2026-12-14: tombol umum langkah "Buka Harga modal" tidak
+  // membawa tab, jadi Keuangan membuka KPI. Meta langkah kini membawa
+  // tab tujuan dan URL tombol umum memuatnya.
+  const langkahBiaya = SETUP_STEPS.find((x) => x.id === 'biaya')!
+  assert.equal(langkahBiaya.tab, 'biaya', 'langkah Harga modal menarget tab Biaya')
+  assert.equal(wizardTaskUrl(langkahBiaya.to, langkahBiaya.id, { tab: langkahBiaya.tab }),
+    '/owner/keuangan?tab=biaya&dari=wizard&langkah=biaya', 'tombol umum langkah membawa tab=biaya')
+  // Render halaman bertab dengan parameter tab: tab itu yang aktif.
+  const tabAktif = (html: string, label: string) =>
+    new RegExp(`aria-selected="true"[^>]*aria-label="Tab ${label}"|aria-label="Tab ${label}"[^>]*aria-selected="true"`).test(html)
+    || html.includes(`aria-label="Tab ${label}"`) && /aria-selected="true"/.test(html.slice(Math.max(0, html.indexOf(`aria-label="Tab ${label}"`) - 200), html.indexOf(`aria-label="Tab ${label}"`) + 200))
+  assert.ok(tabAktif(renderOwner(Keuangan, '/owner/keuangan?tab=biaya&dari=wizard&langkah=biaya'), 'Biaya'), 'Keuangan ?tab=biaya -> tab Biaya aktif')
+  assert.ok(tabAktif(renderOwner(Keuangan, '/owner/keuangan?tab=kpi'), 'KPI'), 'Keuangan ?tab=kpi -> tab KPI aktif')
+  assert.ok(tabAktif(renderOwner(Keuangan, '/owner/keuangan'), 'KPI'), 'Keuangan tanpa parameter -> KPI bawaan')
+  assert.ok(tabAktif(renderOwner(Akun, '/owner/akun?tab=keamanan'), 'Keamanan'), 'Akun ?tab=keamanan -> tab Keamanan aktif')
+  assert.ok(tabAktif(renderOwner(Konten, '/owner/konten?tab=faq'), 'FAQ'), 'Konten ?tab=faq -> tab FAQ aktif')
+  assert.ok(tabAktif(renderOwner(Paket, '/owner/paket?tab=promo'), 'Promo'), 'Paket ?tab=promo -> tab Promo aktif')
 })
 
 test('akun: status kode pemulihan memakai fakta server, bukan cermin lokal per-browser', () => {
@@ -10492,7 +10509,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v71'), 'CACHE sw.js belum naik ke v71')
+  assert.ok(sw.includes('laksha-tuah-v72'), 'CACHE sw.js belum naik ke v72')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

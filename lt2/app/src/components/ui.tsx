@@ -2,6 +2,8 @@ import { Children, createContext, isValidElement, useCallback, useContext, useEf
 import { createPortal } from 'react-dom'
 import { Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Copy, Info, KeyRound, X, XCircle } from 'lucide-react'
 import { handleImgError } from '../features/public/imgFallback'
+import { useLocation } from 'react-router-dom'
+import { parseDeepLink, tabAwalDariUrl } from '../lib/deepLink'
 
 /** Deep-link fokus: scroll ke elemen `data-fokus="<id>"` lalu sorot
  *  sebentar (ring emas) supaya mata langsung ketemu tempatnya. */
@@ -17,6 +19,21 @@ export const useFokusSorot = (fokus?: string) => {
     }, 350)
     return () => clearTimeout(t)
   }, [fokus])
+}
+
+/** Tab PanelTabs yang mengikuti parameter `tab` di URL (deep-link
+ *  Wizard Setup): tab awal dari URL, dan bila parameter berubah saat
+ *  halaman sudah terbuka tab ikut berganti. Tanpa parameter valid,
+ *  tab bawaan halaman; ketuk manual tetap bebas. */
+export const useTabDariUrl = <T extends string>(valid: readonly T[], fallback: T) => {
+  const location = useLocation()
+  const [tab, setTab] = useState<T>(() => tabAwalDariUrl(location.search, valid, fallback))
+  const tabParam = parseDeepLink(location.search).tab
+  useEffect(() => {
+    if (tabParam && (valid as readonly string[]).includes(tabParam)) setTab(tabParam as T)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabParam])
+  return [tab, setTab] as const
 }
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {

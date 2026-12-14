@@ -23,15 +23,17 @@ export interface SetupStepMeta {
   desc: string
   /** Rute editor yang sudah ada untuk langkah ini (dipakai ulang, bukan duplikat form). */
   to: string
+  /** Tab yang dibuka tombol umum langkah ini (deep-link), bila halaman tujuan bertab. */
+  tab?: string
 }
 
 export const SETUP_STEPS: SetupStepMeta[] = [
-  { id: 'akun', title: 'Akun & keamanan', desc: 'Kode pemulihan Owner, kata sandi staf, dan Owner cadangan.', to: '/owner/akun' },
+  { id: 'akun', title: 'Akun & keamanan', desc: 'Kode pemulihan Owner, kata sandi staf, dan Owner cadangan.', to: '/owner/akun', tab: 'keamanan' },
   { id: 'pembayaran', title: 'Pembayaran', desc: 'Metode bayar asli (QRIS / transfer / e-wallet) dan instruksi pembayaran.', to: '/owner/pembayaran' },
-  { id: 'biaya', title: 'Harga modal', desc: 'Harga modal tiap hadiah & operasional supaya laba di dashboard benar.', to: '/owner/keuangan' },
+  { id: 'biaya', title: 'Harga modal', desc: 'Harga modal tiap hadiah & operasional supaya laba di dashboard benar.', to: '/owner/keuangan', tab: 'biaya' },
   { id: 'event', title: 'Event & paket', desc: 'Cek preset default (paket, hadiah, FAQ, template) lalu tema & tanggal event.', to: '/owner/event' },
   { id: 'desain', title: 'Desain per event', desc: 'Tiap event punya desain Frame Peserta yang berbeda.', to: '/owner/template' },
-  { id: 'beranda', title: 'Beranda & konten', desc: 'Hero, Cara Ikut, dan FAQ yang tampil ke publik.', to: '/owner/konten' },
+  { id: 'beranda', title: 'Beranda & konten', desc: 'Hero, Cara Ikut, dan FAQ yang tampil ke publik.', to: '/owner/konten', tab: 'faq' },
   { id: 'peluncuran', title: 'Cek akhir', desc: 'Checklist peluncuran dari state asli + cadangan pertama.', to: '/owner/setup' },
 ]
 

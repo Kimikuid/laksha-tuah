@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { parseDeepLink } from '../../lib/deepLink'
+import { parseDeepLink, wizardTaskUrl } from '../../lib/deepLink'
 import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleAlert, CircleCheck, Download, KeyRound, Rocket, Send, ShieldCheck, Wand2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, RecoveryCodeDisplay, SectionTitle, useToast } from '../../components/ui'
@@ -323,7 +323,7 @@ export function Setup() {
         {/* Deep-link ke editor yang sudah ada (langkah 2–6). */}
         {current.id !== 'akun' && current.id !== 'peluncuran' && (
           <div className="mt-3 border-t border-[var(--line)] pt-3">
-            <Link to={`${current.to}?dari=wizard&langkah=${current.id}`} className="btn btn-primary px-4 py-2 text-sm">
+            <Link to={wizardTaskUrl(current.to, current.id, { tab: current.tab })} className="btn btn-primary px-4 py-2 text-sm">
               Buka {current.title} <ArrowRight size={15} />
             </Link>
             <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">Ketuk tugas di atas untuk langsung ke tempatnya. Di halaman tujuan ada tombol Kembali ke Wizard Setup, dan statusnya terhitung ulang otomatis.</p>

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { parseDeepLink, tabAwalDariUrl } from '../../lib/deepLink'
+import { parseDeepLink } from '../../lib/deepLink'
 import { ExternalLink, Landmark, Link2, ListOrdered, Pencil, PieChart, Plus, Receipt, Scale, Ticket, Trash2, Wallet } from 'lucide-react'
 import { CashflowPanel, IncomeStatementPanel, KpiPanel, PackageBreakEvenPanel } from './KeuanganBisnis'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, useFokusSorot } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, useFokusSorot, useTabDariUrl } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { buildFinance, costItemTotal, financeByEvent, packageOf } from '../../lib/finance'
 import { formatDate, formatGrams, prizeGiftLabel, rupiah } from '../../lib/utils'
@@ -74,7 +74,7 @@ export function Keuangan() {
   const [eventId, setEventId] = useState<number>(0)
   const location = useLocation()
   const deep = parseDeepLink(location.search)
-  const [tab, setTab] = useState<'kpi' | 'laba' | 'impas' | 'kas' | 'biaya' | 'transaksi'>(() => tabAwalDariUrl(location.search, ['kpi', 'laba', 'impas', 'kas', 'biaya', 'transaksi'] as const, 'kpi'))
+  const [tab, setTab] = useTabDariUrl(['kpi', 'laba', 'impas', 'kas', 'biaya', 'transaksi'] as const, 'kpi')
   useFokusSorot(deep.fokus)
   const [selectedMonth, setSelectedMonth] = useState('')
   const [query, setQuery] = useState('')

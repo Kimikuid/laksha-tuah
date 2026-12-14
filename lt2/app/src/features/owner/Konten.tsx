@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { parseDeepLink, tabAwalDariUrl } from '../../lib/deepLink'
+import { parseDeepLink } from '../../lib/deepLink'
 import { ArrowDown, ArrowUp, Check, ExternalLink, Eye, EyeOff, HelpCircle, Home, ImagePlus, Images, MessagesSquare, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs, SectionTitle, Select, Textarea, Toggle, useFokusSorot, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs, SectionTitle, Select, Textarea, Toggle, useFokusSorot, useToast, useTabDariUrl } from '../../components/ui'
 import { TestimonialMedia } from '../../components/TestimonialMedia'
 import { resolveArtwork } from '../../lib/assetStore'
 import { dedupeFaqItems } from '../../lib/gasMap'
@@ -257,7 +257,7 @@ export function Konten() {
   const toast = useToast()
   const location = useLocation()
   const deep = parseDeepLink(location.search)
-  const [tab, setTab] = useState<'beranda' | 'carousel' | 'faq' | 'testimoni'>(() => tabAwalDariUrl(location.search, ['beranda', 'carousel', 'faq', 'testimoni'] as const, 'beranda'))
+  const [tab, setTab] = useTabDariUrl(['beranda', 'carousel', 'faq', 'testimoni'] as const, 'beranda')
   useFokusSorot(deep.fokus)
   const deepDone = useRef(false)
   useEffect(() => { if (!deepDone.current && deep.aksi === 'tambah-faq') { deepDone.current = true; openFaqForm() } })
