@@ -50,16 +50,17 @@ export function LaporanKeuangan() {
   const trxDiscount = data.transactions.reduce((s, t) => s + t.discount, 0)
   const trxTotal = data.transactions.reduce((s, t) => s + t.total, 0)
 
-  const summaryRows: { label: string; value: number; negative?: boolean; bold?: boolean; note?: string }[] = [
-    { label: 'Omzet Kotor', value: f.grossIncome, note: `${f.counted.length} pendaftar dihitung · ${f.approved.length} disetujui` },
-    { label: 'Biaya Kupon (Hadiah)', value: f.couponCost, negative: true, note: 'Golden Ticket + Voucher yang sudah ditebus' },
-    { label: 'Potongan Special Offer', value: f.promoDiscount, negative: true, note: 'Promo terbatas Beranda yang dipakai pendaftar' },
-    { label: 'Pemasukan Bersih', value: f.netIncome, bold: true },
-    { label: 'Hadiah Tunai', value: f.cashPrizes, negative: true, note: `${data.winnerRows.length} baris pemenang · dihitung per baris` },
-    { label: 'Biaya Modal (Prakiraan)', value: f.goodsCostForecast, negative: true, note: `Rencana ${rupiah(data.plannedCost)} · sudah dibeli/dibayar ${rupiah(data.realizedCost)}` },
-    { label: 'Biaya Modal (Aktual)', value: f.goodsCostActual, negative: true },
-    { label: 'Laba (Prakiraan)', value: f.profitForecast, bold: true, note: `Margin ${f.marginForecast}% · ${f.verdict}` },
-    { label: 'Laba (Aktual)', value: f.profitActual, bold: true },
+  const b = f.business
+  const kpiRows: { label: string; value: string }[] = [
+    { label: 'Laba Bersih Prakiraan (Net Profit)', value: `${rupiah(b.netProfitForecast)} · margin ${b.netMarginForecastPct}%` },
+    { label: 'Laba Bersih Aktual', value: `${rupiah(b.netProfitActual)} · margin ${b.netMarginActualPct}%` },
+    { label: 'Laba Kotor Prakiraan (Gross Profit)', value: `${rupiah(b.grossProfitForecast)} · margin ${b.grossMarginForecastPct}%` },
+    { label: 'Pendapatan Bersih (Net Revenue)', value: rupiah(b.netRevenue) },
+    { label: 'Peserta Berbayar / ARPU', value: `${b.paidParticipants} peserta · ${rupiah(b.arpu)} per peserta` },
+    { label: 'Konversi Verifikasi', value: `${b.verificationConversionPct}%` },
+    { label: 'Titik Impas (bauran sekarang)', value: b.breakEven[0].participants === null ? '—' : `${b.breakEven[0].participants} peserta` },
+    { label: 'Saldo Kas Berjalan', value: rupiah(b.cashBalance) },
+    { label: 'Kewajiban Hadiah Tunai Belum Dibayar', value: rupiah(b.cashPrizePayable) },
   ]
 
   return (
@@ -97,33 +98,87 @@ export function LaporanKeuangan() {
           <p className="mt-1 text-xs text-white/75">{data.periodLabel} · Dicetak {formatDate(data.printedAt, true)} WIB</p>
         </div>
 
-        {/* Ringkasan untung / rugi */}
+        {/* KPI + Laporan Laba Rugi */}
         <section className="mt-6">
-          <h2 className="font-display text-base font-bold text-slate-900">Ringkasan Untung / Rugi</h2>
-          <p className="text-xs text-slate-500">Mode: {f.mode} · {f.verdict} · {f.counted.length} pendaftar dihitung · {f.approved.length} disetujui · {f.pending.length} menunggu verifikasi</p>
+          <h2 className="font-display text-base font-bold text-slate-900">KPI Bisnis</h2>
+          <p className="text-xs text-slate-500">Mode: {f.mode} · {b.headlineVerdict} · {b.countedParticipants} peserta dihitung · {b.paidParticipants} berbayar · {b.pendingParticipants} menunggu verifikasi</p>
+          {b.warnings.map((w) => (
+            <p key={w} className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900 ring-1 ring-amber-200">{w}</p>
+          ))}
           <table className="report-table mt-3 w-full text-left text-sm">
-            <thead className="border-b-2 border-brand-700 text-[11px] font-semibold text-slate-500">
-              <tr><th className="py-2">Uraian</th><th className="py-2 text-right">Jumlah</th></tr>
-            </thead>
             <tbody className="divide-y divide-slate-100">
-              {summaryRows.map((row) => (
+              {kpiRows.map((row) => (
                 <tr key={row.label}>
-                  <td className="py-2.5">
-                    <span className={row.bold ? 'font-bold text-slate-900' : 'font-medium text-slate-700'}>{row.label}</span>
-                    {row.note && <span className="block text-[11px] font-normal text-slate-400">{row.note}</span>}
-                  </td>
-                  <td className={`py-2.5 text-right ${row.bold ? 'font-extrabold text-slate-900' : 'font-semibold text-slate-800'}`}>
-                    {row.negative ? `-${rupiah(row.value)}` : rupiah(row.value)}
-                  </td>
+                  <td className="py-2 font-medium text-slate-700">{row.label}</td>
+                  <td className="py-2 text-right font-bold text-slate-900">{row.value}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </section>
+
+        <section className="mt-6">
+          <h2 className="font-display text-base font-bold text-slate-900">Laporan Laba Rugi (Income Statement)</h2>
+          <p className="text-xs text-slate-500">Prakiraan mengasumsikan hadiah tunai penuh semua slot ({rupiah(b.cashPrizeCommitment)}); Aktual hanya pemenang yang sudah ditetapkan dan biaya yang sudah dibeli/dibayar.</p>
+          <table className="report-table mt-3 w-full text-left text-sm">
+            <thead className="border-b-2 border-brand-700 text-[11px] font-semibold text-slate-500">
+              <tr><th className="py-2">Uraian</th><th className="py-2 text-right">Prakiraan</th><th className="py-2 text-right">Aktual</th><th className="py-2 text-right">Selisih</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {b.incomeStatement.map((row) => {
+                const bold = row.kind === 'subtotal' || row.kind === 'profit'
+                const neg = row.kind === 'deduction' || row.kind === 'cogs' || row.kind === 'opex'
+                const fmt = (v: number) => (neg ? `(${rupiah(v)})` : v < 0 ? `-${rupiah(-v)}` : rupiah(v))
+                return (
+                  <tr key={row.key} className={row.kind === 'profit' ? 'bg-brand-50/70' : bold ? 'bg-slate-50' : ''}>
+                    <td className={`py-2 ${bold ? 'font-bold text-slate-900' : 'font-medium text-slate-700'}`}>{row.label}</td>
+                    <td className={`py-2 text-right tabular-nums ${bold ? 'font-extrabold text-slate-900' : ''}`}>{fmt(row.forecast)}</td>
+                    <td className={`py-2 text-right tabular-nums ${bold ? 'font-extrabold text-slate-900' : ''}`}>{fmt(row.actual)}</td>
+                    <td className="py-2 text-right tabular-nums text-slate-500">{row.actual - row.forecast < 0 ? `-${rupiah(row.forecast - row.actual)}` : rupiah(row.actual - row.forecast)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
           <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-            Pemasukan dihitung KOTOR (harga paket penuh); diskon kupon yang sudah ditebus dihitung sebagai biaya hadiah.
-            Hadiah tunai dihitung per baris pemenang. Baris buku biaya kategori Voucher / Golden Ticket tidak masuk hitung laba —
-            nilainya sudah tercermin sebagai biaya kupon di atas.
+            Margin kotor prakiraan {b.grossMarginForecastPct}% · margin bersih prakiraan {b.netMarginForecastPct}% ·
+            margin bersih aktual {b.netMarginActualPct}%. Diskon kupon Golden Ticket/Voucher adalah potongan pendapatan,
+            bukan HPP, supaya tidak dihitung dobel dengan baris buku modalnya.
           </p>
+        </section>
+
+        <section className="mt-6">
+          <h2 className="font-display text-base font-bold text-slate-900">Titik Impas &amp; Margin per Paket</h2>
+          <table className="report-table mt-3 w-full text-left text-sm">
+            <thead className="border-b-2 border-brand-700 text-[11px] font-semibold text-slate-500">
+              <tr><th className="py-2">Skenario titik impas</th><th className="py-2 text-right">Peserta minimal</th><th className="py-2 text-right">Pendapatan saat impas</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {b.breakEven.map((s) => (
+                <tr key={s.key}>
+                  <td className="py-2 font-medium text-slate-700">{s.label}</td>
+                  <td className="py-2 text-right font-bold text-slate-900">{s.participants ?? '—'}</td>
+                  <td className="py-2 text-right">{s.revenueAtBreakEven === null ? '—' : rupiah(s.revenueAtBreakEven)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <table className="report-table mt-4 w-full text-left text-sm">
+            <thead className="border-b-2 border-brand-700 text-[11px] font-semibold text-slate-500">
+              <tr><th className="py-2">Paket</th><th className="py-2 text-right">Harga</th><th className="py-2 text-right">Modal langsung</th><th className="py-2 text-right">Margin</th><th className="py-2 text-right">Terjual</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {b.packageMargins.map((p) => (
+                <tr key={`${p.packageId}-${p.code}`}>
+                  <td className="py-2 font-medium text-slate-700">{p.name}{p.costMissing && <span className="block text-[11px] font-medium text-amber-700">Harga modal belum diisi</span>}</td>
+                  <td className="py-2 text-right">{rupiah(p.price)}</td>
+                  <td className="py-2 text-right">{rupiah(p.directCost)}</td>
+                  <td className={`py-2 text-right font-bold ${p.margin < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{rupiah(p.margin)} · {p.marginPct}%</td>
+                  <td className="py-2 text-right">{p.sold}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
 
         {/* Pemasukan per paket */}

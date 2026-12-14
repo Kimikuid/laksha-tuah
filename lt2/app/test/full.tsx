@@ -4126,7 +4126,7 @@ const pages: [string, () => ReactElement, string[]][] = [
   ['/owner/template', Template, ['Visual Template Builder', 'Live Preview']],
   ['/owner/penjurian', Penjurian, ['Panel Penjurian', 'Publish Winners']],
   ['/owner/histori', Histori, ['Histori Lintas Event']],
-  ['/owner/keuangan', Keuangan, ['Pusat Keuangan', 'Omzet Kotor', 'Metode Pembayaran']],
+  ['/owner/keuangan', Keuangan, ['Pusat Keuangan', 'KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas (Break-Even Point)', 'Arus Kas (Cash Flow)', 'Metode Pembayaran']],
   ['/owner/akun', Akun, ['Daftar Akun']],
   ['/owner/hadiah', Hadiah, ['Daftar Hadiah', 'Tambah Hadiah']],
   ['/owner/paket', Paket, ['Paket Pendaftaran', 'Tambah Paket']],
@@ -6650,6 +6650,76 @@ test('OC-6 regresi: kupon LOCKED belum dihitung sebagai biaya kupon', () => {
   assert.equal(f.profitForecast, 30000)
 })
 
+test('keuangan bisnis: KPI, laba rugi, BEP, margin paket — 100 peserta campuran', () => {
+  const s = demoState()
+  const ev = { ...s.events[2], id: 9, eventNumber: 9, status: 'OPEN' as const, enabledCategories: ['BABY', 'KIDS', 'OPEN'] as never, packages: makePackages(9, 90) }
+  const mk = (i: number, packageId: number, original: number, promo = 0): Registration => ({
+    id: `reg-biz-${i}`, eventId: 9, participantNumber: i + 1, childFullName: `Peserta ${i}`,
+    birthDate: '2024-01-01', ageDisplay: '2 tahun', category: 'BABY', domicile: 'Jakarta',
+    instagramHandle: `@p${i}`, whatsappNumber: '081200000000', packageId,
+    originalAmount: original, discountAmount: promo, finalAmount: original - promo,
+    paymentMethod: 'QRIS', intakeSource: 'SELF_SERVICE', status: 'REGISTERED',
+    specialOfferId: promo ? 'promo-1212' : undefined, promoDiscountAmount: promo,
+    approvedAt: '2026-12-10T00:00:00.000Z', createdAt: '2026-12-10T00:00:00.000Z', photos: [],
+  } as Registration)
+  const regs: Registration[] = [
+    ...Array.from({ length: 40 }, (_, i) => mk(i, 91, 20000)),
+    ...Array.from({ length: 30 }, (_, i) => mk(40 + i, 92, 30000)),
+    ...Array.from({ length: 20 }, (_, i) => mk(70 + i, 94, 100000, 20000)),
+    ...Array.from({ length: 10 }, (_, i) => mk(90 + i, 95, 185000)),
+  ]
+  const cost = (id: number, name: string, category: string, quantity: number, unitCost: number) => ({
+    id, eventId: 9, name, category, quantity, unitCost, unitBasis: 'PER_UNIT',
+    totalCost: quantity * unitCost, status: 'RENCANA',
+  })
+  const state: AppState = {
+    ...s, events: [ev], registrations: regs, winners: [], eventCoupons: [],
+    prizes: makePrizes(9),
+    costItems: [
+      cost(1, 'Piala pemenang semua predikat', 'PIALA', 1, 300000),
+      cost(2, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, 25000),
+      cost(3, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, 40000),
+      cost(4, 'Operasional event', 'OPERASIONAL', 1, 200000),
+    ] as never,
+    specialOffers: [{ id: 'promo-1212', eventId: 9, title: 'PROMO 12.12', packageId: 94, promoPrice: 80000 }] as never,
+  }
+  const b = buildFinance(state, 9).business
+  assert.equal(b.grossRevenue, 5550000)
+  assert.equal(b.discountTotal, 400000)
+  assert.equal(b.netRevenue, 5150000)
+  assert.equal(b.cashPrizeCommitment, 1275000, '425rb × 3 kategori aktif')
+  assert.equal(b.cogsForecast, 2475000, 'tunai 1.275jt + piala pemenang 300rb + Anti Zonk 900rb')
+  assert.equal(b.grossProfitForecast, 2675000)
+  assert.equal(b.netProfitForecast, 2475000)
+  assert.equal(b.netMarginForecastPct, 48.1)
+  assert.equal(b.headlineVerdict, 'Untung')
+  assert.equal(b.paidParticipants, 100)
+  assert.equal(b.arpu, 51500)
+  assert.equal(b.verificationConversionPct, 100)
+  assert.equal(b.fixedCosts, 1775000)
+  assert.equal(b.breakEven[0].participants, 42, 'bauran sekarang: kontribusi 42.500/peserta')
+  assert.equal(b.breakEven[1].participants, 89, 'semua Reguler 1 Foto 20rb')
+  assert.equal(b.breakEven[2].participants, 33, 'semua Anti Zonk promo 80rb − modal 25rb')
+  assert.equal(b.breakEvenRemaining, 0)
+  const az1 = b.packageMargins.find((p) => p.code === 'ANTI_ZONK_1LEG')!
+  assert.equal(az1.margin, 75000)
+  assert.equal(az1.marginPct, 75)
+  assert.equal(az1.sold, 20)
+  assert.equal(b.cashInVerified, 5150000)
+  assert.equal(b.cashBalance, 5150000, 'belum ada biaya terealisasi/pemenang')
+  assert.equal(b.cashPrizePayable, 1275000)
+  assert.equal(b.reliable, true)
+  assert.equal(b.incomeStatement.find((r) => r.key === 'netProfit')!.forecast, 2475000)
+})
+
+test('keuangan bisnis: harga modal Rp0 → peringatan jujur, laba tidak reliable', () => {
+  const s = demoState()
+  const b = buildFinance(s, 3).business
+  assert.equal(b.reliable, false)
+  assert.ok(b.warnings.some((w) => w.includes('Rp0')), 'peringatan harga modal Rp0 tampil')
+  assert.ok(b.cashPrizeCommitment >= 850000, 'komitmen tunai penuh dihitung walau belum ada pemenang')
+})
+
 test('OC-5 regresi: total hadiah tunai per slot = Rp 850.000 (4 hadiah × 2 slot)', () => {
   const prizes = makePrizes(2)
   assert.equal(totalPrizeCash(prizes), 850000)
@@ -6787,10 +6857,9 @@ test('Dashboard: "Peserta Disetujui" memakai approvedCount server; potongan loka
 
 test('keuangan: panel P&L dan buku biaya modal tampil', () => {
   const html = renderOwner(Keuangan, '/owner/keuangan')
-  // Live (Keuangan.tsx:283): judul panel 'Untung / Rugi Event', bukan
-  // 'Laporan Laba / Rugi'. Tidak ada istilah 'Break-even' maupun
-  // 'Dikecualikan dari P&L' — catatan kupon live: 'tidak dihitung lagi'.
-  for (const marker of ['Untung / Rugi Event', 'Buku Biaya Modal', 'Piala Best of the Best', 'Tren Omzet', 'tidak dihitung lagi']) {
+  // Keuangan bisnis 2026-12-14: KPI + laba rugi akuntansi + titik impas
+  // + arus kas; buku biaya modal tetap ada di tab Biaya.
+  for (const marker of ['KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas (Break-Even Point)', 'Arus Kas (Cash Flow)', 'Buku Biaya Modal', 'Piala Best of the Best', 'Tren Omzet']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Keuangan`)
   }
 })
@@ -6821,16 +6890,17 @@ test('laporan: CSV memuat semua transaksi dalam cakupan + header', () => {
   const s = demoState()
   const csv = buildLaporanCsv(s, 3)
   const lines = csv.split('\n')
-  assert.ok(lines[0].includes('Nama Anak'))
-  assert.equal(lines.length - 1, s.registrations.filter((r) => r.eventId === 3).length)
+  assert.ok(lines[0].includes('LAPORAN LABA RUGI'))
+  assert.ok(csv.includes('KPI BISNIS') && csv.includes('TITIK IMPAS') && csv.includes('MARGIN PER PAKET'))
+  assert.ok(csv.includes('Nama Anak'))
   assert.ok(csv.includes('Cinta Aulia'))
 })
 
-test('laporan: workbook Excel berisi 4 sheet + nilai ringkasan benar', async () => {
+test('laporan: workbook Excel berisi 6 sheet + nilai ringkasan benar', async () => {
   const s = demoState()
   const data = buildLaporanData(s, 2)
   const wb = buildLaporanWorkbook(ExcelJS, data)
-  assert.deepEqual(wb.worksheets.map((ws) => ws.name), ['Ringkasan', 'Transaksi', 'Biaya Modal', 'Hadiah'])
+  assert.deepEqual(wb.worksheets.map((ws) => ws.name), ['Ringkasan', 'Laba Rugi', 'KPI & Impas', 'Transaksi', 'Biaya Modal', 'Hadiah'])
   const ringkasan = wb.getWorksheet('Ringkasan')!
   let laba: number | undefined
   ringkasan.eachRow((row) => {
@@ -7689,7 +7759,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v68'), 'CACHE sw.js belum naik ke v68')
+  assert.ok(sw.includes('laksha-tuah-v69'), 'CACHE sw.js belum naik ke v69')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10256,7 +10326,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v68'), 'CACHE sw.js belum naik ke v68')
+  assert.ok(sw.includes('laksha-tuah-v69'), 'CACHE sw.js belum naik ke v69')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11171,7 +11241,7 @@ test('tab lengket halaman lain: Konten/Akun/Keuangan/Paket/Pengiriman + keadaan 
   const pages: [string, any, string[]][] = [
     ['/owner/konten', Konten, ['Beranda', 'Carousel', 'FAQ', 'Testimoni']],
     ['/owner/akun', Akun, ['Staf', 'Keamanan', 'Audit']],
-    ['/owner/keuangan', Keuangan, ['Ringkasan', 'Biaya', 'Transaksi']],
+    ['/owner/keuangan', Keuangan, ['KPI', 'Laba Rugi', 'Impas', 'Arus Kas', 'Biaya', 'Transaksi']],
     ['/owner/paket', Paket, ['Paket', 'Promo']],
     ['/admin/pengiriman', Pengiriman, ['Pemenang', 'Label']],
   ]

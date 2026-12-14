@@ -144,7 +144,30 @@ const csvCell = (value: string | number | undefined) =>
  *  sama dengan ekspor CSV di Pusat Keuangan. */
 export function buildLaporanCsv(state: AppState, eventId: number): string {
   const data = buildLaporanData(state, eventId)
+  const b = data.finance.business
   const rows: (string | number)[][] = [
+    ['LAPORAN LABA RUGI (INCOME STATEMENT)', data.scopeLabel],
+    ['Uraian', 'Prakiraan (Rp)', 'Aktual (Rp)', 'Selisih (Rp)'],
+    ...b.incomeStatement.map((r) => [r.label, r.forecast, r.actual, r.actual - r.forecast]),
+    [],
+    ['KPI BISNIS'],
+    ['Laba Bersih Prakiraan (Rp)', b.netProfitForecast],
+    ['Margin Bersih Prakiraan (%)', b.netMarginForecastPct],
+    ['Margin Kotor Prakiraan (%)', b.grossMarginForecastPct],
+    ['Peserta Berbayar', b.paidParticipants],
+    ['ARPU (Rp)', b.arpu],
+    ['Konversi Verifikasi (%)', b.verificationConversionPct],
+    ['Saldo Kas Berjalan (Rp)', b.cashBalance],
+    ['Kewajiban Hadiah Tunai (Rp)', b.cashPrizePayable],
+    ...b.warnings.map((w) => ['Peringatan', w]),
+    [],
+    ['TITIK IMPAS (BREAK-EVEN POINT)', 'Peserta Minimal', 'Pendapatan saat Impas (Rp)', 'Kontribusi per Peserta (Rp)'],
+    ...b.breakEven.map((s) => [s.label, s.participants ?? '', s.revenueAtBreakEven ?? '', s.contributionPerParticipant]),
+    [],
+    ['MARGIN PER PAKET', 'Harga (Rp)', 'Modal Langsung (Rp)', 'Margin (Rp)', 'Margin (%)', 'Terjual'],
+    ...b.packageMargins.map((p) => [p.name, p.price, p.directCost, p.margin, p.marginPct, p.sold]),
+    [],
+    ['TRANSAKSI'],
     ['Event', 'Nama Anak', 'Status', 'Paket', 'Metode', 'Tanggal', 'Harga', 'Diskon', 'Total'],
     ...data.csvRows.map((r) => [
       r.eventLabel, r.name, r.status, r.packageName, r.method, r.date,
