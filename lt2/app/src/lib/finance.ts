@@ -75,6 +75,10 @@ export interface BreakEvenScenario {
   /** Kontribusi per peserta = pendapatan bersih rata-rata − biaya variabel. */
   contributionPerParticipant: number
   avgNetPrice: number
+  /** Nilai eksak (belum dibulatkan) untuk rumus hidup Excel — hasil
+   *  formula titik impas harus sama persis dengan angka webapp. */
+  avgNetPriceExact: number
+  variablePerParticipantExact: number
   /** Peserta berbayar minimal agar impas; null bila kontribusi ≤ 0. */
   participants: number | null
   revenueAtBreakEven: number | null
@@ -445,7 +449,9 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
     const participants = contribution > 0 ? Math.ceil(fixedCosts / contribution) : null
     return {
       key, label, contributionPerParticipant: contribution,
-      avgNetPrice: Math.round(avgNetPrice), participants,
+      avgNetPrice: Math.round(avgNetPrice),
+      avgNetPriceExact: avgNetPrice, variablePerParticipantExact: variable,
+      participants,
       revenueAtBreakEven: participants === null ? null : Math.round(participants * avgNetPrice),
       note,
     }

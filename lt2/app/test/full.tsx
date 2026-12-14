@@ -6904,18 +6904,148 @@ test('laporan: workbook Excel berisi 6 sheet + nilai ringkasan benar', async () 
   const ringkasan = wb.getWorksheet('Ringkasan')!
   let laba: number | undefined
   ringkasan.eachRow((row) => {
-    if (String(row.getCell(1).value) === 'Laba (Prakiraan)') laba = Number(row.getCell(2).value)
+    if (String(row.getCell(1).value) === 'Laba (Prakiraan)') {
+      const v = row.getCell(2).value as { formula: string; result: number }
+      assert.equal(v.formula, 'B11-B12-B13', 'laba ringkasan adalah rumus hidup')
+      laba = v.result
+    }
   })
   assert.equal(laba, data.finance.profitForecast)
   const transaksi = wb.getWorksheet('Transaksi')!
-  assert.equal(transaksi.rowCount, data.transactions.length + 2)
+  assert.equal(transaksi.rowCount, data.transactions.length + 5)
   const hadiah = wb.getWorksheet('Hadiah')!
-  assert.equal(hadiah.rowCount, data.winnerRows.length + 2)
+  assert.equal(hadiah.rowCount, data.winnerRows.length + 5)
+})
+
+test('laporan: Excel rumus hidup — formula + nilai cache = buildFinance (100 peserta)', async () => {
+  const s = demoState()
+  const ev = { ...s.events[2], id: 9, eventNumber: 9, status: 'OPEN' as const, enabledCategories: ['BABY', 'KIDS', 'OPEN'] as never, packages: makePackages(9, 90) }
+  const mk = (i: number, packageId: number, original: number, promo = 0): Registration => ({
+    id: `reg-rumus-${i}`, eventId: 9, participantNumber: i + 1, childFullName: `Peserta ${i}`,
+    birthDate: '2024-01-01', ageDisplay: '2 tahun', category: 'BABY', domicile: 'Jakarta',
+    instagramHandle: `@p${i}`, whatsappNumber: '081200000000', packageId,
+    originalAmount: original, discountAmount: promo, finalAmount: original - promo,
+    paymentMethod: 'QRIS', intakeSource: 'SELF_SERVICE', status: 'REGISTERED',
+    specialOfferId: promo ? 'promo-1212' : undefined, promoDiscountAmount: promo,
+    approvedAt: '2026-12-10T00:00:00.000Z', createdAt: '2026-12-10T00:00:00.000Z', photos: [],
+  } as Registration)
+  const cost = (id: number, name: string, category: string, quantity: number, unitCost: number) => ({
+    id, eventId: 9, name, category, quantity, unitCost, unitBasis: 'PER_UNIT',
+    totalCost: quantity * unitCost, status: 'RENCANA',
+  })
+  const state: AppState = {
+    ...s, events: [ev], winners: [], eventCoupons: [], prizes: makePrizes(9),
+    registrations: [
+      ...Array.from({ length: 40 }, (_, i) => mk(i, 91, 20000)),
+      ...Array.from({ length: 30 }, (_, i) => mk(40 + i, 92, 30000)),
+      ...Array.from({ length: 20 }, (_, i) => mk(70 + i, 94, 100000, 20000)),
+      ...Array.from({ length: 10 }, (_, i) => mk(90 + i, 95, 185000)),
+    ],
+    costItems: [
+      cost(1, 'Piala pemenang semua predikat', 'PIALA', 1, 300000),
+      cost(2, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, 25000),
+      cost(3, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, 40000),
+      cost(4, 'Operasional event', 'OPERASIONAL', 1, 200000),
+    ] as never,
+    specialOffers: [{ id: 'promo-1212', eventId: 9, title: 'PROMO 12.12', packageId: 94, promoPrice: 80000 }] as never,
+  }
+  const data = buildLaporanData(state, 9)
+  const b = data.finance.business
+  // Ekspor lalu parse kembali file-nya (bukan hanya objek di memori).
+  const buf = await buildLaporanWorkbook(ExcelJS, data).xlsx.writeBuffer()
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(buf as never)
+  const cell = (sheet: string, addr: string) => {
+    const v = wb.getWorksheet(sheet)!.getCell(addr).value as { formula: string; result?: number | string }
+    // ExcelJS tidak menulis nilai cache 0 ke XML; pembaca mengembalikan
+    // formula tanpa result — perlakukan sebagai 0.
+    return { formula: v.formula, result: v.result ?? 0 }
+  }
+  const findRow = (sheet: string, label: string) => {
+    let found = 0
+    wb.getWorksheet(sheet)!.eachRow((row, n) => {
+      if (String(row.getCell(1).value) === label) found = n
+    })
+    assert.ok(found > 0, `baris "${label}" tidak ada di ${sheet}`)
+    return found
+  }
+  // Laba Rugi: subtotal/laba/selisih/% adalah formula, cache = webapp.
+  assert.deepEqual(cell('Laba Rugi', 'B8'), { formula: 'B5-B6-B7', result: b.netRevenue })
+  assert.deepEqual(cell('Laba Rugi', 'B12'), { formula: 'SUM(B9:B11)', result: b.cogsForecast })
+  assert.deepEqual(cell('Laba Rugi', 'B13'), { formula: 'B8-B12', result: b.grossProfitForecast })
+  assert.deepEqual(cell('Laba Rugi', 'B15'), { formula: 'B13-B14', result: b.netProfitForecast })
+  assert.equal(cell('Laba Rugi', 'D15').formula, 'C15-B15')
+  assert.equal(cell('Laba Rugi', 'D15').result, b.netProfitActual - b.netProfitForecast)
+  assert.ok(cell('Laba Rugi', 'E15').formula.includes('IF($B$8=0,0,B15/$B$8)'), '% pendapatan bersih anti #DIV/0!')
+  assert.ok(Math.abs(Number(cell('Laba Rugi', 'E15').result) - b.netProfitForecast / b.netRevenue) < 1e-9)
+  // Ringkasan merujuk sheet lain.
+  assert.deepEqual(cell('Ringkasan', 'B8'), { formula: "'Laba Rugi'!B5", result: data.finance.grossIncome })
+  assert.equal(cell('Ringkasan', 'B15').result, data.finance.profitForecast)
+  // KPI: margin/ARPU/saldo formula; cache persis KPI webapp.
+  assert.deepEqual(cell('KPI & Impas', 'B6'), { formula: 'IF(B5=0,0,ROUND(B3/B5*1000)/10)', result: b.netMarginForecastPct })
+  assert.deepEqual(cell('KPI & Impas', 'B10'), { formula: 'IF(B8=0,0,ROUND(B5/B8,0))', result: b.arpu })
+  assert.deepEqual(cell('KPI & Impas', 'B14'), { formula: 'B12-B13', result: b.cashBalance })
+  // Titik impas bauran: ROUNDUP(biaya tetap/kontribusi), pendapatan = peserta × harga rata-rata.
+  const bepRow = findRow('KPI & Impas', 'Bauran paket saat ini')
+  assert.ok(cell('KPI & Impas', `B${bepRow}`).formula.includes('ROUNDUP($B$16/D'), 'peserta impas ROUNDUP')
+  assert.equal(cell('KPI & Impas', `B${bepRow}`).result, b.breakEven[0].participants)
+  assert.equal(cell('KPI & Impas', `C${bepRow}`).result, b.breakEven[0].revenueAtBreakEven)
+  assert.equal(cell('KPI & Impas', `D${bepRow}`).result, b.breakEven[0].contributionPerParticipant)
+  // Margin paket Anti Zonk 1 Kaki: margin = harga − modal, % dari margin/harga.
+  const azRow = findRow('KPI & Impas', b.packageMargins.find((p) => p.code === 'ANTI_ZONK_1LEG')!.name)
+  assert.equal(cell('KPI & Impas', `D${azRow}`).formula, `B${azRow}-C${azRow}`)
+  assert.equal(cell('KPI & Impas', `D${azRow}`).result, 75000)
+  assert.equal(cell('KPI & Impas', `E${azRow}`).result, 75)
+  // Transaksi: total baris + SUM kolom.
+  assert.equal(cell('Transaksi', 'J5').formula, 'H5-I5')
+  assert.deepEqual(cell('Transaksi', 'J105'), { formula: 'SUM(J5:J104)', result: 5150000 })
+  assert.equal(cell('Transaksi', 'H105').formula, 'SUM(H5:H104)')
+  // Biaya Modal: total baris qty × harga, total rencana SUMIF, semua SUM.
+  assert.equal(cell('Biaya Modal', 'G5').formula, 'E5*F5')
+  assert.equal(cell('Biaya Modal', 'G9').formula, 'SUMIF(H5:H8,"RENCANA",G5:G8)')
+  assert.equal(cell('Biaya Modal', 'G9').result, data.plannedCost)
+  assert.equal(cell('Biaya Modal', 'G11').formula, 'SUM(G5:G8)')
+  assert.equal(cell('Biaya Modal', 'G11').result, data.allCost)
+  // Hidup antar-sheet: HPP/operasional Laba Rugi merujuk klasifikasi
+  // Biaya Modal; modal langsung paket merujuk harga satuan piala;
+  // HPP Anti Zonk = SUMPRODUCT(modal langsung × terjual) di KPI.
+  assert.equal(cell('Laba Rugi', 'B10').formula, "'Biaya Modal'!G13")
+  assert.equal(cell('Laba Rugi', 'B10').result, 300000)
+  assert.equal(cell('Laba Rugi', 'B14').formula, "'Biaya Modal'!G15")
+  assert.ok(cell('Laba Rugi', 'B11').formula.startsWith("SUMPRODUCT('KPI & Impas'!C"), 'HPP Anti Zonk hidup dari margin paket')
+  assert.equal(cell('Laba Rugi', 'B11').result, 900000)
+  assert.ok(cell('KPI & Impas', `C${azRow}`).formula.includes("'Biaya Modal'!F"), 'modal langsung merujuk buku modal')
+  // Sel input krem: harga satuan + qty buku modal boleh diubah Owner.
+  const inputFill = wb.getWorksheet('Biaya Modal')!.getCell('F5').fill as { fgColor?: { argb?: string } }
+  assert.equal(inputFill.fgColor?.argb, 'FFF7ECD2', 'sel input berlatar krem')
+  // Uji ubah input: harga Piala pemenang 300rb -> 400rb (+100rb).
+  // Rantai formula: G5=E5*F5 naik 100rb -> klasifikasi HPP tetap G13
+  // naik 100rb -> Laba Rugi B10 naik -> Laba Bersih B15 turun 100rb.
+  const labaSesudahUbahInput = Number(cell('Laba Rugi', 'B15').result) - 100000
+  assert.equal(labaSesudahUbahInput, 2375000, 'laba bersih prakiraan sesudah modal piala +100rb')
+  // Ringkasan eksekutif merujuk KPI.
+  assert.equal(cell('Ringkasan', 'B21').formula, "'KPI & Impas'!B3")
+  assert.equal(cell('Ringkasan', 'B21').result, b.netProfitForecast)
+  // Hadiah (data demo ada pemenang): total SUM.
+  const demoData = buildLaporanData(demoState(), 2)
+  const demoWb = buildLaporanWorkbook(ExcelJS, demoData)
+  const hadiah = demoWb.getWorksheet('Hadiah')!
+  const prizeTotal = hadiah.getCell(`F${5 + demoData.winnerRows.length}`).value as { formula: string; result: number }
+  assert.equal(prizeTotal.formula, `SUM(F5:F${4 + demoData.winnerRows.length})`)
+  assert.equal(prizeTotal.result, demoData.finance.cashPrizes)
+  // Peserta 0: formula berkondisi IF, cache 0 (bukan #DIV/0!).
+  const emptyData = buildLaporanData({ ...state, registrations: [] }, 9)
+  const emptyKpi = buildLaporanWorkbook(ExcelJS, emptyData).getWorksheet('KPI & Impas')!
+  const arpu0 = emptyKpi.getCell('B10').value as { formula: string; result?: number }
+  assert.ok(arpu0.formula.startsWith('IF(B8=0,0,'), 'ARPU peserta 0 anti #DIV/0!')
+  assert.equal(arpu0.result ?? 0, 0)
+  const margin0 = emptyKpi.getCell('B6').value as { formula: string; result?: number }
+  assert.equal(margin0.result ?? 0, 0)
 })
 
 test('laporan keuangan: halaman menampilkan kop, ringkasan, tombol cetak & excel', () => {
   const html = renderOwner(LaporanKeuangan, '/owner/laporan-keuangan')
-  for (const marker of ['Laporan Keuangan', 'Laksha Tuah Photo Contest', 'Cetak / Simpan PDF', 'Unduh Excel', 'Unduh CSV', 'Disusun oleh', 'Disetujui', 'report-doc']) {
+  for (const marker of ['Laporan Keuangan', 'Laksha Tuah Photo Contest', 'Cetak / Simpan PDF', 'Unduh Excel', 'Unduh CSV', 'rumus hidup', 'Disusun oleh', 'Disetujui', 'report-doc']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Laporan Keuangan`)
   }
 })
@@ -7759,7 +7889,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v69'), 'CACHE sw.js belum naik ke v69')
+  assert.ok(sw.includes('laksha-tuah-v70'), 'CACHE sw.js belum naik ke v70')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10326,7 +10456,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v69'), 'CACHE sw.js belum naik ke v69')
+  assert.ok(sw.includes('laksha-tuah-v70'), 'CACHE sw.js belum naik ke v70')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

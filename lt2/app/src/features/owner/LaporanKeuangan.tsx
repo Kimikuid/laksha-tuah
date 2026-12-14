@@ -71,7 +71,7 @@ export function LaporanKeuangan() {
           <div>
             <Badge tone="amber"><ReceiptText size={12} /> Owner Only</Badge>
             <h1 className="mt-3 font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Laporan Keuangan</h1>
-            <p className="mt-1 text-sm text-slate-500">Dokumen laporan per event — cetak / simpan PDF, atau unduh Excel berformat.</p>
+            <p className="mt-1 text-sm text-slate-500">Dokumen laporan per event — cetak / simpan PDF, atau unduh Excel berformat dengan rumus hidup.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-44" aria-label="Pilih event">
@@ -84,7 +84,8 @@ export function LaporanKeuangan() {
           </div>
         </div>
         <p className="mt-3 text-[11px] leading-relaxed text-slate-400">
-          CSV adalah format teks polos sehingga tidak bisa diwarnai — untuk laporan berformat, gunakan Excel (.xlsx) atau Cetak / Simpan PDF.
+          Excel (.xlsx) berisi rumus hidup — total, laba, margin, dan titik impas adalah formula yang menghitung ulang bila angka dasar diubah.
+          CSV berisi nilai jadi (format teks polos, tidak bisa rumus/warna); Cetak / Simpan PDF juga nilai jadi.
           Angka laporan sama dengan Pusat Keuangan (satu rumus yang sama).
         </p>
       </div>
