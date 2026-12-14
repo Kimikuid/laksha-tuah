@@ -12,6 +12,8 @@ import { frameShareAvailability, frameShareFileName, frameShareText, frameVarian
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../../lib/participantCertificate'
 import { OfflineBanner } from './OfflineBanner'
 import { upgradeMaxAdditionalPhotos } from '../../lib/packageUpgrade'
+import { readLastRegistration } from '../../lib/lastRegistration'
+import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../../lib/paymentMethod'
 import type { Registration } from '../../types'
 
 /** Label pendek tiap tahap SOP untuk layar sempit (m26): label panjang
@@ -814,7 +816,7 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
                           {active && <span className="h-2 w-2 rounded-full bg-brand-700" />}
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block break-words text-[13px] font-bold text-slate-800">{m.label}</span>
+                          <span className="block break-words text-[13px] font-bold text-slate-800">{m.label} <span className="font-semibold text-slate-400">· {paymentMethodTypeLabel(normalizePaymentMethodType(m.kind, m.label))}</span></span>
                           {(m.accountNumber || m.accountName) && (
                             <span className="block break-words text-[12px] text-slate-600">
                               {m.accountNumber ? <strong className="font-mono">{m.accountNumber}</strong> : ''}
@@ -827,7 +829,7 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
                     )
                   })}
                 </div>
-                {selectedMethod?.qrisImageKey && qrisUrl && (
+                {selectedMethod && normalizePaymentMethodType(selectedMethod.kind, selectedMethod.label) === 'QRIS' && selectedMethod.qrisImageKey && qrisUrl && (
                   <div className="rounded-xl bg-white px-3 py-2.5 text-center">
                     <img src={qrisUrl} alt={`QRIS ${selectedMethod.label}`} className="mx-auto max-h-56 w-auto rounded-lg" />
                     <p className="mt-1.5 text-[12px] text-slate-600">Scan QRIS ini, transfer sebesar <strong>{rupiah(selected.amountDue)}</strong></p>
@@ -987,6 +989,18 @@ export function Status() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Baru saja mendaftar dari perangkat ini: langsung buka status
+  // pendaftaran itu tanpa mengetik nomor (penanda lokal dari Daftar).
+  // Pencarian lain tetap tersedia lewat kolom di atas.
+  useEffect(() => {
+    if (testimonialTokenFromSearch(searchParams.toString())) return
+    const marker = readLastRegistration()
+    if (!marker) return
+    setQuery(marker.whatsapp)
+    void onSearch(marker.whatsapp)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const copyNumber = async (r: Registration) => {
     const text = padNumber(r.participantNumber ?? 0)
     try {
@@ -1003,8 +1017,8 @@ export function Status() {
   // atau nomor peserta ("#001") — halaman ini tidak pernah menerima daftar
   // peserta, jadi data peserta lain tidak pernah sampai ke perangkat tamu.
   // Pencarian IG / nama TIDAK didukung (privasi).
-  const onSearch = async () => {
-    const q = query.trim()
+  const onSearch = async (override?: string) => {
+    const q = (override ?? query).trim()
     setSubmitted(q)
     setTokenMode(false)
     if (!q) { setResults([]); return }
@@ -1113,7 +1127,7 @@ export function Status() {
             <Card key={r.id} className="p-3 sm:p-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <span className="rounded-xl flex h-11 w-11 shrink-0 items-center justify-center bg-brand-700 font-display text-base font-bold text-white sm:h-13 sm:w-13 sm:text-lg">
+                  <span className="rounded-xl flex h-11 w-11 shrink-0 items-center justify-center bg-brand-700 font-display text-base font-bold text-white sm:h-[52px] sm:w-[52px] sm:text-lg">
                     {r.childFullName.charAt(0)}
                   </span>
                   <div>

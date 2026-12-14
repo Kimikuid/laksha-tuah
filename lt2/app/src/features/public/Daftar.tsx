@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, ChevronLeft, ChevronRight, Crown, Gift, ImagePlus, Landmark, Loader2, QrCode, ShieldCheck, Sparkles, Ticket, Trophy, UploadCloud, Wallet, X } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, ChevronRight, Crown, Gift, ImagePlus, Landmark, Loader2, QrCode, ShieldCheck, Sparkles, Ticket, Trophy, UploadCloud, Wallet, X } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, Input, Lightbox, Modal, SectionTitle, useToast } from '../../components/ui'
+import { Badge, Button, Card, Input, Modal, SectionTitle, useToast } from '../../components/ui'
+import { UploadPhotoGrid } from '../../components/UploadPhotoGrid'
+import { saveLastRegistration } from '../../lib/lastRegistration'
+import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../../lib/paymentMethod'
 import { PackageDetailModal, cheapestPackageId, groupPackages, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { qrisImageSrc } from '../../lib/assetStore'
 import { handleImgError } from './imgFallback'
@@ -251,6 +254,7 @@ export function Daftar() {
   // guard hidrasi GAS mencegah seed lokal tampil saat memuat.
   const { state, gasEnabled, gasStatus, gasError, gasRefresh, submitRegistrationAsync, gasValidateCoupon, claimCoupon, claimEventCoupon } = useStore()
   const toast = useToast()
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const event = wizardEventFor(state.events, state.activeEventId)
   const photoInput = useRef<HTMLInputElement>(null)
@@ -295,7 +299,6 @@ export function Daftar() {
   const [qrisUrl, setQrisUrl] = useState('')
   const [qrisOpen, setQrisOpen] = useState(false)
   const [photos, setPhotos] = useState<PickedPhoto[]>([])
-  const [photoPreview, setPhotoPreview] = useState<number | null>(null)
   const [proofUrl, setProofUrl] = useState('')
   const [agreed, setAgreed] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -403,7 +406,7 @@ export function Daftar() {
   // mengaturnya, daftar inilah yang dipilih peserta (dan ditautkan ke
   // pendaftaran); bila belum ada, pemilih generik lama dipakai sebagai
   // cadangan agar wizard tetap bisa selesai.
-  const ownerMethods = event ? state.paymentMethods.filter((m) => m.eventId === event.id && m.isActive) : []
+  const ownerMethods = event ? state.paymentMethods.filter((m) => m.eventId === event.id && m.isActive).map((m) => ({ ...m, methodType: normalizePaymentMethodType(m.methodType, m.label) })) : []
   const selectedMethod = ownerMethods.find((m) => m.id === paymentMethodId) ?? ownerMethods[0]
   const paymentSummary = ownerMethods.length
     ? ownerMethods.map((m) => m.label).join(' · ')
@@ -758,8 +761,12 @@ export function Daftar() {
         return
       }
       clearDraft()
+      // Langsung buka Cek Status pendaftaran ini (penanda lokal WA yang
+      // baru dipakai) — peserta tidak perlu mengetik nomor lagi.
+      saveLastRegistration({ whatsapp: whatsapp.trim(), eventId: event.id, at: new Date().toISOString() })
       setSubmitted(true)
-      toast('Pendaftaran terkirim! Status dapat dicek lewat tautan di bawah.')
+      toast('Pendaftaran terkirim! Ini status pendaftaranmu.')
+      navigate('/public/status')
     } finally {
       submittingRef.current = false
       setSubmitting(false)
@@ -776,7 +783,7 @@ export function Daftar() {
     return (
       <div className="mx-auto max-w-xl p-3 pt-4">
         <Card className="text-center p-5 sm:p-8">
-          <div className="rounded-2xl mx-auto flex h-16 w-13 items-center justify-center bg-brand-700 text-white sm:h-20 sm:w-16"><CheckCircle2 size={30} /></div>
+          <div className="rounded-2xl mx-auto flex h-16 w-16 items-center justify-center bg-brand-700 text-white sm:h-20 sm:w-16"><CheckCircle2 size={30} /></div>
           <h2 className="mt-4 font-display text-xl font-bold text-slate-900 sm:mt-5 sm:text-2xl">Pendaftaran Berhasil Dikirim</h2>
           <p className="mt-1.5 break-words text-[13px] leading-relaxed text-slate-500 sm:text-sm">Terima kasih, {displayChildName}. Tunggu verifikasi admin; nomor peserta akan diterbitkan setelah disetujui{isTwin ? ' — satu nomor peserta untuk pasangan kembar ini' : ''}. E-Sertifikat peserta bisa diunduh di halaman Cek Status setelah foto diposting panitia.</p>
           <div className="mt-4 space-y-1.5 rounded-2xl bg-slate-50 p-3.5 text-left text-[13px] sm:mt-6 sm:space-y-2 sm:p-4 sm:text-sm">
@@ -1058,26 +1065,13 @@ export function Daftar() {
                   Draft sebelumnya memuat {draftPhotoNames.length} foto ({draftPhotoNames.slice(0, 3).join(', ')}{draftPhotoNames.length > 3 ? '…' : ''}), tapi foto tidak tersimpan di draft — pilih ulang foto di bawah.
                 </p>
               )}
-              <div className="flex flex-wrap gap-1.5">
-                {photos.map((p, i) => (
-                  <div key={p.id} className="group relative h-16 w-13 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 sm:h-20 sm:w-16">
-                    <button onClick={() => setPhotoPreview(i)} aria-label={`Pratinjau foto ${i + 1}`} className="block h-full w-full">
-                      <img src={p.dataUrl} alt={p.name} onError={handleImgError} className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
-                    </button>
-                    <span className="absolute left-1 top-1 rounded bg-slate-900/70 px-1 text-[9px] font-bold text-white">{i + 1}</span>
-                    <button onClick={() => { setPhotos((prev) => prev.filter((x) => x.id !== p.id)); clearError('photos') }} aria-label={`Hapus foto ${i + 1}`} className="app-press absolute right-1 top-1 rounded bg-rose-600/80 p-0.5 text-white transition hover:bg-rose-600"><X size={11} /></button>
-                    <span className="absolute inset-x-0 bottom-0 flex justify-between bg-slate-900/55 px-0.5 py-0.5">
-                      <button onClick={() => setPhotos((prev) => { const next = [...prev]; const [it] = next.splice(i, 1); if (it) next.splice(i - 1, 0, it); return next })} disabled={i === 0} aria-label={`Geser foto ${i + 1} ke depan`} className="app-press rounded p-0.5 text-white transition hover:bg-white/25 disabled:opacity-30"><ChevronLeft size={11} /></button>
-                      <button onClick={() => setPhotos((prev) => { const next = [...prev]; const [it] = next.splice(i, 1); if (it) next.splice(i + 1, 0, it); return next })} disabled={i === photos.length - 1} aria-label={`Geser foto ${i + 1} ke belakang`} className="app-press rounded p-0.5 text-white transition hover:bg-white/25 disabled:opacity-30"><ChevronRight size={11} /></button>
-                    </span>
-                  </div>
-                ))}
-                {photos.length < pkg.photoQuota && (
-                  <button onClick={() => photoInput.current?.click()} className="app-press flex h-16 w-13 flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-dashed border-brand-300 bg-brand-50/40 text-brand-500 transition hover:border-brand-400 hover:bg-brand-50 sm:h-20 sm:w-16">
-                    <ImagePlus size={17} /><span className="text-[9px] font-bold">Tambah</span>
-                  </button>
-                )}
-              </div>
+              <UploadPhotoGrid
+                photos={photos.map((p) => ({ id: p.id, src: p.dataUrl, name: p.name }))}
+                quota={pkg.photoQuota}
+                onRemove={(i) => { setPhotos((prev) => prev.filter((_, idx) => idx !== i)); clearError('photos') }}
+                onMove={(i, dir) => setPhotos((prev) => { const next = [...prev]; const [it] = next.splice(i, 1); if (it) next.splice(i + dir, 0, it); return next })}
+                onAdd={() => photoInput.current?.click()}
+              />
               <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={onPhotos} aria-label="Unggah foto peserta" />
               {errors.photos && <p className="mt-2 text-[11px] font-medium text-rose-600" role="alert">{errors.photos}</p>}
               <p className="mt-2.5 rounded-lg bg-rose-50 px-2.5 py-2 text-[11px] font-medium text-rose-600">Dilarang foto AI, stiker, kolase, atau filter berlebihan.</p>
@@ -1134,7 +1128,7 @@ export function Daftar() {
                             <span className="min-w-0 flex-1">
                               <span className="block break-words text-xs font-bold leading-snug text-slate-800">{m.label}</span>
                               <span className="block break-words text-[11px] leading-snug text-slate-500">
-                                {meta?.label ?? m.methodType}{m.detail ? ` · ${m.detail}` : ''}{m.accountName ? ` · a.n. ${m.accountName}` : ''}
+                                {paymentMethodTypeLabel(m.methodType)}{m.detail ? ` · ${m.detail}` : ''}{m.accountName ? ` · a.n. ${m.accountName}` : ''}
                               </span>
                             </span>
                             <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-transparent'}`}>
@@ -1162,9 +1156,16 @@ export function Daftar() {
                       </div>
                     )}
                     {selectedMethod && selectedMethod.methodType !== 'QRIS' && (selectedMethod.detail || selectedMethod.accountName) && (
-                      <p className="mt-2 break-words rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800">
-                        Bayar ke {selectedMethod.label}{selectedMethod.detail ? ` · ${selectedMethod.detail}` : ''}{selectedMethod.accountName ? ` a.n. ${selectedMethod.accountName}` : ''}, lalu unggah bukti bayar di bawah.
-                      </p>
+                      <div className="mt-2 rounded-lg bg-slate-50 p-2.5">
+                        <p className="text-[11px] font-semibold text-slate-800">Bayar ke {selectedMethod.label}{selectedMethod.accountName ? ` a.n. ${selectedMethod.accountName}` : ''}</p>
+                        {selectedMethod.detail && (
+                          <div className="mt-1 flex items-center gap-2">
+                            <span className="min-w-0 flex-1 break-all font-mono text-base font-bold tracking-wide text-slate-900">{selectedMethod.detail}</span>
+                            <Button size="sm" variant="ghost" onClick={() => { void navigator.clipboard?.writeText(selectedMethod.detail ?? '').then(() => toast('Nomor tersalin.')).catch(() => toast('Tidak bisa menyalin otomatis di perangkat ini.', 'error')) }}>Salin</Button>
+                          </div>
+                        )}
+                        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">Lalu unggah bukti bayar di bawah.</p>
+                      </div>
                     )}
                   </>
                 ) : (
@@ -1303,13 +1304,6 @@ export function Daftar() {
           </Button>
         </div>
       </Modal>
-
-      <Lightbox
-        images={photos.map((p, i) => ({ src: p.dataUrl, alt: p.name, caption: `Foto ke-${i + 1} dari ${photos.length} · ${p.name}` }))}
-        index={photoPreview}
-        onClose={() => setPhotoPreview(null)}
-        onIndex={setPhotoPreview}
-      />
 
       <PackageDetailModal
         pkg={detailPkg}

@@ -647,7 +647,7 @@ export function Verifikasi() {
                 {detail.photos.map((p, i) => (
                   <button key={p.id} onClick={() => setPhotoIdx(i)} aria-label={`Lihat besar foto ${p.photoIndex}`} className="app-press overflow-hidden rounded-lg border border-slate-200">
                     {/* C3: foto lewat proksi getPhoto (PhotoImg). */}
-                    <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-16 w-13 object-cover sm:h-20 sm:w-16" />
+                    <PhotoImg photoId={p.id} src={p.rawPhotoUrl} alt={`Foto ${p.photoIndex}`} className="h-16 w-[52px] object-cover sm:h-20 sm:w-16" />
                   </button>
                 ))}
               </div>

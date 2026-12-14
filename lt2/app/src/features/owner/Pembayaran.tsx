@@ -5,6 +5,7 @@ import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select,
 import { qrisImageSrc, saveArtwork } from '../../lib/assetStore'
 import { dataUrlToBase64, gasUploadQrisImage, isGasEnabled } from '../../lib/gas'
 import { readFileAsDataURL } from '../../lib/utils'
+import { normalizePaymentMethodType } from '../../lib/paymentMethod'
 import type { PaymentMethodItem, PaymentMethodType } from '../../types'
 
 export const METHOD_META: Record<PaymentMethodType, { label: string; desc: string; icon: typeof QrCode }> = {
@@ -47,6 +48,7 @@ export function Pembayaran() {
 
   const methods = event
     ? state.paymentMethods.filter((m) => m.eventId === event.id)
+      .map((m) => ({ ...m, methodType: normalizePaymentMethodType(m.methodType, m.label) }))
     : []
   const activeCount = methods.filter((m) => m.isActive).length
 

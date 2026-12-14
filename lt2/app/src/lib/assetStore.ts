@@ -49,6 +49,9 @@ export const saveArtwork = async (file: Blob, fallbackDataUrl: string): Promise<
 export const qrisImageSrc = async (key?: string): Promise<string | undefined> => {
   if (!key) return undefined
   if (/^(https?:|data:)/i.test(key)) return key
+  // Path relatif preset default ('qris/qris-....jpg'): file ikut repo,
+  // selesaikan terhadap base situs agar tampil di install mana pun.
+  if (/^qris\//.test(key)) return `${import.meta.env.BASE_URL}${key}`
   return resolveArtwork(key)
 }
 

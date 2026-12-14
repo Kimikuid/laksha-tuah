@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { ImagePlus, UserPlus, X } from 'lucide-react'
+import { UserPlus } from 'lucide-react'
+import { UploadPhotoGrid } from '../../components/UploadPhotoGrid'
 import { useStore } from '../../store/store'
 import { Button, Card, Input, SectionTitle, Select } from '../../components/ui'
 import { BirthDateInput } from '../../features/public/Daftar'
@@ -141,15 +142,12 @@ export function Manual() {
 
       <Card>
         <SectionTitle title="Foto & Bukti" subtitle={`Maksimal ${pkg.photoQuota} foto · JPG/PNG/WEBP`} />
-        <div className="flex flex-wrap gap-3">
-          {photos.map((url, i) => (
-            <div key={i} className="relative h-28 w-24 overflow-hidden rounded-xl border border-slate-200">
-              <img src={url} alt={`Foto ${i + 1}`} className="h-full w-full object-cover" />
-              <button onClick={() => setPhotos((prev) => prev.filter((_, idx) => idx !== i))} className="absolute right-1 top-1 rounded bg-rose-600/80 p-0.5 text-white"><X size={12} /></button>
-            </div>
-          ))}
-          {photos.length < pkg.photoQuota && <button onClick={() => fileRef.current?.click()} className="flex h-28 w-24 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 text-slate-400 hover:border-brand-400 hover:text-brand-500"><ImagePlus size={22} /><span className="text-[11px]">Tambah</span></button>}
-        </div>
+        <UploadPhotoGrid
+          photos={photos.map((url, i) => ({ id: `${i}-${url.slice(0, 32)}`, src: url, name: `Foto ${i + 1}` }))}
+          quota={pkg.photoQuota}
+          onRemove={(i) => setPhotos((prev) => prev.filter((_, idx) => idx !== i))}
+          onAdd={() => fileRef.current?.click()}
+        />
         <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={onFiles} />
         <div className="mt-5 flex flex-wrap items-end gap-4">
           <Button variant="ghost" onClick={() => proofRef.current?.click()}>Unggah Bukti Transfer (opsional)</Button>

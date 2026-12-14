@@ -27,6 +27,7 @@ import { loadGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
 import { costItemTotal } from './finance'
 import { gas, getGasSession, isGasEnabled, resizeImageToJpeg, uploadPhotoToGas } from './gas'
 import { parseSpecialOfferDisplayTypes, parseSpecialOfferFrequency } from './specialOffer'
+import { normalizePaymentMethodType } from './paymentMethod'
 
 /** Satu baris Sheet apa adanya (nilai sel sudah di-JSON-kan Apps Script). */
 export type GasRow = Record<string, unknown>
@@ -357,12 +358,24 @@ export const mapGasPrizeToLocal = (row: GasRow): Prize => {
  *  'Bank'/'E-Wallet' → `methodType` 'TRANSFER'/'EWALLET'; `accountNumber`
  *  → `detail`; `active` → `isActive`). */
 export const mapGasPaymentMethodToLocal = (row: GasRow): PaymentMethodItem => {
-  const id = gasIdToNumber(row.id)
+  // Id metode live harus UNIK per metode: gasIdToNumber mengambil digit
+  // ekor, sehingga 'pm-qris-1'/'pm-dana-1'/'pm-bni-1' semuanya jadi 1 —
+  // ketiganya tampak terpilih dan berbagi gambar QRIS (bug 2026-12-14).
+  // Untuk metode pembayaran pakai hash string penuh.
+  const rawId = toStr(row.id).trim()
+  let id: number
+  if (/^\d+$/.test(rawId)) {
+    id = Number(rawId)
+  } else {
+    let h = 0x811c9dc5
+    for (let i = 0; i < rawId.length; i++) { h ^= rawId.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 }
+    id = 100000 + (h % 900000)
+  }
   registerGasId('PaymentMethods', row.id, id)
   return {
     id,
     eventId: toNum(row.eventId),
-    methodType: toStr(row.kind) === 'Bank' ? 'TRANSFER' : toStr(row.kind) === 'E-Wallet' ? 'EWALLET' : 'QRIS',
+    methodType: normalizePaymentMethodType(row.kind, row.label),
     label: toStr(row.label),
     detail: optStr(row.accountNumber),
     accountName: optStr(row.accountName),

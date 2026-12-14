@@ -82,6 +82,10 @@ import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromPa
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledDesignByFile, bundledFileFromKey, customDesignIdFromName, defaultMappingForLayers, designEngine, isBundledAssetKey, isCustomDesign, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
 import { makeDefaultPreset, DEFAULT_ENABLED_CATEGORIES } from '../src/lib/defaultPreset'
+import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../src/lib/paymentMethod'
+import { mapGasPaymentMethodToLocal } from '../src/lib/gasMap'
+import { saveLastRegistration, readLastRegistration, clearLastRegistration } from '../src/lib/lastRegistration'
+import { UploadPhotoGrid } from '../src/components/UploadPhotoGrid'
 import { computeSetupStatus, defaultSetupProgress, isPlaceholderPaymentInfo, normalizeSetupProgress, resolveHasRecoveryCode, resolveSetupEvent, SETUP_STEPS, type SetupProgress, type SetupServerFacts } from '../src/lib/setupWizard'
 import { Setup } from '../src/features/owner/Setup'
 import { downloadCertificate } from '../src/lib/certificate'
@@ -7684,7 +7688,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v65'), 'CACHE sw.js belum naik ke v62')
+  assert.ok(sw.includes('laksha-tuah-v66'), 'CACHE sw.js belum naik ke v66')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10251,7 +10255,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v65'), 'CACHE sw.js belum naik ke v62')
+  assert.ok(sw.includes('laksha-tuah-v66'), 'CACHE sw.js belum naik ke v66')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11370,6 +11374,44 @@ test('hapus event lokal: konfirmasi salah ditolak, benar menghapus data event it
   assert.ok(store.state.events.some((e) => e.id === store.state.activeEventId), 'pemilih tidak berpindah ke event yang ada')
 })
 
+
+// ── Perbaiki daftar: foto/bayar/status (2026-12-14) ─────────────────
+test('metode pembayaran: kind lama EWALLET/TRANSFER tidak lagi jadi QRIS', () => {
+  assert.equal(normalizePaymentMethodType('EWALLET', 'DANA'), 'EWALLET')
+  assert.equal(normalizePaymentMethodType('TRANSFER', 'BNI'), 'TRANSFER')
+  assert.equal(normalizePaymentMethodType('QRIS', 'DANA'), 'EWALLET', 'label jelas menang atas kind salah')
+  assert.equal(normalizePaymentMethodType('Bank', 'BNI'), 'TRANSFER')
+  assert.equal(normalizePaymentMethodType('E-Wallet', 'DANA'), 'EWALLET')
+  assert.equal(normalizePaymentMethodType('QRIS', 'QRIS Laksha Tuah'), 'QRIS')
+  assert.equal(paymentMethodTypeLabel('EWALLET'), 'E-Wallet')
+  assert.equal(paymentMethodTypeLabel('TRANSFER'), 'Transfer Bank')
+  const rows = [
+    { id: 'pm-qris-1', eventId: 1, kind: 'QRIS', label: 'QRIS Laksha Tuah', accountNumber: '', accountName: 'Laksha Tuah', qrisImageKey: 'qris/x.jpg', active: true },
+    { id: 'pm-dana-1', eventId: 1, kind: 'EWALLET', label: 'DANA', accountNumber: '0895', accountName: 'Laksha Tuah', qrisImageKey: '', active: true },
+    { id: 'pm-bni-1', eventId: 1, kind: 'TRANSFER', label: 'BNI', accountNumber: '2145', accountName: 'Laksha Tuah', qrisImageKey: '', active: true },
+  ].map(mapGasPaymentMethodToLocal)
+  assert.deepEqual(rows.map((r) => r.methodType), ['QRIS', 'EWALLET', 'TRANSFER'])
+  assert.equal(new Set(rows.map((r) => r.id)).size, 3, 'id metode harus unik (dulu semua 1 -> semua tercentang)')
+})
+
+test('grid foto unggahan: thumbnail aspek tetap + tombol pratinjau', () => {
+  const photos = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, src: 'data:image/png;base64,x', name: `foto-${i + 1}.jpg` }))
+  const html = renderToString(<UploadPhotoGrid photos={photos} quota={10} onRemove={() => {}} onMove={() => {}} onAdd={() => {}} />)
+  assert.ok(html.includes('grid-cols-3'), 'grid HP bukan 3 kolom')
+  assert.ok(html.includes('aspect-[3/4]'), 'thumbnail tanpa aspek tetap')
+  assert.ok(!html.includes('w-13'), 'kelas w-13 invalid masih ada')
+  assert.ok(html.includes('Pratinjau foto 1') && html.includes('Pratinjau foto 10'), 'tombol pratinjau hilang')
+  assert.ok(html.includes('Hapus foto 10'), 'tombol hapus hilang')
+})
+
+test('penanda pendaftaran terakhir: simpan/baca/hapus', () => {
+  clearLastRegistration()
+  assert.equal(readLastRegistration(), null)
+  saveLastRegistration({ whatsapp: '081234567890', eventId: 1, at: '2026-12-14T03:00:00.000Z' })
+  assert.deepEqual(readLastRegistration(), { whatsapp: '081234567890', eventId: 1, at: '2026-12-14T03:00:00.000Z' })
+  clearLastRegistration()
+  assert.equal(readLastRegistration(), null)
+})
 
 act(() => storeRenderer.unmount())
 
