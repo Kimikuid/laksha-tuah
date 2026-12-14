@@ -58,6 +58,7 @@ import { FabricDesignEditor } from '../src/components/FabricDesignEditor'
 import { groupGeneratedDesigns, filterGeneratedGroups, defaultOpenGroupKeys } from '../src/lib/generatedGroups'
 import { computeAttention, attentionByRoute, diffAttention, shouldAutoRefreshStaff, unseenAnnouncements, STAFF_AUTO_REFRESH_MS } from '../src/lib/attention'
 import { GeneratedResults } from '../src/components/GeneratedResults'
+import { archiveKindAllowed, archiveSettingKey, ARCHIVE_KIND_LABELS } from '../src/lib/telegramArchive'
 import * as fabricModule from 'fabric'
 import { buildProtoFrame, applyFrameVariant, setFramePhoto, fitFramePhoto, minZoomPctFor, setPhotoZoomPct, photoZoomPct, fitTextToOneLine } from '../src/lib/protoEngine/frameDesign'
 import { buildProtoPsd } from '../src/lib/protoEngine/psdWriter'
@@ -7889,7 +7890,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v72'), 'CACHE sw.js belum naik ke v72')
+  assert.ok(sw.includes('laksha-tuah-v73'), 'CACHE sw.js belum naik ke v73')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10509,7 +10510,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v72'), 'CACHE sw.js belum naik ke v72')
+  assert.ok(sw.includes('laksha-tuah-v73'), 'CACHE sw.js belum naik ke v73')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11718,6 +11719,19 @@ test('pemilih pembayaran banyak metode: kelompok, cari, urutan Owner, detail ter
   const three = renderToString(<PaymentMethodPicker methods={many.slice(0, 3)} selectedId="q1" onSelect={() => {}} amount={10000} />)
   assert.ok(!three.includes('Cari metode pembayaran'), 'pencarian muncul untuk 3 metode')
   assert.ok(!three.includes('max-h-[19rem]'), 'daftar 3 metode ikut dibatasi')
+})
+
+
+test('arsip telegram: RBAC jenis + label topik', () => {
+  assert.equal(archiveKindAllowed('GENERATED', 'ADMIN'), true)
+  assert.equal(archiveKindAllowed('SHIPPING', 'ADMIN'), true)
+  assert.equal(archiveKindAllowed('FINANCE', 'ADMIN'), false)
+  assert.equal(archiveKindAllowed('MASTER', 'ADMIN'), false)
+  assert.equal(archiveKindAllowed('FINANCE', 'OWNER'), true)
+  assert.equal(archiveKindAllowed('AUDIT', 'OWNER'), false)
+  assert.equal(archiveSettingKey('GENERATED'), 'generated')
+  assert.ok(ARCHIVE_KIND_LABELS.GENERATED.includes('Hasil Generate'))
+  assert.ok(ARCHIVE_KIND_LABELS.AUDIT.includes('Log Audit'))
 })
 
 act(() => storeRenderer.unmount())

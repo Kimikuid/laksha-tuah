@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, Download, Folder, Loader2, Package, Pencil, Search, Trash2 } from 'lucide-react'
+import { Archive, ChevronDown, ChevronRight, Download, Folder, Loader2, Package, Pencil, Search, Trash2 } from 'lucide-react'
 import { Badge, Button, useToast } from './ui'
 import { GeneratedThumb } from './GeneratedThumb'
 import { resolveArtwork } from '../lib/assetStore'
@@ -9,6 +9,7 @@ import { designBadgeLabel } from '../assets/masterPsd'
 import { padNumber } from '../lib/utils'
 import { defaultOpenGroupKeys, filterGeneratedGroups, groupGeneratedDesigns, type GeneratedGroup } from '../lib/generatedGroups'
 import type { GeneratedDesign, Registration } from '../types'
+import { archiveGeneratedDesign, readLocalArchiveMarks, type LocalArchiveMark } from '../lib/telegramArchive'
 
 interface GeneratedResultsProps {
   designs: GeneratedDesign[]
@@ -40,6 +41,19 @@ export function GeneratedResults({ designs, registrations, emptyText, canEdit, o
   // null = belum disentuh user → pakai default (terbuka hanya bila sedikit).
   const [openKeys, setOpenKeys] = useState<Set<string> | null>(null)
   const [zipping, setZipping] = useState<string | null>(null)
+  const [archiveMarks, setArchiveMarks] = useState<Record<string, LocalArchiveMark>>(() => readLocalArchiveMarks())
+  const [archiving, setArchiving] = useState<string | null>(null)
+
+  const archiveDesign = async (design: GeneratedDesign, groupName: string) => {
+    setArchiving(design.id)
+    try {
+      const res = await archiveGeneratedDesign(design, `${design.title} · ${groupName}`)
+      setArchiveMarks(readLocalArchiveMarks())
+      toast(res.message, res.status === 'SENT' ? 'success' : 'error')
+    } finally {
+      setArchiving(null)
+    }
+  }
 
   const groups = useMemo(
     () => groupGeneratedDesigns(designs, registrations, TEMPLATE_LABELS),
@@ -168,6 +182,15 @@ export function GeneratedResults({ designs, registrations, emptyText, canEdit, o
                       <Badge tone={design.psdStatus === 'ready' ? 'green' : design.psdStatus === 'failed' ? 'red' : 'amber'}>
                         PSD: {design.psdStatus === 'ready' ? 'siap' : design.psdStatus === 'failed' ? 'gagal' : 'menunggu'}
                       </Badge>
+                      {archiveMarks[design.id] && (
+                        <Badge tone={archiveMarks[design.id].status === 'SENT' ? 'green' : archiveMarks[design.id].status === 'FAILED' ? 'red' : 'slate'}>
+                          Arsip Telegram: {archiveMarks[design.id].status === 'SENT' ? 'terkirim' : archiveMarks[design.id].status === 'FAILED' ? 'gagal' : 'dilewati'}
+                        </Badge>
+                      )}
+                      <Button size="sm" variant="ghost" disabled={archiving === design.id} onClick={() => void archiveDesign(design, group.name)}>
+                        {archiving === design.id ? <Loader2 size={14} className="animate-spin" /> : <Archive size={14} />}
+                        {archiveMarks[design.id]?.status === 'FAILED' ? 'Kirim ulang arsip' : 'Arsipkan'}
+                      </Button>
                       {design.generatedBy && <span className="text-[11px] text-slate-400">{design.generatedBy}</span>}
                       {(!canEdit || canEdit(design)) && (
                         <Button size="sm" variant="ghost" onClick={() => onEdit(design)}><Pencil size={14} /> Edit</Button>

@@ -664,14 +664,21 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
 /** Unduh workbook sebagai file .xlsx lewat blob (dipanggil dari tombol
  *  di halaman — import exceljs dilakukan dinamis di sini supaya bundle
  *  awal aplikasi tidak membengkak). Mengembalikan nama file. */
-export async function downloadLaporanExcel(data: LaporanKeuanganData): Promise<string> {
+/** Workbook laporan sebagai blob + nama file (unduh & arsip Telegram). */
+export async function buildLaporanExcelBlob(
+  data: LaporanKeuanganData,
+): Promise<{ blob: Blob; filename: string }> {
   const ExcelJS = (await import('exceljs')).default
   const wb = buildLaporanWorkbook(ExcelJS, data)
   const buf = await wb.xlsx.writeBuffer()
   const blob = new Blob([buf as BlobPart], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   })
-  const filename = `${laporanFileBase(data.eventId)}.xlsx`
+  return { blob, filename: `${laporanFileBase(data.eventId)}.xlsx` }
+}
+
+export async function downloadLaporanExcel(data: LaporanKeuanganData): Promise<string> {
+  const { blob, filename } = await buildLaporanExcelBlob(data)
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

@@ -107,6 +107,16 @@ export const Font = () => {
       setFile(null)
       setFamily('')
       setWeight('400')
+      // Arsip font ke Telegram (latar belakang; gagal tidak menggagalkan upload).
+      void import('../../lib/telegramArchive').then(async (m) => {
+        const arc = await m.archiveTelegramFile({
+          kind: 'MASTER', fileName: file.name,
+          subject: `Font ${family.trim()} ${weight} · ${new Date().toISOString().slice(0, 10)}`,
+          mimeType: file.type || 'application/octet-stream',
+          base64: await m.blobToBase64(file),
+        })
+        if (arc.status !== 'SENT') toast(arc.message, 'error')
+      }).catch(() => undefined)
       await load()
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Gagal mengunggah font.')

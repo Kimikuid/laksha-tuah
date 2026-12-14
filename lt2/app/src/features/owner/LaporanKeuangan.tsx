@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
-import { Download, FileSpreadsheet, Printer, ReceiptText } from 'lucide-react'
+import { Archive, Download, FileSpreadsheet, Printer, ReceiptText } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, SectionTitle, Select, useToast } from '../../components/ui'
 import { buildLaporanCsv, buildLaporanData, laporanFileBase } from '../../lib/laporanKeuangan'
-import { downloadLaporanExcel } from '../../lib/laporanExcel'
+import { buildLaporanExcelBlob, downloadLaporanExcel } from '../../lib/laporanExcel'
+import { archiveTelegramFile, blobToBase64 } from '../../lib/telegramArchive'
 import { downloadDataUrl, formatDate, rupiah } from '../../lib/utils'
 import { COST_STATUSES, costCategoryLabel, costStatusLabel } from './Keuangan'
 
@@ -22,6 +23,7 @@ export function LaporanKeuangan() {
   const toast = useToast()
   const [eventId, setEventId] = useState(0)
   const [excelBusy, setExcelBusy] = useState(false)
+  const [archiveBusy, setArchiveBusy] = useState(false)
 
   const data = useMemo(() => buildLaporanData(state, eventId), [state, eventId])
   const f = data.finance
@@ -37,6 +39,30 @@ export function LaporanKeuangan() {
       toast('Gagal membuat file Excel.', 'error')
     } finally {
       setExcelBusy(false)
+    }
+  }
+
+  const onArchiveTelegram = async () => {
+    if (!eventId) {
+      toast('Pilih satu event dulu untuk mengarsipkan laporan ke Telegram.', 'error')
+      return
+    }
+    setArchiveBusy(true)
+    try {
+      const { blob, filename } = await buildLaporanExcelBlob(data)
+      const res = await archiveTelegramFile({
+        kind: 'FINANCE',
+        eventId,
+        fileName: filename,
+        subject: `Excel rumus hidup · ${data.scopeLabel}`,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        base64: await blobToBase64(blob),
+      })
+      toast(res.message, res.status === 'SENT' ? 'success' : 'error')
+    } catch {
+      toast('Gagal membuat Excel untuk arsip Telegram.', 'error')
+    } finally {
+      setArchiveBusy(false)
     }
   }
 
@@ -81,6 +107,9 @@ export function LaporanKeuangan() {
             <Button variant="ghost" onClick={onPrint}><Printer size={15} /> Cetak / Simpan PDF</Button>
             <Button variant="ghost" onClick={onExcel} disabled={excelBusy}><FileSpreadsheet size={15} /> {excelBusy ? 'Membuat Excel…' : 'Unduh Excel'}</Button>
             <Button variant="ghost" onClick={onCsv}><Download size={15} /> Unduh CSV</Button>
+            <Button variant="ghost" onClick={() => void onArchiveTelegram()} disabled={archiveBusy}>
+              <Archive size={15} /> {archiveBusy ? 'Mengarsipkan…' : 'Kirim laporan ke Telegram'}
+            </Button>
           </div>
         </div>
         <p className="mt-3 text-[11px] leading-relaxed text-slate-400">

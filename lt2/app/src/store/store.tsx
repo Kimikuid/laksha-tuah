@@ -1519,6 +1519,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ],
       }
     })
+    // Arsip Telegram hasil generate (2026-12-14): antre di latar belakang,
+    // dedupe hash di server, gagal tidak memblokir generate. Dinamis
+    // supaya tidak ikut bundle publik.
+    void import('../lib/telegramArchive')
+      .then((m) => m.archiveGeneratedDesign(design, design.title))
+      .catch(() => undefined)
   }
 
   /** Catat status satu pekerjaan auto-generate. */

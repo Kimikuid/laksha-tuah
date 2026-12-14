@@ -633,6 +633,16 @@ export function Template() {
       const custom: CustomDesign = { id: res.design.id, name: res.design.name, file: res.design.file }
       await installDesign({ ...custom, custom: true }, draft, false, bytes)
       setDeployPending({ file: res.design.file, url: res.pagesUrl })
+      // Arsip master ke Telegram (latar belakang; gagal tidak menggagalkan upload).
+      void import('../../lib/telegramArchive').then(async (m) => {
+        const blob = new Blob([bytes], { type: 'image/vnd.adobe.photoshop' })
+        const arc = await m.archiveTelegramFile({
+          kind: 'MASTER', fileName: res.design.file,
+          subject: `Master PSD ${res.design.name} · ${type} · ${new Date().toISOString().slice(0, 10)}`,
+          mimeType: 'image/vnd.adobe.photoshop', base64: await m.blobToBase64(blob),
+        })
+        if (arc.status !== 'SENT') toast(arc.message, 'error')
+      }).catch(() => undefined)
       setUploadFile(null)
       setUploadName('')
       setStatus(`Desain "${res.design.name}" terpasang & tersimpan. File master sedang di-deploy ke situs (~2 menit) — di perangkat ini sudah bisa dipakai generate; perangkat lain menunggu deploy selesai.`)

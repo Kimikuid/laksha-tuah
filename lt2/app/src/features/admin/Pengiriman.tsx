@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Link2, Printer, RefreshCw, Send, Tags, Trash2, Trophy, Truck } from 'lucide-react'
+import { Camera, Link2, Printer, RefreshCw, Send, Tags, Trash2, Trophy, Truck } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs, SectionTitle, Select, useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { isGasEnabled } from '../../lib/gas'
-import { formatDate, getEvent, participantWaLink, validateWinnerAddress, winnerTrophyLabel } from '../../lib/utils'
+import { formatDate, getEvent, padNumber, participantWaLink, validateWinnerAddress, winnerTrophyLabel } from '../../lib/utils'
+import { archiveTelegramFile, blobToBase64 } from '../../lib/telegramArchive'
 import { canWaPrizeShipped, canWaWinnerCongrats, waPrizeShipped, waWinnerCongrats } from '../../lib/waMessages'
 import { buildShippingLabels, SHIPPING_SENDER } from '../../lib/shippingLabels'
 import type { FulfillmentStatus, Winner } from '../../types'
@@ -81,6 +82,54 @@ function WinnerWaButtons({ w, whatsappNumber, childName, eventNumber, addressSub
         </a>
       )}
     </>
+  )
+}
+
+/** Unggah foto bukti pengiriman (resi/paket) per pemenang -> arsip
+ *  Telegram topik Bukti Pengiriman berkode event. Hanya staf; peserta
+ *  tidak pernah melihat foto resi orang lain. Caption tanpa alamat. */
+function ShippingProofButton({ w, childName, participantNumber }: {
+  w: Winner
+  childName: string
+  participantNumber?: number
+}) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const onPick = async (file: File | null) => {
+    if (!file || busy) return
+    if (!file.type.startsWith('image/')) { toast('Bukti pengiriman harus foto.', 'error'); return }
+    if (file.size > 20 * 1024 * 1024) { toast('Foto bukti maksimal 20 MB.', 'error'); return }
+    setBusy(true)
+    try {
+      const res = await archiveTelegramFile({
+        kind: 'SHIPPING',
+        eventId: w.eventId,
+        registrationId: w.registrationId,
+        winnerId: w.id,
+        fileName: `bukti-kirim-${participantNumber ? padNumber(participantNumber) : 'pemenang'}-${file.name}`,
+        subject: `${participantNumber ? `#${padNumber(participantNumber)} ` : ''}${childName} — ${w.awardTitle}${w.trackingNumber ? ` · resi ${w.trackingNumber}` : ''}`,
+        mimeType: file.type,
+        base64: await blobToBase64(file),
+      })
+      setDone(res.status === 'SENT')
+      toast(res.message, res.status === 'SENT' ? 'success' : 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <label className="btn cursor-pointer border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50">
+      <Camera size={13} /> {busy ? 'Mengarsipkan…' : done ? 'Bukti terarsip' : 'Bukti kirim'}
+      <input
+        type="file"
+        accept="image/*"
+        className="hidden"
+        disabled={busy}
+        aria-label={`Unggah bukti pengiriman ${childName}`}
+        onChange={(e) => { void onPick(e.target.files?.[0] ?? null); e.target.value = '' }}
+      />
+    </label>
   )
 }
 
@@ -389,6 +438,7 @@ export function Pengiriman() {
                           )}
                         </>
                       )}
+                      <ShippingProofButton w={w} childName={reg?.childFullName ?? w.childFullName ?? ''} participantNumber={reg?.participantNumber} />
                       <Button size="sm" variant="ghost" onClick={() => open(w)}>Kelola</Button>
                     </div>
                   </article>
@@ -450,7 +500,8 @@ export function Pengiriman() {
                               )}
                             </>
                           )}
-                          <Button size="sm" variant="ghost" onClick={() => open(w)}>Kelola</Button>
+                          <ShippingProofButton w={w} childName={reg?.childFullName ?? w.childFullName ?? ''} participantNumber={reg?.participantNumber} />
+                      <Button size="sm" variant="ghost" onClick={() => open(w)}>Kelola</Button>
                         </div>
                       </td>
                     </tr>

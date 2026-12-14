@@ -6,6 +6,7 @@ import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select, useToa
 import { couponValueLabel, formatDate, prizeGiftLabel } from '../../lib/utils'
 import { couponViews } from '../../lib/couponView'
 import type { ContestEvent } from '../../types'
+import { TelegramArchivePanel } from '../../components/TelegramArchivePanel'
 
 const csvCell = (v: unknown): string => {
   const s = v === null || v === undefined ? '' : String(v)
@@ -260,6 +261,8 @@ export function Ekspor() {
           </Button>
         </div>
       </Card>
+
+      <TelegramArchivePanel />
 
       {/* OM-15: reset TIDAK tersedia di mode GAS (tidak ada aksi reset di
           server) — kartunya disembunyikan, bukan hanya dinonaktifkan. */}
