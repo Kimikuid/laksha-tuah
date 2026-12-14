@@ -86,6 +86,7 @@ import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../src/lib/p
 import { mapGasPaymentMethodToLocal } from '../src/lib/gasMap'
 import { saveLastRegistration, readLastRegistration, clearLastRegistration } from '../src/lib/lastRegistration'
 import { UploadPhotoGrid } from '../src/components/UploadPhotoGrid'
+import { PaymentMethodPicker, copyTextToClipboard, qrisDownloadFileName } from '../src/components/PaymentMethodPicker'
 import { computeSetupStatus, defaultSetupProgress, isPlaceholderPaymentInfo, normalizeSetupProgress, resolveHasRecoveryCode, resolveSetupEvent, SETUP_STEPS, type SetupProgress, type SetupServerFacts } from '../src/lib/setupWizard'
 import { Setup } from '../src/features/owner/Setup'
 import { downloadCertificate } from '../src/lib/certificate'
@@ -7688,7 +7689,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v66'), 'CACHE sw.js belum naik ke v66')
+  assert.ok(sw.includes('laksha-tuah-v67'), 'CACHE sw.js belum naik ke v67')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10255,7 +10256,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v66'), 'CACHE sw.js belum naik ke v66')
+  assert.ok(sw.includes('laksha-tuah-v67'), 'CACHE sw.js belum naik ke v67')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11411,6 +11412,27 @@ test('penanda pendaftaran terakhir: simpan/baca/hapus', () => {
   assert.deepEqual(readLastRegistration(), { whatsapp: '081234567890', eventId: 1, at: '2026-12-14T03:00:00.000Z' })
   clearLastRegistration()
   assert.equal(readLastRegistration(), null)
+})
+
+test('pemilih pembayaran bersama: QRIS unduh/perbesar + salin nominal, DANA/BNI salin nomor', async () => {
+  const methods = [
+    { id: 'pm-qris-1', kind: 'QRIS', label: 'QRIS Laksha Tuah', accountName: 'Laksha Tuah', qrisImageKey: 'qris/x.jpg' },
+    { id: 'pm-dana-1', kind: 'EWALLET', label: 'DANA', accountNumber: '0895324577770', accountName: 'Laksha Tuah' },
+    { id: 'pm-bni-1', kind: 'TRANSFER', label: 'BNI', accountNumber: '2145523986', accountName: 'Laksha Tuah' },
+  ]
+  const qris = renderToString(<PaymentMethodPicker methods={methods} selectedId="pm-qris-1" onSelect={() => {}} amount={10000} amountLabel="Sisa yang ditransfer" />)
+  assert.ok(qris.includes('Sisa yang ditransfer') && qris.includes('Salin nominal'), 'QRIS: nominal + salin nominal hilang')
+  assert.ok(qris.includes('aria-checked="true"'), 'QRIS terpilih tidak bercentang')
+  assert.ok(qris.includes('Unduh QRIS') && qris.includes('Perbesar') && qris.includes('galeri'), 'QRIS: tombol unduh/perbesar/petunjuk HP sama hilang')
+  const dana = renderToString(<PaymentMethodPicker methods={methods} selectedId="pm-dana-1" onSelect={() => {}} amount={10000} amountLabel="Sisa yang ditransfer" />)
+  assert.ok(dana.includes('Bayar ke') && dana.includes('a.n. Laksha Tuah'), 'DANA: judul bayar hilang')
+  assert.ok(dana.includes('0895324577770') && dana.includes('Salin nomor'), 'DANA: nomor besar/salin nomor hilang')
+  assert.ok(dana.includes('Salin nominal'), 'DANA: salin nominal hilang')
+  const bni = renderToString(<PaymentMethodPicker methods={methods} selectedId="pm-bni-1" onSelect={() => {}} amount={10000} />)
+  assert.ok(bni.includes('Bayar ke') && bni.includes('a.n. Laksha Tuah') && bni.includes('2145523986') && bni.includes('Salin nomor'), 'BNI: nomor/salin hilang')
+  assert.equal(qrisDownloadFileName('https://x/qris-1.jpg?v=2', 'QRIS Laksha Tuah'), 'qris-laksha-tuah.jpg')
+  assert.equal(qrisDownloadFileName('data:image/png;base64,xx', 'QRIS'), 'qris.jpg')
+  assert.equal(typeof copyTextToClipboard, 'function')
 })
 
 act(() => storeRenderer.unmount())

@@ -4,8 +4,9 @@ import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, Chev
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, SectionTitle, useToast } from '../../components/ui'
 import { UploadPhotoGrid } from '../../components/UploadPhotoGrid'
+import { PaymentMethodPicker } from '../../components/PaymentMethodPicker'
 import { saveLastRegistration } from '../../lib/lastRegistration'
-import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../../lib/paymentMethod'
+import { normalizePaymentMethodType } from '../../lib/paymentMethod'
 import { PackageDetailModal, cheapestPackageId, groupPackages, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
 import { qrisImageSrc } from '../../lib/assetStore'
 import { handleImgError } from './imgFallback'
@@ -423,22 +424,6 @@ export function Daftar() {
     return () => { alive = false }
   }, [event?.qrisImageKey])
 
-  // Gambar QRIS tiap metode Owner: qrisImageKey bentuk baru adalah URL
-  // Pages (tampil di semua perangkat); kunci artwork lama cadangan lokal.
-  const [methodQris, setMethodQris] = useState<Record<number, string>>({})
-  const methodQrisKeys = ownerMethods.filter((m) => m.methodType === 'QRIS' && m.qrisImageKey).map((m) => `${m.id}:${m.qrisImageKey}`).join('|')
-  useEffect(() => {
-    let alive = true
-    void Promise.all(ownerMethods.filter((m) => m.methodType === 'QRIS' && m.qrisImageKey).map(async (m) => {
-      const url = await qrisImageSrc(m.qrisImageKey)
-      return url ? [m.id, url] as const : null
-    })).then((pairs) => {
-      if (alive) setMethodQris(Object.fromEntries(pairs.filter(Boolean) as [number, string][]))
-    })
-    return () => { alive = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [methodQrisKeys])
-  const selectedQrisUrl = selectedMethod?.methodType === 'QRIS' ? methodQris[selectedMethod.id] : undefined
 
   useEffect(() => {
     if (selectedMethod && selectedMethod.id !== paymentMethodId) setPaymentMethodId(selectedMethod.id)
@@ -1108,65 +1093,15 @@ export function Daftar() {
                 <p className="label mb-1.5">Metode Pembayaran</p>
                 {ownerMethods.length > 0 ? (
                   <>
-                    <div className="space-y-1.5" role="radiogroup" aria-label="Metode pembayaran panitia">
-                      {ownerMethods.map((m) => {
-                        const meta = PAYMENT_METHODS.find((x) => x.id === m.methodType)
-                        const Icon = meta?.icon ?? Wallet
-                        const active = selectedMethod?.id === m.id
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            onClick={() => { setPaymentMethodId(m.id); clearError('paymentMethod') }}
-                            className={`app-press flex w-full items-center gap-2.5 rounded-lg border-2 px-2.5 py-2 text-left transition-colors duration-200 ${active ? 'border-brand-700 bg-brand-50 shadow-[0_6px_16px_-10px_rgba(94,20,46,0.5)]' : 'border-[var(--line)] hover:border-brand-200'}`}
-                          >
-                            {m.methodType === 'QRIS' && methodQris[m.id]
-                              ? <img src={methodQris[m.id]} alt={`QRIS ${m.label}`} onError={handleImgError} className="h-9 w-9 shrink-0 rounded-md border border-slate-200 bg-white object-contain" />
-                              : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand-50 text-brand-700"><Icon size={15} /></span>}
-                            <span className="min-w-0 flex-1">
-                              <span className="block break-words text-xs font-bold leading-snug text-slate-800">{m.label}</span>
-                              <span className="block break-words text-[11px] leading-snug text-slate-500">
-                                {paymentMethodTypeLabel(m.methodType)}{m.detail ? ` · ${m.detail}` : ''}{m.accountName ? ` · a.n. ${m.accountName}` : ''}
-                              </span>
-                            </span>
-                            <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-transparent'}`}>
-                              <Check size={11} strokeWidth={3.5} />
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
+                    <PaymentMethodPicker
+                      methods={ownerMethods.map((m) => ({ id: String(m.id), kind: m.methodType, label: m.label, accountNumber: m.detail, accountName: m.accountName, qrisImageKey: m.qrisImageKey }))}
+                      selectedId={String(selectedMethod?.id ?? '')}
+                      onSelect={(id) => { setPaymentMethodId(Number(id)); clearError('paymentMethod') }}
+                      amount={finalAmount}
+                      amountLabel="Total bayar"
+                      ariaLabel="Metode pembayaran panitia"
+                    />
                     {errors.paymentMethod && <p className="mt-1.5 text-[11px] font-medium text-rose-600" role="alert">{errors.paymentMethod}</p>}
-                    {selectedMethod?.methodType === 'QRIS' && (
-                      <div className="mt-2 flex items-center gap-2.5 rounded-lg bg-slate-50 p-2">
-                        {selectedQrisUrl
-                          ? <img src={selectedQrisUrl} alt={`QRIS ${selectedMethod.label}`} onError={handleImgError} className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-contain" />
-                          : <span className="flex h-14 w-14 items-center justify-center rounded-lg border-2 border-dashed border-brand-300 text-brand-400"><QrCode size={22} /></span>}
-                        <div className="min-w-0 flex-1">
-                          <p className="break-words text-[11px] font-semibold text-slate-800">{selectedQrisUrl ? `${selectedMethod.label} siap dipakai` : selectedMethod.label}</p>
-                          <p className="break-words text-[11px] leading-relaxed text-slate-500">
-                            {selectedQrisUrl
-                              ? 'Scan QRIS ini lalu simpan bukti transaksi untuk diunggah di bawah'
-                              : 'Gambar QRIS belum diunggah panitia — bayar sesuai keterangan metode atau hubungi admin'}
-                          </p>
-                        </div>
-                        {selectedQrisUrl && <Button size="sm" variant="ghost" onClick={() => setQrisOpen(true)}>Lihat</Button>}
-                      </div>
-                    )}
-                    {selectedMethod && selectedMethod.methodType !== 'QRIS' && (selectedMethod.detail || selectedMethod.accountName) && (
-                      <div className="mt-2 rounded-lg bg-slate-50 p-2.5">
-                        <p className="text-[11px] font-semibold text-slate-800">Bayar ke {selectedMethod.label}{selectedMethod.accountName ? ` a.n. ${selectedMethod.accountName}` : ''}</p>
-                        {selectedMethod.detail && (
-                          <div className="mt-1 flex items-center gap-2">
-                            <span className="min-w-0 flex-1 break-all font-mono text-base font-bold tracking-wide text-slate-900">{selectedMethod.detail}</span>
-                            <Button size="sm" variant="ghost" onClick={() => { void navigator.clipboard?.writeText(selectedMethod.detail ?? '').then(() => toast('Nomor tersalin.')).catch(() => toast('Tidak bisa menyalin otomatis di perangkat ini.', 'error')) }}>Salin</Button>
-                          </div>
-                        )}
-                        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">Lalu unggah bukti bayar di bawah.</p>
-                      </div>
-                    )}
                   </>
                 ) : (
                   <>
@@ -1316,24 +1251,12 @@ export function Daftar() {
         onSelect={(p) => { setPackageId(p.id); setDetailPkg(null) }}
       />
 
+      {/* QRIS metode Owner kini diperbesar dari PaymentMethodPicker;
+          modal ini hanya untuk QRIS panitia cadangan (belum ada metode). */}
       <Modal open={qrisOpen} onClose={() => setQrisOpen(false)} title="QRIS Panitia">
         <div className="text-center">
-          {selectedMethod?.methodType === 'QRIS' && selectedQrisUrl ? (
-            <>
-              <img src={selectedQrisUrl} alt={`QRIS ${selectedMethod.label}`} onError={handleImgError} className="mx-auto max-h-80 rounded-xl border border-slate-200" />
-              <p className="mt-3 break-words text-xs font-semibold text-slate-800">{selectedMethod.label}</p>
-              <p className="mt-0.5 break-words text-xs text-slate-600">
-                {selectedMethod.detail ?? 'Scan QRIS ini dengan aplikasi pembayaran apa pun.'}
-                {selectedMethod.accountName ? ` · a.n. ${selectedMethod.accountName}` : ''}
-              </p>
-            </>
-          ) : (
-            <>
-              {qrisUrl && <img src={qrisUrl} alt="QRIS panitia" onError={handleImgError} className="mx-auto max-h-80 rounded-xl border border-slate-200" />}
-              {/* M4: jangan tampilkan instruksi placeholder di modal ini. */}
-              <p className="mt-3 whitespace-pre-line text-xs text-slate-600">{showPaymentInfo ? paymentInfoText : 'Belum ada instruksi pembayaran dari panitia — hubungi panitia lewat WhatsApp untuk detail pembayaran.'}</p>
-            </>
-          )}
+          {qrisUrl && <img src={qrisUrl} alt="QRIS panitia" onError={handleImgError} className="mx-auto max-h-80 rounded-xl border border-slate-200" />}
+          <p className="mt-3 whitespace-pre-line text-xs text-slate-600">{showPaymentInfo ? paymentInfoText : 'Belum ada instruksi pembayaran dari panitia — hubungi panitia lewat WhatsApp untuk detail pembayaran.'}</p>
           <Button className="mt-4 w-full" onClick={() => setQrisOpen(false)}>Tutup</Button>
         </div>
       </Modal>

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowUpCircle, Award, Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, ImagePlus, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, ShieldCheck, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
 import { Badge, Button, Card, EmptyState, Input, Lightbox, Select, Textarea, useToast, type LightboxImage } from '../../components/ui'
-import { qrisImageSrc, resolveArtwork } from '../../lib/assetStore'
+import { resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
 import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { isGasEnabled, isInstagramPostUrl, normalizePostUrl, readFileAsDataUrl, resizeImageToJpeg, uploadPhotoToGas, uploadTestimonialMediaToGas, validateTestimonialMediaFile } from '../../lib/gas'
@@ -13,7 +13,7 @@ import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, 
 import { OfflineBanner } from './OfflineBanner'
 import { upgradeMaxAdditionalPhotos } from '../../lib/packageUpgrade'
 import { readLastRegistration } from '../../lib/lastRegistration'
-import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../../lib/paymentMethod'
+import { PaymentMethodPicker } from '../../components/PaymentMethodPicker'
 import type { Registration } from '../../types'
 
 /** Label pendek tiap tahap SOP untuk layar sempit (m26): label panjang
@@ -595,7 +595,6 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
   const [wa, setWa] = useState(r.whatsappNumber ?? '')
   const [childBirthDate, setChildBirthDate] = useState('')
   const [methodId, setMethodId] = useState('')
-  const [qrisUrl, setQrisUrl] = useState('')
   const [proofFile, setProofFile] = useState<File | null>(null)
   const [upgradePhotoFiles, setUpgradePhotoFiles] = useState<File[]>([])
   const [photoFiles, setPhotoFiles] = useState<File[]>([])
@@ -612,11 +611,6 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
   const showForm = info.eligible && open
   const showAddPhotos = info.canAddPhotos && remainingPhotos > 0
   const selectedMethod = info.paymentMethods.find((m) => m.id === methodId) ?? info.paymentMethods[0]
-  useEffect(() => {
-    let alive = true
-    void qrisImageSrc(selectedMethod?.qrisImageKey || undefined).then((url) => { if (alive) setQrisUrl(url ?? '') })
-    return () => { alive = false }
-  }, [selectedMethod?.qrisImageKey])
 
   const submitUpgrade = async () => {
     if (!selected) { setError('Pilih paket tujuan dulu.'); return }
@@ -800,41 +794,14 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
               </p>
             ) : (
               <>
-                <div className="grid gap-1.5" role="radiogroup" aria-label="Pilih metode pembayaran sisa upgrade">
-                  {info.paymentMethods.map((m) => {
-                    const active = selectedMethod?.id === m.id
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => setMethodId(m.id)}
-                        className={`app-press flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left ${active ? 'border-brand-600 bg-white ring-2 ring-brand-100' : 'border-[var(--line)] bg-white/70'}`}
-                      >
-                        <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-brand-700' : 'border-slate-300'}`}>
-                          {active && <span className="h-2 w-2 rounded-full bg-brand-700" />}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block break-words text-[13px] font-bold text-slate-800">{m.label} <span className="font-semibold text-slate-400">· {paymentMethodTypeLabel(normalizePaymentMethodType(m.kind, m.label))}</span></span>
-                          {(m.accountNumber || m.accountName) && (
-                            <span className="block break-words text-[12px] text-slate-600">
-                              {m.accountNumber ? <strong className="font-mono">{m.accountNumber}</strong> : ''}
-                              {m.accountName ? ` a.n. ${m.accountName}` : ''}
-                            </span>
-                          )}
-                        </span>
-                        {active && <Check size={16} className="shrink-0 text-brand-700" />}
-                      </button>
-                    )
-                  })}
-                </div>
-                {selectedMethod && normalizePaymentMethodType(selectedMethod.kind, selectedMethod.label) === 'QRIS' && selectedMethod.qrisImageKey && qrisUrl && (
-                  <div className="rounded-xl bg-white px-3 py-2.5 text-center">
-                    <img src={qrisUrl} alt={`QRIS ${selectedMethod.label}`} className="mx-auto max-h-56 w-auto rounded-lg" />
-                    <p className="mt-1.5 text-[12px] text-slate-600">Scan QRIS ini, transfer sebesar <strong>{rupiah(selected.amountDue)}</strong></p>
-                  </div>
-                )}
+                <PaymentMethodPicker
+                  methods={info.paymentMethods}
+                  selectedId={selectedMethod?.id ?? ''}
+                  onSelect={setMethodId}
+                  amount={selected.amountDue}
+                  amountLabel="Sisa yang ditransfer"
+                  ariaLabel="Pilih metode pembayaran sisa upgrade"
+                />
               </>
             )}
           </div>
