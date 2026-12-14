@@ -156,6 +156,13 @@ export function Event() {
       <Card>
         <SectionTitle title="Manajemen Seri Event" subtitle="Buat, duplikat, edit konfigurasi, dan kendalikan status event" action={<Button onClick={() => setCreateOpen(true)}><Plus size={16} /> Event Baru</Button>} />
         <div className="space-y-3">
+          {state.events.length === 0 && (
+            <div className="rounded-2xl bg-[var(--canvas)] p-4 text-sm leading-relaxed text-slate-600">
+              <p className="font-display text-base font-bold text-slate-900">Belum ada event — semua default sudah siap</p>
+              <p className="mt-1">Buat event pertama dan preset bawaan langsung terpasang: 5 paket, 6 hadiah, pembayaran QRIS/DANA/BNI, FAQ, 15 template, buku modal, dan kategori Baby + Kids + Open. Owner tinggal mengecek lalu menambah atau mengurangi seperlunya.</p>
+              <Button className="mt-3" onClick={() => setCreateOpen(true)}><Plus size={16} /> Buat Event Pertama</Button>
+            </div>
+          )}
           {[...state.events].reverse().map((e) => (
             <Card key={e.id} className="p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -207,7 +214,7 @@ export function Event() {
           <Input label="Nomor Event" type="number" min={1} value={newNumber} onChange={(e) => setNewNumber(Number(e.target.value))} />
           <Input label="Tema" value={newTheme} onChange={(e) => setNewTheme(e.target.value)} />
           <Select label="Duplikat konfigurasi dari" value={duplicateFrom ?? ''} onChange={(e) => setDuplicateFrom(e.target.value ? Number(e.target.value) : undefined)}>
-            <option value="">Tidak ada (template default)</option>
+            <option value="">Tidak ada (preset default lengkap)</option>
             {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
           </Select>
           <div className="flex justify-end gap-2">

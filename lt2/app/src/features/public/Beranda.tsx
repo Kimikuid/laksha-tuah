@@ -218,7 +218,13 @@ export function Beranda() {
     ?? state.events.find((e) => e.status === 'OPEN')
     ?? state.events[state.events.length - 1]
   const countdown = useCountdown(event?.closeDate ?? '1970-01-01')
-  if (!event) return null
+  if (!event) return (
+    <div className="mx-auto max-w-xl space-y-3 px-4 py-10 text-center">
+      <h1 className="font-display text-2xl font-extrabold text-slate-900">Lomba Foto Laksha Tuah</h1>
+      <p className="text-sm leading-relaxed text-slate-600">Belum ada event yang dibuat. Semua sudah disiapkan — paket, hadiah, pembayaran, FAQ, dan template tinggal menunggu event pertama dibuka panitia.</p>
+      <p className="text-sm text-slate-500">Pantau Instagram @lakshaphotocontest untuk pengumuman pembukaannya.</p>
+    </div>
+  )
   // Tampilan Beranda yang diatur Owner (menu Konten Beranda); tanpa
   // pengaturan, nilai bakunya persis tampilan yang selama ini tampil.
   const home = resolveHomeConfig(event.homeConfig)

@@ -6,6 +6,7 @@ import type {
   RegistrationStatus, Role, SpecialOffer, StaffSession, StaffUser, Testimonial, TestimonialItem, TestimonialStatus, TestReport, Winner,
 } from '../types'
 import { createSeedState, makeCatalogPackages, makePackages, makeTemplates } from '../data/seed'
+import { DEFAULT_DESCRIPTION, DEFAULT_ENABLED_CATEGORIES, DEFAULT_GIVEAWAY_TITLE, DEFAULT_PAYMENT_INFO, makeDefaultPreset } from '../lib/defaultPreset'
 import { buildBackupJson, buildSectionCsv, type ExportSection } from '../lib/exportData'
 import { hashPassword, hashRecoveryCode, randomPassword, randomRecoveryCode, randomSalt, verifyPassword } from '../lib/hash'
 import { clearGasSession, gas, gasCreateStaffUser as createStaffUserOnGas, gasSetStaffPassword as setStaffPasswordOnGas, getGasSession, getGasSessionExpiry, getTestimonialLink as getTestimonialLinkOnGas, isGasEnabled, isInstagramPostUrl, normalizePostUrl, regenerateTestimonialToken as regenerateTestimonialTokenOnGas, resolveTestimonialToken as resolveTestimonialTokenOnGas, setGasSession } from '../lib/gas'
@@ -565,7 +566,7 @@ const loadState = (): AppState => {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as AppState
-      if (parsed.events?.length && parsed.registrations) {
+      if (Array.isArray(parsed.events) && parsed.registrations) { // events=[] sah: install baru belum ada event
         return {
           ...parsed,
           // Migrasi aman status lama (APPROVED → REGISTERED dst.) ke state machine SOP 5 tahap.
@@ -1341,7 +1342,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    * dari snapshot `state` — tanpa efek samping — sehingga bisa dipanggil
    * dua kali (draf untuk create server, lalu final dengan id balikan).
    */
-  const buildNewEvent = (eventNumber: number, theme: string, duplicateFrom: number | undefined, id: number): { newEvent: ContestEvent; catalogPackages: CatalogPackage[]; homeConfig: HomeConfig; paymentMethods: PaymentMethodItem[] } => {
+  const buildNewEvent = (eventNumber: number, theme: string, duplicateFrom: number | undefined, id: number): { newEvent: ContestEvent; catalogPackages: CatalogPackage[]; homeConfig: HomeConfig; paymentMethods: PaymentMethodItem[]; prizes: Prize[]; costItems: CostItem[]; faqItems: FaqItem[] } => {
     const source = state.events.find((e) => e.id === duplicateFrom)
     // Metode bayar default (keputusan user 2026-12-13: QRIS+DANA+BNI):
     // event baru menyalin metode AKTIF dari event sumber duplikat, atau
@@ -1353,9 +1354,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       : [...state.events].sort((a, b) => b.eventNumber - a.eventNumber).find((e) => e.status === 'OPEN' && activeMethodsOf(e.id).length > 0)
         ?? [...state.events].sort((a, b) => b.eventNumber - a.eventNumber).find((e) => activeMethodsOf(e.id).length > 0)
     const maxMethodId = (state.paymentMethods ?? []).reduce((mx, m) => Math.max(mx, m.id), 0)
+    // Tanpa sumber duplikat = DEFAULT PRESET utuh (2026-12-14): paket,
+    // hadiah, buku modal, FAQ, template, pembayaran QRIS/DANA/BNI.
+    const preset = source ? null : makeDefaultPreset(id, maxMethodId)
     const paymentMethods: PaymentMethodItem[] = defaultSource
       ? activeMethodsOf(defaultSource.id).map((m, i) => ({ ...m, id: maxMethodId + i + 1, eventId: id, usageCount: 0 }))
-      : []
+      : preset ? preset.paymentMethods : []
     const now = new Date().toISOString()
     const packages = source
       ? source.packages.map((p, i) => ({ ...p, id: id * 100 + i + 1, eventId: id }))
@@ -1370,24 +1374,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       eventNumber,
       title: `Laksha Tuah Photo Contest Event Ke-${eventNumber}`,
       theme,
-      description: source?.description ?? 'Lomba foto anak Laksha Tuah Photo Contest.',
+      description: source?.description ?? DEFAULT_DESCRIPTION,
       openDate: now,
       closeDate: source?.closeDate ?? now,
       announcementDate: source?.announcementDate ?? now,
       status: 'DRAFT',
       isAntiZonkActive: source?.isAntiZonkActive ?? true,
       isGiveawayActive: source?.isGiveawayActive ?? true,
-      giveawayTitle: source?.giveawayTitle ?? 'Giveaway Piala',
+      giveawayTitle: source?.giveawayTitle ?? DEFAULT_GIVEAWAY_TITLE,
       babyMaxMonths: source?.babyMaxMonths ?? 30,
       kidsMaxMonths: source?.kidsMaxMonths ?? 156,
-      enabledCategories: source ? enabledCategoriesOf(source) : ['BABY', 'KIDS'],
-      paymentInfo: source?.paymentInfo,
+      enabledCategories: source ? enabledCategoriesOf(source) : [...DEFAULT_ENABLED_CATEGORIES],
+      paymentInfo: source?.paymentInfo ?? DEFAULT_PAYMENT_INFO,
       qrisImageKey: source?.qrisImageKey,
       packages,
       templates,
       createdAt: now,
     }
-    return { newEvent, catalogPackages: makeCatalogPackages(id), homeConfig: defaultHomeConfig(id), paymentMethods }
+    return { newEvent, catalogPackages: makeCatalogPackages(id), homeConfig: defaultHomeConfig(id), paymentMethods, prizes: preset?.prizes ?? [], costItems: preset?.costItems ?? [], faqItems: preset?.faqItems ?? [] }
   }
 
   /**
@@ -2014,6 +2018,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               ...built.catalogPackages.map((p) => gas('upsertRow', { table: 'Packages', row: catalogPackageToGasRow(p) }, { withSession: true })),
               ...built.newEvent.templates.map((t) => gas('upsertRow', { table: 'Templates', row: templateToGasRow(t) }, { withSession: true })),
               ...built.paymentMethods.map((m) => gas('upsertRow', { table: 'PaymentMethods', row: paymentMethodToGasRow(m) }, { withSession: true })),
+              ...built.prizes.map((pr) => gas('upsertRow', { table: 'Prizes', row: prizeToGasRow(pr) }, { withSession: true })),
+              ...built.costItems.map((c) => gas('upsertRow', { table: 'CostItems', row: costItemToGasRow(c) }, { withSession: true })),
+              ...built.faqItems.map((f) => gas('upsertRow', { table: 'FaqItems', row: faqItemToGasRow(f) }, { withSession: true })),
             ])
             const failed = subResults.filter((r) => r.status === 'rejected').length
             setState((s) => ({
@@ -2022,6 +2029,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               activeEventId: serverId,
               eventPackages: [...(s.eventPackages ?? []), ...built.catalogPackages],
               paymentMethods: [...(s.paymentMethods ?? []), ...built.paymentMethods],
+              prizes: [...(s.prizes ?? []), ...built.prizes],
+              costItems: [...(s.costItems ?? []), ...built.costItems],
+              faqItems: [...(s.faqItems ?? []), ...built.faqItems],
               homeConfigs: [...(s.homeConfigs ?? []), built.homeConfig],
               auditLog: audit(s, 'Event dibuat', built.newEvent.title),
             }))
@@ -2046,6 +2056,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         activeEventId: id,
         eventPackages: [...(s.eventPackages ?? []), ...built.catalogPackages],
         paymentMethods: [...(s.paymentMethods ?? []), ...built.paymentMethods],
+        prizes: [...(s.prizes ?? []), ...built.prizes],
+        costItems: [...(s.costItems ?? []), ...built.costItems],
+        faqItems: [...(s.faqItems ?? []), ...built.faqItems],
         homeConfigs: [...(s.homeConfigs ?? []), built.homeConfig],
         auditLog: audit(s, 'Event dibuat', built.newEvent.title),
       }))
@@ -5065,7 +5078,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (!ev) return s
         // Metode bayar / hadiah / biaya uji dalam bentuk LIVE (id number).
         const maxPayId = (s.paymentMethods ?? []).reduce((m, x) => Math.max(m, Number(x.id) || 0), 0)
-        const methods: PaymentMethodItem[] = [
+        const existingMethods = (s.paymentMethods ?? []).filter((m) => m.eventId === eventId)
+        const methods: PaymentMethodItem[] = existingMethods.length > 0 ? existingMethods : [
           { id: Math.max(eventId * 100, maxPayId) + 1, eventId, methodType: 'QRIS', label: 'QRIS Uji', isActive: true, sortOrder: 1, usageCount: 0 },
           { id: Math.max(eventId * 100, maxPayId) + 2, eventId, methodType: 'TRANSFER', label: 'Transfer Bank Uji', detail: '0000000000', accountName: 'Uji', isActive: true, sortOrder: 2, usageCount: 0 },
           { id: Math.max(eventId * 100, maxPayId) + 3, eventId, methodType: 'EWALLET', label: 'E-Wallet Uji', detail: '080000000000', accountName: 'Uji', isActive: true, sortOrder: 3, usageCount: 0 },
@@ -5144,7 +5158,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...s,
           registrations: [...s.registrations, ...registrations],
           prizes: [...(s.prizes ?? []), ...prizes],
-          paymentMethods: [...(s.paymentMethods ?? []), ...methods],
+          paymentMethods: existingMethods.length > 0 ? s.paymentMethods : [...(s.paymentMethods ?? []), ...methods],
           eventCoupons: [
             ...(s.eventCoupons ?? []),
             { id: uid('ecpn'), eventId, kind: 'Golden Ticket' as const, code: 'UJI-GT-001', discountType: 'fixed' as const, discountValue: 30000, appliesToPackageIds: [], limit: 20, usedCount: 0, status: 'ACTIVE' as const },

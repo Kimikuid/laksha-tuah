@@ -28,7 +28,7 @@ export const SETUP_STEPS: SetupStepMeta[] = [
   { id: 'akun', title: 'Akun & keamanan', desc: 'Kode pemulihan Owner, kata sandi staf, dan Owner cadangan.', to: '/owner/akun' },
   { id: 'pembayaran', title: 'Pembayaran', desc: 'Metode bayar asli (QRIS / transfer / e-wallet) dan instruksi pembayaran.', to: '/owner/pembayaran' },
   { id: 'biaya', title: 'Harga modal', desc: 'Harga modal tiap hadiah & operasional supaya laba di dashboard benar.', to: '/owner/keuangan' },
-  { id: 'event', title: 'Event & paket', desc: 'Tema, tanggal, paket, dan hadiah event yang akan diluncurkan.', to: '/owner/event' },
+  { id: 'event', title: 'Event & paket', desc: 'Cek preset default (paket, hadiah, FAQ, template) lalu tema & tanggal event.', to: '/owner/event' },
   { id: 'desain', title: 'Desain per event', desc: 'Tiap event punya desain Frame Peserta yang berbeda.', to: '/owner/template' },
   { id: 'beranda', title: 'Beranda & konten', desc: 'Hero, Cara Ikut, dan FAQ yang tampil ke publik.', to: '/owner/konten' },
   { id: 'peluncuran', title: 'Cek akhir', desc: 'Checklist peluncuran dari state asli + cadangan pertama.', to: '/owner/setup' },
@@ -209,11 +209,12 @@ export const computeSetupStatus = (
     if (activePackages.length === 0) eventMissing.push('Belum ada paket aktif')
     const prizes = state.prizes.filter((p) => p.eventId === event.id)
     if (prizes.length === 0) eventMissing.push('Belum ada hadiah')
+    if (event.templates.length === 0) eventMissing.push('Template default belum terpasang (0 dari 15)')
   }
   const eventDetail: string[] = event ? [
     `Tema: ${event.theme || '-'}`,
     `Buka ${fmtDate(event.openDate)} · Tutup ${fmtDate(event.closeDate)} · Umumkan ${fmtDate(event.announcementDate)}`,
-    `${event.packages.filter((p) => p.isActive).length} paket aktif · ${state.prizes.filter((p) => p.eventId === event.id).length} hadiah`,
+    `Preset default: ${event.packages.filter((p) => p.isActive).length} paket aktif · ${state.prizes.filter((p) => p.eventId === event.id).length} hadiah · ${event.templates.length} template · ${state.paymentMethods.filter((m) => m.eventId === event.id && m.isActive).length} pembayaran`,
   ] : []
 
   // --- 5. Desain per event -------------------------------------------------
@@ -263,7 +264,7 @@ export const computeSetupStatus = (
   if (faqs.length === 0) berandaMissing.push('Belum ada FAQ aktif untuk event ini')
   const berandaDetail: string[] = [
     `Hero: “${resolved.heroTitle}”`,
-    `${resolved.steps.length} langkah Cara Ikut · ${faqs.length} FAQ aktif`,
+    `${resolved.steps.length} langkah Cara Ikut · ${faqs.length} FAQ aktif (default 5)`,
   ]
 
   // --- Backup (bagian dari Cek akhir) --------------------------------------

@@ -38,7 +38,7 @@ export interface ResolvedHomeConfig {
 export function resolveHomeConfig(cfg: HomeConfig | null | undefined): ResolvedHomeConfig {
   const c = cfg ?? {}
   return {
-    heroTitle: c.heroTitle?.trim() || 'Lomba Foto Anak Laksha Tuah',
+    heroTitle: c.heroTitle?.trim() || 'Lomba Foto Laksha Tuah',
     heroText: c.heroText?.trim() ? c.heroText.trim() : null,
     ctaPrimaryLabel: c.ctaPrimaryLabel?.trim() || c.ctaLabel?.trim() || 'Daftar Sekarang',
     ctaSecondaryLabel: c.ctaSecondaryLabel?.trim() || 'Cek Status',

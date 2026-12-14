@@ -214,7 +214,7 @@ export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): 
   return [
     row(1, 'Piala Best of the Best (4 Kaki)', 'PIALA', slotCount, 'Best of the Best', 'Juara Best of the Best per kategori aktif.'),
     row(2, 'Piala Juara Umum (2 Kaki)', 'PIALA', slotCount, 'Juara Umum', 'Juara Umum per kategori aktif.'),
-    row(3, 'Piala Best Popular (1 Kaki)', 'PIALA', slotCount, 'Best Popular', 'Best Popular kategori Baby & Kids (like + komentar terbanyak).'),
+    row(3, 'Piala Best Popular (1 Kaki)', 'PIALA', slotCount, 'Best Popular', 'Best Popular per kategori aktif (like + komentar terbanyak).'),
     row(4, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 1 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.'),
     row(5, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 2 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.'),
     row(6, 'E-Piagam / Sertifikat', 'SERTIFIKAT', 1, undefined, 'Biaya desain/cetak sertifikat — sesuaikan jumlah dengan kebutuhan event.'),
@@ -229,8 +229,8 @@ export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): 
  * Catatan: FAQ backend GAS berbeda isinya; artifact adalah patokan.
  */
 export const makeFaqItems = (eventId: number): FaqItem[] => [
-  { id: uid('faq'), eventId, question: 'Bagaimana cara mendaftar?', answer: 'Pilih paket di tab Paket, lalu buka halaman Daftar: isi data anak, unggah foto sesuai kuota paket, pilih metode pembayaran (QRIS, transfer, atau e-wallet), dan unggah bukti bayar. Setelah admin memverifikasi, anak mendapat 1 nomor peserta resmi.', sortOrder: 1, isActive: true },
-  { id: uid('faq'), eventId, question: 'Satu pendaftaran bisa untuk berapa anak?', answer: 'Satu pendaftaran berlaku untuk satu anak dan menghasilkan satu nomor peserta, yang dipakai untuk semua foto di dalam paketnya. Pengecualian untuk anak kembar: sepasang kembar boleh jadi satu — satu paket, satu nomor peserta untuk berdua, harga tetap dihitung satu paket (bukan per anak), dan keduanya boleh berfoto berdua dalam satu frame. Tandai opsi anak kembar pada langkah Data Anak saat mendaftar. Untuk anak lain yang bukan kembar, buat pendaftaran terpisah.', sortOrder: 2, isActive: true },
+  { id: uid('faq'), eventId, question: 'Bagaimana cara mendaftar?', answer: 'Pilih paket di tab Paket, lalu buka halaman Daftar: isi data peserta, unggah foto sesuai kuota paket, pilih metode pembayaran (QRIS, transfer, atau e-wallet), dan unggah bukti bayar. Setelah admin memverifikasi, peserta mendapat 1 nomor peserta resmi.', sortOrder: 1, isActive: true },
+  { id: uid('faq'), eventId, question: 'Satu pendaftaran bisa untuk berapa peserta?', answer: 'Satu pendaftaran berlaku untuk satu peserta dan menghasilkan satu nomor peserta, yang dipakai untuk semua foto di dalam paketnya. Pengecualian untuk anak kembar: sepasang kembar boleh jadi satu — satu paket, satu nomor peserta untuk berdua, harga tetap dihitung satu paket (bukan per anak), dan keduanya boleh berfoto berdua dalam satu frame. Tandai opsi anak kembar pada langkah Data Peserta saat mendaftar. Untuk peserta lain yang bukan kembar, buat pendaftaran terpisah.', sortOrder: 2, isActive: true },
   { id: uid('faq'), eventId, question: 'Apa itu Golden Ticket dan Voucher?', answer: 'Kupon apresiasi dari event sebelumnya. Nilai potongan dan paket yang berlaku mengikuti ketentuan kupon yang kamu terima — tidak ada nominal tetap: Golden Ticket bisa menutup sebagian atau seluruh harga paket yang berlaku untuknya, dan Voucher memotong harga sesuai nilai pada kuponmu. Masukkan kodenya pada langkah Pembayaran saat mendaftar; potongannya dihitung otomatis.', sortOrder: 3, isActive: true },
   { id: uid('faq'), eventId, question: 'Apa bedanya paket Anti Zonk?', answer: 'Paket Promo Anti Zonk sudah termasuk piala sesuai paketnya, jadi peserta pasti membawa pulang piala apa pun hasil penilaian juri. Semua paket Anti Zonk juga termasuk gratis ongkos kirim untuk wilayah Pulau Jawa.', sortOrder: 4, isActive: true },
   { id: uid('faq'), eventId, question: 'Kapan e-sertifikat bisa diunduh?', answer: 'E-sertifikat peserta tersedia di halaman Cek Status setelah foto peserta diposting panitia. Cari pendaftaran memakai nomor WhatsApp atau nomor peserta (harus sama persis dengan data pendaftaran).', sortOrder: 5, isActive: true },
@@ -260,7 +260,7 @@ const makeEvent = (
   eventNumber,
   title: `Laksha Tuah Photo Contest Event Ke-${eventNumber}`,
   theme,
-  description: 'Lomba foto anak sejahtera dengan tema bebas dan kategori Baby serta Kids.',
+  description: 'Lomba foto Laksha Tuah Photo Contest — tema bebas, untuk semua usia.',
   openDate,
   closeDate,
   announcementDate,
@@ -270,8 +270,8 @@ const makeEvent = (
     giveawayTitle: 'Giveaway 3 Piala Marmer',
     babyMaxMonths: 30,
     kidsMaxMonths: 156,
-    enabledCategories: ['BABY', 'KIDS'],
-    paymentInfo: 'Transfer BCA 1234567890 a.n. Laksha Tuah Photo Contest. Setelah bayar, unggah bukti transfer di langkah pembayaran.',
+    enabledCategories: ['BABY', 'KIDS', 'OPEN'],
+    paymentInfo: 'Pilih QRIS, DANA, atau transfer BNI a.n. Laksha Tuah, lalu unggah bukti bayar di langkah pembayaran.',
     packages: makePackages(id, id * 10),
   templates: makeTemplates(id),
   createdAt: '2026-01-01T00:00:00.000Z',

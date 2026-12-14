@@ -81,6 +81,7 @@ import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderSt
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
 import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledDesignByFile, bundledFileFromKey, customDesignIdFromName, defaultMappingForLayers, designEngine, isBundledAssetKey, isCustomDesign, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
+import { makeDefaultPreset, DEFAULT_ENABLED_CATEGORIES } from '../src/lib/defaultPreset'
 import { computeSetupStatus, defaultSetupProgress, isPlaceholderPaymentInfo, normalizeSetupProgress, resolveHasRecoveryCode, resolveSetupEvent, SETUP_STEPS, type SetupProgress, type SetupServerFacts } from '../src/lib/setupWizard'
 import { Setup } from '../src/features/owner/Setup'
 import { downloadCertificate } from '../src/lib/certificate'
@@ -896,7 +897,7 @@ test('toggleShortlist dan markPosted memperbarui foto dan status posting', () =>
   assert.equal(store.state.registrations.find((r) => r.id === cinta.id)?.isPostedToIg, true)
 })
 
-test('createEvent membuat event DRAFT dengan paket dan template default', () => {
+test('createEvent membuat event DRAFT dengan preset default lengkap', () => {
   resetDemo()
   act(() => store.createEvent(5, 'Bebas'))
   const created = store.state.events[store.state.events.length - 1]
@@ -904,6 +905,25 @@ test('createEvent membuat event DRAFT dengan paket dan template default', () => 
   assert.equal(created.status, 'DRAFT')
   assert.equal(created.packages.length, 5)
   assert.equal(created.templates.length, 15)
+  assert.deepEqual(created.enabledCategories, ['BABY', 'KIDS', 'OPEN'])
+  assert.equal(store.state.prizes.filter((x) => x.eventId === created.id).length, 6)
+  assert.equal(store.state.costItems.filter((x) => x.eventId === created.id).length, 9)
+  assert.equal(store.state.faqItems.filter((x) => x.eventId === created.id).length, 5)
+  const methods = store.state.paymentMethods.filter((x) => x.eventId === created.id && x.isActive)
+  assert.equal(methods.length, 3)
+  assert.ok(methods.every((m) => m.accountName === 'Laksha Tuah'))
+  assert.ok(!JSON.stringify(methods).includes('kimikuid'))
+})
+
+test('default preset: bentuk lengkap dan teks peserta', () => {
+  const preset = makeDefaultPreset(9)
+  assert.equal(preset.packages.length, 5)
+  assert.equal(preset.prizes.length, 6)
+  assert.equal(preset.faqItems.length, 5)
+  assert.equal(preset.templates.length, 15)
+  assert.equal(preset.costItems[0].quantity, 3)
+  assert.deepEqual(DEFAULT_ENABLED_CATEGORIES, ['BABY', 'KIDS', 'OPEN'])
+  assert.ok(preset.faqItems[0].answer.includes('data peserta'))
 })
 
 // --- Auto-generate aset (2026-12-09): frame peserta dibuat otomatis saat
@@ -5232,7 +5252,7 @@ test('publicFaqItemsForEvent: FAQ per event, dedupe, tanpa FAQ event TEST', () =
   const items = [
     ...makeFaqItems(1), ...makeFaqItems(2), ...makeFaqItems(3),
     { id: 'faq-uji-2', eventId: 2, question: 'Apakah ini data uji?', answer: 'Ya — FAQ ini hanya data uji Test Mode.', sortOrder: 900, isActive: true },
-    { id: 'faq-dup-3', eventId: 3, question: 'Bagaimana cara mendaftar?', answer: 'Pilih paket di tab Paket, lalu buka halaman Daftar: isi data anak, unggah foto sesuai kuota paket, pilih metode pembayaran (QRIS, transfer, atau e-wallet), dan unggah bukti bayar. Setelah admin memverifikasi, anak mendapat 1 nomor peserta resmi.', sortOrder: 9, isActive: true },
+    { id: 'faq-dup-3', eventId: 3, question: 'Bagaimana cara mendaftar?', answer: 'Pilih paket di tab Paket, lalu buka halaman Daftar: isi data peserta, unggah foto sesuai kuota paket, pilih metode pembayaran (QRIS, transfer, atau e-wallet), dan unggah bukti bayar. Setelah admin memverifikasi, peserta mendapat 1 nomor peserta resmi.', sortOrder: 9, isActive: true },
     { id: 'faq-off-3', eventId: 3, question: 'Pertanyaan nonaktif?', answer: 'Tidak tampil.', sortOrder: 10, isActive: false },
   ]
   const out = publicFaqItemsForEvent(items, events, 3)
@@ -5264,7 +5284,7 @@ test('Beranda: FAQ triplikat + FAQ uji tidak tampil (review 2026-12-10)', () => 
     const count = (q: string) => html.split(q).length - 1
     // Beranda menampilkan event OPEN (Ke-3): tiap pertanyaan aktifnya sekali.
     assert.equal(count('Bagaimana cara mendaftar?'), 1, 'FAQ "Bagaimana cara mendaftar?" tampil 3x (triplikat)')
-    assert.equal(count('Satu pendaftaran bisa untuk berapa anak?'), 1, 'FAQ kembar tampil 3x (triplikat)')
+    assert.equal(count('Satu pendaftaran bisa untuk berapa peserta?'), 1, 'FAQ kembar tampil 3x (triplikat)')
     assert.equal(count('Kapan e-sertifikat bisa diunduh?'), 1, 'FAQ e-sertifikat tampil 3x (triplikat)')
     assert.equal(count('Apakah ini data uji?'), 0, 'FAQ data uji bocor ke Beranda publik')
   } finally {
@@ -7664,7 +7684,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v64'), 'CACHE sw.js belum naik ke v62')
+  assert.ok(sw.includes('laksha-tuah-v65'), 'CACHE sw.js belum naik ke v62')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10231,7 +10251,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v64'), 'CACHE sw.js belum naik ke v62')
+  assert.ok(sw.includes('laksha-tuah-v65'), 'CACHE sw.js belum naik ke v62')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

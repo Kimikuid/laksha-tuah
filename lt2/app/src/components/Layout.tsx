@@ -376,7 +376,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 <span className="hidden text-[11px] text-slate-500 sm:inline">
                   {openEvent?.status === 'OPEN' ? 'Pendaftaran dibuka' : 'Event'}
                 </span>
-                <Badge tone={openEvent?.status === 'OPEN' ? 'green' : 'amber'}>Event Ke-{openEvent?.eventNumber ?? '-'}</Badge>
+                <Badge tone={openEvent?.status === 'OPEN' ? 'green' : 'amber'}>{openEvent ? `Event Ke-${openEvent.eventNumber}` : 'Belum ada event'}</Badge>
                 {session ? (
                   <Link to={roleHome[session.role]} className="app-press relative inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-brand-800 sm:px-3" aria-label={`Kembali ke Ruang ${session.role === 'OWNER' ? 'Owner' : 'Admin'}`}>
                     {session.role === 'OWNER' ? <Crown size={12} /> : <Users size={12} />} Ruang {session.role === 'OWNER' ? 'Owner' : 'Admin'}
@@ -401,7 +401,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <div className="flex items-center gap-2">
                 <div className="relative">
                   <button onClick={() => setEventMenu(!eventMenu)} aria-expanded={eventMenu} aria-haspopup="listbox" aria-label={`Event aktif: Event Ke-${openEvent?.eventNumber ?? '-'} — ganti event`} className="app-press flex max-w-[8.75rem] items-center gap-1.5 rounded-xl border border-[var(--line)] bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-100 sm:max-w-none">
-                    <span className="truncate">Event Ke-{openEvent?.eventNumber ?? '-'}</span>
+                    <span className="truncate">{openEvent ? `Event Ke-${openEvent.eventNumber}` : 'Belum ada event'}</span>
                     <ChevronDown size={14} className={`shrink-0 text-brand-700 transition-transform duration-300 ${eventMenu ? 'rotate-180' : ''}`} />
                   </button>
                   {eventMenu && (

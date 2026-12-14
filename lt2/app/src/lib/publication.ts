@@ -96,7 +96,7 @@ export const getSopPosters = (event: ContestEvent, prizes: Prize[] = []): SopPos
       id: 'syarat', no: 3, title: 'Slide Syarat Lomba', waktuTayang: 'Hari-1 (Carousel Slide 2)',
       headline: 'Syarat Mengikuti Lomba',
       lines: [
-        '1. Anak berusia 0–13 tahun dan diperbolehkan menggunakan koleksi foto lama.',
+        '1. Peserta dari semua usia (Baby, Kids, dan Open 14+) dan diperbolehkan menggunakan koleksi foto lama.',
         '2. Wajib menyelesaikan pembayaran biaya pendaftaran sesuai paket yang dipilih.',
         '3. Foto yang dikirimkan merupakan milik sendiri atau keluarga kandung.',
         '4. Tidak mendaftarkan foto yang sudah pernah memenangkan gelar pada event Laksha Tuah sebelumnya.',
@@ -194,7 +194,7 @@ export const getCaptionCatalog = (event: ContestEvent, prizes: Prize[] = []): Ca
   const byId = (id: PosterKind) => posters.find((p) => p.id === id)!
   return [
     { no: 1, jenis: 'Teaser / Opening New Event', waktuTayang: 'Pra-Event (H-3 s.d. H-1)', elemenVisual: 'Logo LT, pita nomor event, judul besar "Opening New Event", tema lomba, teks "Stay Tuned!".', caption: byId('teaser').caption },
-    { no: 2, jenis: 'Banner Utama Pendaftaran & Hadiah', waktuTayang: 'Hari-1 Pembukaan', elemenVisual: 'Judul tema & deskripsi konsep, kolase 6 contoh foto, daftar hadiah, kategori Baby & Kids dipisah, bonus 20 Golden Ticket, biaya mulai 20rb, usia 0–13 th, kontak WA & DM.', caption: byId('main').caption },
+    { no: 2, jenis: 'Banner Utama Pendaftaran & Hadiah', waktuTayang: 'Hari-1 Pembukaan', elemenVisual: 'Judul tema & deskripsi konsep, kolase 6 contoh foto, daftar hadiah, kategori Baby, Kids & Open dipisah, bonus 20 Golden Ticket, biaya mulai 20rb, untuk semua usia, kontak WA & DM.', caption: byId('main').caption },
     { no: 3, jenis: 'Slide Syarat Mengikuti Lomba', waktuTayang: 'Hari-1 (Carousel Slide 2)', elemenVisual: 'Judul "Syarat Mengikuti Lomba", poin bernomor 01–07 lengkap dengan ikon ilustrasi.', caption: byId('syarat').caption },
     { no: 4, jenis: 'Slide Kriteria Penilaian', waktuTayang: 'Hari-1 (Carousel Slide 3)', elemenVisual: 'Judul "Kriteria Penilaian", daftar 2 kolom bernomor 1–12.', caption: byId('kriteria').caption },
     { no: 5, jenis: 'Poster Promo Anti Zonk', waktuTayang: 'Selama Masa Pendaftaran', elemenVisual: 'Judul besar "Promo Anti Zonk", foto piala 1 kaki (100rb / 10 foto) dan piala 2 kaki (185rb / 10 foto), badge Free Ongkir Seluruh Pulau Jawa, kontak WA & IG.', caption: byId('anti-zonk').caption },
