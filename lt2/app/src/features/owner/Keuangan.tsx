@@ -6,9 +6,9 @@ import { CashflowPanel, IncomeStatementPanel, KpiPanel, PackageBreakEvenPanel } 
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, useFokusSorot, useTabDariUrl } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { buildFinance, costItemTotal, financeByEvent, packageOf, paymentMethodLabelOf } from '../../lib/finance'
+import { buildFinance, effectiveCostItemTotal, financeByEvent, packageOf, paymentMethodLabelOf } from '../../lib/finance'
 import { enabledCategoriesOf, formatDate, formatGrams, prizeGiftLabel, prizeSlotCount, rupiah } from '../../lib/utils'
-import { COST_QTY_BASIS_META, COST_QTY_BASIS_ORDER, automaticCostQty, costNeedsOwnerCheck, costQtySourceLabel, deriveCostQtyBasis, effectiveCostQty } from '../../lib/costBasis'
+import { COST_QTY_BASIS_META, COST_QTY_BASIS_ORDER, automaticCostQty, costNeedsOwnerCheck, costQtySourceLabel, deriveCostQtyBasis, effectiveCostQty, effectiveCostRowTotal } from '../../lib/costBasis'
 import type { CostCategory, CostItem, CostQtyBasis, CostStatus, CostUnitBasis } from '../../types'
 
 export const COST_CATEGORIES: { id: CostCategory; label: string }[] = [
@@ -118,14 +118,18 @@ export function Keuangan() {
     () => state.costItems.filter((c) => !eventId || c.eventId === eventId),
     [state.costItems, eventId],
   )
-  // OM-4: total baris lewat costItemTotal (PER_GRAM dihitung ulang).
+  // Total baris & footer SATU sumber: total efektif basis
+  // (effectiveCostItemTotal) — sama dengan yang tampil per baris dan
+  // yang mengurangi laba. Bukan totalCost/quantity tersimpan yang
+  // bisa basi (selisih live 2026-12-14: footer Rp1.110.000 vs baris
+  // Rp1.260.000).
   // Dua total terpisah: yang DIHITUNG laba vs Voucher/Golden Ticket yang
   // TIDAK dihitung laba (nilainya sudah tercermin sebagai diskon kupon
   // saat ditebus — menghitung baris ini lagi = dobel). Dulu satu total
   // "Semua biaya modal" mencampur keduanya sehingga terlihat lebih besar
   // dari biaya yang benar-benar mengurangi laba.
   const isExcludedCost = (c: CostItem) => c.category === 'VOUCHER' || c.category === 'GOLDEN_TICKET'
-  const sumCost = (items: CostItem[]) => items.reduce((s, c) => s + costItemTotal(c), 0)
+  const sumCost = (items: CostItem[]) => items.reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
   const countedPlannedCost = sumCost(costScope.filter((c) => !isExcludedCost(c) && c.status === 'RENCANA'))
   const countedRealizedCost = sumCost(costScope.filter((c) => !isExcludedCost(c) && c.status !== 'RENCANA'))
   const countedCost = countedPlannedCost + countedRealizedCost
@@ -330,9 +334,7 @@ export function Keuangan() {
                   {items.map((c) => {
                     const ctx = qtyCtxOf(c)
                     const qty = effectiveCostQty(basis, c, ctx)
-                    const rowTotal = c.unitBasis === 'PER_GRAM'
-                      ? Math.round(qty * (c.gramsPerUnit ?? 1) * c.unitCost)
-                      : qty * c.unitCost
+                    const rowTotal = effectiveCostRowTotal(basis, c, ctx)
                     const linkedPrize = linkedPrizeOf(c)
                     return (
                       <div key={c.id} data-fokus={`biaya-${c.id}`} className="rounded-xl border border-[var(--line)] p-3">
@@ -392,7 +394,7 @@ export function Keuangan() {
           <div className="rounded-xl bg-brand-50/70 px-3 py-2.5 text-center ring-1 ring-brand-100">
             <p className="text-[10px] font-semibold text-slate-500">Total rencana + terealisasi — dihitung laba</p>
             <p className="mt-0.5 font-display text-base font-extrabold text-brand-700">{rupiah(countedCost)}</p>
-            <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">Rencana {rupiah(countedPlannedCost)} · Sudah dibeli/dibayar {rupiah(countedRealizedCost)}</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">Rencana {rupiah(countedPlannedCost)} · Sudah dibeli/dibayar {rupiah(countedRealizedCost)} · sama dengan jumlah baris tampil di atas dan yang mengurangi laba prakiraan</p>
           </div>
           <div className="rounded-xl bg-slate-50 px-3 py-2.5 text-center ring-1 ring-slate-200">
             <p className="text-[10px] font-semibold text-slate-500">Voucher / Golden Ticket — tidak dihitung laba</p>
@@ -638,7 +640,7 @@ export function Keuangan() {
         open={!!costDelete}
         onClose={() => setCostDelete(null)}
         title="Hapus item biaya?"
-        message={costDelete ? `Item "${costDelete.name}" (${rupiah(costItemTotal(costDelete))}) akan dihapus dari buku biaya. Ringkasan untung/rugi ikut berubah.` : ''}
+        message={costDelete ? `Item "${costDelete.name}" (${rupiah(effectiveCostItemTotal(state, costDelete))}) akan dihapus dari buku biaya. Ringkasan untung/rugi ikut berubah.` : ''}
         confirmLabel="Ya, hapus"
         danger
         onConfirm={confirmDeleteCost}

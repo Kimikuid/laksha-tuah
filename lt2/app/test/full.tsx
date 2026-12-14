@@ -45,7 +45,7 @@ import { buildParticipantCaption, getCaptionCatalog, getSopPosters } from '../sr
 import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withDpi, readPngDpi, splitZipParts, renderTemplateDetailed, renderGrid20Detailed, isGenericFallbackTemplate, GENERIC_FALLBACK_LABEL, boxToPx, clearBundledMasterBytesCache } from '../src/lib/canvasEngine'
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
 import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
-import { buildFinance, costItemTotal } from '../src/lib/finance'
+import { buildFinance, costItemTotal, effectiveCostItemTotal } from '../src/lib/finance'
 import { costNeedsOwnerCheck, costQtySourceLabel, deriveCostQtyBasis, effectiveCostQty } from '../src/lib/costBasis'
 import { buildLaporanCsv, buildLaporanData, laporanFileBase } from '../src/lib/laporanKeuangan'
 import { buildLaporanWorkbook } from '../src/lib/laporanExcel'
@@ -6793,6 +6793,62 @@ test('buku modal satuan: basis jumlah, Golden Ticket 40 vs 20 antar-event, laba 
   assert.equal(f2.couponCostExcluded, 400000, 'voucher+GT 20+20 tetap di luar laba')
 })
 
+test('total tab Biaya = jumlah baris tampil = pengurang laba (regresi live 2026-12-14)', () => {
+  // Skenario live persis: baris dihitung laba tampil 450+180+150+45+0+5
+  // +105+200+75+50 = Rp1.260.000, tetapi footer lama Rp1.110.000 karena
+  // totalCost Piala Best basi (quantity sudah 3 slot, totalCost masih
+  // total 2 slot = Rp300.000) dan footer menjumlah totalCost tersimpan.
+  const s = demoState()
+  const prizes = makePrizes(9)
+  const prizeId = (title: string) => prizes.find((p) => p.title === title)?.id
+  const ev = { ...s.events[2], id: 9, eventNumber: 9, status: 'OPEN' as const, enabledCategories: ['BABY', 'KIDS', 'OPEN'] as never, packages: makePackages(9, 90) }
+  let seq = 0
+  const item = (name: string, category: string, quantity: number, unitCost: number, extra: Record<string, unknown> = {}) => ({
+    id: 950 + (seq++), eventId: 9, name, category, quantity, unitCost,
+    unitBasis: 'PER_UNIT', totalCost: quantity * unitCost, status: 'RENCANA', ...extra,
+  }) as never
+  const costItems = [
+    // totalCost basi disengaja: 2 slot x 150rb, quantity sudah 3.
+    item('Piala Best of the Best (4 Kaki)', 'PIALA', 3, 150000, { prizeId: prizeId('Best of the Best'), totalCost: 300000 }),
+    item('Piala Juara Umum (2 Kaki)', 'PIALA', 3, 60000, { prizeId: prizeId('Juara Umum') }),
+    item('Piala Best Popular (1 Kaki)', 'PIALA', 3, 50000, { prizeId: prizeId('Best Popular') }),
+    item('Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, 45000),
+    item('Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, 65000),
+    item('E-Piagam / Sertifikat', 'SERTIFIKAT', 1, 5000),
+    item('Giveaway 3 Piala Marmer', 'PIALA', 3, 35000, { prizeId: prizeId('Giveaway 3 Piala Marmer') }),
+    item('Anti zonk 4 kaki', 'LAINNYA', 1, 200000),
+    item('Harapan', 'LAINNYA', 1, 75000),
+    item('Favorite', 'LAINNYA', 1, 50000),
+    item('Voucher Potongan', 'VOUCHER', 20, 10000),
+    item('Golden Ticket', 'GOLDEN_TICKET', 20, 10000),
+  ]
+  // 2 peserta live: 1 Anti Zonk 1 Kaki (promo 80rb dari 100rb) + 1 Reguler 20rb.
+  const reg = (id: number, packageId: number, originalAmount: number, promoDiscountAmount: number) => ({
+    id, eventId: 9, packageId, status: 'REGISTERED', originalAmount,
+    discountAmount: 0, promoDiscountAmount, finalAmount: originalAmount - promoDiscountAmount,
+    specialOfferId: promoDiscountAmount ? 1 : undefined, createdAt: '2026-12-14T00:00:00.000Z',
+  }) as never
+  const state = {
+    ...s, events: [ev], prizes, costItems, winners: [],
+    registrations: [reg(1, 94, 100000, 20000), reg(2, 91, 20000, 0)],
+  } as never
+  const counted = (costItems as { category: string }[]).filter((c) => c.category !== 'VOUCHER' && c.category !== 'GOLDEN_TICKET')
+  const rowTotals = counted.map((c) => effectiveCostItemTotal(state, c as never))
+  assert.deepEqual(rowTotals, [450000, 180000, 150000, 45000, 0, 5000, 105000, 200000, 75000, 50000], 'total baris tampil per item')
+  const footer = rowTotals.reduce((a, b) => a + b, 0)
+  assert.equal(footer, 1260000, 'footer = jumlah baris tampil, bukan Rp1.110.000 basi')
+  const f = buildFinance(state, 9)
+  assert.equal(f.costForecast, 1260000, 'total dihitung laba = footer tab Biaya')
+  assert.equal(f.business.cashPrizeCommitment, 1275000)
+  assert.equal(f.business.netRevenue, 100000, '120rb kotor - 20rb promo')
+  // Laba prakiraan = bersih - komitmen tunai - total buku modal, sekali.
+  assert.equal(f.business.netProfitForecast, 100000 - 1275000 - 1260000, 'laba konsisten dengan total, tanpa dobel/hilang')
+  assert.equal(f.couponCostExcluded, 400000, 'voucher+GT tetap di luar laba')
+  // Status terealisasi jujur: semua RENCANA -> aktual 0.
+  assert.equal(f.costActual, 0)
+  assert.equal(f.business.netProfitActual, 100000)
+})
+
 test('keuangan bisnis: harga modal Rp0 → peringatan jujur, laba tidak reliable', () => {
   const s = demoState()
   const b = buildFinance(s, 3).business
@@ -7970,7 +8026,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v76'), 'CACHE sw.js belum naik ke v76')
+  assert.ok(sw.includes('laksha-tuah-v77'), 'CACHE sw.js belum naik ke v77')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10590,7 +10646,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v76'), 'CACHE sw.js belum naik ke v76')
+  assert.ok(sw.includes('laksha-tuah-v77'), 'CACHE sw.js belum naik ke v77')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

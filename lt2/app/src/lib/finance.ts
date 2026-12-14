@@ -1,19 +1,22 @@
 import type { AppState, CostItem, EventCoupon, EventPackage, Prize, Registration } from '../types'
-import { enabledCategoriesOf, isApprovedStatus, prizeCashBreakdown } from './utils'
+import { deriveCostQtyBasis, effectiveCostQty, effectiveCostRowTotal, type CostQtyContext } from './costBasis'
+import { enabledCategoriesOf, isApprovedStatus, prizeCashBreakdown, prizeSlotCount } from './utils'
 
 export const isAntiZonk = (pkg?: EventPackage) => !!pkg?.includesTrophy
 
 export const packageOf = (state: AppState, registration: Registration) =>
   state.events.flatMap((e) => e.packages).find((p) => p.id === registration.packageId)
 
-/** Total satu baris buku biaya — SATU-SATUNYA rumus total biaya (OM-2).
+/** Total satu baris buku biaya dari quantity TERSIMPAN (OM-2).
  *  - PER_GRAM: quantity × gramsPerUnit × unitCost (harga per gram).
- *  - PER_UNIT: totalCost tersimpan bila ada, jika tidak quantity × unitCost.
- *  Sengaja TIDAK memakai `totalCost` apa adanya untuk PER_GRAM: nilai itu
- *  bisa basi/salah setelah round-trip Sheets (OM-2: 2 × 0,5 g × Rp 1,9 jt
- *  tersimpan sebagai 2 × Rp 1,9 jt = Rp 3,8 jt). Hitung ulang dari basis
- *  + gram selalu benar selama kedua field itu ada; bila gramsPerUnit
- *  hilang, jatuh ke 1 gram/unit (perilaku lama) dan dicatat di spek. */
+ *  - PER_UNIT: quantity × unitCost.
+ *  `totalCost` tersimpan TIDAK pernah dipercaya: itu nilai turunan yang
+ *  bisa basi setelah round-trip Sheets / quantity diubah jalur lain
+ *  (OM-2 emas; live 2026-12-14 quantity Piala Best sudah 3 slot tetapi
+ *  totalCost masih total 2 slot sehingga footer tab Biaya Rp150.000
+ *  lebih kecil dari jumlah baris tampil). Sama dengan costItemTotal_
+ *  di Code.gs. Untuk total yang DITAMPILKAN/dihitung laba pakai
+ *  effectiveCostItemTotal di bawah (jumlah efektif basis). */
 export const costItemTotal = (c: {
   totalCost?: number
   quantity: number
@@ -24,7 +27,44 @@ export const costItemTotal = (c: {
   if (c.unitBasis === 'PER_GRAM') {
     return Math.round(c.quantity * (c.gramsPerUnit ?? 1) * c.unitCost)
   }
-  return c.totalCost ?? c.quantity * c.unitCost
+  return c.quantity * c.unitCost
+}
+
+/** Konteks jumlah otomatis satu baris biaya dari state: slot hadiah
+ *  tertaut (kategori aktif eventnya) + pembeli paket Anti Zonk terkait
+ *  (pendaftaran belum ditolak, kaki piala cocok — definisi sama dengan
+ *  peserta terhitung di buildFinance). */
+export const costQtyContextOf = (state: AppState, c: CostItem): CostQtyContext => {
+  const prize = c.prizeId !== undefined ? (state.prizes ?? []).find((p) => String(p.id) === String(c.prizeId)) : undefined
+  const ev = state.events.find((e) => e.id === c.eventId)
+  const kaki = /2\s*kaki/i.test(c.name) ? '2' : /1\s*kaki/i.test(c.name) ? '1' : ''
+  const packageBuyers = state.registrations.filter((r) => {
+    if (r.eventId !== c.eventId || r.status === 'REJECTED') return false
+    const pkg = packageOf(state, r)
+    if (!pkg?.includesTrophy) return false
+    if (!kaki) return true
+    const pkgKaki = pkg.trophyType === '2_LEGS' || /2\s*kaki/i.test(pkg.trophyText ?? '') ? '2' : '1'
+    return pkgKaki === kaki
+  }).length
+  return {
+    prizeSlots: prize ? prizeSlotCount(prize, ev ? enabledCategoriesOf(ev) : undefined) : undefined,
+    packageBuyers,
+  }
+}
+
+/** Jumlah efektif satu baris biaya untuk eventnya (basis + timpaan). */
+export const effectiveCostItemQty = (state: AppState, c: CostItem): number => {
+  const prize = c.prizeId !== undefined ? (state.prizes ?? []).find((p) => String(p.id) === String(c.prizeId)) : undefined
+  return effectiveCostQty(deriveCostQtyBasis(c, prize), c, costQtyContextOf(state, c))
+}
+
+/** SATU sumber kebenaran total baris buku modal: jumlah efektif basis
+ *  × harga satuan. Baris tampil tab Biaya, footer totalnya, laba
+ *  prakiraan/aktual, dan laporan semua menjumlah nilai ini — tidak
+ *  ada lagi total dari quantity/totalCost tersimpan yang basi. */
+export const effectiveCostItemTotal = (state: AppState, c: CostItem): number => {
+  const prize = c.prizeId !== undefined ? (state.prizes ?? []).find((p) => String(p.id) === String(c.prizeId)) : undefined
+  return effectiveCostRowTotal(deriveCostQtyBasis(c, prize), c, costQtyContextOf(state, c))
 }
 
 /** Pembacaan defensif dua bentuk (jembatan migrasi F1): data runtime
@@ -32,7 +72,6 @@ export const costItemTotal = (c: {
  *  tanpa totalCost, Prize.name/cash, id string), sedangkan tipe kini
  *  berbentuk live. Setelah seed/gasMap termigrasi ke bentuk live,
  *  fallback lama di bawah bisa dihapus. */
-const costTotal = costItemTotal
 const isPromoCategory = (category: string) =>
   category === 'VOUCHER' || category === 'GOLDEN_TICKET'
   || category === 'Voucher' || category === 'Golden Ticket'
@@ -318,18 +357,18 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const spent = costItems.filter((c) => isSpentStatus(c.status))
   const costItemsTotal = spent
     .filter((c) => !isPromoCategory(c.category))
-    .reduce((s, c) => s + costTotal(c), 0)
+    .reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
   const excludedCosts = spent
     .filter((c) => isPromoCategory(c.category))
-    .reduce((s, c) => s + costTotal(c), 0)
+    .reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
   const plCosts = costItems.filter((c) => !isPromoCategory(c.category))
-  const costForecast = plCosts.reduce((s, c) => s + costTotal(c), 0)
+  const costForecast = plCosts.reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
   const costActual = plCosts
     .filter((c) => !isPlannedStatus(c.status))
-    .reduce((s, c) => s + costTotal(c), 0)
+    .reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
   const couponCostExcluded = costItems
     .filter((c) => isPromoCategory(c.category))
-    .reduce((s, c) => s + costTotal(c), 0)
+    .reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
   const profitForecast = grossIncome - couponCost - promoDiscount - cashPrizes - costForecast
   const profitActual = grossIncome - couponCost - promoDiscount - cashPrizes - costActual
 
@@ -407,7 +446,7 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const isOpex = (c: CostItem) => c.category === 'OPERASIONAL' || c.category === 'LAINNYA'
   const isAzCost = (c: CostItem) => c.category === 'PIALA_ANTI_ZONK'
   const plItems = costItems.filter((c) => !isPromoCategory(c.category))
-  const sumItems = (items: CostItem[]) => items.reduce((s, c) => s + costTotal(c), 0)
+  const sumItems = (items: CostItem[]) => items.reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
   const fixedCogsItems = plItems.filter((c) => !isOpex(c) && !isAzCost(c))
   const opexItems = plItems.filter(isOpex)
   const azCostItems = plItems.filter(isAzCost)
@@ -435,9 +474,14 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
     const ship = shippingUnitFor(pkg)
     return { total: az.unit + ship, label: ship ? `${az.label} + ongkir` : az.label, missing: az.missing }
   }
-  const azVariableForecast = counted.reduce((s, r) => s + directCostFor(packageOf(state, r)).total, 0)
-  const azRealized = azCostItems.some((c) => !isPlannedStatus(c.status))
-  const azVariableActual = azRealized ? azVariableForecast : 0
+  // Biaya Anti Zonk prakiraan = jumlah total EFEKTIF barisnya (pembeli
+  // paket x harga satuan, atau timpaan jumlah Owner) — sama persis
+  // dengan baris tampil + footer tab Biaya. Menghitung ulang per
+  // peserta di sini membuat laba bisa beda dari total buku modal
+  // (timpaan jumlah, baris kaki lain) atau dobel dengan baris ongkir
+  // yang sudah terhitung di HPP tetap/operasional.
+  const azVariableForecast = sumItems(azCostItems)
+  const azVariableActual = sumItems(azCostItems.filter((c) => !isPlannedStatus(c.status)))
 
   const cogsForecast = cashPrizeCommitment + fixedCogsForecast + azVariableForecast
   const cogsActual = cashPrizes + fixedCogsActual + azVariableActual

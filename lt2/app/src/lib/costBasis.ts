@@ -108,6 +108,25 @@ export const effectiveCostQty = (
   ctx: CostQtyContext = {},
 ): number => (c.qtyManual ? c.quantity : automaticCostQty(basis, c, ctx))
 
+/** Total EFEKTIF satu baris yang ditampilkan: jumlah efektif basis
+ *  (slot pemenang / pembeli paket / sekali / rencana / timpaan Owner)
+ *  × harga satuan (× gram untuk PER_GRAM). Ini satu-satunya total
+ *  baris buku modal — footer tab Biaya, laba prakiraan/aktual, dan
+ *  laporan WAJIB menjumlah nilai ini, bukan `totalCost`/`quantity`
+ *  tersimpan yang bisa basi (mis. quantity sudah 3 slot tetapi
+ *  totalCost masih total 2 slot: baris tampil Rp450.000, footer lama
+ *  Rp300.000 — selisih live 2026-12-14). */
+export const effectiveCostRowTotal = (
+  basis: CostQtyBasis,
+  c: Pick<CostItem, 'quantity' | 'qtyManual' | 'unitCost' | 'unitBasis' | 'gramsPerUnit'>,
+  ctx: CostQtyContext = {},
+): number => {
+  const qty = effectiveCostQty(basis, c, ctx)
+  return c.unitBasis === 'PER_GRAM'
+    ? Math.round(qty * (c.gramsPerUnit ?? 1) * c.unitCost)
+    : qty * c.unitCost
+}
+
 /** Label sumber jumlah satu baris, mis. "otomatis: 3 slot kategori"
  *  atau "diatur untuk event ini (otomatis: 3 slot kategori)". */
 export const costQtySourceLabel = (

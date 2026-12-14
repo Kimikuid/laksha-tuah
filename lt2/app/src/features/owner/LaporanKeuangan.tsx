@@ -284,7 +284,7 @@ export function LaporanKeuangan() {
                         </span>
                         {c.item.unitCost === 0 && <span className="block text-[11px] font-medium text-amber-700">Harga modal belum diisi Owner</span>}
                       </td>
-                      <td className="py-2.5 text-right">{c.item.quantity}</td>
+                      <td className="py-2.5 text-right">{c.qty}</td>
                       <td className="py-2.5 text-right">{rupiah(c.item.unitCost)}{c.item.unitBasis === 'PER_GRAM' ? '/gram' : ''}</td>
                       <td className="py-2.5 text-right font-semibold text-slate-900">{rupiah(c.total)}</td>
                       <td className="py-2.5 text-right">{costStatusLabel(c.item.status)}</td>

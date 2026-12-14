@@ -1,5 +1,5 @@
 import type { AppState } from '../types'
-import { buildFinance, costItemTotal } from './finance'
+import { buildFinance, effectiveCostItemQty, effectiveCostItemTotal } from './finance'
 
 export type ExportSection = 'registrations' | 'winners' | 'costs' | 'finance'
 
@@ -43,15 +43,15 @@ export const buildSectionCsv = (state: AppState, section: ExportSection, eventId
     const rows = (state.costItems ?? []).filter((c) => !eventId || c.eventId === eventId)
     return {
       filename: `buku-biaya-${suffix}.csv`,
-      // OM-4 (bagian CSV emas saja): Total memakai costItemTotal (PER_GRAM =
-      // quantity × gram × harga/gram), + kolom Basis & Gram per Unit —
+      // Jumlah & Total efektif basis (sama dengan tab Biaya & laba),
+      // + kolom Basis & Gram per Unit —
       // sama seperti ekspor "Keuangan & Buku Biaya" di Ekspor.tsx.
       // Seksi 'finance' di bawah memakai definisi laba tunggal OC-6.
       content: toCsv(
         ['Nama Biaya', 'Kategori', 'Jumlah', 'Harga Satuan', 'Basis', 'Gram per Unit', 'Total', 'Status', 'Hadiah Terkait'],
         rows.map((c) => {
           const prize = (state.prizes ?? []).find((p) => p.id === c.prizeId)
-          return [c.name, c.category, c.quantity, c.unitCost, c.unitBasis ?? 'PER_UNIT', c.gramsPerUnit ?? '', costItemTotal(c), c.status, prize?.title ?? (prize as any)?.name ?? '']
+          return [c.name, c.category, effectiveCostItemQty(state, c), c.unitCost, c.unitBasis ?? 'PER_UNIT', c.gramsPerUnit ?? '', effectiveCostItemTotal(state, c), c.status, prize?.title ?? (prize as any)?.name ?? '']
         }),
       ),
     }

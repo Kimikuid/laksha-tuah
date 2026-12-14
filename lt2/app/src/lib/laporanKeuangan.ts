@@ -1,4 +1,4 @@
-import { buildFinance, costItemTotal, packageOf, type FinanceSummary } from './finance'
+import { buildFinance, effectiveCostItemQty, effectiveCostItemTotal, packageOf, type FinanceSummary } from './finance'
 import { formatDate } from './utils'
 import type { AppState, ContestEvent, CostItem, Registration, Winner } from '../types'
 
@@ -6,7 +6,7 @@ import type { AppState, ContestEvent, CostItem, Registration, Winner } from '../
  * Model data Laporan Keuangan — SATU-SATUNYA tempat laporan dirakit.
  *
  * Semua angka uang berasal dari `buildFinance` (definisi tunggal, sama
- * dengan server) dan `costItemTotal`; file ini TIDAK menghitung ulang
+ * dengan server) dan total efektif buku modal; file ini TIDAK menghitung ulang
  * rumus keuangan apa pun — hanya menyusun baris tampilannya (nama paket,
  * nama pemenang, label event) untuk halaman laporan, CSV, dan Excel.
  */
@@ -28,6 +28,9 @@ export interface LaporanTransactionRow {
 export interface LaporanCostRow {
   item: CostItem
   prizeTitle?: string
+  /** Jumlah efektif untuk event ini (basis), bukan quantity tersimpan. */
+  qty: number
+  /** Total efektif baris — sama dengan tab Biaya & laba. */
   total: number
   /** Baris Voucher / Golden Ticket TIDAK masuk hitung laba — nilainya
    *  sudah tercermin sebagai biaya kupon (lihat finance.ts). */
@@ -96,7 +99,8 @@ export function buildLaporanData(state: AppState, eventId: number): LaporanKeuan
   const costRows: LaporanCostRow[] = costItems.map((item) => ({
     item,
     prizeTitle: item.prizeId ? state.prizes.find((p) => p.id === item.prizeId)?.title : undefined,
-    total: costItemTotal(item),
+    qty: effectiveCostItemQty(state, item),
+    total: effectiveCostItemTotal(state, item),
     excludedFromPL: isPromoCategory(item.category),
   }))
   const plannedCost = costRows.filter((c) => isPlannedStatus(c.item.status)).reduce((s, c) => s + c.total, 0)

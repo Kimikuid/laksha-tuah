@@ -534,17 +534,16 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
     row.getCell(2).value = c.item.name
     row.getCell(3).value = c.item.category
     row.getCell(4).value = c.prizeTitle ?? '-'
-    inputCell(row.getCell(5), c.item.quantity, '0.##')
+    inputCell(row.getCell(5), c.qty, '0.##')
     inputCell(row.getCell(6), c.item.unitCost)
-    // Total baris = jumlah × harga satuan (× gram/unit untuk PER_GRAM).
-    // Selisih total tersimpan ditambahkan sebagai konstanta agar hasil
-    // Excel sama dengan webapp (costItemTotal) sambil tetap hidup.
+    // Total baris = jumlah efektif × harga satuan (× gram/unit untuk
+    // PER_GRAM) — sama dengan tab Biaya & laba, tetap hidup di Excel.
     const base = c.item.unitBasis === 'PER_GRAM'
       ? `ROUND(E${rowNumber}*${c.item.gramsPerUnit ?? 1}*F${rowNumber},0)`
       : `E${rowNumber}*F${rowNumber}`
     const baseValue = c.item.unitBasis === 'PER_GRAM'
-      ? Math.round(c.item.quantity * (c.item.gramsPerUnit ?? 1) * c.item.unitCost)
-      : c.item.quantity * c.item.unitCost
+      ? Math.round(c.qty * (c.item.gramsPerUnit ?? 1) * c.item.unitCost)
+      : c.qty * c.item.unitCost
     const diff = c.total - baseValue
     formulaCell(row.getCell(7), diff ? `${base}${diff > 0 ? '+' : ''}${diff}` : base, c.total)
     row.getCell(8).value = c.item.status
