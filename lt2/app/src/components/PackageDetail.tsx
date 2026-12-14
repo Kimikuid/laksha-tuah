@@ -16,9 +16,12 @@ export const packageTrophyText = (p: EventPackage) =>
 export const isAntiZonkPackage = (p: EventPackage) =>
   p.includesTrophy && p.groupLabel === 'Promo Anti Zonk'
 
-/** Harga efektif per foto, dibulatkan ke rupiah terdekat. */
-export const pricePerPhoto = (p: EventPackage) =>
-  p.photoQuota > 0 ? Math.round(p.price / p.photoQuota) : p.price
+/** Harga efektif per foto, dibulatkan ke rupiah terdekat.
+ *  `effectivePrice` = harga yang benar-benar dibayar (harga promo bila
+ *  promo aktif untuk paket itu) — per foto tidak boleh memakai harga
+ *  normal saat kartu/modal menampilkan harga promo. */
+export const pricePerPhoto = (p: EventPackage, effectivePrice: number = p.price) =>
+  p.photoQuota > 0 ? Math.round(effectivePrice / p.photoQuota) : effectivePrice
 
 /** Keuntungan paket: baris benefit yang ditulis Owner untuk paket ini,
  *  lalu keuntungan baku yang berlaku umum untuk semua paket. */
@@ -96,6 +99,8 @@ export function PackageDetailModal({
   paymentSummary,
   selected = false,
   onSelect,
+  promoPrice,
+  promoTitle,
 }: {
   pkg: EventPackage | null
   open: boolean
@@ -107,9 +112,16 @@ export function PackageDetailModal({
   paymentSummary?: string
   selected?: boolean
   onSelect?: (p: EventPackage) => void
+  /** Harga promo aktif untuk paket ini (Special Offer) — bila lebih
+   *  murah dari harga normal, inilah harga yang ditampilkan & dibagi
+   *  per foto, sama seperti kartu Beranda/Daftar. */
+  promoPrice?: number
+  promoTitle?: string
 }) {
   if (!pkg) return null
   const Icon = packageIconFor(pkg)
+  const hasPromo = promoPrice != null && promoPrice < pkg.price
+  const effectivePrice = hasPromo ? promoPrice : pkg.price
   const facts: { label: string; value: ReactNode }[] = [
     { label: 'Kelompok', value: pkg.groupLabel },
     { label: 'Jumlah foto', value: `${pkg.photoQuota} foto` },
@@ -150,8 +162,10 @@ export function PackageDetailModal({
             </span>
           )}
           <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-dashed border-slate-900/10 pt-3">
-            <p className="font-display text-[28px] font-extrabold leading-none text-brand-700">{rupiah(pkg.price)}</p>
-            <p className="text-xs font-medium text-slate-500">setara {rupiah(pricePerPhoto(pkg))} per foto</p>
+            <p className="font-display text-[28px] font-extrabold leading-none text-brand-700">{rupiah(effectivePrice)}</p>
+            {hasPromo && <p className="text-sm font-medium text-slate-400 line-through">{rupiah(pkg.price)}</p>}
+            {hasPromo && <span className="rounded-full bg-gold-400 px-2 py-0.5 text-[10px] font-extrabold text-brand-900">Promo{promoTitle ? ` ${promoTitle}` : ''}</span>}
+            <p className="text-xs font-medium text-slate-500">setara {rupiah(pricePerPhoto(pkg, effectivePrice))} per foto</p>
           </div>
         </div>
 
@@ -188,7 +202,7 @@ export function PackageDetailModal({
                 <li key={p.id} className="flex items-center justify-between gap-3 bg-white px-3 py-2 text-[13px]">
                   <span className="min-w-0">
                     <span className="block truncate font-bold text-slate-900">{p.title}</span>
-                    <span className="block truncate text-[11px] text-slate-500">{prizeDetailLine(p)}</span>
+                    <span className="block truncate text-[11px] text-slate-500">{[p.trophyText?.trim(), prizeDetailLine(p)].filter((x, i, arr) => !!x && arr.indexOf(x) === i && !(x && prizeDetailLine(p).includes(x) && x !== prizeDetailLine(p))).join(' · ')}</span>
                   </span>
                   <span className="shrink-0 font-display text-sm font-extrabold text-brand-700">{p.cashAmount > 0 ? rupiah(p.cashAmount) : (prizeGiftLabel(p) || certificateLabel(p.certificate))}</span>
                 </li>

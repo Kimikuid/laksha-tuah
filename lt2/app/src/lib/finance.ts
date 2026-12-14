@@ -238,6 +238,30 @@ export interface FinanceSummary {
   business: BusinessFinance
 }
 
+/** Nama metode pembayaran ASLI satu pendaftaran untuk arus kas:
+ *  1) label metode dari paymentMethodId (daftar metode Owner),
+ *  2) paymentMethodLabel tersimpan di pendaftaran (jalur GAS: id tidak
+ *     disimpan, hanya kind + label — mis. "DANA" / "BNI"),
+ *  3) kind paymentMethod dipetakan (QRIS/EWALLET/TRANSFER) atau nilai
+ *     mentahnya bila sudah berupa nama (mis. "DANA").
+ *  "Lainnya" hanya bila ketiganya kosong/tidak dikenal. Dulu byPayment
+ *  mencocokkan paymentMethod persis ke ['QRIS','TRANSFER','EWALLET'] —
+ *  DANA/BNI tampil sebagai kode kind atau hilang/"Lainnya". */
+export const paymentMethodLabelOf = (state: AppState, r: Registration): string => {
+  const byId = r.paymentMethodId != null && r.paymentMethodId !== ''
+    ? (state.paymentMethods ?? []).find((m) => String(m.id) === String(r.paymentMethodId))
+    : undefined
+  const rawLabel = (byId?.label ?? r.paymentMethodLabel ?? '').trim()
+  const kind = (byId?.methodType ?? r.paymentMethod ?? '').trim()
+  if (/qris/i.test(rawLabel) || kind.toUpperCase() === 'QRIS') return 'QRIS'
+  if (rawLabel && rawLabel.toLowerCase() !== 'lainnya') return rawLabel
+  const upper = kind.toUpperCase()
+  if (upper === 'EWALLET' || upper === 'E-WALLET') return 'E-Wallet'
+  if (upper === 'TRANSFER') return 'Transfer Bank'
+  if (kind && kind.toLowerCase() !== 'lainnya') return kind
+  return 'Lainnya'
+}
+
 /**
  * Laba/rugi per event — SATU-SATUNYA sumber perhitungan keuangan (dipakai
  * Keuangan + Histori + CSV). Definisi TUNGGAL, sama PERSIS dengan server
@@ -317,12 +341,21 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
     : (state.events.length > 0 && state.events.every((e) => isFinal(e.status)) ? 'Aktual' : 'Prakiraan')
   const verdict: 'Untung' | 'Impas' | 'Rugi' = profitActual > 0 ? 'Untung' : profitActual < 0 ? 'Rugi' : 'Impas'
 
-  // Live: metode bayar tak dikenal masuk 'Lainnya'; baris kosong disaring.
-  const byPayment = ['QRIS', 'TRANSFER', 'EWALLET', 'Lainnya'].map((method) => {
-    const items = approved.filter((r) => (r.paymentMethod ?? 'Lainnya') === method)
-    const total = items.reduce((s, r) => s + r.finalAmount, 0)
-    return { method, count: items.length, total, share: net ? Math.round((total / net) * 100) : 0 }
-  }).filter((row) => row.count > 0)
+  // Metode pembayaran per nama asli (QRIS/DANA/BNI/…) — semua transaksi
+  // terverifikasi terhitung, jumlahnya sama dengan pendapatan bersih
+  // terverifikasi; 'Lainnya' hanya sisa yang benar-benar tak dikenal.
+  const paymentMap = new Map<string, { method: string; count: number; total: number; share: number }>()
+  approved.forEach((r) => {
+    const method = paymentMethodLabelOf(state, r)
+    const cur = paymentMap.get(method) ?? { method, count: 0, total: 0, share: 0 }
+    cur.count += 1
+    cur.total += r.finalAmount
+    paymentMap.set(method, cur)
+  })
+  const paymentOrder = (m: string) => (m === 'QRIS' ? 0 : m === 'DANA' ? 1 : m === 'BNI' ? 2 : m === 'Lainnya' ? 99 : 50)
+  const byPayment = [...paymentMap.values()]
+    .map((row) => ({ ...row, share: net ? Math.round((row.total / net) * 100) : 0 }))
+    .sort((a, b) => paymentOrder(a.method) - paymentOrder(b.method) || b.total - a.total)
 
   const packageMap = new Map<string, { code: string; name: string; count: number; gross: number; discount: number; total: number; share: number }>()
   approved.forEach((r) => {

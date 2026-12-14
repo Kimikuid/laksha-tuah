@@ -10,14 +10,14 @@ import { Loader2 } from 'lucide-react'
  * skeleton + label "Memuat…" yang jelas. Bentuknya meniru StatCard
  * (ui.tsx) supaya layout tidak bergeser saat angka asli tiba.
  */
-export function StatCardSkeleton({ label }: { label: string }) {
+export function StatCardSkeleton({ label, sub = 'Memuat…' }: { label: string; sub?: string }) {
   return (
-    <div role="status" aria-label={`Memuat ${label}`} className="card flex items-center gap-2.5 p-2.5 sm:gap-3 sm:p-5">
+    <div role="status" aria-label={`${sub} ${label}`} className="card flex items-center gap-2.5 p-2.5 sm:gap-3 sm:p-5">
       <div className="h-8 w-8 shrink-0 animate-pulse rounded-lg bg-slate-200 sm:h-11 sm:w-11 sm:rounded-xl" aria-hidden="true" />
       <div className="min-w-0 flex-1 space-y-1.5">
         <p className="text-[10px] font-medium leading-tight text-slate-500 sm:text-xs">{label}</p>
         <div className="h-5 w-16 animate-pulse rounded bg-slate-200 sm:h-7" aria-hidden="true" />
-        <p className="text-[10px] leading-tight text-slate-400 sm:text-xs">Memuat…</p>
+        <p className="text-[10px] leading-tight text-slate-400 sm:text-xs">{sub}</p>
       </div>
     </div>
   )

@@ -176,7 +176,9 @@ export const makeCatalogPackages = (eventId: number): CatalogPackage[] => [
 ]
 
 /**
- * 6 hadiah SOP live (event 7 artifact): total tunai Rp 425.000.
+ * 6 hadiah SOP live (event 7 artifact): tunai Rp 425.000 PER KATEGORI
+ * (200+100+75+50 ribu) — total event = × kategori aktif, mis.
+ * Baby+Kids+Open = Rp 1.275.000.
  * Bentuk LIVE (`Prize`): id number (eventId*100 + urutan), `title` bukan
  * `name`, `cashAmount` bukan `cash`, `prizeType` enum (bukan `kind`
  * Indonesia), `certificate` enum (`PIAGAM`/`E_PIAGAM`/`NONE` — `NONE`
@@ -201,7 +203,8 @@ export const makePrizes = (eventId: number): Prize[] => [
  * quantity × unitCost (= 0 di seed), `purchaseUrl` (bukan `purchaseLink`),
  * `prizeId` number | undefined (bukan string | null).
  * Live TIDAK punya 'Piala Juara Harapan', 'Piala Juara Favorite', maupun
- * 'Biaya operasional event'. Piala hadiah utama qty 2 (kategori Baby & Kids);
+ * 'Biaya operasional event'. Piala hadiah utama qty = slotCount (jumlah
+ * kategori aktif pemanggil: preset/seed 3 = Baby+Kids+Open);
  * Piala Anti Zonk ada 2 baris (1 Kaki + 2 Kaki). Harga diisi Owner saat belanja nyata.
  */
 export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): CostItem[] => {
@@ -295,7 +298,9 @@ export const createSeedState = (): AppState => {
   // lewat CostItem.prizeId (live: tidak ada lagi Prize.linkedCostId);
   // linkedCostCount/linkedCostTotal hadiah dihitung dari baris biaya itu.
   const seedPrizes = makePrizes(1)
-  const seedCostItems = makeCostItems(1, seedPrizes)
+  // Event seed membuka Baby+Kids+Open (3 slot) — qty piala hadiah
+  // utama mengikuti itu, sama seperti defaultPreset.
+  const seedCostItems = makeCostItems(1, seedPrizes, 3)
   const seedFaqs = makeFaqItems(1)
   for (const p of seedPrizes) {
     const linked = seedCostItems.filter((c) => c.prizeId === p.id)

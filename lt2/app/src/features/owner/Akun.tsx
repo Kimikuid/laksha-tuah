@@ -4,6 +4,7 @@ import { parseDeepLink } from '../../lib/deepLink'
 import { AlertTriangle, Crown, History, KeyRound, LogOut, Pencil, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
 import { useStore, type RecoveryResult, type StaffUserInput } from '../../store/store'
 import { resolveHasRecoveryCode } from '../../lib/setupWizard'
+import { getGasSessionExpiry } from '../../lib/gas'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, RecoveryCodeDisplay, SectionTitle, Select, useFokusSorot, useToast, useTabDariUrl } from '../../components/ui'
 import { formatDate } from '../../lib/utils'
 import type { AppUser, Role } from '../../types'
@@ -133,6 +134,25 @@ export function Akun() {
   })
   const myStaff = (state.staffUsers ?? []).find((u) => u.id === session?.userId)
   const hasRecoveryCode = resolveHasRecoveryCode(ownerHasRecoveryCode, !!myStaff?.recoveryCodeHash, codeMade)
+  // Tab Keamanan tidak boleh menampilkan "belum diatur" sebelum fakta
+  // server termuat: status kode pemulihan (ownerHasRecoveryCode null)
+  // dan Client ID Google (googleClientIdSaved null) sama-sama berarti
+  // "belum diketahui", bukan "belum ada" — tampilkan penanda memuat.
+  const recoveryKnown = !gasEnabled || ownerHasRecoveryCode !== null || codeMade || !!myStaff?.recoveryCodeHash
+  const googleKnown = !gasEnabled || googleClientIdSaved !== null
+  const googleActive = !!googleClientIdSaved
+  const myAccount = state.users.find((u) => u.id === session?.userId)
+  // Sesi server: yang kedaluwarsa diringkas satu baris, tidak memenuhi
+  // daftar (riwayat login lama bukan sesi aktif).
+  const liveServerSessions = (serverSessions ?? []).filter((s) => !s.expired)
+  const expiredServerSessions = (serverSessions ?? []).filter((s) => s.expired)
+  // Masa sesi sesuai kenyataan: token GAS berlaku 24 jam sejak login
+  // (lihat lib/gas.ts) — bukan 30 hari. Bila kedaluwarsa sesi ini
+  // tercatat, tampilkan tanggal pastinya.
+  const sessionExpiry = gasEnabled ? getGasSessionExpiry() : null
+  const sessionLifetimeText = sessionExpiry
+    ? `sesi ini berlaku s.d. ${formatDate(sessionExpiry, true)}`
+    : 'sesi berlaku 24 jam sejak login'
   const audit = state.auditLog.slice(-12).reverse()
 
   // Akun Owner diurutkan server berdasarkan waktu dibuat — yang pertama
@@ -263,7 +283,12 @@ export function Akun() {
               {session?.role === 'OWNER' ? <Crown size={16} className="mt-0.5 shrink-0 text-gold-600" /> : <ShieldCheck size={16} className="mt-0.5 shrink-0 text-brand-600" />}
               <span className="min-w-0 break-words [overflow-wrap:anywhere]">Anda: {session?.name ?? '-'}</span>
             </p>
-            <p className="mt-0.5 break-words text-xs text-slate-500 [overflow-wrap:anywhere]">{session?.email} · peran {session?.role === 'OWNER' ? 'Owner' : 'Admin'} · sesi berlaku 30 hari sejak login</p>
+            <p className="mt-0.5 break-words text-xs text-slate-500 [overflow-wrap:anywhere]">{session?.email} · peran {session?.role === 'OWNER' ? 'Owner' : 'Admin'} · {sessionLifetimeText}</p>
+            {googleActive && myAccount && !myAccount.hasPassword && (
+              <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-900 ring-1 ring-emerald-200">
+                Akun Anda masuk lewat <strong>login Google</strong> dan belum punya password — itu beres, bukan kekurangan. Password hanya cadangan: atur lewat tombol Edit akun Anda di tab Staf bila ingin punya jalan masuk kedua.
+              </p>
+            )}
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <Input label="Password saat ini" type="password" value={curPw} onChange={(e) => setCurPw(e.target.value)} autoComplete="current-password" />
               <Input label="Password baru" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" />
@@ -280,24 +305,27 @@ export function Akun() {
                 <p className="text-sm text-slate-500">Memuat daftar sesi…</p>
               ) : serverSessions === null ? (
                 <p className="text-sm text-slate-500">Daftar sesi tidak dapat dimuat — periksa koneksi lalu muat ulang.</p>
-              ) : serverSessions.length === 0 ? (
-                <p className="text-sm text-slate-500">Tidak ada sesi aktif tercatat.</p>
+              ) : liveServerSessions.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Tidak ada sesi aktif tercatat.
+                  {expiredServerSessions.length > 0 && <span className="text-slate-400"> ({expiredServerSessions.length} sesi lama sudah kedaluwarsa.)</span>}
+                </p>
               ) : (
                 <div className="space-y-1.5">
-                  {serverSessions.map((s) => (
+                  {liveServerSessions.map((s) => (
                     <div key={s.id} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm">
-                      <span className={`h-2 w-2 shrink-0 rounded-full ${s.expired ? 'bg-slate-300' : 'bg-emerald-500'}`} />
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                       <span className="min-w-0 flex-1 basis-36 break-words text-slate-700 [overflow-wrap:anywhere]"><strong>{s.name}</strong> · {s.email}</span>
                       <Badge tone={s.role === 'OWNER' ? 'amber' : 'blue'}>{s.role}</Badge>
-                      {s.expired && <Badge tone="slate">Kedaluwarsa</Badge>}
-                      <span className="shrink-0 text-[11px] text-slate-400">{formatDate(s.createdAt, true)}{s.expiresAt ? ` · s.d. ${formatDate(s.expiresAt, true)}` : ''}</span>
-                      {!s.expired && (
-                        <Button size="sm" variant="ghost" disabled={revokeBusyId === s.id} onClick={() => void revoke(s)}>
-                          <LogOut size={12} /> {revokeBusyId === s.id ? 'Mencabut…' : s.userId === session?.userId ? 'Cabut (saya)' : 'Cabut'}
-                        </Button>
-                      )}
+                      <span className="shrink-0 text-[11px] text-slate-400">masuk {formatDate(s.createdAt, true)}{s.expiresAt ? ` · s.d. ${formatDate(s.expiresAt, true)}` : ''}</span>
+                      <Button size="sm" variant="ghost" disabled={revokeBusyId === s.id} onClick={() => void revoke(s)}>
+                        <LogOut size={12} /> {revokeBusyId === s.id ? 'Mencabut…' : s.userId === session?.userId ? 'Cabut (saya)' : 'Cabut'}
+                      </Button>
                     </div>
                   ))}
+                  {expiredServerSessions.length > 0 && (
+                    <p className="px-1 pt-0.5 text-[11px] text-slate-400">{expiredServerSessions.length} sesi lama sudah kedaluwarsa — tidak ditampilkan, tidak bisa dipakai lagi.</p>
+                  )}
                 </div>
               )
             ) : activeSessions.length === 0 ? (
@@ -322,7 +350,12 @@ export function Akun() {
       <Card>
         <div data-fokus="kode-pemulihan" />
         <SectionTitle title="Kode Pemulihan (Lupa Password)" subtitle="Jalan masuk cadangan bila Anda lupa password — hanya untuk akun Owner" />
-        {!hasRecoveryCode ? (
+        {!recoveryKnown ? (
+          <div className="space-y-2" role="status" aria-label="Memuat status kode pemulihan">
+            <div className="h-12 animate-pulse rounded-xl bg-slate-100" />
+            <p className="text-xs text-slate-400">Memuat status kode pemulihan…</p>
+          </div>
+        ) : !hasRecoveryCode ? (
           <div className="space-y-3">
             <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
               <AlertTriangle size={15} className="mt-0.5 shrink-0" />
@@ -352,6 +385,11 @@ export function Akun() {
         <SectionTitle title="Login dengan Google" subtitle="Staf masuk dengan akun Google yang emailnya terdaftar — kata sandi tetap jadi cadangan" />
         {!gasEnabled ? (
           <p className="text-sm text-slate-500">Login dengan Google hanya tersedia di mode server.</p>
+        ) : !googleKnown ? (
+          <div className="space-y-2" role="status" aria-label="Memuat status login Google">
+            <div className="h-12 animate-pulse rounded-xl bg-slate-100" />
+            <p className="text-xs text-slate-400">Memuat status login Google…</p>
+          </div>
         ) : (
           <div className="space-y-3">
             {googleClientIdSaved ? (
@@ -399,7 +437,7 @@ export function Akun() {
         <ul className="space-y-2 text-xs leading-relaxed text-slate-600">
           <li className="flex items-start gap-2">
             <ShieldCheck size={14} className="mt-0.5 shrink-0 text-brand-700" />
-            <span><strong className="text-slate-800">Kode pemulihan tersimpan aman.</strong> {hasRecoveryCode ? 'Kode Anda sudah dibuat — pastikan Anda tahu di mana menyimpannya; bila ragu, buat kode baru di atas.' : 'Anda belum punya kode pemulihan — buat sekarang di kartu di atas dan simpan di tempat aman.'}</span>
+            <span><strong className="text-slate-800">Kode pemulihan tersimpan aman.</strong> {!recoveryKnown ? 'Status kode pemulihan sedang dimuat — lihat kartu di atas.' : hasRecoveryCode ? 'Kode Anda sudah dibuat — pastikan Anda tahu di mana menyimpannya; bila ragu, buat kode baru di atas.' : 'Anda belum punya kode pemulihan — buat sekarang di kartu di atas dan simpan di tempat aman.'}</span>
           </li>
           <li className="flex items-start gap-2">
             <ShieldCheck size={14} className="mt-0.5 shrink-0 text-brand-700" />
@@ -477,7 +515,13 @@ export function Akun() {
                             : <Badge tone="purple">Cadangan</Badge>
                         )}
                         {session?.userId === u.id && <Badge tone="amber">Anda</Badge>}
-                        <Badge tone={u.hasPassword ? 'green' : 'red'}>{u.hasPassword ? 'Password diatur' : 'Belum ada password'}</Badge>
+                        {u.hasPassword
+                          ? <Badge tone="green">Password diatur</Badge>
+                          : googleActive
+                            ? <Badge tone="green">Tanpa password · bisa login Google</Badge>
+                            : googleKnown
+                              ? <Badge tone="red">Belum ada password — belum bisa login</Badge>
+                              : <Badge tone="amber">Belum ada password</Badge>}
                       </div>
                     </div>
                   </div>
@@ -503,7 +547,12 @@ export function Akun() {
               ))}
               {state.users.length === 0 && <p className="text-sm text-slate-500">Belum ada akun staf.</p>}
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Akun tanpa password tidak bisa login — atur lewat tombol Edit. Akun Owner terakhir tidak dapat dihapus (ditegakkan server).</p>
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+              {googleActive
+                ? 'Akun tanpa password tetap bisa login dengan akun Google beremail sama — password hanya cadangan, atur lewat tombol Edit bila diinginkan.'
+                : 'Akun tanpa password belum bisa login selama login Google belum aktif — atur password lewat tombol Edit, atau aktifkan login Google di tab Keamanan.'}
+              {' '}Akun Owner terakhir tidak dapat dihapus (ditegakkan server).
+            </p>
           </div>
         </div>
       </Card>

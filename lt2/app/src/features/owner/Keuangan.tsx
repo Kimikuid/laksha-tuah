@@ -6,7 +6,7 @@ import { CashflowPanel, IncomeStatementPanel, KpiPanel, PackageBreakEvenPanel } 
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, useFokusSorot, useTabDariUrl } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { buildFinance, costItemTotal, financeByEvent, packageOf } from '../../lib/finance'
+import { buildFinance, costItemTotal, financeByEvent, packageOf, paymentMethodLabelOf } from '../../lib/finance'
 import { formatDate, formatGrams, prizeGiftLabel, rupiah } from '../../lib/utils'
 import type { CostCategory, CostItem, CostStatus, CostUnitBasis } from '../../types'
 
@@ -93,9 +93,17 @@ export function Keuangan() {
     byPayment: paymentBreakdown, byPackage: packageBreakdown,
     monthly, antiZonk, regular,
   } = finance
+  // Tabel per-event harus konsisten dengan laba prakiraan bisnis:
+  // Hadiah Tunai = KOMITMEN penuh semua slot (mis. Rp 1.275.000 untuk
+  // Baby+Kids+Open), bukan tunai pemenang yang masih Rp 0 sebelum
+  // pengumuman; Biaya Modal & Operasional = HPP non-tunai + operasional
+  // prakiraan. Omzet − kupon − promo − tunai − modal = laba prakiraan.
   const perEvent = financeByEvent(state).map(({ event, finance: f }) => ({
     event, count: f.counted.length, grossIncome: f.grossIncome, couponCost: f.couponCost,
-    cashPrizes: f.cashPrizes, goodsCost: f.goodsCostForecast,
+    promoDiscount: f.promoDiscount,
+    cashPrizes: f.business.cashPrizeCommitment,
+    cashPrizesActual: f.cashPrizes,
+    goodsCost: f.business.cogsForecast - f.business.cashPrizeCommitment + f.business.opexForecast,
     profitForecast: f.business.netProfitForecast, profitActual: f.business.netProfitActual,
   }))
   const maxMonth = Math.max(1, ...monthly.map((m) => m.income))
@@ -108,9 +116,19 @@ export function Keuangan() {
     [state.costItems, eventId],
   )
   // OM-4: total baris lewat costItemTotal (PER_GRAM dihitung ulang).
-  const plannedCost = costScope.filter((c) => c.status === 'RENCANA').reduce((s, c) => s + costItemTotal(c), 0)
-  const realizedCost = costScope.filter((c) => c.status !== 'RENCANA').reduce((s, c) => s + costItemTotal(c), 0)
-  const allCost = plannedCost + realizedCost
+  // Dua total terpisah: yang DIHITUNG laba vs Voucher/Golden Ticket yang
+  // TIDAK dihitung laba (nilainya sudah tercermin sebagai diskon kupon
+  // saat ditebus — menghitung baris ini lagi = dobel). Dulu satu total
+  // "Semua biaya modal" mencampur keduanya sehingga terlihat lebih besar
+  // dari biaya yang benar-benar mengurangi laba.
+  const isExcludedCost = (c: CostItem) => c.category === 'VOUCHER' || c.category === 'GOLDEN_TICKET'
+  const sumCost = (items: CostItem[]) => items.reduce((s, c) => s + costItemTotal(c), 0)
+  const countedPlannedCost = sumCost(costScope.filter((c) => !isExcludedCost(c) && c.status === 'RENCANA'))
+  const countedRealizedCost = sumCost(costScope.filter((c) => !isExcludedCost(c) && c.status !== 'RENCANA'))
+  const countedCost = countedPlannedCost + countedRealizedCost
+  const excludedPlannedCost = sumCost(costScope.filter((c) => isExcludedCost(c) && c.status === 'RENCANA'))
+  const excludedRealizedCost = sumCost(costScope.filter((c) => isExcludedCost(c) && c.status !== 'RENCANA'))
+  const excludedCost = excludedPlannedCost + excludedRealizedCost
   const costFormGrams = Number(costForm.gramsPerUnit.replace(',', '.')) || 0
   const costFormTotal = costForm.unitBasis === 'PER_GRAM'
     ? Math.round((Number(costForm.quantity) || 0) * costFormGrams * (Number(costForm.unitCost) || 0))
@@ -272,7 +290,7 @@ export function Keuangan() {
                       {(() => {
                         const linkedPrize = c.prizeId ? state.prizes.find((p) => p.id === c.prizeId) : undefined
                         return linkedPrize ? (
-                          <Badge tone="amber"><Link2 size={10} /> Hadiah: {linkedPrize.title}{prizeGiftLabel(linkedPrize) ? ` · ${prizeGiftLabel(linkedPrize)}` : ''}</Badge>
+                          <Badge tone="amber"><Link2 size={10} /> Hadiah: {linkedPrize.title}{(linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)) ? ` · ${linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)}` : ''}</Badge>
                         ) : null
                       })()}
                     </div>
@@ -304,10 +322,17 @@ export function Keuangan() {
             ))}
           </div>
         )}
-        <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[var(--line)] pt-3 text-center">
-          <div><p className="text-[10px] font-semibold text-slate-400">Rencana</p><p className="font-display text-sm font-extrabold text-slate-900">{rupiah(plannedCost)}</p></div>
-          <div><p className="text-[10px] font-semibold text-slate-400">Sudah dibeli/dibayar</p><p className="font-display text-sm font-extrabold text-slate-900">{rupiah(realizedCost)}</p></div>
-          <div><p className="text-[10px] font-semibold text-slate-400">Semua biaya modal</p><p className="font-display text-sm font-extrabold text-brand-700">{rupiah(allCost)}</p></div>
+        <div className="mt-3 grid gap-2 border-t border-[var(--line)] pt-3 sm:grid-cols-2">
+          <div className="rounded-xl bg-brand-50/70 px-3 py-2.5 text-center ring-1 ring-brand-100">
+            <p className="text-[10px] font-semibold text-slate-500">Total rencana + terealisasi — dihitung laba</p>
+            <p className="mt-0.5 font-display text-base font-extrabold text-brand-700">{rupiah(countedCost)}</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">Rencana {rupiah(countedPlannedCost)} · Sudah dibeli/dibayar {rupiah(countedRealizedCost)}</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 px-3 py-2.5 text-center ring-1 ring-slate-200">
+            <p className="text-[10px] font-semibold text-slate-500">Voucher / Golden Ticket — tidak dihitung laba</p>
+            <p className="mt-0.5 font-display text-base font-extrabold text-slate-700">{rupiah(excludedCost)}</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">Rencana {rupiah(excludedPlannedCost)} · Sudah dibeli/dibayar {rupiah(excludedRealizedCost)} · hanya catatan — nilainya sudah mengurangi pendapatan sebagai diskon kupon saat ditebus</p>
+          </div>
         </div>
       </Card>
 
@@ -393,11 +418,11 @@ export function Keuangan() {
       </div>
 
       <Card>
-        <SectionTitle title="Rincian per Event" subtitle="Omzet kotor, biaya kupon, hadiah tunai, biaya modal, dan laba (cara kotor, sama dengan server)" />
+        <SectionTitle title="Rincian per Event" subtitle="Hadiah tunai = komitmen penuh semua slot kategori aktif (konsisten dengan laba prakiraan), bukan hanya pemenang yang sudah ditetapkan" />
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
+          <table className="w-full min-w-[860px] text-left text-sm">
             <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-              <tr><th className="py-3">Event</th><th>Pendaftar</th><th>Omzet Kotor</th><th>Biaya Kupon</th><th>Hadiah Tunai</th><th>Biaya Modal</th><th>Laba Prakiraan</th></tr>
+              <tr><th className="py-3">Event</th><th>Pendaftar</th><th>Omzet Kotor</th><th>Biaya Kupon</th><th>Diskon Promo</th><th>Hadiah Tunai (komitmen)</th><th>Biaya Modal &amp; Operasional</th><th>Laba Prakiraan</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {perEvent.map((e) => (
@@ -406,7 +431,8 @@ export function Keuangan() {
                   <td>{e.count}</td>
                   <td>{rupiah(e.grossIncome)}</td>
                   <td className="text-rose-500">-{rupiah(e.couponCost)}</td>
-                  <td className="text-amber-600">{rupiah(e.cashPrizes)}</td>
+                  <td className="text-rose-500">-{rupiah(e.promoDiscount)}</td>
+                  <td className="text-amber-600" title={`Sudah jadi pemenang: ${rupiah(e.cashPrizesActual)}`}>{rupiah(e.cashPrizes)}</td>
                   <td>{rupiah(e.goodsCost)}</td>
                   <td className={`font-bold ${e.profitForecast >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{rupiah(e.profitForecast)}</td>
                 </tr>
@@ -432,7 +458,7 @@ export function Keuangan() {
                 <tr key={r.id} className="transition hover:bg-slate-50">
                   <td className="py-3 font-semibold text-slate-800">{r.childFullName}</td>
                   <td className="text-slate-500">{packageOf(state, r)?.packageName ?? '-'}</td>
-                  <td className="text-slate-500">{r.paymentMethod ?? '-'}</td>
+                  <td className="text-slate-500">{paymentMethodLabelOf(state, r)}</td>
                   <td className="text-slate-500">{formatDate(r.approvedAt ?? r.createdAt)}</td>
                   <td className="text-right font-semibold text-brand-600">{rupiah(r.finalAmount)}</td>
                 </tr>
@@ -471,7 +497,7 @@ export function Keuangan() {
           <Select label="Tertaut ke hadiah (opsional)" value={costForm.prizeId} onChange={(e) => pickFormPrize(e.target.value)}>
             <option value="">Tanpa tautan — biaya mandiri (mis. operasional)</option>
             {formPrizes.map((p) => (
-              <option key={p.id} value={p.id}>{p.title}{prizeGiftLabel(p) ? ` — ${prizeGiftLabel(p)}` : ''}{p.cashAmount > 0 ? ` · tunai ${rupiah(p.cashAmount)}` : ''}</option>
+              <option key={p.id} value={p.id}>{p.title}{(p.trophyText?.trim() || prizeGiftLabel(p)) ? ` — ${p.trophyText?.trim() || prizeGiftLabel(p)}` : ''}{p.cashAmount > 0 ? ` · tunai ${rupiah(p.cashAmount)}` : ''}</option>
             ))}
           </Select>
           {formPrize && (

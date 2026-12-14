@@ -147,10 +147,7 @@ function HomeSettingsCard() {
           </Select>
         }
       />
-      {/* OC-14: pengaturan Beranda hanya tersimpan di browser ini —
-          server belum punya aksi untuk menyimpannya, jadi tidak ikut
-          tersinkron ke perangkat lain. */}
-      <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium leading-relaxed text-amber-800">Pengaturan ini hanya tersimpan di browser ini (belum tersimpan bersama di server).</p>
+      <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium leading-relaxed text-emerald-800">Pengaturan ini tersimpan di server — tampil sama di semua perangkat peserta.</p>
       <div className="space-y-3">
         <Input label="Judul besar Beranda" value={form.heroTitle} onChange={(e) => setForm({ ...form, heroTitle: e.target.value })} placeholder="Lomba Foto Anak Laksha Tuah" hint="Kosongkan untuk kembali ke judul baku." />
         <div>

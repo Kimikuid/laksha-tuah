@@ -3,8 +3,9 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/store'
 import { isGasEnabled } from '../lib/gas'
 import {
-  attentionByRoute, computeAttention, diffAttention, shouldAutoRefreshStaff,
-  unseenAnnouncements, STAFF_AUTO_REFRESH_MS, type AttentionItem,
+  advanceAttentionWatch, attentionByRoute, computeAttention, initialAttentionWatchState,
+  shouldAutoRefreshStaff, unseenAnnouncements, STAFF_AUTO_REFRESH_MS,
+  type AttentionItem, type AttentionWatchState,
 } from '../lib/attention'
 import { computeSetupStatus, defaultSetupProgress } from '../lib/setupWizard'
 import { useToast } from './ui'
@@ -87,9 +88,12 @@ export function NavBadge({ count, className = '' }: { count: number; className?:
  *   tersembunyi/hemat-data; kembali terlihat langsung segarkan bila sudah
  *   lewat interval). Kegagalan diam-diam: gasRefresh mempertahankan data
  *   lama, badge lama tetap.
- * - Toast sekali untuk PENAMBAHAN perhatian sejak data terakhir, bisa
- *   diketuk menuju menunya. Data pertama hanya baseline (tanpa toast),
- *   dan penambahan di menu yang sedang dibuka tidak di-toast.
+ * - Toast sekali untuk PENAMBAHAN perhatian sejak baseline yang
+ *   bertahan (advanceAttentionWatch), bisa diketuk menuju menunya.
+ *   Data pertama hanya baseline (tanpa toast), kegagalan aset yang sama
+ *   tidak pernah di-toast dua kali dalam satu sesi, kenaikan semu
+ *   karena hidrasi parsial tidak di-toast, dan penambahan di menu yang
+ *   sedang dibuka tidak di-toast (tetap tercatat sebagai sudah terlihat).
  */
 export function AttentionWatcher() {
   const { session, gasStatus, gasRefreshing, gasRefresh } = useStore()
@@ -97,27 +101,26 @@ export function AttentionWatcher() {
   const toast = useToast()
   const navigate = useNavigate()
   const location = useLocation()
-  const prevRef = useRef<AttentionItem[] | null>(null)
-  const sessionRoleRef = useRef(session?.role ?? null)
+  const watchRef = useRef<AttentionWatchState>(initialAttentionWatchState())
+  const sessionKey = session ? `${session.userId}:${session.role}` : null
+  const sessionKeyRef = useRef(sessionKey)
   const lastRefreshRef = useRef(Date.now())
 
-  // Baseline ulang tiap sesi berubah (login/logout/ganti akun).
+  // Baseline ulang tiap sesi berubah (login/logout/ganti akun, termasuk
+  // ganti akun dengan peran yang sama).
   useEffect(() => {
-    if (sessionRoleRef.current !== (session?.role ?? null)) {
-      sessionRoleRef.current = session?.role ?? null
-      prevRef.current = null
+    if (sessionKeyRef.current !== sessionKey) {
+      sessionKeyRef.current = sessionKey
+      watchRef.current = initialAttentionWatchState()
     }
-  }, [session?.role])
+  }, [sessionKey])
 
   useEffect(() => {
     if (!session || gasStatus !== 'ready') return
-    if (prevRef.current === null) {
-      prevRef.current = items
-      return
-    }
-    const increases = diffAttention(prevRef.current, items)
+    const { state, increases: all } = advanceAttentionWatch(watchRef.current, items)
+    watchRef.current = state
+    const increases = all
       .filter((d) => !location.pathname.startsWith(d.route.split('?')[0] as string))
-    prevRef.current = items
     if (increases.length === 0) return
     if (increases.length === 1) {
       const d = increases[0]

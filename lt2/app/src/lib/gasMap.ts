@@ -23,6 +23,7 @@ import type {
 } from '../types'
 import { makeHomeSlides, makeTemplates } from '../data/seed'
 import { defaultHomeConfig, enabledCategoriesOf, isTestEventTitle, parseEnabledCategories } from './utils'
+import { parseHomeConfig } from './homeConfig'
 import { loadGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
 import { costItemTotal } from './finance'
 import { gas, getGasSession, isGasEnabled, resizeImageToJpeg, uploadPhotoToGas } from './gas'
@@ -311,6 +312,7 @@ export const mapGasEventToLocal = (row: GasRow): ContestEvent => ({
   babyMaxMonths: toNum(row.babyMaxMonths, 30) || 30,
   kidsMaxMonths: toNum(row.kidsMaxMonths, 156) || 156,
   enabledCategories: parseEnabledCategories(row.enabledCategories),
+  homeConfig: parseHomeConfig(typeof row.homeConfigJson === 'string' ? row.homeConfigJson : null),
   termsText: splitLines(row.termsText),
   criteriaText: splitLines(row.criteriaText),
   packages: [],
@@ -1644,8 +1646,13 @@ export const applyGasHydration = (current: AppState, hydrated: GasHydration): Ap
     ...hydrated.patch,
     activeEventId: chosenEventId,
     events,
-    homeConfigs: events.map(
-      (e) => current.homeConfigs?.find((c) => c.eventId === e.id) ?? defaultHomeConfig(e.id),
+    // Pengaturan Beranda dari server menang (sama di semua perangkat);
+    // server kosong -> nilai lokal lama dipertahankan (migrasi: tersimpan
+    // ke server saat Owner menyimpan berikutnya).
+    homeConfigs: events.map((e) =>
+      e.homeConfig
+        ? { ...e.homeConfig, eventId: e.id }
+        : current.homeConfigs?.find((c) => c.eventId === e.id) ?? defaultHomeConfig(e.id),
     ),
     // Hotfix Beranda blank: `faqs` selalu ikut `faqItems` hasil hidrasi
     // (patch dari sumber lain mungkin hanya membawa `faqItems`).

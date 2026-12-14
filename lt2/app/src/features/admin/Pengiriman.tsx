@@ -360,7 +360,7 @@ export function Pengiriman() {
           </Select>
         } />
         {winners.length === 0 ? (
-          <EmptyState icon={<Truck size={28} />} title="Belum ada pemenang" description="Data pemenang akan muncul setelah penjurian diterbitkan." />
+          <EmptyState icon={<Truck size={28} />} title="Belum ada pemenang untuk event ini" description="Pemenang akan muncul di sini setelah ditetapkan di menu Penjurian. Sesudah itu alamat pengiriman, transfer hadiah, dan nomor resi bisa dicatat di halaman ini." />
         ) : (
           <>
             {/* MA-11: peringatan bila ada peserta dengan >1 predikat —

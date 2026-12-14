@@ -51,6 +51,15 @@ export interface SetupProgress {
 export interface SetupServerFacts {
   /** Kode pemulihan akun Owner yang sedang masuk sudah ada? null = belum diketahui. */
   hasRecoveryCode: boolean | null
+  /**
+   * Login dengan Google aktif (Client ID terpasang)? null/undefined =
+   * belum diketahui pemanggil. Akun tanpa password tetap bisa masuk
+   * lewat Google bila emailnya sama dengan akun Google-nya, jadi
+   * ketiadaan password hanya penghalang keras bila Google DIPASTIKAN
+   * tidak aktif — selain itu ia saran (password cadangan), bukan
+   * penahan langkah Akun.
+   */
+  googleLoginActive?: boolean | null
   lastExportAt?: string | null
   lastTelegramBackupAt?: string | null
 }
@@ -179,16 +188,29 @@ export const computeSetupStatus = (
   // --- 1. Akun & keamanan -----------------------------------------------
   const owners = state.users.filter((u) => u.role === 'OWNER')
   const staffNoPassword = state.users.filter((u) => u.isActive && !u.hasPassword)
+  // Akun tanpa password BUKAN otomatis tidak bisa login: bila login
+  // Google aktif, akun itu masuk dengan akun Google beremail sama
+  // (itulah keadaan Owner yang dibuat tanpa password). Password kosong
+  // hanya menahan langkah ini bila Google dipastikan TIDAK aktif
+  // (googleLoginActive === false) — saat itu akun benar-benar tidak
+  // punya jalan masuk. Bila status Google belum diketahui pemanggil,
+  // jangan jadikan syarat keras: tampilkan sebagai saran di detail.
+  const passwordBlocks = staffNoPassword.length > 0 && facts.googleLoginActive === false
   const akunMissing: string[] = []
   if (facts.hasRecoveryCode !== true) akunMissing.push('Kode pemulihan Owner belum dibuat')
-  if (staffNoPassword.length > 0) akunMissing.push(`Akun tanpa password: ${staffNoPassword.map((u) => u.name).join(', ')}`)
+  if (passwordBlocks) akunMissing.push(`Akun tanpa password dan login Google belum aktif: ${staffNoPassword.map((u) => u.name).join(', ')} — akun ini belum bisa login`)
   const akunTasks: SetupTask[] = [
     ...(facts.hasRecoveryCode !== true ? [{ id: 'kode-pemulihan', label: 'Kode pemulihan Owner belum dibuat', ke: wizardTaskUrl('/owner/akun', 'akun', { tab: 'keamanan', fokus: 'kode-pemulihan' }), tujuanLabel: 'Ke Akun · tab Keamanan' }] : []),
-    ...staffNoPassword.map((u) => ({ id: `password-${u.id}`, label: `Akun tanpa password: ${u.name}`, ke: wizardTaskUrl('/owner/akun', 'akun', { tab: 'staf', fokus: `akun-${u.id}` }), tujuanLabel: 'Ke Akun · tab Staf' })),
+    ...(passwordBlocks ? staffNoPassword.map((u) => ({ id: `password-${u.id}`, label: `Akun tanpa password: ${u.name} — atur password atau aktifkan login Google`, ke: wizardTaskUrl('/owner/akun', 'akun', { tab: 'staf', fokus: `akun-${u.id}` }), tujuanLabel: 'Ke Akun · tab Staf' })) : []),
   ]
   const akunDetail: string[] = [
     owners.length > 1 ? `${owners.length} akun Owner (utama + cadangan)` : 'Hanya 1 akun Owner — disarankan tambah Owner cadangan',
     `${state.users.filter((u) => u.isActive).length} akun staf aktif`,
+    ...(staffNoPassword.length > 0 && !passwordBlocks
+      ? [facts.googleLoginActive === true
+        ? `Tanpa password tapi bisa login Google: ${staffNoPassword.map((u) => u.name).join(', ')} — password cadangan disarankan, tidak wajib`
+        : `Tanpa password: ${staffNoPassword.map((u) => u.name).join(', ')} — bila emailnya akun Google dan login Google aktif, akun ini tetap bisa masuk; password cadangan disarankan`]
+      : []),
   ]
 
   // --- 2. Pembayaran ------------------------------------------------------
@@ -349,7 +371,7 @@ export const computeSetupStatus = (
   }
 
   const steps: SetupStepStatus[] = [
-    buildStep('akun', SETUP_STEPS[0].title, akunMissing, 'Kode pemulihan ada · semua akun staf berpassword', akunDetail, akunTasks),
+    buildStep('akun', SETUP_STEPS[0].title, akunMissing, staffNoPassword.length > 0 ? 'Kode pemulihan ada · akun tanpa password bisa login Google' : 'Kode pemulihan ada · semua akun staf berpassword', akunDetail, akunTasks),
     buildStep('pembayaran', SETUP_STEPS[1].title, bayarMissing, `${methods.length} metode aktif · instruksi resmi`, bayarDetail, bayarTasks),
     buildStep('biaya', SETUP_STEPS[2].title, biayaMissing, `${costItems.length} item biaya terisi harganya`, biayaDetail, biayaTasks),
     buildStep('event', SETUP_STEPS[3].title, eventMissing, `${eventLabel} · ${event?.theme ?? ''} · tanggal berurutan`, eventDetail, eventTasks),

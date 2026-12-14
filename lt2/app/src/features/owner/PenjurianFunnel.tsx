@@ -8,8 +8,8 @@ import { PhotoImg } from '../../components/PhotoImg'
 import { categoryLabel, enabledCategoriesOf, eventPrizes, mainPrizes, padNumber, prizeGiftLabel, rupiah, uid } from '../../lib/utils'
 import {
   judgingCategories, judgingCurrentRound, judgingEmptyPredicateSlots, judgingFocusNext, judgingFocusProgress, judgingFocusQueue,
-  judgingFocusSkip, judgingGridFilter, judgingNeedsSoftLimitWarning, judgingParticipantPhotoInfo,
-  judgingPhotoState, judgingRoundPool, judgingRoundProgress, judgingSwipeDecision,
+  judgingFocusSkip, judgingGridFilter, judgingIsEliminated, judgingNeedsSoftLimitWarning, judgingParticipantPhotoInfo,
+  judgingPhotoState, judgingRoundLabel, judgingRoundPool, judgingRoundProgress, judgingSwipeDecision,
   judgingUndoPop, judgingUndoPush, type JudgingGridFilter, type JudgingPredicateSlot,
 } from '../../lib/judging'
 import { fetchPhotoDataUrl } from '../../lib/gasPhoto'
@@ -90,12 +90,19 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
   const round = Math.min(viewRound, currentRound + 1)
   const pool = judgingRoundPool(allPhotos, marks, round)
   const progress = judgingRoundProgress(allPhotos, marks, round)
-  const remaining = progress.alive + progress.advanced
   // Bintang Favorit lama (isShortlisted, kini tersimpan server) ikut
   // tampil sebagai kandidat — migrasi tampilan, tanpa menulis ulang data.
   const isCandidatePhoto = (fp: FunnelPhoto) =>
     (markByPhoto.get(fp.photoId)?.isCandidate ?? false) || fp.photo.isShortlisted
   const candidates = allPhotos.filter(isCandidatePhoto)
+  // Kandidat bisa sekaligus gugur (bintang tidak dilepas saat eliminasi,
+  // data tidak diubah): tandai jelas di semua UI kandidat dan jangan
+  // tawarkan penetapan predikat sebelum fotonya dikembalikan.
+  const isEliminatedPhoto = (fp: FunnelPhoto) => judgingIsEliminated(markByPhoto.get(fp.photoId))
+  const eliminatedCandidates = candidates.filter(isEliminatedPhoto)
+  const candidateCountLabel = eliminatedCandidates.length > 0
+    ? `${candidates.length} kandidat juara (${eliminatedCandidates.length} gugur)`
+    : `${candidates.length} kandidat juara`
   const detail = detailId ? allPhotos.find((p) => p.photoId === detailId) : undefined
   const prizeList = eventPrizes(event.id, state.prizes)
   const emptySlots = judgingEmptyPredicateSlots(
@@ -214,6 +221,14 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
     if (st === 'eliminated') return <Badge tone="red">Gugur</Badge>
     return <Badge tone="slate">Belum diputus</Badge>
   }
+
+  /** Badge Gugur untuk permukaan kandidat (tab Kandidat, tray, banding):
+   *  kandidat yang sudah gugur tetap terlihat, tapi jelas statusnya. */
+  const candidateGugurBadge = (fp: FunnelPhoto) => (
+    isEliminatedPhoto(fp)
+      ? <span className="mt-0.5 block"><Badge tone="red">Gugur di Babak {markByPhoto.get(fp.photoId)?.round ?? round}</Badge></span>
+      : null
+  )
 
   const actionButtons = (fp: FunnelPhoto, big = false) => {
     const st = judgingPhotoState(markByPhoto.get(fp.photoId), round)
@@ -354,14 +369,14 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
 
       <div className="mb-3 rounded-xl border border-brand-100 bg-brand-50 px-3 py-2.5">
         <p className="text-sm font-bold text-brand-900">
-          Babak {round} · {remaining} foto tersisa dari {progress.pool}
+          {judgingRoundLabel(round, progress)}
         </p>
         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-brand-100" role="progressbar" aria-valuemin={0} aria-valuemax={progress.pool} aria-valuenow={progress.advanced + progress.eliminated} aria-label="Kemajuan keputusan babak ini">
           <div className="h-full rounded-full bg-gold-400 transition-[width] duration-300" style={{ width: `${progress.pool ? ((progress.advanced + progress.eliminated) / progress.pool) * 100 : 0}%` }} />
         </div>
         <p className="mt-0.5 text-[11px] leading-relaxed text-brand-800">
           {progress.advanced} sudah lolos ke babak berikutnya · {progress.alive} belum diputus · {progress.eliminated} gugur
-          {candidates.length > 0 ? ` · ${candidates.length} kandidat juara` : ''}
+          {candidates.length > 0 ? ` · ${candidateCountLabel}` : ''}
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {Array.from({ length: currentRound + 1 }, (_, i) => i + 1).map((r) => (
@@ -509,26 +524,29 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
             setTrayCompare([])
           }}
         />
-        <span className="text-[11px] text-slate-500">{candidates.length} kandidat {categoryLabel(activeCategory)} · slot kosong: {emptySlots.length > 0 ? emptySlots.map((sl) => sl.title).join(', ') : 'tidak ada'}</span>
+        <span className="text-[11px] text-slate-500">{candidateCountLabel} {categoryLabel(activeCategory)} · slot kosong: {emptySlots.length > 0 ? emptySlots.map((sl) => sl.title).join(', ') : 'tidak ada'}</span>
       </div>
       {candidates.length === 0 ? (
         <EmptyState title={`Belum ada kandidat ${categoryLabel(activeCategory)}`} description="Tandai bintang Kandidat pada foto yang menjanjikan di tab Seleksi atau Mode Fokus — mereka terkumpul di sini untuk dibandingkan dan ditetapkan predikatnya." />
       ) : (
         <>
-          <p className="mb-2 text-[11px] leading-relaxed text-slate-500">Ketuk dua kandidat untuk membandingkan berdampingan, atau ketuk Predikat pada kandidat untuk menetapkan gelar resminya.</p>
+          <p className="mb-2 text-[11px] leading-relaxed text-slate-500">Ketuk dua kandidat untuk membandingkan berdampingan, atau ketuk Predikat pada kandidat untuk menetapkan gelar resminya.{eliminatedCandidates.length > 0 && ' Kandidat berlabel Gugur sudah tereliminasi — kembalikan dulu dari tab Seleksi sebelum menetapkan predikat.'}</p>
           {trayCompare.length === 2 && (
             <div className="mb-3 grid grid-cols-2 gap-2">
               {trayCompare.map((id) => {
                 const fp = candidates.find((c) => c.photoId === id)
                 if (!fp) return null
                 return (
-                  <div key={id} className="min-w-0 rounded-xl border border-gold-200 bg-white p-2">
+                  <div key={id} className={`min-w-0 rounded-xl border bg-white p-2 ${isEliminatedPhoto(fp) ? 'border-rose-200 opacity-80' : 'border-gold-200'}`}>
                     <button type="button" className="block w-full" onClick={() => openDetail(fp)} aria-label={`Detail kandidat ${fp.reg.childFullName}`}>
-                      <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className="aspect-[4/5] w-full rounded-lg object-cover" />
+                      <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className={`aspect-[4/5] w-full rounded-lg object-cover ${isEliminatedPhoto(fp) ? 'grayscale' : ''}`} />
                     </button>
                     <p className="mt-1.5 truncate text-xs font-bold text-slate-900">{fp.reg.childFullName}</p>
                     <p className="text-[11px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
-                    {emptySlots.length > 0 ? (
+                    {candidateGugurBadge(fp)}
+                    {isEliminatedPhoto(fp) ? (
+                      <p className="mt-1.5 text-[10px] leading-relaxed text-rose-600">Sudah gugur — kembalikan dari tab Seleksi untuk menetapkan predikat.</p>
+                    ) : emptySlots.length > 0 ? (
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         {emptySlots.map((slot) => (
                           <button key={slot.prizeId} type="button" onClick={() => setPendingSlot({ fp, slot })} className="app-press rounded-full border border-gold-400 bg-gold-50 px-2 py-1 text-[10px] font-bold text-gold-900">
@@ -545,16 +563,22 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
             {candidates.map((fp) => {
               const picked = trayCompare.includes(fp.photoId)
+              const gugur = isEliminatedPhoto(fp)
               return (
-                <div key={fp.photoId} className={`rounded-xl border bg-white p-1.5 ${picked ? 'border-gold-400 ring-2 ring-gold-300' : 'border-[var(--line)]'}`}>
-                  <button type="button" aria-pressed={picked} aria-label={`${picked ? 'Batalkan' : 'Pilih'} kandidat ${fp.reg.childFullName} untuk dibandingkan`} className="block w-full" onClick={() => setTrayCompare((prev) => prev.includes(fp.photoId) ? prev.filter((x) => x !== fp.photoId) : [...prev.slice(-1), fp.photoId])}>
-                    <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className="aspect-[4/5] w-full rounded-lg object-cover" />
+                <div key={fp.photoId} className={`rounded-xl border bg-white p-1.5 ${picked ? 'border-gold-400 ring-2 ring-gold-300' : gugur ? 'border-rose-200 opacity-80' : 'border-[var(--line)]'}`}>
+                  <button type="button" aria-pressed={picked} aria-label={`${picked ? 'Batalkan' : 'Pilih'} kandidat ${fp.reg.childFullName}${gugur ? ' (gugur)' : ''} untuk dibandingkan`} className="block w-full" onClick={() => setTrayCompare((prev) => prev.includes(fp.photoId) ? prev.filter((x) => x !== fp.photoId) : [...prev.slice(-1), fp.photoId])}>
+                    <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className={`aspect-[4/5] w-full rounded-lg object-cover ${gugur ? 'grayscale' : ''}`} />
                   </button>
                   <p className="mt-1 truncate text-[11px] font-semibold text-slate-800">{fp.reg.childFullName}</p>
                   <p className="text-[10px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
-                  <button type="button" onClick={() => openDetail(fp)} className="app-press mt-1 flex w-full items-center justify-center gap-1 rounded-lg bg-gold-50 px-1 py-1.5 text-[10px] font-bold text-gold-900">
-                    <Trophy size={10} /> Predikat…
-                  </button>
+                  {candidateGugurBadge(fp)}
+                  {gugur ? (
+                    <p className="mt-1 rounded-lg bg-rose-50 px-1 py-1.5 text-center text-[10px] font-semibold leading-snug text-rose-600">Gugur — kembalikan di Seleksi untuk predikat</p>
+                  ) : (
+                    <button type="button" onClick={() => openDetail(fp)} className="app-press mt-1 flex w-full items-center justify-center gap-1 rounded-lg bg-gold-50 px-1 py-1.5 text-[10px] font-bold text-gold-900">
+                      <Trophy size={10} /> Predikat…
+                    </button>
+                  )}
                 </div>
               )
             })}
@@ -606,6 +630,9 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
             </div>
             <div className="rounded-xl border border-gold-200 bg-gold-50 p-3">
               <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-gold-900"><Trophy size={14} /> Tetapkan predikat pemenang dari foto ini</p>
+              {isEliminatedPhoto(detail) ? (
+                <p className="text-[11px] leading-relaxed text-rose-700">Foto ini <strong>sudah gugur</strong>{isCandidatePhoto(detail) ? ' (tetap bertanda kandidat)' : ''} — predikat tidak bisa ditetapkan dari foto gugur. Ketuk <strong>Kembalikan</strong> di atas dulu bila keputusan gugur ingin dibatalkan.</p>
+              ) : (<>
               {emptySlots.length > 0 ? (
                 <div className="mb-3">
                   <p className="mb-1.5 text-[11px] font-semibold text-gold-800">Slot {categoryLabel(activeCategory)} yang masih kosong — ketuk untuk menetapkan:</p>
@@ -633,6 +660,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                 <Trophy size={15} /> {predicateSaving ? 'Menyimpan…' : 'Tetapkan Predikat'}
               </Button>
               <p className="mt-1.5 text-[11px] leading-relaxed text-gold-800">Memakai jalur penetapan pemenang yang sama seperti Tambah Pemenang Predikat Baru.</p>
+              </>)}
             </div>
           </div>
         )}
@@ -757,7 +785,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
               <p className="mt-1.5 text-sm leading-relaxed text-slate-500">
                 {focusProgress.total === 0
                   ? 'Belum ada foto yang mencapai babak ini. Kembali ke babak sebelumnya untuk meloloskan foto.'
-                  : `${progress.advanced} foto lolos ke Babak ${round + 1} · ${progress.eliminated} gugur${candidates.length > 0 ? ` · ${candidates.length} kandidat juara` : ''}.`}
+                  : `${progress.advanced} foto lolos ke Babak ${round + 1} · ${progress.eliminated} gugur${candidates.length > 0 ? ` · ${candidateCountLabel}` : ''}.`}
               </p>
               <div className="mt-5 flex w-full max-w-xs flex-col gap-2">
                 {progress.advanced > 0 && (
@@ -793,7 +821,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
               <div className="max-h-[86%] overflow-y-auto rounded-t-3xl bg-[var(--canvas)] px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
                 <div className="mb-2 flex items-center gap-2">
                   <p className="flex min-w-0 flex-1 items-center gap-1.5 text-base font-bold text-slate-900">
-                    <Star size={17} className="text-amber-500" fill="currentColor" /> Kandidat {categoryLabel(activeCategory)} ({candidates.length})
+                    <Star size={17} className="text-amber-500" fill="currentColor" /> Kandidat {categoryLabel(activeCategory)} ({candidates.length}{eliminatedCandidates.length > 0 ? `, ${eliminatedCandidates.length} gugur` : ''})
                   </p>
                   <button type="button" onClick={() => setTrayOpen(false)} aria-label="Tutup tray kandidat" className="app-press flex h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] bg-white text-slate-600"><X size={16} /></button>
                 </div>
@@ -808,11 +836,14 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                           const fp = candidates.find((c) => c.photoId === id)
                           if (!fp) return null
                           return (
-                            <div key={id} className="min-w-0 rounded-xl border border-gold-200 bg-white p-2">
-                              <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className="aspect-[4/5] w-full rounded-lg object-cover" />
+                            <div key={id} className={`min-w-0 rounded-xl border bg-white p-2 ${isEliminatedPhoto(fp) ? 'border-rose-200 opacity-80' : 'border-gold-200'}`}>
+                              <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className={`aspect-[4/5] w-full rounded-lg object-cover ${isEliminatedPhoto(fp) ? 'grayscale' : ''}`} />
                               <p className="mt-1.5 truncate text-xs font-bold text-slate-900">{fp.reg.childFullName}</p>
                               <p className="text-[11px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
-                              {emptySlots.length > 0 && (
+                              {candidateGugurBadge(fp)}
+                              {isEliminatedPhoto(fp) ? (
+                                <p className="mt-1.5 text-[10px] leading-relaxed text-rose-600">Sudah gugur — kembalikan dari grid Seleksi untuk menetapkan predikat.</p>
+                              ) : emptySlots.length > 0 && (
                                 <div className="mt-1.5 flex flex-wrap gap-1">
                                   {emptySlots.map((slot) => (
                                     <button key={slot.prizeId} type="button" onClick={() => setPendingSlot({ fp, slot })} className="app-press rounded-full border border-gold-400 bg-gold-50 px-2 py-1 text-[10px] font-bold text-gold-900">
@@ -829,20 +860,24 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                     <div className="grid grid-cols-3 gap-2">
                       {candidates.map((fp) => {
                         const picked = trayCompare.includes(fp.photoId)
+                        const gugur = isEliminatedPhoto(fp)
                         return (
-                          <div key={fp.photoId} className={`rounded-xl border bg-white p-1.5 ${picked ? 'border-gold-400 ring-2 ring-gold-300' : 'border-[var(--line)]'}`}>
+                          <div key={fp.photoId} className={`rounded-xl border bg-white p-1.5 ${picked ? 'border-gold-400 ring-2 ring-gold-300' : gugur ? 'border-rose-200 opacity-80' : 'border-[var(--line)]'}`}>
                             <button
                               type="button"
                               aria-pressed={picked}
-                              aria-label={`${picked ? 'Batalkan' : 'Pilih'} kandidat ${fp.reg.childFullName} untuk dibandingkan`}
+                              aria-label={`${picked ? 'Batalkan' : 'Pilih'} kandidat ${fp.reg.childFullName}${gugur ? ' (gugur)' : ''} untuk dibandingkan`}
                               className="block w-full"
                               onClick={() => setTrayCompare((prev) => prev.includes(fp.photoId) ? prev.filter((x) => x !== fp.photoId) : [...prev.slice(-1), fp.photoId])}
                             >
-                              <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className="aspect-[4/5] w-full rounded-lg object-cover" />
+                              <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className={`aspect-[4/5] w-full rounded-lg object-cover ${gugur ? 'grayscale' : ''}`} />
                             </button>
                             <p className="mt-1 truncate text-[11px] font-semibold text-slate-800">{fp.reg.childFullName}</p>
                             <p className="text-[10px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
-                            {emptySlots.length > 0 && (
+                            {candidateGugurBadge(fp)}
+                            {gugur ? (
+                              <p className="mt-1 rounded-lg bg-rose-50 px-1 py-1.5 text-center text-[10px] font-semibold leading-snug text-rose-600">Gugur — kembalikan di Seleksi untuk predikat</p>
+                            ) : emptySlots.length > 0 && (
                               <button type="button" onClick={() => { setTrayOpen(false); openDetail(fp) }} className="app-press mt-1 flex w-full items-center justify-center gap-1 rounded-lg bg-gold-50 px-1 py-1.5 text-[10px] font-bold text-gold-900">
                                 <Maximize2 size={10} /> Predikat…
                               </button>

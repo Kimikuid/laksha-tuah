@@ -270,6 +270,10 @@ export function Template() {
   const [mapping, setMapping] = useState<Record<string, string>>({})
   const [preview, setPreview] = useState('')
   const [previewError, setPreviewError] = useState('')
+  // Penghitung percobaan preview: tombol "Coba lagi" menaikkannya,
+  // efek render bergantung padanya sehingga render benar-benar diulang
+  // (bukan sekadar membersihkan pesan gagal).
+  const [previewAttempt, setPreviewAttempt] = useState(0)
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
   // Pilihan data Live Preview: '' = label generik, atau id peserta approved
@@ -412,7 +416,23 @@ export function Template() {
     })
     const cachedPreview = getCachedPreview(cacheKey)
     if (cachedPreview) setPreview(cachedPreview)
+    setPreviewError('')
+    // Batas waktu preview ±12 detik: resolve foto contoh (getPhoto) dan
+    // render bisa menggantung tanpa pernah resolve/reject — tanpa batas
+    // ini UI macet selamanya di "Menyiapkan preview...". Lewat batas,
+    // permintaan ini dibatalkan (seq dinaikkan supaya hasil telat
+    // diabaikan) dan pesan gagal + tombol Coba lagi ditampilkan. Bila
+    // preview cache sudah tampil, render segar yang lambat tidak
+    // memunculkan pesan gagal di atas gambar yang sudah ada.
+    let previewSettled = false
+    const timeoutTimer = setTimeout(() => {
+      if (alive && requestId === previewSeq.current && !previewSettled && !cachedPreview) {
+        previewSeq.current += 1
+        setPreviewError('Preview gagal dibuat dalam 12 detik — koneksi atau foto contoh mungkin bermasalah. Ketuk Coba lagi untuk mengulang.')
+      }
+    }, 12000)
     const timer = setTimeout(async () => {
+      try {
       // C3: foto contoh di-resolve lewat proksi getPhoto — di mode GAS
       // rawPhotoUrl kosong, jadi preview tanpa resolve akan kosong.
       // Kandidat berikutnya dicoba hanya bila foto pilihan gagal dimuat.
@@ -565,9 +585,19 @@ export function Template() {
           setPreviewError(error instanceof Error ? error.message : 'Gagal membuat preview.')
         }
       }
+      } catch (error) {
+        // Kegagalan di fase resolve foto contoh (sebelum render) juga
+        // harus tampil sebagai pesan gagal, bukan macet tanpa jejak.
+        if (alive && requestId === previewSeq.current) {
+          setPreviewError(error instanceof Error ? `Gagal memuat foto contoh preview: ${error.message}` : 'Gagal memuat foto contoh preview.')
+        }
+      } finally {
+        previewSettled = true
+        clearTimeout(timeoutTimer)
+      }
     }, 120)
-    return () => { alive = false; clearTimeout(timer) }
-  }, [draft, mapping, photoSlots, state.registrations, state.events, eventId, previewRegId])
+    return () => { alive = false; clearTimeout(timer); clearTimeout(timeoutTimer) }
+  }, [draft, mapping, photoSlots, state.registrations, state.events, eventId, previewRegId, previewAttempt])
 
   // --- Upload master PSD sebagai opsi desain (§B10) ---
   // File divalidasi lokal (PSD asli `8BPS`, ≤20 MB, layer terbaca)
@@ -1484,11 +1514,23 @@ export function Template() {
             <p className="mb-2 text-[10px] leading-relaxed text-slate-500">Label contoh = teks generik; pilih peserta untuk melihat data aslinya.</p>
             {preview
               ? <img src={preview} alt="Preview template" className="mx-auto max-h-56 rounded-lg border border-slate-200" />
-              : <div className="flex h-32 items-center justify-center text-xs text-slate-500">Menyiapkan preview...</div>}
+              : previewError
+                ? (
+                  <div className="flex h-32 flex-col items-center justify-center gap-2 rounded-lg bg-rose-50 px-3 text-center">
+                    <p className="text-[11px] leading-relaxed text-rose-700">{previewError}</p>
+                    <Button size="sm" variant="ghost" onClick={() => { setPreviewError(''); setPreviewAttempt((a) => a + 1) }}>Coba lagi</Button>
+                  </div>
+                )
+                : <div className="flex h-32 items-center justify-center text-xs text-slate-500">Menyiapkan preview...</div>}
             {allDesigns.length > 1 && activeDesign && (
               <p className="mt-2 text-[11px] font-semibold text-slate-600">Desain: {activeDesignLabel}</p>
             )}
-            {previewError && <p className="mt-2 rounded-lg bg-rose-50 px-2 py-1.5 text-[11px] text-rose-700">{previewError}</p>}
+            {preview && previewError && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-rose-50 px-2 py-1.5">
+                <p className="min-w-0 flex-1 text-[11px] text-rose-700">{previewError}</p>
+                <Button size="sm" variant="ghost" onClick={() => { setPreviewError(''); setPreviewAttempt((a) => a + 1) }}>Coba lagi</Button>
+              </div>
+            )}
             <div className="mt-2"><Badge tone="slate">{draft.canvasWidth} × {draft.canvasHeight}</Badge></div>
           </Card>
         </div>

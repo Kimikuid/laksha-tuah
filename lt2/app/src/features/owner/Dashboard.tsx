@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, CalendarCog, Award, Ticket, ChartNoAxesCombined, Users, Gavel, Palette, Wallet, Package, RefreshCw, Wand2, X } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, SectionTitle, StatCard } from '../../components/ui'
-import { StatCardSkeleton } from '../../components/StatSkeleton'
+import { RefreshingPill, StatCardSkeleton } from '../../components/StatSkeleton'
 import { computeSetupStatus, defaultSetupProgress } from '../../lib/setupWizard'
 import { formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
 import { couponViews } from '../../lib/couponView'
@@ -42,6 +42,36 @@ export const isDashboardDataComplete = (state: AppState, gasEnabled: boolean): b
   return state.registrations.length >= total
 }
 
+/** Kelengkapan potongan pendaftaran SATU event (Dashboard Admin menghitung
+ *  event aktif saja — satu sumber): potongan lokal event itu harus
+ *  mencapai totalRegistrations server event itu. Pemeriksaan global
+ *  (isDashboardDataComplete) bisa lolos oleh pendaftaran event lain
+ *  sementara event aktifnya sendiri belum lengkap, atau sebaliknya
+ *  menahan angka event aktif gara-gara event lain. Tanpa ringkasan
+ *  server untuk event ini: mode lokal/tanpa ringkasan = lengkap. */
+export const isEventDataComplete = (state: AppState, gasEnabled: boolean, eventId: number | undefined): boolean => {
+  if (!gasEnabled || eventId === undefined) return true
+  const event = state.events.find((e) => e.id === eventId)
+  if (!event || event.totalRegistrations === undefined) return true
+  return state.registrations.filter((r) => r.eventId === eventId).length >= event.totalRegistrations
+}
+
+/** Kalimat penutup banner Wizard Setup menyesuaikan status event
+ *  (temuan audit: event sudah OPEN tapi banner bilang "Selesaikan setup
+ *  supaya event siap dibuka ke publik"). */
+export const wizardBannerHint = (state: AppState): string => {
+  if (state.events.some((e) => e.status === 'OPEN')) {
+    return 'Event sudah dibuka ke publik — selesaikan sisa langkah ini supaya operasionalnya rapi.'
+  }
+  if (state.events.some((e) => e.status === 'CLOSED_JUDGING' || e.status === 'ANNOUNCED')) {
+    return 'Event sudah berjalan — selesaikan sisa langkah ini supaya operasionalnya rapi.'
+  }
+  if (state.events.some((e) => e.status === 'DRAFT')) {
+    return 'Selesaikan setup supaya event siap dibuka ke publik.'
+  }
+  return 'Buat event dan selesaikan setup supaya siap dibuka ke publik.'
+}
+
 /** Hitungan Dashboard (temuan B, uji live 2026-12-05): Total Pendaftar dan
  *  Pemenang dihitung dari ringkasan server per event (totalRegistrations /
  *  winnerCount dari getEvent, ditempel ke event saat hidrasi) — BUKAN dari
@@ -61,7 +91,7 @@ export const dashboardTotals = (state: AppState): { totalRegistrations: number; 
 }
 
 export function Dashboard() {
-  const { state, gasEnabled, gasRefreshing, gasRefresh, setupProgress, setupProgressLoaded, setupFacts, ownerHasRecoveryCode, refreshSetupState, saveSetupProgress } = useStore()
+  const { state, gasEnabled, gasStatus, gasRefreshing, gasRefresh, setupProgress, setupProgressLoaded, setupFacts, ownerHasRecoveryCode, refreshSetupState, saveSetupProgress } = useStore()
   const totals = dashboardTotals(state)
   const totalRegs = totals.totalRegistrations
   const winnerTotal = totals.winnerCount
@@ -73,6 +103,17 @@ export function Dashboard() {
   // ulang. Total Pendaftar/Pemenang tidak kena ini: keduanya sudah dari
   // ringkasan server (dashboardTotals).
   const dataComplete = isDashboardDataComplete(state, gasEnabled)
+  // Anti-berkedip (temuan audit angka lama->baru): selama hidrasi belum
+  // selesai (gasStatus bukan 'ready') TIDAK ada angka yang dirender —
+  // skeleton semua, bukan 0/seed. Selama Memperbarui (refresh latar),
+  // angka ringkasan server (Total Pendaftar/Pemenang) tetap tampil dari
+  // cache secara konsisten + pil Memperbarui, sedangkan angka turunan
+  // potongan lokal (Omzet, Kupon Aktif, antrean pending) ditahan di
+  // skeleton sampai hidrasi baru tiba — angka lama yang mungkin sudah
+  // berubah di server tidak tampil sebagai angka final.
+  const hydrationPending = gasEnabled && gasStatus !== 'ready'
+  const sliceReady = !hydrationPending && dataComplete && !gasRefreshing
+  const skeletonSub = gasRefreshing ? 'Memperbarui…' : 'Memuat…'
   const omzet = state.registrations.filter((r) => isApprovedStatus(r.status)).reduce((s, r) => s + r.finalAmount, 0)
   const activeCoupons = couponViews(state).filter((c) => c.displayStatus === 'AKTIF').length
   const openEvent = state.events.find((e) => e.status === 'OPEN')
@@ -94,29 +135,48 @@ export function Dashboard() {
   return (
     <div className="space-y-3">
       <Card>
-        <SectionTitle dense title="Owner Control Center" subtitle="Ringkasan seluruh siklus lomba Laksha Tuah" action={<span className="flex items-center gap-2"><Badge tone="amber">{state.events.length} seri event</Badge></span>} />
-        {(pending > 0 || openEvent?.status === 'CLOSED_JUDGING') && (
+        <SectionTitle dense title="Owner Control Center" subtitle="Ringkasan seluruh siklus lomba Laksha Tuah" action={<span className="flex flex-wrap items-center gap-2">{gasRefreshing && <RefreshingPill />}<Badge tone="amber">{state.events.length} seri event</Badge></span>} />
+        {!hydrationPending && (pending > 0 || openEvent?.status === 'CLOSED_JUDGING') && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2.5 sm:mb-5 sm:px-4 sm:py-3">
             <span className="flex items-center gap-2 text-sm font-semibold text-brand-900">
               <Gavel size={17} />
-              {openEvent?.status === 'CLOSED_JUDGING' ? 'Event siap dinilai — tentukan pemenang' : `${pending} pendaftar baru pada event berjalan`}
+              {openEvent?.status === 'CLOSED_JUDGING'
+                ? 'Event siap dinilai — tentukan pemenang'
+                : sliceReady
+                  ? `${pending} pendaftar baru pada event berjalan`
+                  : 'Pendaftar baru pada event berjalan — data diperbarui…'}
             </span>
             <Link to={openEvent?.status === 'CLOSED_JUDGING' ? '/owner/penjurian' : '/owner/event'} className="inline-flex items-center gap-1 text-xs font-bold text-brand-700">
               Kelola sekarang <ArrowRight size={14} />
             </Link>
           </div>
         )}
+        {/* Tanpa `animate`: AnimatedNumber menghitung naik dari 0 tiap
+            kartu mount (termasuk sesudah skeleton), yang terlihat sebagai
+            angka 0/salah berkedip sebelum angka final. */}
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <StatCard animate label="Total Pendaftar" value={totalRegs} sub="Semua event" icon={<Users size={20} />} />
-          {dataComplete ? (
+          {hydrationPending ? (
+            <StatCardSkeleton label="Total Pendaftar" />
+          ) : (
+            <StatCard label="Total Pendaftar" value={totalRegs} sub="Semua event" icon={<Users size={20} />} />
+          )}
+          {sliceReady ? (
             <StatCard label="Omzet Disetujui" value={rupiah(omzet)} sub="Kumulatif" icon={<ChartNoAxesCombined size={20} />} />
           ) : (
-            <StatCardSkeleton label="Omzet Disetujui" />
+            <StatCardSkeleton label="Omzet Disetujui" sub={skeletonSub} />
           )}
-          <StatCard animate label="Kupon Aktif" value={activeCoupons} sub="Siap dipakai" icon={<Ticket size={20} />} />
-          <StatCard animate label="Pemenang" value={winnerTotal} sub="Semua event" icon={<Award size={20} />} />
+          {sliceReady ? (
+            <StatCard label="Kupon Aktif" value={activeCoupons} sub="Siap dipakai" icon={<Ticket size={20} />} />
+          ) : (
+            <StatCardSkeleton label="Kupon Aktif" sub={skeletonSub} />
+          )}
+          {hydrationPending ? (
+            <StatCardSkeleton label="Pemenang" />
+          ) : (
+            <StatCard label="Pemenang" value={winnerTotal} sub="Semua event" icon={<Award size={20} />} />
+          )}
         </div>
-        {!dataComplete && (
+        {(!dataComplete || hydrationPending) && !gasRefreshing && (
           <p role="status" className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] font-medium leading-relaxed text-amber-900 sm:text-[13px]">
             <span className="flex-1">Data pendaftaran belum lengkap — omzet ditahan sampai data server lengkap, supaya angka parsial tidak tampil sebagai angka final.</span>
             <Button size="sm" variant="ghost" onClick={() => void gasRefresh()} disabled={gasRefreshing}>
@@ -139,7 +199,7 @@ export function Dashboard() {
                 {wizardStatus.steps.some((st) => !st.done && !st.skipped)
                   ? `: ${wizardStatus.steps.filter((st) => !st.done && !st.skipped).map((st) => st.title).join(', ')}.`
                   : '.'}{' '}
-                Selesaikan setup supaya event siap dibuka ke publik.
+                {wizardBannerHint(state)}
               </span>
             </span>
           </span>

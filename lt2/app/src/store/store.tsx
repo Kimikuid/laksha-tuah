@@ -4724,25 +4724,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return { ok: true, message: 'Testimoni dihapus.' }
     },
 
-    saveHomeConfig: (config) => setState((s) => ({
-      // OC-14: tidak ada aksi server untuk homeConfig — tersimpan lokal
-      // saja dan akan tertimpa saat hidrasi GAS berikutnya. Halaman Konten
-      // Beranda menampilkan label jujur untuk batas ini.
+    saveHomeConfig: (config) => {
+      // Tersimpan ke server (Events.homeConfigJson) agar sama di semua
+      // perangkat; lokal diperbarui seketika, server menyusul.
+      if (isGasEnabled()) {
+        const { eventId: _eventId, ...rest } = config
+        void gas('saveHomeConfig', { eventId: config.eventId, homeConfig: rest }, { withSession: true })
+          .catch((e) => setGasError(`Simpan tampilan Beranda ke server gagal: ${e instanceof Error ? e.message : String(e)}`))
+      }
+      setState((s) => ({
       ...s,
       homeConfigs: (s.homeConfigs ?? []).some((c) => c.eventId === config.eventId)
         ? (s.homeConfigs ?? []).map((c) => (c.eventId === config.eventId ? config : c))
         : [...(s.homeConfigs ?? []), config],
       auditLog: audit(s, 'Tampilan Beranda disimpan', `Event #${config.eventId}`),
-    })),
+      }))
+    },
 
-    restoreHomeConfig: (eventId) => setState((s) => ({
+    restoreHomeConfig: (eventId) => {
+      if (isGasEnabled()) {
+        void gas('saveHomeConfig', { eventId, homeConfig: null }, { withSession: true })
+          .catch((e) => setGasError(`Pulihkan tampilan Beranda di server gagal: ${e instanceof Error ? e.message : String(e)}`))
+      }
+      setState((s) => ({
       ...s,
       homeConfigs: [
         ...(s.homeConfigs ?? []).filter((c) => c.eventId !== eventId),
         defaultHomeConfig(eventId),
       ],
       auditLog: audit(s, 'Tampilan Beranda dipulihkan', `Event #${eventId} → default`),
-    })),
+      }))
+    },
 
     // --- Notifikasi ---
     markNotificationRead: (id) => setState((s) => ({

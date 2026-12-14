@@ -49,11 +49,25 @@ export function Hadiah() {
   const [busyId, setBusyId] = useState<number | null>(null)
 
   const prizes = event ? eventPrizes(event.id, state.prizes) : []
-  const totalCash = totalPrizeCash(prizes, enabledCategoriesOf(event))
-  // OC-5: rincian per predikat — tiap hadiah × jumlah slot pemenang
-  // (ALL = 2 slot Baby+Kids, Baby/Kids = 1 slot). Total SOP Rp 850.000.
-  const cashBreakdown = prizeCashBreakdown(prizes, enabledCategoriesOf(event))
-  const linkedCostsOf = (prizeId: number) => state.costItems.filter((c) => c.eventId === event?.id && c.prizeId === prizeId)
+  // Kategori aktif event menentukan jumlah slot: Baby+Kids+Open = 3 slot
+  // per predikat ALL (total SOP Rp 425.000/kategori × 3 = Rp 1.275.000),
+  // Baby+Kids saja = 2 slot. Teks di bawah WAJIB mengikuti ini, bukan
+  // hardcode 2× — itu akar selisih menu Hadiah vs Beranda publik.
+  const activeCategories = enabledCategoriesOf(event)
+  const activeCategoryNames = activeCategories.map(categoryLabel).join(' + ')
+  const totalCash = totalPrizeCash(prizes, activeCategories)
+  const cashBreakdown = prizeCashBreakdown(prizes, activeCategories)
+  // Tautan biaya dihitung dari costItems (sumber kebenaran), BUKAN dari
+  // Prize.linkedCostCount yang bisa basi 0 di state (hidrasi/preset).
+  // Number() karena id dari Sheets bisa datang sebagai string.
+  const linkedCostsOf = (prizeId: number) => state.costItems.filter(
+    (c) => Number(c.eventId) === Number(event?.id) && c.prizeId != null && Number(c.prizeId) === Number(prizeId),
+  )
+  // Total baris tertaut: hitung dari qty × harga satuan (totalCost
+  // tersimpan bisa basi 0); PER_GRAM = qty × gram × harga/gram.
+  const linkedCostTotal = (c: CostItem) => c.unitBasis === 'PER_GRAM'
+    ? Math.round(c.quantity * (c.gramsPerUnit ?? 1) * c.unitCost)
+    : c.quantity * c.unitCost
 
   if (!event) return null
 
@@ -108,8 +122,9 @@ export function Hadiah() {
       awardGroup: form.awardGroup,
       sortOrder: Math.round(form.sortOrder) || 1,
       usageCount: editing?.usageCount ?? 0,
-      linkedCostCount: editing?.linkedCostCount ?? 0,
-      linkedCostTotal: editing?.linkedCostTotal ?? 0,
+      // Dari costItems saat ini, bukan nilai lama di state hadiah.
+      linkedCostCount: editing ? linkedCostsOf(editing.id).length : 0,
+      linkedCostTotal: editing ? linkedCostsOf(editing.id).reduce((sum, c) => sum + linkedCostTotal(c), 0) : 0,
     }
     const res = await savePrize(prize)
     if (!res.ok) { setSaving(false); toast(res.message, 'error'); return }
@@ -118,9 +133,9 @@ export function Hadiah() {
     // tidak melakukannya, jadi dibuat di sini lewat saveCostItem +
     // linkPrizeCost dengan konvensi yang sama seperti server live.
     let costFailed = false
-    if (!editing && form.createCostItem && form.prizeType !== 'UANG_TUNAI') {
-      const gift = prizeGiftLabel(prize)
-      const costCategory = form.prizeType === 'PIALA' ? 'PIALA' as const
+    if (!editing && form.createCostItem && (form.prizeType !== 'UANG_TUNAI' || form.trophyText.trim())) {
+      const gift = prize.trophyText?.trim() || prizeGiftLabel(prize)
+      const costCategory = form.prizeType === 'PIALA' || form.trophyText.trim() ? 'PIALA' as const
         : form.prizeType === 'MEDALI' ? 'MEDALI' as const
         : form.prizeType === 'EMAS' ? 'EMAS' as const
         : form.prizeType === 'PIAGAM' ? 'SERTIFIKAT' as const : 'LAINNYA' as const
@@ -132,7 +147,7 @@ export function Hadiah() {
         name: gift ? `${prize.title} — ${gift}` : prize.title,
         category: costCategory,
         prizeId: typeof prizeId === 'number' ? prizeId : undefined,
-        quantity: form.categoryScope === 'ALL' ? 2 : 1,
+        quantity: form.categoryScope === 'ALL' ? activeCategories.length : 1,
         unitCost: 0,
         unitBasis: form.prizeType === 'EMAS' ? 'PER_GRAM' : 'PER_UNIT',
         gramsPerUnit: form.prizeType === 'EMAS' ? (grams ?? undefined) : undefined,
@@ -200,7 +215,7 @@ export function Hadiah() {
         />
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <Badge tone="amber">Total hadiah uang tunai: {rupiah(totalCash)}</Badge>
-          <span>Dihitung otomatis dari hadiah utama di daftar ini — <strong className="text-slate-700">per slot pemenang</strong>: hadiah untuk semua kategori (Baby + Kids) dihitung 2×, hadiah satu kategori 1×. Jenis hadiah tidak harus piala — medali, emas, uang tunai, piagam, atau lainnya. Modal barangnya tercatat di Buku Biaya (Keuangan) lewat item biaya yang tertaut ke tiap hadiah.</span>
+          <span>Dihitung otomatis dari hadiah utama di daftar ini — <strong className="text-slate-700">per slot pemenang</strong>: hadiah untuk semua kategori ({activeCategoryNames}) dihitung {activeCategories.length}× (satu slot per kategori aktif), hadiah satu kategori 1×. Angka yang sama tampil sebagai total hadiah uang tunai di Beranda. Jenis hadiah tidak harus piala — medali, emas, uang tunai, piagam, atau lainnya. Modal barangnya tercatat di Buku Biaya (Keuangan) lewat item biaya yang tertaut ke tiap hadiah.</span>
         </div>
         {cashBreakdown.length > 0 && (
           <div className="mb-3 flex flex-wrap gap-1.5">
@@ -226,10 +241,16 @@ export function Hadiah() {
         ) : (
           <div className="space-y-2">
             {prizes.map((p) => {
-              const Icon = prizeTypeIcon(p.prizeType)
-              const gift = prizeGiftLabel(p)
+              const Icon = p.trophyText?.trim() ? Trophy : prizeTypeIcon(p.prizeType)
+              // trophyText tampil apa adanya seperti Beranda publik —
+              // prizeGiftLabel kosong untuk UANG_TUNAI, padahal Best of
+              // the Best membawa "Piala 4 Kaki" di trophyText-nya.
+              const giftLabel = prizeGiftLabel(p)
+              const trophy = p.trophyText?.trim() ?? ''
+              const gift = [trophy, giftLabel].filter((x, i, arr) => !!x && arr.indexOf(x) === i).join(' · ')
               const linked = linkedCostsOf(p.id)
-              const modalBarang = linked.reduce((s, c) => s + c.totalCost, 0)
+              const modalBarang = linked.reduce((s, c) => s + linkedCostTotal(c), 0)
+              const hasPhysicalGift = !!gift || p.prizeType !== 'UANG_TUNAI'
               return (
                 <div key={p.id} className="rounded-2xl border border-[var(--line)] bg-white p-3 sm:p-4">
                   <div className="flex items-start gap-3">
@@ -260,10 +281,13 @@ export function Hadiah() {
                               {linked.map((c) => (
                                 <li key={c.id} className="flex items-baseline justify-between gap-2 text-[11px] leading-relaxed text-slate-500">
                                   <span className="min-w-0 break-words">{c.name}</span>
-                                  <span className="shrink-0 font-semibold text-slate-700">{rupiah(c.totalCost)}</span>
+                                  <span className="shrink-0 font-semibold text-slate-700">{rupiah(linkedCostTotal(c))}</span>
                                 </li>
                               ))}
                             </ul>
+                            {linked.some((c) => c.unitCost === 0) && (
+                              <p className="mt-1 text-[11px] leading-relaxed text-amber-700">Sudah tertaut, tetapi harga modalnya belum diisi (masih Rp 0) — isi di Owner → Keuangan → tab Biaya agar laba nyata.</p>
+                            )}
                             <div className="mt-1.5 space-y-0.5 border-t border-slate-200 pt-1.5 text-[11px] leading-relaxed text-slate-500">
                               <p className="flex justify-between gap-2"><span>Modal barang tertaut</span><strong className="text-slate-800">{rupiah(modalBarang)}</strong></p>
                               <p className="flex justify-between gap-2">
@@ -273,11 +297,16 @@ export function Hadiah() {
                               <p className="flex justify-between gap-2"><span>Total modal hadiah ini</span><strong className="text-brand-700">{rupiah(modalBarang + p.cashAmount)}</strong></p>
                             </div>
                           </>
+                        ) : hasPhysicalGift ? (
+                          <p className="text-[11px] leading-relaxed text-amber-700">
+                            Belum ada biaya tertaut untuk {gift || 'hadiah fisik ini'}. Modal barang hadiah ini: <strong>{rupiah(0)}</strong>
+                            {p.cashAmount > 0 && <> · uang tunai {rupiah(p.cashAmount)} menjadi biaya bila pemenang ditetapkan</>}.
+                            Tautkan item biayanya dari Owner → Keuangan → tab Biaya.
+                          </p>
                         ) : (
                           <p className="text-[11px] leading-relaxed text-slate-500">
-                            Belum ada biaya tertaut. Modal barang hadiah ini: <strong className="text-slate-700">{rupiah(0)}</strong>
-                            {p.cashAmount > 0 && <> · uang tunai {rupiah(p.cashAmount)} menjadi biaya bila pemenang ditetapkan</>}.
-                            Tautkan item biayanya dari Owner → Keuangan → Buku Biaya Modal.
+                            Hadiah uang tunai murni — tidak ada modal barang yang perlu ditautkan
+                            {p.cashAmount > 0 && <>. Uang tunai {rupiah(p.cashAmount)} per slot menjadi biaya bila pemenang ditetapkan</>}.
                           </p>
                         )}
                       </div>
@@ -310,14 +339,14 @@ export function Hadiah() {
             {PRIZE_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
           </Select>
 
-          {form.prizeType === 'PIALA' && (
+          {(form.prizeType === 'PIALA' || form.prizeType === 'UANG_TUNAI') && (
             <div>
               <Input
-                label="Piala"
+                label={form.prizeType === 'UANG_TUNAI' ? 'Piala pendamping (opsional)' : 'Piala'}
                 value={form.trophyText}
                 onChange={(e) => setForm((f) => ({ ...f, trophyText: e.target.value }))}
                 placeholder='Contoh: Piala 4 Kaki, Piala Marmer'
-                hint="Kosong = tanpa piala."
+                hint="Teks ini tampil apa adanya di Beranda dan menu Hadiah. Kosong = tanpa piala."
               />
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {TROPHY_CHIPS.map((c) => (
@@ -361,7 +390,7 @@ export function Hadiah() {
 
           {form.prizeType === 'UANG_TUNAI' && (
             <p className="rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200">
-              Hadiah uang tunai murni — isikan jumlahnya di kolom Uang tunai di bawah. Uangnya otomatis terhitung sebagai biaya di Keuangan begitu pemenang hadiah ini ditetapkan, jadi tidak perlu baris biaya terpisah.
+              Isikan jumlahnya di kolom Uang tunai di bawah. Uangnya otomatis terhitung sebagai biaya di Keuangan begitu pemenang hadiah ini ditetapkan. Bila ada piala pendamping (mis. Piala 4 Kaki), isi teks pialanya di atas dan modal pialanya dicatat lewat baris biaya tertaut.
             </p>
           )}
 
@@ -416,7 +445,7 @@ export function Hadiah() {
             <option value="GIVEAWAY_LUCKY">Giveaway — hadiah undian di luar juara utama</option>
           </Select>
 
-          {!editing && form.prizeType !== 'UANG_TUNAI' && (
+          {!editing && (form.prizeType !== 'UANG_TUNAI' || form.trophyText.trim()) && (
             <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--line)] bg-slate-50 px-3 py-2.5">
               <input
                 type="checkbox"
@@ -439,7 +468,7 @@ export function Hadiah() {
                 {linkedCostsOf(editing.id).map((c) => (
                   <li key={c.id} className="flex items-baseline justify-between gap-2 text-[11px] leading-relaxed text-slate-500">
                     <span className="min-w-0 break-words">{c.name}</span>
-                    <span className="shrink-0 font-semibold text-slate-700">{rupiah(c.totalCost)}</span>
+                    <span className="shrink-0 font-semibold text-slate-700">{rupiah(linkedCostTotal(c))}</span>
                   </li>
                 ))}
               </ul>
@@ -480,12 +509,12 @@ export function Hadiah() {
               {deleteLinked.map((c) => (
                 <li key={c.id} className="flex items-baseline justify-between gap-2 text-xs leading-relaxed text-slate-600">
                   <span className="min-w-0 break-words">{c.name}</span>
-                  <span className="shrink-0 font-semibold text-slate-800">{rupiah(c.totalCost)}</span>
+                  <span className="shrink-0 font-semibold text-slate-800">{rupiah(linkedCostTotal(c))}</span>
                 </li>
               ))}
               <li className="flex items-baseline justify-between gap-2 border-t border-slate-200 pt-1 text-xs font-bold text-slate-800">
                 <span>Total modal tertaut</span>
-                <span>{rupiah(deleteLinked.reduce((s, c) => s + c.totalCost, 0))}</span>
+                <span>{rupiah(deleteLinked.reduce((s, c) => s + linkedCostTotal(c), 0))}</span>
               </li>
             </ul>
             <p className="text-xs leading-relaxed text-slate-500">Pilih nasib item biaya tersebut — tidak ada yang dihapus atau dibiarkan yatim tanpa keputusanmu:</p>

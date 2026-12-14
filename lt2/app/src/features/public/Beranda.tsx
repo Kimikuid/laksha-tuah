@@ -256,6 +256,23 @@ export function Beranda() {
         ? { to: '/public/galeri', label: ctaForStatus(event.status) }
         : { to: '/public/status', label: ctaForStatus(event.status) }
   const prizes = mainPrizes(event.id, state.prizes)
+  // Total tunai publik = hadiah per kategori × kategori aktif. Baris
+  // predikat menampilkan nilai PER KATEGORI (mis. Rp 425.000), jadi
+  // total Rp 1.275.000 wajib dijelaskan sebagai × 3 kategori
+  // (Baby + Kids + Open) agar tidak terlihat selisih.
+  const activeCategories = enabledCategoriesOf(event)
+  const activeCategoryNames = activeCategories.map(categoryLabel).join(' + ')
+  const totalCash = totalPrizeCash(prizes, activeCategories)
+  const perCategoryCash = prizes
+    .filter((x) => x.categoryScope === 'ALL')
+    .reduce((sum, x) => sum + x.cashAmount, 0)
+  const cashIsPerCategory = prizes.every((x) => x.cashAmount === 0 || x.categoryScope === 'ALL')
+    && perCategoryCash * activeCategories.length === totalCash
+  const cashExplanation = cashIsPerCategory && totalCash > 0
+    ? `${rupiah(perCategoryCash)} per kategori × ${activeCategories.length} kategori (${activeCategoryNames})`
+    : totalCash > 0
+      ? `Dihitung per slot pemenang kategori aktif (${activeCategoryNames})`
+      : ''
   const giveawayPrize = eventPrizes(event.id, state.prizes).find((p) => p.awardGroup === 'GIVEAWAY_LUCKY')
   const terms = eventTerms(event).map((t) => adjustAgeText(t, event))
   const criteria = eventCriteria(event)
@@ -384,8 +401,8 @@ export function Beranda() {
                 <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Sudah terverifikasi</p>
               </div>
               <div>
-                <p className="font-display text-base font-extrabold leading-none text-brand-700 md:text-xl">{rupiah(totalPrizeCash(prizes, enabledCategoriesOf(event)))}</p>
-                <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Total hadiah uang tunai</p>
+                <p className="font-display text-base font-extrabold leading-none text-brand-700 md:text-xl">{rupiah(totalCash)}</p>
+                <p className="mt-0.5 text-[9px] font-medium leading-tight text-slate-500 md:mt-1 md:text-[11px]">Total hadiah uang tunai{cashExplanation ? <> — {cashExplanation}</> : ''}</p>
               </div>
             </div>
             )}
@@ -743,6 +760,13 @@ export function Beranda() {
               ))}
             </div>
             )}
+            {totalCash > 0 && (
+              <p className="mt-2.5 rounded-xl bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200 md:text-xs">
+                Nilai tunai tiap predikat di atas adalah <strong>per kategori</strong> — setiap predikat dimenangkan
+                terpisah di kategori {activeCategoryNames}. Total hadiah uang tunai event ini{' '}
+                <strong>{rupiah(totalCash)}</strong>{cashIsPerCategory ? <> = {rupiah(perCategoryCash)} per kategori × {activeCategories.length} kategori</> : ''}.
+              </p>
+            )}
             <div className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
               {event.isGiveawayActive && (
                 <div className="rounded-xl bg-brand-50 p-2.5 text-brand-900">
@@ -804,6 +828,8 @@ export function Beranda() {
 
       <PackageDetailModal
         pkg={detailPkg}
+        promoPrice={isOpen && detailPkg ? activeSpecialOfferFor(state.specialOffers, event.id, detailPkg.id)?.promoPrice : undefined}
+        promoTitle={isOpen && detailPkg ? activeSpecialOfferFor(state.specialOffers, event.id, detailPkg.id)?.title : undefined}
         open={!!detailPkg}
         onClose={() => setDetailPkg(null)}
         onSelect={isOpen ? (p) => { setDetailPkg(null); navigate(`/public/daftar?paket=${p.id}`) } : undefined}

@@ -87,6 +87,16 @@ export const judgingCandidates = <T extends JudgingPhotoRef>(
   return photos.filter((p) => candidateIds.has(p.photoId))
 }
 
+/**
+ * Kandidat yang sekaligus GUGUR: bintang kandidat tidak gugur otomatis
+ * saat foto dieliminasi (data tidak diubah), jadi UI kandidat wajib
+ * menandainya jelas (badge Gugur) dan tidak menawarkan penetapan
+ * predikat sebelum foto dikembalikan — aturan yang sama di tab
+ * Kandidat, tray Mode Fokus, dan panel banding.
+ */
+export const judgingIsEliminated = (mark: JudgingMark | undefined): boolean =>
+  !!mark?.eliminated
+
 /** Ringkasan progres satu babak untuk label "Babak N · X foto tersisa dari Y". */
 export const judgingRoundProgress = (
   photos: JudgingPhotoRef[],
@@ -104,6 +114,23 @@ export const judgingRoundProgress = (
     else if (st === 'eliminated') eliminated += 1
   }
   return { pool: advanced + alive + eliminated, advanced, alive, eliminated }
+}
+
+/**
+ * Label progres babak yang masuk akal di semua keadaan. "Tersisa"
+ * berarti belum diputus (alive) — foto yang sudah lolos bukan sisa.
+ * Babak yang semua fotonya sudah diputus disebut selesai, bukan
+ * "0 foto tersisa dari N" yang membingungkan.
+ */
+export const judgingRoundLabel = (
+  round: number,
+  progress: { pool: number; advanced: number; alive: number; eliminated: number },
+): string => {
+  if (progress.pool === 0) return `Babak ${round} · belum ada foto`
+  if (progress.alive === 0) {
+    return `Babak ${round} selesai diputus — ${progress.advanced} lolos · ${progress.eliminated} gugur dari ${progress.pool} foto`
+  }
+  return `Babak ${round} · ${progress.alive} foto tersisa dari ${progress.pool} untuk diputus`
 }
 
 /** Antrean Mode Fokus: foto babak `round` yang belum diputus (alive),

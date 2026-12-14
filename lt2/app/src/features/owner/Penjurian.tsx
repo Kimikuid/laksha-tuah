@@ -8,7 +8,7 @@ import { autoGenerateJobBadge, posterJobKey } from '../../lib/autoGenerate'
 import { categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
 import { eventApprovedCount } from './Dashboard'
 import { PenjurianFunnel } from './PenjurianFunnel'
-import { judgingCategories, judgingCurrentRound, judgingRoundProgress } from '../../lib/judging'
+import { judgingCategories, judgingCurrentRound, judgingIsEliminated, judgingRoundProgress } from '../../lib/judging'
 import type { Category, Prize, Registration, TrophyType, Winner } from '../../types'
 
 interface Slot {
@@ -290,8 +290,13 @@ export function Penjurian() {
     const photos = approved.filter((r) => r.category === c).flatMap((r) => r.photos.map((ph) => ({ photoId: ph.id, registrationId: r.id })))
     return n + judgingRoundProgress(photos, catMarks, judgingCurrentRound(catMarks, c)).alive
   }, 0)
-  const candidateCount = approved.reduce((n, r) => n + r.photos.filter((ph) =>
-    ph.isShortlisted || (state.judgingMarks ?? []).some((m) => m.eventId === eventId && m.photoId === ph.id && m.isCandidate)).length, 0)
+  // Badge tab Kandidat menghitung kandidat yang masih hidup saja —
+  // kandidat yang sudah gugur tetap tampil berlabel Gugur di tab
+  // Kandidat, tapi bukan lagi pekerjaan yang menunggu ditetapkan.
+  const candidateCount = approved.reduce((n, r) => n + r.photos.filter((ph) => {
+    const mark = (state.judgingMarks ?? []).find((m) => m.eventId === eventId && m.photoId === ph.id)
+    return (ph.isShortlisted || !!mark?.isCandidate) && !judgingIsEliminated(mark)
+  }).length, 0)
   const panelTabs: { id: PanelTab; label: string; icon: typeof ListChecks; badge?: string; hint: string }[] = [
     { id: 'seleksi', label: 'Seleksi', icon: ListChecks, badge: pendingCount > 0 ? String(pendingCount) : undefined, hint: 'Babak funnel + Seleksi Fokus' },
     { id: 'kandidat', label: 'Kandidat', icon: Star, badge: candidateCount > 0 ? String(candidateCount) : undefined, hint: 'Bandingkan & tetapkan predikat' },

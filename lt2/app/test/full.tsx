@@ -4728,7 +4728,7 @@ test('seed data fondasi live: 6 hadiah SOP (Harapan/Favorite tanpa piala), 9 bar
   assert.equal(s.costItems.some((c) => c.name === 'Piala Juara Harapan'), false)
   assert.equal(s.costItems.some((c) => c.name === 'Piala Juara Favorite'), false)
   assert.equal(s.costItems.some((c) => c.name === 'Biaya operasional event'), false)
-  assert.equal(s.costItems.find((c) => c.name === 'Piala Best of the Best (4 Kaki)')?.quantity, 2)
+  assert.equal(s.costItems.find((c) => c.name === 'Piala Best of the Best (4 Kaki)')?.quantity, 3, 'qty piala = 3 kategori aktif')
   assert.equal(s.costItems.filter((c) => c.category === 'PIALA_ANTI_ZONK').length, 2)
   assert.equal(s.faqItems.length, 5)
   assert.equal(s.faqItems[0].question, 'Bagaimana cara mendaftar?')
@@ -7890,7 +7890,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v73'), 'CACHE sw.js belum naik ke v73')
+  assert.ok(sw.includes('laksha-tuah-v74'), 'CACHE sw.js belum naik ke v74')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10183,7 +10183,7 @@ test('font: generatePsd menulis font override ke layer PSD editable', async () =
 
 console.log('\n=== 20. WIZARD SETUP OWNER ===')
 
-const setupFactsNone: SetupServerFacts = { hasRecoveryCode: false, lastExportAt: null, lastTelegramBackupAt: null }
+const setupFactsNone: SetupServerFacts = { hasRecoveryCode: false, lastExportAt: null, lastTelegramBackupAt: null, googleLoginActive: false }
 
 /** demoState + semua syarat setup terpenuhi (dipakai uji "semua selesai"). */
 const setupDoneState = (): AppState => {
@@ -10510,7 +10510,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v73'), 'CACHE sw.js belum naik ke v73')
+  assert.ok(sw.includes('laksha-tuah-v74'), 'CACHE sw.js belum naik ke v74')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11742,6 +11742,15 @@ act(() => storeRenderer.unmount())
   }
   console.log(`\n====================================`)
   console.log(`${passed} passed, ${failed} failed, total ${passed + failed}`)
-  console.log(`====================================`)
+  console.log(`
+test('audit 2026-12-14: wizard Google aktif, toast dedupe, homeConfig server', () => {
+  const st = computeSetupStatus(demoState(), { hasRecoveryCode: true, lastExportAt: null, lastTelegramBackupAt: null, googleLoginActive: true }, defaultSetupProgress())
+  const akun = st.steps.find((x) => x.id === 'akun')!
+  assert.ok(!akun.tasks.some((t) => t.ke.includes('tab=staf')), 'Google aktif: password kosong bukan tugas penghalang')
+  const ev = mapGasEventToLocal({ id: 1, eventNumber: 1, title: 'E1', theme: 'Bebas', status: 'OPEN', homeConfigJson: JSON.stringify({ heroTitle: 'Dari Server' }) } as never)
+  assert.equal(ev.homeConfig?.heroTitle, 'Dari Server', 'homeConfigJson server terbaca')
+})
+
+====================================`)
   if (failed > 0) process.exit(1)
 })()

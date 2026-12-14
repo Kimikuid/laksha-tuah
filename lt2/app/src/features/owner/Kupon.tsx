@@ -183,7 +183,12 @@ export function Kupon() {
         </div>
 
         {coupons.length === 0 ? (
-          <EmptyState icon={<Ticket size={26} />} title="Belum ada kupon" description="Buat kupon Golden Ticket atau Voucher Potongan pertama Anda dengan tombol Buat Kupon. Kupon dari undian juga akan muncul di sini." />
+          <EmptyState
+            icon={<Ticket size={26} />}
+            title="Belum ada kupon"
+            description="Belum ada Golden Ticket atau Voucher Potongan untuk event ini. Buat kupon pertama Anda — peserta memasukkan kodenya saat mendaftar dan potongannya terhitung otomatis. Kupon hasil undian juga akan muncul di sini."
+            action={<Button size="sm" onClick={openCreate}><Plus size={14} /> Buat kupon pertama</Button>}
+          />
         ) : (
           <div className="space-y-2">
             {/* HP: kartu bertumpuk — teks lebar penuh, tombol aksi baris

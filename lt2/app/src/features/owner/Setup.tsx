@@ -20,7 +20,7 @@ export function Setup() {
   const {
     state, setupProgress, setupProgressLoaded, setupFacts, ownerHasRecoveryCode,
     refreshSetupState, saveSetupProgress, generateRecoveryCode, saveUser,
-    gasEnabled, gasExportBackup, gasBackupToTelegram, recordExport, exportBackup,
+    gasEnabled, gasExportBackup, gasBackupToTelegram, recordExport, exportBackup, gasAuthStatus,
   } = useStore()
   const toast = useToast()
   const navigate = useNavigate()
@@ -38,9 +38,23 @@ export function Setup() {
   // refresh kedua kalinya no-op kecuali dipaksa).
   useEffect(() => { void refreshSetupState() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Status login Google untuk langkah Akun: akun tanpa password yang
+  // bisa masuk lewat Google tidak boleh menahan wizard. null = belum
+  // diketahui (mode lokal / belum termuat) — wizard memperlakukannya
+  // sebagai saran, bukan penghalang.
+  const [googleLoginActive, setGoogleLoginActive] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!gasEnabled) { setGoogleLoginActive(false); return }
+    let cancelled = false
+    void gasAuthStatus()
+      .then((r) => { if (!cancelled) setGoogleLoginActive(!!r.googleClientId) })
+      .catch(() => { if (!cancelled) setGoogleLoginActive(null) })
+    return () => { cancelled = true }
+  }, [gasEnabled]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const facts: SetupServerFacts = useMemo(
-    () => setupFacts ?? { hasRecoveryCode: ownerHasRecoveryCode, lastExportAt: state.lastExportAt ?? null, lastTelegramBackupAt: null },
-    [setupFacts, ownerHasRecoveryCode, state.lastExportAt],
+    () => ({ ...(setupFacts ?? { hasRecoveryCode: ownerHasRecoveryCode, lastExportAt: state.lastExportAt ?? null, lastTelegramBackupAt: null }), googleLoginActive }),
+    [setupFacts, ownerHasRecoveryCode, state.lastExportAt, googleLoginActive],
   )
   const status = useMemo(() => computeSetupStatus(state, facts, progress), [state, facts, progress])
   const current = SETUP_STEPS[step]
@@ -230,7 +244,14 @@ export function Setup() {
             )}
             {passwordless.length > 0 && (
               <div className="space-y-2">
-                <p className="label">Atur password staf di sini (tanpa pindah menu)</p>
+                <p className="label">{googleLoginActive === false ? 'Atur password staf di sini (tanpa pindah menu)' : 'Password cadangan untuk akun tanpa password (disarankan, tidak wajib)'}</p>
+                {googleLoginActive !== false && (
+                  <p className="text-[11px] leading-relaxed text-slate-500">
+                    Akun di bawah belum punya password. {googleLoginActive === true
+                      ? 'Login Google aktif, jadi akun ini tetap bisa masuk dengan akun Google beremail sama — langkah ini tidak tertahan. Password di sini hanya cadangan.'
+                      : 'Bila emailnya akun Google dan login Google aktif, akun ini tetap bisa masuk — password di sini hanya cadangan.'}
+                  </p>
+                )}
                 {passwordless.map((u) => (
                   <div key={u.id} className="flex flex-col gap-2 rounded-xl border border-[var(--line)] p-2.5 sm:flex-row sm:flex-wrap sm:items-center">
                     <div className="min-w-0 flex-1">
