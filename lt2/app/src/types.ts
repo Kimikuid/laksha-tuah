@@ -708,6 +708,8 @@ export interface CostItem {
   totalCost: number
   status: CostStatus
   purchaseUrl?: string
+  /** Foto produk dari link pembelian (og:image toko / link foto manual). */
+  purchaseImageUrl?: string
   notes?: string
 }
 

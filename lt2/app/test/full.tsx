@@ -86,7 +86,7 @@ import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detect
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledDesignByFile, bundledFileFromKey, customDesignIdFromName, defaultMappingForLayers, designEngine, isBundledAssetKey, isCustomDesign, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
 import { makeDefaultPreset, DEFAULT_ENABLED_CATEGORIES } from '../src/lib/defaultPreset'
 import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../src/lib/paymentMethod'
-import { mapGasPaymentMethodToLocal } from '../src/lib/gasMap'
+import { costItemToGasRow, mapGasCostItemToLocal, mapGasPaymentMethodToLocal } from '../src/lib/gasMap'
 import { saveLastRegistration, readLastRegistration, clearLastRegistration } from '../src/lib/lastRegistration'
 import { UploadPhotoGrid } from '../src/components/UploadPhotoGrid'
 import { PaymentMethodPicker, copyTextToClipboard, filterPickerMethods, groupPickerMethods, normalizePickerMethods, qrisDownloadFileName } from '../src/components/PaymentMethodPicker'
@@ -915,7 +915,7 @@ test('createEvent membuat event DRAFT dengan preset default lengkap', () => {
   assert.equal(created.templates.length, 15)
   assert.deepEqual(created.enabledCategories, ['BABY', 'KIDS', 'OPEN'])
   assert.equal(store.state.prizes.filter((x) => x.eventId === created.id).length, 8)
-  assert.equal(store.state.costItems.filter((x) => x.eventId === created.id).length, 9)
+  assert.equal(store.state.costItems.filter((x) => x.eventId === created.id).length, 10)
   assert.equal(store.state.faqItems.filter((x) => x.eventId === created.id).length, 5)
   const methods = store.state.paymentMethods.filter((x) => x.eventId === created.id && x.isActive)
   assert.equal(methods.length, 3)
@@ -4714,7 +4714,7 @@ test('re-OPEN event berpemenang ditolak (guard + helper)', () => {
   assert.equal(store.state.events.find((e) => e.id === 4)?.status, 'OPEN')
 })
 
-test('seed data fondasi live: 6 hadiah SOP (Harapan/Favorite tanpa piala), 9 baris biaya Rp 0/RENCANA, Anti Zonk free ongkir', () => {
+test('seed data fondasi live: 6 hadiah SOP (Harapan/Favorite tanpa piala), 10 baris biaya Rp 0/RENCANA, Anti Zonk free ongkir', () => {
   const s = createSeedState()
   assert.equal(s.schemaVersion, 4)
   assert.equal(s.prizes.filter((p) => p.eventId === 1).length, 8)
@@ -4723,7 +4723,7 @@ test('seed data fondasi live: 6 hadiah SOP (Harapan/Favorite tanpa piala), 9 bar
   assert.equal(s.prizes.find((p) => p.title === 'Juara Favorite')?.trophyText, undefined)
   assert.equal(s.prizes.find((p) => p.title === 'Juara Umum')?.certificate, 'E_PIAGAM')
   assert.equal(s.prizes.find((p) => p.title === 'Best of the Best')?.certificate, 'PIAGAM')
-  assert.equal(s.costItems.length, 9)
+  assert.equal(s.costItems.length, 10)
   assert.equal(s.costItems.filter((c) => c.prizeId).length, 4)
   assert.ok(s.costItems.every((c) => c.unitCost === 0 && c.status === 'RENCANA'))
   assert.equal(s.prizes.filter((p) => s.costItems.some((c) => c.prizeId === p.id)).length, 4)
@@ -4731,7 +4731,7 @@ test('seed data fondasi live: 6 hadiah SOP (Harapan/Favorite tanpa piala), 9 bar
   assert.equal(s.costItems.some((c) => c.name === 'Piala Juara Favorite'), false)
   assert.equal(s.costItems.some((c) => c.name === 'Biaya operasional event'), false)
   assert.equal(s.costItems.find((c) => c.name === 'Piala 4 Kaki')?.quantity, 3, 'qty piala = 3 kategori aktif')
-  assert.equal(s.costItems.filter((c) => c.category === 'PIALA_ANTI_ZONK').length, 2)
+  assert.equal(s.costItems.filter((c) => c.category === 'PIALA_ANTI_ZONK').length, 3)
   assert.equal(s.faqItems.length, 5)
   assert.equal(s.faqItems[0].question, 'Bagaimana cara mendaftar?')
   assert.equal(s.faqItems[4].question, 'Kapan e-sertifikat bisa diunduh?')
@@ -5042,7 +5042,7 @@ test('duplicateEvent menyalin hadiah/biaya (harga direset) tanpa pendaftar/pemen
   assert.equal(ev.status, 'DRAFT')
   assert.equal(store.state.prizes.filter((p) => p.eventId === newId).length, 8)
   const costs = store.state.costItems.filter((c) => c.eventId === newId)
-  assert.equal(costs.length, 9)
+  assert.equal(costs.length, 10)
   assert.ok(costs.every((c) => c.unitCost === 0 && c.status === 'RENCANA'))
   assert.equal(costs.filter((c) => c.prizeId).length, 4)
   assert.equal(store.state.registrations.filter((r) => r.eventId === newId).length, 0)
@@ -6759,7 +6759,7 @@ test('buku modal satuan: basis jumlah, Golden Ticket 40 vs 20 antar-event, laba 
   assert.equal(basisOf('Voucher Potongan'), 'RENCANA')
   assert.equal(basisOf('Golden Ticket'), 'RENCANA')
   assert.equal(basisOf('Giveaway 3 Piala Marmer'), 'RENCANA')
-  assert.equal(costNeedsOwnerCheck(live12.find((x) => x.name === 'Anti zonk 4 kaki') as never), true, 'meragukan ditandai, tidak dihapus')
+  assert.equal(costNeedsOwnerCheck(live12.find((x) => x.name === 'Anti zonk 4 kaki') as never), false, 'Anti Zonk 4 Kaki varian resmi sejak Owner menjelaskan 2026-12-14 23:08')
   assert.equal(costNeedsOwnerCheck(live12.find((x) => x.name === 'Harapan') as never), true)
   assert.equal(costNeedsOwnerCheck(live12.find((x) => x.name === 'Piala Best of the Best (4 Kaki)') as never), false)
   // Preset default membawa basis yang sama.
@@ -7017,7 +7017,7 @@ test('katalog hadiah: buku modal datar per jenis, bukan basis jumlah', () => {
   const katalogEventId = s.costItems[0].eventId
   const groups = katalogGroups(s.costItems.filter((c) => c.eventId === katalogEventId))
   assert.deepEqual(groups.map((g) => g.kind), ['PIALA', 'TIKET_VOUCHER', 'PIAGAM'])
-  assert.equal(groups[0].items.length, 6, 'varian piala katalog preset')
+  assert.equal(groups[0].items.length, 7, 'varian piala katalog preset termasuk Anti Zonk 4 Kaki')
   assert.ok(katalogPiala(s.costItems, katalogEventId).every((c) => katalogKindOf(c) === 'PIALA'))
   const html = renderOwner(Keuangan, '/owner/keuangan')
   assert.ok(!html.includes('Per pemenang'), 'kelompok basis jumlah tidak tampil lagi')
@@ -7072,6 +7072,34 @@ test('penetapan hadiah: slot bebas, kategori bebas, tukar piala, GT hadiah', () 
   assert.equal(after.cashPrizes, base.cashPrizes, 'tunai pemenang tukar tidak terhitung keluar')
   assert.equal(after.business.cashPrizeCommitment, base.business.cashPrizeCommitment - 75000, 'komitmen tunai turun sebesar tunai yang ditukar')
   assert.equal(after.business.cogsForecast, base.business.cogsForecast - 75000 + (piala1?.unitCost ?? 0), 'modal piala katalog menggantikan tunai')
+})
+
+test('link pembelian piala + field GT/Voucher hanya di hadiahnya', () => {
+  // Protes Owner 2026-12-14 23:08: field biji GT/Voucher muncul di
+  // semua Edit Hadiah; Anti zonk 4 kaki = Piala Anti Zonk 4 Kaki;
+  // link pembelian menampilkan foto pialanya di katalog.
+  const fs = require('fs') as typeof import('fs')
+  const hadiahSrc = fs.readFileSync('src/features/owner/Hadiah.tsx', 'utf8')
+  assert.ok(!hadiahSrc.includes('di event ini (biji)'), 'field biji GT/Voucher di semua hadiah sudah dihapus')
+  assert.ok(hadiahSrc.includes('Jumlah slot'), 'jumlah GT/Voucher satu pintu lewat Jumlah slot')
+  const s = demoState()
+  const az4 = s.costItems.find((c) => c.name === 'Piala Anti Zonk 4 Kaki')!
+  assert.ok(az4, 'preset katalog punya Piala Anti Zonk 4 Kaki')
+  assert.equal(az4.category, 'PIALA_ANTI_ZONK')
+  assert.equal(costNeedsOwnerCheck(az4), false, 'Anti Zonk 4 Kaki varian resmi, bukan perlu dicek')
+  assert.equal(costNeedsOwnerCheck({ category: 'PIALA_ANTI_ZONK', name: 'Anti zonk 4 kaki' } as never), false)
+  // Foto + tombol toko tampil di katalog bila link/foto ada.
+  const keuanganSrc = fs.readFileSync('src/features/owner/Keuangan.tsx', 'utf8')
+  assert.ok(keuanganSrc.includes('purchaseImageUrl'), 'katalog menampilkan foto produk dari link')
+  assert.ok(keuanganSrc.includes('Lihat di toko'), 'tombol Lihat di toko tampil')
+  assert.ok(keuanganSrc.includes('gasFetchPurchaseImage'), 'foto diambil otomatis dari link pembelian')
+  assert.ok(keuanganSrc.includes('Link foto produk (opsional, cadangan)'), 'link foto manual sebagai cadangan')
+  // gasMap membawa foto bolak-balik.
+  const row = costItemToGasRow({ ...az4, purchaseUrl: 'https://tokopedia.com/x', purchaseImageUrl: 'https://example.com/a.jpg' })
+  assert.equal(row.purchaseLink, 'https://tokopedia.com/x')
+  assert.equal(row.purchaseImageUrl, 'https://example.com/a.jpg')
+  const back = mapGasCostItemToLocal({ ...row, id: 'cost-az4', eventId: az4.eventId } as never)
+  assert.equal(back.purchaseImageUrl, 'https://example.com/a.jpg')
 })
 
 test('laporan: total laporan sama dengan buildFinance (satu definisi)', () => {
@@ -8099,7 +8127,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v79'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v80'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10719,7 +10747,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v79'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v80'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

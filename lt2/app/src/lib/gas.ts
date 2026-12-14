@@ -490,3 +490,16 @@ export const gasUploadQrisImage = async (
     { fileName, base64 },
     { withSession: true, timeoutMs: GAS_UPLOAD_TIMEOUT_MS },
   )
+
+/** Ambil foto produk (og:image) dari link pembelian lewat server GAS —
+ *  browser tidak bisa membaca halaman toko lain (CORS). Sebagian
+ *  marketplace memblokir bot; kegagalan dikembalikan sebagai
+ *  imageUrl kosong, bukan error yang merusak form. */
+export const gasFetchPurchaseImage = async (
+  purchaseUrl: string,
+): Promise<{ imageUrl: string; message: string }> =>
+  gas<{ imageUrl: string; message: string }>(
+    'fetchPurchaseImage',
+    { purchaseUrl },
+    { withSession: true, timeoutMs: GAS_UPLOAD_TIMEOUT_MS },
+  )

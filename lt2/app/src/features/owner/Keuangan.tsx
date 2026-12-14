@@ -11,6 +11,7 @@ import { enabledCategoriesOf, formatDate, formatGrams, prizeGiftLabel, prizeSlot
 import { automaticCostQty, costNeedsOwnerCheck, deriveCostQtyBasis, effectiveCostQty, effectiveCostRowTotal } from '../../lib/costBasis'
 import { KATALOG_KIND_META, katalogGroups } from '../../lib/katalogHadiah'
 import type { CostCategory, CostItem, CostQtyBasis, CostStatus, CostUnitBasis } from '../../types'
+import { gasFetchPurchaseImage, isGasEnabled } from '../../lib/gas'
 
 export const COST_CATEGORIES: { id: CostCategory; label: string }[] = [
   { id: 'PIALA', label: 'Piala' },
@@ -67,10 +68,11 @@ interface CostForm {
   gramsPerUnit: string
   status: CostStatus
   purchaseUrl: string
+  purchaseImageUrl: string
   notes: string
 }
 
-const emptyCostForm: CostForm = { name: '', category: 'PIALA', prizeId: '', qtyBasis: 'RENCANA', qtyManual: false, quantity: '1', unitCost: '0', unitBasis: 'PER_UNIT', gramsPerUnit: '', status: 'RENCANA', purchaseUrl: '', notes: '' }
+const emptyCostForm: CostForm = { name: '', category: 'PIALA', prizeId: '', qtyBasis: 'RENCANA', qtyManual: false, quantity: '1', unitCost: '0', unitBasis: 'PER_UNIT', gramsPerUnit: '', status: 'RENCANA', purchaseUrl: '', purchaseImageUrl: '', notes: '' }
 
 export function Keuangan() {
   const { state, saveCostItem, deleteCostItem } = useStore()
@@ -198,7 +200,7 @@ export function Keuangan() {
       unitBasis: item.unitBasis,
       gramsPerUnit: item.gramsPerUnit != null ? String(item.gramsPerUnit) : '',
       status: item.status,
-      purchaseUrl: item.purchaseUrl ?? '', notes: item.notes ?? '',
+      purchaseUrl: item.purchaseUrl ?? '', purchaseImageUrl: item.purchaseImageUrl ?? '', notes: item.notes ?? '',
     })
     setCostFormOpen(true)
   }
@@ -241,7 +243,7 @@ export function Keuangan() {
     // Basis jumlah internal diturunkan dari jenis + predikat pemakai;
     // Owner tidak lagi memilihnya (katalog hadiah datar).
     const derivedBasis = deriveCostQtyBasis(
-      { category: costForm.category, prizeId: costForm.prizeId ? Number(costForm.prizeId) : undefined, qtyBasis: undefined },
+      { category: costForm.category, prizeId: costForm.prizeId ? Number(costForm.prizeId) : undefined, qtyBasis: costEditing?.qtyBasis },
       formPrize,
     )
     const azMarker = derivedBasis === 'PER_PESERTA' && !costForm.qtyManual
@@ -262,7 +264,21 @@ export function Keuangan() {
       totalCost: azMarker ? formUnit : costFormTotal,
       status: costForm.status,
       purchaseUrl: costForm.purchaseUrl.trim() || undefined,
+      purchaseImageUrl: costForm.purchaseImageUrl.trim() || undefined,
       notes: costForm.notes.trim() || undefined,
+    }
+    const link = costForm.purchaseUrl.trim()
+    if (link && !/^https?:\/\//i.test(link)) { toast('Link pembelian harus diawali http:// atau https://', 'error'); return }
+    const fotoManual = costForm.purchaseImageUrl.trim()
+    if (fotoManual && !/^https?:\/\//i.test(fotoManual)) { toast('Link foto produk harus diawali http:// atau https://', 'error'); return }
+    // Foto produk: link foto manual menang; bila kosong dan ada link
+    // pembelian, server mengambil og:image halaman toko. Gagal ambil
+    // tidak menggagalkan simpan — katalog tetap menampilkan tombol toko.
+    if (!item.purchaseImageUrl && link && isGasEnabled()) {
+      try {
+        const fetched = await gasFetchPurchaseImage(link)
+        if (fetched.imageUrl) item.purchaseImageUrl = fetched.imageUrl
+      } catch { /* tombol Lihat di toko tetap tampil */ }
     }
     const res = await saveCostItem(item)
     setCostSaving(false)
@@ -347,6 +363,13 @@ export function Keuangan() {
                     return (
                       <div key={c.id} data-fokus={`biaya-${c.id}`} className="rounded-xl border border-[var(--line)] p-3">
                         <div className="flex flex-wrap items-start justify-between gap-2">
+                          {c.purchaseImageUrl && (
+                            <a href={c.purchaseUrl || c.purchaseImageUrl} target="_blank" rel="noreferrer" className="w-full basis-full" aria-label={`Foto ${c.name} di toko`}>
+                              <img src={c.purchaseImageUrl} alt={`Foto ${c.name}`} loading="lazy" referrerPolicy="no-referrer"
+                                className="h-32 w-full rounded-xl border border-[var(--line)] object-cover"
+                                onError={(e) => { (e.currentTarget.parentElement as HTMLElement).style.display = 'none' }} />
+                            </a>
+                          )}
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <p className="break-words text-sm font-bold text-slate-900">{c.name}</p>
@@ -380,8 +403,8 @@ export function Keuangan() {
                             )}
                             {c.notes && <p className="mt-0.5 break-words text-[11px] leading-relaxed text-slate-400">{c.notes}</p>}
                             {c.purchaseUrl && (
-                              <a href={c.purchaseUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-800">
-                                <ExternalLink size={11} /> Link pembelian
+                              <a href={c.purchaseUrl} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-700 ring-1 ring-brand-200 hover:bg-brand-100">
+                                <ExternalLink size={11} /> Lihat di toko
                               </a>
                             )}
                           </div>
@@ -629,7 +652,15 @@ export function Keuangan() {
               </p>
             </>
           )}
-          <Input label="Link pembelian (opsional)" type="url" value={costForm.purchaseUrl} onChange={(e) => setCostForm((f) => ({ ...f, purchaseUrl: e.target.value }))} placeholder="https://tokopedia.com/… atau https://shopee.co.id/…" />
+          <Input label="Link pembelian (opsional)" type="url" value={costForm.purchaseUrl} onChange={(e) => setCostForm((f) => ({ ...f, purchaseUrl: e.target.value }))} placeholder="https://tokopedia.com/… atau https://shopee.co.id/…"
+            hint="Tempel link produknya — foto pialanya diambil otomatis dari halaman toko dan tampil di katalog. Sebagian marketplace memblokir pengambilan foto; bila gagal, tombol Lihat di toko tetap tampil." />
+          <Input label="Link foto produk (opsional, cadangan)" type="url" value={costForm.purchaseImageUrl} onChange={(e) => setCostForm((f) => ({ ...f, purchaseImageUrl: e.target.value }))} placeholder="https://…/foto-piala.jpg"
+            hint="Isi hanya bila foto otomatis tidak muncul: salin alamat gambar produknya lalu tempel di sini." />
+          {costForm.purchaseImageUrl.trim() && (
+            <img src={costForm.purchaseImageUrl.trim()} alt="Pratinjau foto produk" referrerPolicy="no-referrer"
+              className="h-24 w-24 rounded-xl border border-[var(--line)] object-cover"
+              onError={(e) => { e.currentTarget.style.display = 'none' }} />
+          )}
           <label className="block">
             <span className="label">Catatan (opsional)</span>
             <textarea className="input min-h-[64px]" value={costForm.notes} onChange={(e) => setCostForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Contoh: toko langganan, ukuran piala, tenggat pesan" />

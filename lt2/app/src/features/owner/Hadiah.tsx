@@ -26,8 +26,6 @@ interface PrizeForm {
   createCostItem: boolean
   /** Id baris katalog piala yang dipilih untuk predikat ini ('' = tanpa piala katalog). */
   katalogPialaId: string
-  goldenTicketQty: string
-  voucherQty: string
   /** Slot bebas: '' = otomatis per kategori yang dipakai. */
   slotCount: string
   categories: Category[]
@@ -37,7 +35,7 @@ interface PrizeForm {
 const emptyForm = (sortOrder: number): PrizeForm => ({
   title: '', cashAmount: 0, prizeType: 'PIALA', trophyText: '', typeDetail: '', goldGrams: '',
   certificate: 'E_PIAGAM', categoryScope: 'ALL', awardGroup: 'MAIN_CATEGORY', sortOrder,
-  createCostItem: true, katalogPialaId: '', goldenTicketQty: '', voucherQty: '', slotCount: '', categories: [], swapTrophy: false,
+  createCostItem: true, katalogPialaId: '', slotCount: '', categories: [], swapTrophy: false,
 })
 
 export function Hadiah() {
@@ -90,8 +88,6 @@ export function Hadiah() {
     setForm({
       ...emptyForm(prizes.length + 1),
       categories: activeCategories,
-      goldenTicketQty: String(katalogItem('GOLDEN_TICKET')?.quantity ?? ''),
-      voucherQty: String(katalogItem('VOUCHER')?.quantity ?? ''),
     })
     setFormOpen(true)
   }
@@ -111,8 +107,6 @@ export function Hadiah() {
       sortOrder: p.sortOrder,
       createCostItem: false,
       katalogPialaId: String(linkedCostsOf(p.id).find((c) => c.category === 'PIALA' || c.category === 'PIALA_ANTI_ZONK')?.id ?? ''),
-      goldenTicketQty: String(katalogItem('GOLDEN_TICKET')?.quantity ?? ''),
-      voucherQty: String(katalogItem('VOUCHER')?.quantity ?? ''),
       slotCount: p.slotCount ? String(p.slotCount) : '',
       categories: prizeCategories(p, activeCategories),
       swapTrophy: !!p.swapTrophyText?.trim(),
@@ -166,10 +160,14 @@ export function Hadiah() {
       }
       await linkPrizeCost(String(prizeId), form.katalogPialaId)
     }
-    for (const [cat, qtyText] of [['GOLDEN_TICKET', form.goldenTicketQty], ['VOUCHER', form.voucherQty]] as const) {
-      const item = katalogItem(cat)
-      const qty = Math.max(0, Math.floor(Number(qtyText) || 0))
-      if (item && qtyText.trim() !== '' && qty !== item.quantity) {
+    // Satu-satunya pengaturan jumlah GT/Voucher = Jumlah slot hadiah
+    // ini (protes Owner 2026-12-14: field biji GT/Voucher muncul di
+    // semua hadiah). Jumlah katalog mengikuti slot supaya keuangan
+    // menghitung biji yang sama.
+    if (form.prizeType === 'GOLDEN_TICKET' || form.prizeType === 'VOUCHER') {
+      const item = katalogItem(form.prizeType)
+      const qty = prizeSlotCount(prize, activeCategories)
+      if (item && qty !== item.quantity) {
         await saveCostItem({ ...item, quantity: qty, qtyManual: true, totalCost: qty * item.unitCost })
       }
     }
@@ -512,20 +510,6 @@ export function Hadiah() {
               <option value="OPEN">Open</option>
             </Select>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Golden Ticket di event ini (biji)"
-              type="number" min={0} value={form.goldenTicketQty}
-              onChange={(e) => setForm((f) => ({ ...f, goldenTicketQty: e.target.value }))}
-              hint={katalogItem('GOLDEN_TICKET') ? `Modal ${rupiah(katalogItem('GOLDEN_TICKET')!.unitCost)}/biji dari katalog.` : 'Belum ada Golden Ticket di katalog.'}
-            />
-            <Input
-              label="Voucher di event ini (biji)"
-              type="number" min={0} value={form.voucherQty}
-              onChange={(e) => setForm((f) => ({ ...f, voucherQty: e.target.value }))}
-              hint={katalogItem('VOUCHER') ? `Modal ${rupiah(katalogItem('VOUCHER')!.unitCost)}/biji dari katalog.` : 'Belum ada voucher di katalog.'}
-            />
-          </div>
           <div className="rounded-xl border border-[var(--line)] bg-slate-50 px-3 py-2.5">
             <p className="text-xs font-bold text-slate-800">Slot & kategori hadiah ini — bebas kamu atur</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -540,7 +524,9 @@ export function Hadiah() {
             <div className="mt-2">
               <Input label="Jumlah slot (kosong = otomatis per kategori)" type="number" min={0} value={form.slotCount}
                 onChange={(e) => setForm((f) => ({ ...f, slotCount: e.target.value }))}
-                hint="Mis. Golden Ticket 40, atau Best of the Best hanya 1 slot." />
+                hint={form.prizeType === 'GOLDEN_TICKET' || form.prizeType === 'VOUCHER'
+                  ? `Jumlah ${form.prizeType === 'GOLDEN_TICKET' ? 'Golden Ticket' : 'Voucher'} event ini = jumlah slot ini${katalogItem(form.prizeType) ? ` · modal ${rupiah(katalogItem(form.prizeType)!.unitCost)}/biji dari katalog` : ''}.`
+                  : 'Mis. Golden Ticket 40, atau Best of the Best hanya 1 slot.'} />
             </div>
             <label className="mt-2 flex cursor-pointer items-start gap-2.5">
               <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#7c1d3e]" checked={form.swapTrophy}

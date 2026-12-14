@@ -74,9 +74,11 @@ export const deriveCostQtyBasis = (
  *  (Harapan/Favorite) / piala yang tidak ada paketnya (Anti Zonk 4 Kaki).
  *  Ditampilkan dengan tanda "perlu dicek Owner". */
 export const costNeedsOwnerCheck = (c: Pick<CostItem, 'category' | 'name'>): boolean => {
-  if (c.category === 'LAINNYA') return true
   const name = c.name.toLowerCase()
-  if (/anti\s*zonk\s*4\s*kaki/.test(name)) return true
+  // "Piala Anti Zonk 4 Kaki" varian resmi katalog (Owner 2026-12-14
+  // 23:08) — walau baris lama masih berkategori Lainnya sebelum migrasi.
+  if (/anti\s*zonk\s*4\s*kaki/.test(name)) return false
+  if (c.category === 'LAINNYA') return true
   if (/^(juara\s+)?(harapan|favorite|favourite)$/.test(name.trim())) return true
   return false
 }

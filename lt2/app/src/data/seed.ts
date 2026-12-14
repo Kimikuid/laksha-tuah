@@ -207,7 +207,7 @@ export const makePrizes = (eventId: number): Prize[] => [
  * Live TIDAK punya 'Piala Juara Harapan', 'Piala Juara Favorite', maupun
  * 'Biaya operasional event'. Piala hadiah utama qty = slotCount (jumlah
  * kategori aktif pemanggil: preset/seed 3 = Baby+Kids+Open);
- * Piala Anti Zonk ada 2 baris (1 Kaki + 2 Kaki). Harga diisi Owner saat belanja nyata.
+ * Piala Anti Zonk ada 3 baris (1 Kaki + 2 Kaki + 4 Kaki). Harga diisi Owner saat belanja nyata.
  */
 export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): CostItem[] => {
   const prizeId = (title: string) => prizes.find((p) => p.title === title)?.id
@@ -222,6 +222,7 @@ export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): 
     row(3, 'Piala 1 Kaki', 'PIALA', slotCount, 'Best Popular', 'Best Popular per kategori aktif (like + komentar terbanyak).', 'PER_PEMENANG'),
     row(4, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 1 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.', 'PER_PESERTA'),
     row(5, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 2 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.', 'PER_PESERTA'),
+    row(10, 'Piala Anti Zonk 4 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Varian piala Anti Zonk 4 kaki — dipakai bila Owner menetapkannya di hadiah/paket event ini.', 'RENCANA'),
     row(6, 'E-Piagam / Sertifikat', 'SERTIFIKAT', 1, undefined, 'Biaya desain/cetak sertifikat — sesuaikan jumlah dengan kebutuhan event.', 'RENCANA'),
     row(7, 'Piala Marmer', 'PIALA', 3, 'Giveaway 3 Piala Marmer', 'Tepat 3 Piala Marmer untuk 3 Lucky Winners (SOP).', 'RENCANA'),
     row(8, 'Voucher Potongan', 'VOUCHER', 20, undefined, 'Nilai potongan per klaim untuk catatan Owner (maksimal 20 klaim). Tidak dihitung sebagai biaya di untung/rugi — pemasukan bersih sudah terpotong diskon kupon.', 'RENCANA'),
