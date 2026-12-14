@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Award, Banknote, Coins, Gem, Gift, Link2, Medal, Pencil, Plus, Trash2, Trophy, Unlink } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
-import { PRIZE_TYPES, categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, formatGrams, prizeCashBreakdown, prizeGiftLabel, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { PRIZE_TYPES, categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, formatGrams, prizeCashBreakdown, prizeGiftLabel, prizeSlotCount, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import type { CostItem, Prize, PrizeType } from '../../types'
 
 const TROPHY_CHIPS = ['Piala 1 Kaki', 'Piala 2 Kaki', 'Piala 4 Kaki', 'Piala Marmer']
@@ -250,6 +250,15 @@ export function Hadiah() {
               const gift = [trophy, giftLabel].filter((x, i, arr) => !!x && arr.indexOf(x) === i).join(' · ')
               const linked = linkedCostsOf(p.id)
               const modalBarang = linked.reduce((s, c) => s + linkedCostTotal(c), 0)
+              // Uang tunai cashAmount adalah PER SLOT pemenang (hadiah ALL
+              // = satu slot per kategori aktif; giveaway dihitung sekali,
+              // sama seperti finance). Modal barang tertaut adalah total
+              // event (qty baris biaya sudah mencakup semua slot), jadi
+              // total modal WAJIB memakai tunai × slot — bukan tunai
+              // 1 slot + barang 3 slot (Rp 200rb + Rp 450rb = Rp 650rb
+              // yang menyesatkan; yang benar Rp 600rb + Rp 450rb).
+              const slots = p.awardGroup === 'GIVEAWAY_LUCKY' ? 1 : prizeSlotCount(p, activeCategories)
+              const totalTunai = p.cashAmount * slots
               const hasPhysicalGift = !!gift || p.prizeType !== 'UANG_TUNAI'
               return (
                 <div key={p.id} className="rounded-2xl border border-[var(--line)] bg-white p-3 sm:p-4">
@@ -289,18 +298,18 @@ export function Hadiah() {
                               <p className="mt-1 text-[11px] leading-relaxed text-amber-700">Sudah tertaut, tetapi harga modalnya belum diisi (masih Rp 0) — isi di Owner → Keuangan → tab Biaya agar laba nyata.</p>
                             )}
                             <div className="mt-1.5 space-y-0.5 border-t border-slate-200 pt-1.5 text-[11px] leading-relaxed text-slate-500">
-                              <p className="flex justify-between gap-2"><span>Modal barang tertaut</span><strong className="text-slate-800">{rupiah(modalBarang)}</strong></p>
+                              <p className="flex justify-between gap-2"><span>Modal barang tertaut (total event)</span><strong className="text-slate-800">{rupiah(modalBarang)}</strong></p>
                               <p className="flex justify-between gap-2">
-                                <span>Uang tunai hadiah{p.usageCount > 0 ? ' (pemenang sudah ditetapkan — terhitung biaya)' : ' (jadi biaya bila pemenang ditetapkan)'}</span>
-                                <strong className="text-slate-800">{rupiah(p.cashAmount)}</strong>
+                                <span>Uang tunai hadiah{slots > 1 ? ` (${rupiah(p.cashAmount)} per kategori × ${slots} slot)` : ' (1 slot)'}{p.usageCount > 0 ? ' — pemenang sudah ditetapkan, terhitung biaya' : ' — jadi biaya bila pemenang ditetapkan'}</span>
+                                <strong className="text-slate-800">{rupiah(totalTunai)}</strong>
                               </p>
-                              <p className="flex justify-between gap-2"><span>Total modal hadiah ini</span><strong className="text-brand-700">{rupiah(modalBarang + p.cashAmount)}</strong></p>
+                              <p className="flex justify-between gap-2"><span>Total modal hadiah ini (total event)</span><strong className="text-brand-700">{rupiah(modalBarang + totalTunai)}</strong></p>
                             </div>
                           </>
                         ) : hasPhysicalGift ? (
                           <p className="text-[11px] leading-relaxed text-amber-700">
                             Belum ada biaya tertaut untuk {gift || 'hadiah fisik ini'}. Modal barang hadiah ini: <strong>{rupiah(0)}</strong>
-                            {p.cashAmount > 0 && <> · uang tunai {rupiah(p.cashAmount)} menjadi biaya bila pemenang ditetapkan</>}.
+                            {p.cashAmount > 0 && <> · uang tunai {rupiah(p.cashAmount)} per slot{slots > 1 ? ` × ${slots} slot = ${rupiah(totalTunai)}` : ''} menjadi biaya bila pemenang ditetapkan</>}.
                             Tautkan item biayanya dari Owner → Keuangan → tab Biaya.
                           </p>
                         ) : (

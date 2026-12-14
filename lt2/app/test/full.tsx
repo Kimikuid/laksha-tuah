@@ -6551,6 +6551,17 @@ test('hadiah: total tunai dihitung per slot dari daftar (Rp 850.000), bukan hard
   assert.equal(total, 850000)
 })
 
+test('hadiah: total modal = tunai per slot × slot aktif + modal barang total event', () => {
+  // Regresi audit 2026-12-14: Best of the Best tunai Rp 200rb/slot dan
+  // modal piala 3 slot Rp 450rb dulu dijumlah jadi Rp 650rb (campur
+  // 1 slot + 3 slot). Total modal harus total event: tunai × slot.
+  const html = renderOwner(Hadiah, '/owner/hadiah')
+  assert.ok(html.includes('Rp 200.000 per kategori × 2 slot'), 'rincian tunai harus menyebut per kategori × slot')
+  assert.ok(html.includes('Total modal hadiah ini (total event)'), 'label total harus total event')
+  assert.equal(html.includes('>Total modal hadiah ini<'), false, 'label lama tanpa cakupan tidak boleh tampil')
+  assert.ok(html.includes('Modal barang tertaut (total event)'), 'modal barang harus dilabeli total event')
+})
+
 test('hadiah ↔ biaya: hapus hadiah melepas kaitan baris biaya (tidak menghapus baris)', () => {
   reset2()
   const prize = store.state.prizes.find((p) => p.eventId === 3 && p.title === 'Best of the Best')!
@@ -7890,7 +7901,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v74'), 'CACHE sw.js belum naik ke v74')
+  assert.ok(sw.includes('laksha-tuah-v75'), 'CACHE sw.js belum naik ke v75')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10510,7 +10521,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v74'), 'CACHE sw.js belum naik ke v74')
+  assert.ok(sw.includes('laksha-tuah-v75'), 'CACHE sw.js belum naik ke v75')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
