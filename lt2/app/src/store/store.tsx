@@ -29,7 +29,7 @@ import { adjustLinkedCostQuantities } from '../lib/finance'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, enabledCategoriesOf, eventCouponClaimError,
   formatWinnerAddress, isApprovedStatus, isTestEventTitle, migrateRegistrationStatus,
-  normalizeHandle, normalizeWa, parseStatusQuery, resolveWinnerPhoto, staleLockedCouponIds, uid,
+  formatWaDisplay, normalizeHandle, normalizeWa, parseStatusQuery, registrationStatusLabel, resolveWinnerPhoto, staleLockedCouponIds, uid,
   parseEnabledCategories, registrationAgeError, validateBirthDate, validateTestimonial, validateWaNumber, validateWinnerAddress, type WinnerAddressInput as UtilsWinnerAddressInput,
 } from '../lib/utils'
 
@@ -451,12 +451,12 @@ interface StoreValue {
   deleteStaffUser: (id: string) => ActionResult | Promise<ActionResult>
   /** Daftar sesi aktif (OWNER-only, OC-2) — mode GAS dari server (tanpa
    *  token); mode lokal dari state.sessions. */
-  listSessions: () => Promise<{ id: string; userId: string; email: string; name: string; role: string; expiresAt: string; expired: boolean; createdAt: string }[]>
+  listSessions: () => Promise<{ id: string; userId: string; email: string; name: string; role: string; expiresAt: string; expired: boolean; createdAt: string; isCurrent?: boolean }[]>
   /** Cabut satu sesi (OWNER-only, OC-2) — mode GAS via aksi revokeSession;
    *  mode lokal menghapus dari state.sessions. */
   revokeSession: (sessionId: string) => Promise<ActionResult>
   loginStaff: (email: string, password: string) => ActionResult
-  changeOwnPassword: (userId: string, oldPassword: string, newPassword: string) => ActionResult
+  changeOwnPassword: (userId: string, oldPassword: string, newPassword: string) => RecoveryResult
   setPassword: (userId: string, newPassword: string) => ActionResult
   /** Terbitkan kode pemulihan (Owner saja). KODE PLAINTEXT DIKEMBALIKAN SEKALI — simpan hanya hash-nya. */
   issueRecoveryCode: (userId: string) => { ok: boolean; code?: string; message: string }
@@ -505,7 +505,7 @@ interface StoreValue {
   /** Terbitkan kode pemulihan lewat GAS (createRecoveryCode — Owner saja, tampil sekali). */
   gasCreateRecoveryCode: () => Promise<{ ok: boolean; code?: string; message: string }>
   /** Ganti kata sandi sendiri lewat GAS (changePassword — butuh sesi). */
-  gasChangePassword: (oldPassword: string, newPassword: string) => Promise<ActionResult>
+  gasChangePassword: (oldPassword: string, newPassword: string) => Promise<RecoveryResult>
   /** Reset kata sandi dengan kode pemulihan lewat GAS (sekali pakai). */
   gasResetPasswordWithCode: (email: string, code: string, newPassword: string) => Promise<ActionResult>
   /** Buat akun staf baru lewat GAS (createStaffUser — Owner saja, butuh sesi). */
@@ -678,10 +678,15 @@ const cacheFirstEligible = (state: AppState): boolean => {
     (state.sessions ?? []).some((ses) => ses.userId === marker.userId)
 }
 
-const audit = (s: AppState, action: string, detail: string): AuditEntry[] => [
-  ...s.auditLog,
-  { id: uid('log'), at: new Date().toISOString(), actor: s.currentUser?.name ?? 'Sistem', action, detail },
-].slice(-200)
+const audit = (s: AppState, action: string, detail: string): AuditEntry[] => {
+  const actor = s.currentUser?.name ?? 'Sistem'
+  const last = s.auditLog[s.auditLog.length - 1]
+  // Dedupe: kejadian sama persis berurutan dalam 5 detik (klik ganda /
+  // mirror ganda) dicatat sekali saja.
+  if (last && last.action === action && last.detail === detail && last.actor === actor
+    && Date.now() - new Date(last.at).getTime() < 5000) return s.auditLog
+  return [...s.auditLog, { id: uid('log'), at: new Date().toISOString(), actor, action, detail }].slice(-200)
+}
 
 /** Notifikasi peserta (bentuk live ParticipantNotification: wajib eventId,
  *  kind, title). eventId diambil dari pendaftarannya; kind/title default
@@ -1034,7 +1039,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /** Simpan pendaftaran ke state lokal + kunci kupon legacy (dipakai
    *  addRegistration sinkron dan cabang lokal submitRegistrationAsync /
    *  submitManualRegistrationAsync). */
-  const insertRegistrationLocal = (registration: Registration): boolean => {
+  const insertRegistrationLocal = (rawRegistration: Registration): boolean => {
+    const registration: Registration = {
+      ...rawRegistration,
+      whatsappNumber: formatWaDisplay(rawRegistration.whatsappNumber),
+      paymentMethodLabel: rawRegistration.paymentMethodLabel
+        ?? (rawRegistration.paymentMethod ? undefined : 'Tidak tercatat'),
+    }
     const coupon = state.coupons.find((c) => c.id === registration.couponId)
     if (registration.couponId && (!coupon || coupon.status !== 'ACTIVE')) return false
     setState((s) => {
@@ -1118,7 +1129,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...r, status, isPostedToIg: status === 'PUBLISHED' ? true : r.isPostedToIg,
         } : r),
         notifications: pushNotification(s, id, `Status pendaftaran ${target.childFullName} berubah menjadi ${SOP_STATUS_LABELS[status] ?? status}.`, status === 'PUBLISHED' ? 'POSTED' : status === 'JUDGED' ? 'JUDGED' : status === 'REJECTED' ? 'REJECTED' : 'APPROVED', 'Status pendaftaran'),
-        auditLog: audit(s, 'Status peserta diubah', `${target.childFullName} · ${target.status} → ${status}`),
+        auditLog: audit(s, 'Status peserta diubah', `${target.childFullName} · ${registrationStatusLabel(target.status)} → ${registrationStatusLabel(status)}`),
       }
     })
   }
@@ -1153,7 +1164,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           status: r.status === 'PUBLISHED' ? 'REGISTERED' : r.status,
         } : r),
         notifications: pushNotification(s, id, `Posting foto ${target.childFullName} dibatalkan — pendaftaran kembali Terdaftar.`, 'APPROVED', 'Posting dibatalkan'),
-        auditLog: audit(s, 'Posting dibatalkan', `${target.childFullName} · PUBLISHED → REGISTERED`),
+        auditLog: audit(s, 'Posting dibatalkan', `${target.childFullName} · Sudah Diposting → Terdaftar`),
       }
     })
   }
@@ -1973,7 +1984,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (event.enabledCategories !== undefined && event.enabledCategories.length === 0) {
         return { ok: false, message: 'Minimal satu kategori harus aktif.' }
       }
-      const normalized = { ...event, enabledCategories: enabled }
+      const normalized = { ...event, enabledCategories: enabled, waNumber: event.waNumber?.trim() ? formatWaDisplay(event.waNumber) : event.waNumber }
       const previous = state.events.find((e) => e.id === event.id)
       const oldSlots = previous ? enabledCategoriesOf(previous).length : enabled.length
       const adjustedCosts = adjustLinkedCostQuantities(
@@ -2270,7 +2281,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // BUG-4/5: samakan id foto dengan id server supaya setWinner
         // berikutnya tidak ditolak server ("Foto kemenangan harus milik
         // peserta ini").
-        registrations: [...s.registrations, applyServerPhotoIds(registration, mirror.serverPhotoIds)],
+        registrations: [...s.registrations, { ...applyServerPhotoIds(registration, mirror.serverPhotoIds), whatsappNumber: formatWaDisplay(registration.whatsappNumber) }],
       }))
       return { ok: true, message: 'Pendaftaran berhasil.' }
     },
@@ -2301,7 +2312,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setState((s) => ({
         ...s,
         // BUG-4/5: samakan id foto dengan id server (lihat submitRegistrationAsync).
-        registrations: [...s.registrations, { ...applyServerPhotoIds(registration, mirror.serverPhotoIds), intakeSource: 'ADMIN_MANUAL' }],
+        registrations: [...s.registrations, { ...applyServerPhotoIds(registration, mirror.serverPhotoIds), whatsappNumber: formatWaDisplay(registration.whatsappNumber), intakeSource: 'ADMIN_MANUAL' }],
       }))
       return { ok: true, message: 'Pendaftaran manual disimpan.' }
     },
@@ -4801,12 +4812,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (isNew) {
           // Buat akun HANYA via GAS (gasCreateStaffUser): server memegang
           // hash; akun dicerminkan lokal dengan passwordHash null.
-          if (!input.password || input.password.length < 8) {
-            return { ok: false, message: 'Akun baru di mode GAS wajib punya kata sandi (minimal 8 karakter).' }
+          if (input.password && input.password.length < 8) {
+            return { ok: false, message: 'Kata sandi minimal 8 karakter.' }
           }
           try {
-            const res = await createStaffUserOnGas(input.name.trim(), email, input.password, input.role)
-            return { ok: true, message: res.message ?? 'Akun staf dibuat.' }
+            const res = await createStaffUserOnGas(input.name.trim(), email, input.password ?? '', input.role) as { userId: string; message: string; recoveryCode?: string }
+            return { ok: true, message: res.message ?? 'Akun staf dibuat.', recoveryCode: res.recoveryCode }
           } catch (e) {
             return { ok: false, message: e instanceof Error ? e.message : 'Gagal membuat akun staf.' }
           }
@@ -4822,7 +4833,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           email,
           role: input.role,
         }
-        const mirror: AppUser = { id: updated.id, name: updated.name, email: updated.email, role: updated.role, isActive: updated.active, hasPassword: updated.passwordHash != null }
+        const mirror: AppUser = { id: updated.id, name: updated.name, email: updated.email, role: updated.role, isActive: updated.active, hasPassword: state.users.find((u) => u.id === updated.id)?.hasPassword ?? updated.passwordHash != null }
         try {
           await gas('updateStaffUser', { userId: input.id, name: updated.name, email: updated.email, role: updated.role }, { withSession: true })
         } catch (e) {
@@ -4839,7 +4850,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (input.password) {
           if (input.password.length < 8) return { ok: false, message: 'Kata sandi minimal 8 karakter.' }
           try {
-            await setStaffPasswordOnGas(input.id!, input.password)
+            const res = await setStaffPasswordOnGas(input.id!, input.password) as { message: string; recoveryCode?: string }
+            setState((s) => ({ ...s, users: s.users.map((u) => (u.id === updated.id ? { ...u, hasPassword: true } : u)) }))
+            return { ok: true, message: 'Akun diperbarui.', recoveryCode: res.recoveryCode }
           } catch (e) {
             return { ok: false, message: e instanceof Error ? e.message : 'Akun diperbarui, tetapi kata sandi gagal diatur di server.' }
           }
@@ -4896,6 +4909,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setUserActive: async (id, isActive) => {
       const target = (state.staffUsers ?? []).find((u) => u.id === id)
       if (!target) return { ok: false, message: 'Akun tidak ditemukan.' }
+      if (!isActive && target.isPrimaryOwner && state.currentUser?.id !== target.id) {
+        return { ok: false, message: 'Owner utama tidak bisa dinonaktifkan oleh Owner cadangan.' }
+      }
       if (!isActive && target.role === 'OWNER'
         && (state.staffUsers ?? []).filter((u) => u.role === 'OWNER' && u.active).length <= 1) {
         return { ok: false, message: 'Tidak bisa menonaktifkan Owner terakhir yang aktif.' }
@@ -4970,12 +4986,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       // Sesi lokal tidak punya masa kedaluwarsa (tidak dilacak) — selalu
       // dilaporkan belum kedaluwarsa.
+      const mine = (state.sessions ?? []).filter((s) => s.userId === state.currentUser?.id)
+      const currentId = mine[mine.length - 1]?.id
       return (state.sessions ?? []).map((s) => {
         const user = state.users.find((u) => u.id === s.userId)
         return {
           id: s.id, userId: s.userId, email: user?.email ?? '', name: user?.name ?? '',
           role: user?.role ?? '', expiresAt: '', expired: false,
-          createdAt: s.createdAt,
+          createdAt: s.createdAt, isCurrent: s.id === currentId,
         }
       })
     },
@@ -5014,16 +5032,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     changeOwnPassword: (userId, oldPassword, newPassword) => {
       const user = (state.staffUsers ?? []).find((u) => u.id === userId)
       if (!user) return { ok: false, message: 'Akun tidak ditemukan.' }
-      if (!user.passwordHash || !verifyPassword(oldPassword, user.passwordHash)) {
-        return { ok: false, message: 'Kata sandi lama salah.' }
+      // Akun tanpa kata sandi (masuk lewat Google): atur kata sandi
+      // pertama tanpa meminta kata sandi saat ini.
+      if (user.passwordHash && !verifyPassword(oldPassword, user.passwordHash)) {
+        return { ok: false, message: 'Kata sandi saat ini salah.' }
       }
       if (newPassword.length < 8) return { ok: false, message: 'Kata sandi baru minimal 8 karakter.' }
+      // Owner: kode pemulihan baru sekalian (kode lama gugur), sama
+      // seperti jalur server — teks di Akun menjanjikan ini.
+      const code = user.role === 'OWNER' ? randomRecoveryCode() : undefined
+      const salt = code ? randomSalt() : ''
       setState((s) => ({
         ...s,
-        staffUsers: (s.staffUsers ?? []).map((u) => (u.id === userId ? { ...u, passwordHash: hashPassword(newPassword) } : u)),
+        staffUsers: (s.staffUsers ?? []).map((u) => (u.id === userId ? {
+          ...u, passwordHash: hashPassword(newPassword),
+          ...(code ? { recoveryCodeHash: hashRecoveryCode(code, salt), recoverySalt: salt, recoveryAttempts: 0, recoveryLockedUntil: null } : {}),
+        } : u)),
+        users: s.users.map((u) => (u.id === userId ? { ...u, hasPassword: true } : u)),
         auditLog: audit(s, 'Kata sandi diubah', user.name),
       }))
-      return { ok: true, message: 'Kata sandi berhasil diubah.' }
+      return { ok: true, message: 'Kata sandi berhasil diubah.', recoveryCode: code } as RecoveryResult
     },
 
     setPassword: (userId, newPassword) => {
@@ -5586,8 +5614,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     gasChangePassword: async (oldPassword, newPassword) => {
       try {
-        await gas('changePassword', { currentPassword: oldPassword, newPassword }, { withSession: true })
-        return { ok: true, message: 'Kata sandi berhasil diubah.' }
+        const res = await gas<{ message: string; recoveryCode?: string }>('changePassword', { currentPassword: oldPassword, newPassword }, { withSession: true })
+        return { ok: true, message: res.message ?? 'Kata sandi berhasil diubah.', recoveryCode: res.recoveryCode }
       } catch (e) {
         return { ok: false, message: e instanceof Error ? e.message : 'Gagal mengubah kata sandi.' }
       }

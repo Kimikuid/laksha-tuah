@@ -4,7 +4,7 @@
  * Owner mengunggah font sendiri (TTF/OTF/WOFF/WOFF2, maks 2 MB) → server
  * (GAS action uploadFont) menyimpannya ke repo GitHub
  * `public/fonts/` → Pages deploy (~2 menit) → font tersedia di SEMUA
- * perangkat dan bisa dipilih per text layer di Template Designer.
+ * perangkat dan bisa dipilih per text layer di Pembuat Template.
  *
  * Segera-pakai: setelah upload berhasil, font langsung dimuat dari byte
  * yang di-upload (FontFace dari blob) di perangkat ini; perangkat lain
@@ -15,7 +15,7 @@
  * diterima (ditandai "Variabel"); browser memakai rentang bobotnya.
  * Hapus font DITOLAK bila ada template yang masih memakai family itu.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Type, Upload, Trash2, RefreshCw, CheckCircle2, Clock3, Info } from 'lucide-react'
 import { useStore } from '../../store/store'
@@ -23,7 +23,10 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, SectionTitle, Se
 import { gasDeleteFont, gasUploadFont, isGasEnabled } from '../../lib/gas'
 import {
   BUILTIN_FONT_FILES,
+  countFontFamilies,
   detectVariableFont,
+  groupFontsByFamily,
+  isTestFont,
   fontFamilyError,
   fontUsageByFamily,
   formatFontBytes,
@@ -58,6 +61,7 @@ export const Font = () => {
   const [uploading, setUploading] = useState(false)
   const [toDelete, setToDelete] = useState<FontEntry | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
 
   const usage = useMemo(
     () => fontUsageByFamily(state.events.flatMap((e) => e.templates), Object.fromEntries(state.events.flatMap((e) => e.templates).map((t) => [t.templateType, t.templateType]))),
@@ -161,7 +165,7 @@ export const Font = () => {
       />
       <p className="text-xs font-medium text-slate-500">
         Font yang sudah terunggah dipilih per layer/unit teks di{' '}
-        <Link to="/owner/template" className="font-bold text-brand-700 underline">Template Designer</Link>.
+        <Link to="/owner/template" className="font-bold text-brand-700 underline">Pembuat Template</Link>.
       </p>
 
       {!isGasEnabled() && (
@@ -174,16 +178,18 @@ export const Font = () => {
         <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-800"><Upload size={16} /> Unggah font baru</h3>
         <p className="mb-3 text-xs leading-relaxed text-slate-500">
           Format TTF / OTF / WOFF / WOFF2, maks 2 MB per file. Hanya font gratis atau milik sendiri — repositori GitHub-nya publik.
-          Setelah upload, font langsung bisa dipakai di perangkat ini; perangkat lain menunggu deploy Pages selesai (~2 menit).
+          Setelah unggah, font langsung bisa dipakai di perangkat ini; perangkat lain menunggu deploy Pages selesai (~2 menit).
         </p>
         <div className="grid gap-3 sm:grid-cols-[1fr_1fr_120px]">
-          <Input
-            label="File font"
-            type="file"
-            accept=".ttf,.otf,.woff,.woff2"
-            onChange={(e) => onPickFile(e.target.files?.[0] ?? null)}
-            hint={file ? `${file.name} · ${formatFontBytes(file.size)}` : 'Pilih file font dari perangkat.'}
-          />
+          <div>
+            <p className="label">File font</p>
+            <input ref={fileRef} type="file" accept=".ttf,.otf,.woff,.woff2" className="hidden" aria-label="Pilih file font"
+              onChange={(e) => { onPickFile(e.target.files?.[0] ?? null); e.target.value = '' }} />
+            <Button type="button" variant="ghost" className="w-full justify-start" onClick={() => fileRef.current?.click()}>
+              <Upload size={15} /> {file ? 'Ganti file font' : 'Pilih file font'}
+            </Button>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{file ? `${file.name} · ${formatFontBytes(file.size)}` : 'Pilih file font dari perangkat.'}</p>
+          </div>
           <Input
             label="Nama family"
             value={family}
@@ -204,25 +210,28 @@ export const Font = () => {
       </Card>
 
       <Card>
-        <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800"><Type size={16} /> Daftar font ({fonts.length})</h3>
+        <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800"><Type size={16} /> Daftar font ({countFontFamilies(fonts)} family · {fonts.length} file)</h3>
         {loading ? (
           <p className="text-sm text-slate-500">Memuat daftar font…</p>
         ) : fonts.length === 0 ? (
           <EmptyState title="Belum ada font" description="Font bawaan tidak termuat. Periksa koneksi lalu tekan Periksa status." />
         ) : (
           <ul className="divide-y divide-slate-100">
-            {fonts.map((font) => {
+            {groupFontsByFamily(fonts).map(({ family: groupFamily, entries }) => {
+              const font = entries[0]
               const blocked = deleteBlocked(font)
               const isBuiltin = font.source === 'builtin'
+              const testFont = entries.some(isTestFont)
               return (
-                <li key={font.family} className="flex flex-wrap items-center gap-3 py-3">
+                <li key={groupFamily} className="flex flex-wrap items-center gap-3 py-3">
                   <div className="min-w-0 flex-1 basis-52">
                     <p className="truncate text-sm font-semibold text-slate-800" style={{ fontFamily: `'${font.family}', sans-serif` }}>
-                      {font.family}
+                      {groupFamily}
                       {font.variable && <Badge tone="purple">Variabel</Badge>}
+                      {testFont && <Badge tone="amber">font uji</Badge>}
                     </p>
                     <p className="mt-0.5 truncate text-xs text-slate-500">
-                      {font.file} · {font.format.toUpperCase()} · bobot {font.weight} · {formatFontBytes(font.sizeBytes ?? 0)}
+                      {entries.map((e) => `${e.file} · bobot ${e.weight}`).join(' · ')} · {font.format.toUpperCase()} · {formatFontBytes(entries.reduce((sum, e) => sum + (e.sizeBytes ?? 0), 0))}
                       {font.uploadedAt ? ` · diunggah ${new Date(font.uploadedAt).toLocaleDateString('id-ID')}` : ''}
                       {blocked.length > 0 && ` · dipakai ${blocked.length} template`}
                     </p>
@@ -241,7 +250,7 @@ export const Font = () => {
                         size="sm"
                         onClick={() => {
                           if (blocked.length > 0) {
-                            toast(`Font '${font.family}' masih dipakai ${blocked.length} template (${blocked.join(', ')}). Ubah dulu font template itu di Template Designer.`)
+                            toast(`Font '${font.family}' masih dipakai ${blocked.length} template (${blocked.join(', ')}). Ubah dulu font template itu di Pembuat Template.`)
                             return
                           }
                           setToDelete(font)
@@ -257,8 +266,8 @@ export const Font = () => {
           </ul>
         )}
         <p className="mt-3 text-xs leading-relaxed text-slate-400">
-          Font bawaan ({BUILTIN_FONT_FILES.length} family) tidak bisa dihapus. Font yang masih dipakai template tidak bisa dihapus — ubah dulu
-          font layer template itu di Template Designer. Status "Menunggu deploy" berarti file sudah tersimpan di GitHub tapi Pages belum selesai
+          Font bawaan ({countFontFamilies(BUILTIN_FONT_FILES)} family · {BUILTIN_FONT_FILES.length} file) tidak bisa dihapus. Font berlabel "font uji" adalah sisa pengujian — tidak dihapus otomatis, hapus manual bila sudah tidak diperlukan. Font yang masih dipakai template tidak bisa dihapus — ubah dulu
+          font layer template itu di Pembuat Template. Status "Menunggu deploy" berarti file sudah tersimpan di GitHub tapi Pages belum selesai
           deploy; tekan "Periksa status" untuk memeriksa ulang.
         </p>
       </Card>

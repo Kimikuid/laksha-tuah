@@ -8,6 +8,11 @@ import { archiveTelegramFile, blobToBase64 } from '../../lib/telegramArchive'
 import { downloadDataUrl, formatDate, rupiah } from '../../lib/utils'
 import { COST_STATUSES, costCategoryLabel, costStatusLabel } from './Keuangan'
 
+/** Format sama persis dengan Pusat Keuangan: persen locale id-ID
+ *  (pemisah ribuan + koma desimal) dan rupiah bertanda minus di depan. */
+const pct = (v: number) => `${v.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`
+const signed = (v: number) => (v < 0 ? `−${rupiah(-v)}` : rupiah(v))
+
 /**
  * Laporan Keuangan (Owner-only): dokumen laporan per event yang bisa
  * dicetak / disimpan sebagai PDF dan diunduh sebagai Excel berformat.
@@ -78,14 +83,14 @@ export function LaporanKeuangan() {
 
   const b = f.business
   const kpiRows: { label: string; value: string }[] = [
-    { label: 'Laba Bersih Prakiraan (Net Profit)', value: `${rupiah(b.netProfitForecast)} · margin ${b.netMarginForecastPct}%` },
-    { label: 'Laba Bersih Aktual', value: `${rupiah(b.netProfitActual)} · margin ${b.netMarginActualPct}%` },
-    { label: 'Laba Kotor Prakiraan (Gross Profit)', value: `${rupiah(b.grossProfitForecast)} · margin ${b.grossMarginForecastPct}%` },
-    { label: 'Pendapatan Bersih (Net Revenue)', value: rupiah(b.netRevenue) },
-    { label: 'Peserta Berbayar / ARPU', value: `${b.paidParticipants} peserta · ${rupiah(b.arpu)} per peserta` },
-    { label: 'Konversi Verifikasi', value: `${b.verificationConversionPct}%` },
+    { label: 'Laba Bersih Prakiraan', value: `${signed(b.netProfitForecast)} · margin ${pct(b.netMarginForecastPct)}` },
+    { label: 'Laba Bersih Aktual', value: `${signed(b.netProfitActual)} · margin ${pct(b.netMarginActualPct)}` },
+    { label: 'Laba Kotor Prakiraan', value: `${signed(b.grossProfitForecast)} · margin ${pct(b.grossMarginForecastPct)}` },
+    { label: 'Pendapatan Bersih', value: rupiah(b.netRevenue) },
+    { label: 'Peserta Berbayar / Pendapatan Rata-rata per Peserta', value: `${b.paidParticipants} peserta · ${rupiah(b.arpu)} per peserta` },
+    { label: 'Konversi Verifikasi', value: pct(b.verificationConversionPct) },
     { label: 'Titik Impas (bauran sekarang)', value: b.breakEven[0].participants === null ? '—' : `${b.breakEven[0].participants} peserta` },
-    { label: 'Saldo Kas Berjalan', value: rupiah(b.cashBalance) },
+    { label: 'Saldo Kas Berjalan', value: signed(b.cashBalance) },
     { label: 'Kewajiban Hadiah Tunai Belum Dibayar', value: rupiah(b.cashPrizePayable) },
   ]
 
@@ -95,7 +100,7 @@ export function LaporanKeuangan() {
       <div className="rounded-2xl border border-[var(--line)] bg-white px-6 py-7 print:hidden">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <Badge tone="amber"><ReceiptText size={12} /> Owner Only</Badge>
+            <Badge tone="amber"><ReceiptText size={12} /> Khusus Owner</Badge>
             <h1 className="mt-3 font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Laporan Keuangan</h1>
             <p className="mt-1 text-sm text-slate-500">Dokumen laporan per event — cetak / simpan PDF, atau unduh Excel berformat dengan rumus hidup.</p>
           </div>
@@ -152,27 +157,34 @@ export function LaporanKeuangan() {
           <p className="text-xs text-slate-500">Prakiraan mengasumsikan hadiah tunai penuh semua slot ({rupiah(b.cashPrizeCommitment)}); Aktual hanya pemenang yang sudah ditetapkan dan biaya yang sudah dibeli/dibayar.</p>
           <table className="report-table mt-3 w-full text-left text-sm">
             <thead className="border-b-2 border-brand-700 text-[11px] font-semibold text-slate-500">
-              <tr><th className="py-2">Uraian</th><th className="py-2 text-right">Prakiraan</th><th className="py-2 text-right">Aktual</th><th className="py-2 text-right">Selisih</th></tr>
+              <tr><th className="py-2">Uraian</th><th className="py-2 text-right">Prakiraan</th><th className="py-2 text-right">Aktual</th><th className="py-2 text-right">Selisih (aktual − prakiraan)</th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {b.incomeStatement.map((row) => {
                 const bold = row.kind === 'subtotal' || row.kind === 'profit'
                 const neg = row.kind === 'deduction' || row.kind === 'cogs' || row.kind === 'opex'
-                const fmt = (v: number) => (neg ? `(${rupiah(v)})` : v < 0 ? `-${rupiah(-v)}` : rupiah(v))
+                const fmt = (v: number) => (neg ? `(${rupiah(v)})` : signed(v))
+                // Selisih bertanda sama dengan tampilan barisnya (sama
+                // dengan Keuangan): baris biaya/diskon tampil dalam
+                // kurung, jadi selisihnya prakiraan − aktual; positif
+                // berarti biaya aktual lebih kecil dari prakiraan.
+                const selisih = neg ? row.forecast - row.actual : row.actual - row.forecast
                 return (
                   <tr key={row.key} className={row.kind === 'profit' ? 'bg-brand-50/70' : bold ? 'bg-slate-50' : ''}>
                     <td className={`py-2 ${bold ? 'font-bold text-slate-900' : 'font-medium text-slate-700'}`}>{row.label}</td>
                     <td className={`py-2 text-right tabular-nums ${bold ? 'font-extrabold text-slate-900' : ''}`}>{fmt(row.forecast)}</td>
                     <td className={`py-2 text-right tabular-nums ${bold ? 'font-extrabold text-slate-900' : ''}`}>{fmt(row.actual)}</td>
-                    <td className="py-2 text-right tabular-nums text-slate-500">{row.actual - row.forecast < 0 ? `-${rupiah(row.forecast - row.actual)}` : rupiah(row.actual - row.forecast)}</td>
+                    <td className="py-2 text-right tabular-nums text-slate-500">{signed(selisih)}</td>
                   </tr>
                 )
               })}
             </tbody>
           </table>
           <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-            Margin kotor prakiraan {b.grossMarginForecastPct}% · margin bersih prakiraan {b.netMarginForecastPct}% ·
-            margin bersih aktual {b.netMarginActualPct}%. Diskon kupon Golden Ticket/Voucher adalah potongan pendapatan,
+            Margin kotor prakiraan {pct(b.grossMarginForecastPct)} · margin bersih prakiraan {pct(b.netMarginForecastPct)} ·
+            margin bersih aktual {pct(b.netMarginActualPct)}. Selisih = aktual − prakiraan dengan tanda sesuai
+            tampilan barisnya: pada baris biaya/diskon (bertanda kurung), selisih positif berarti biaya aktual
+            lebih kecil dari prakiraan. Diskon kupon Golden Ticket/Voucher adalah potongan pendapatan,
             bukan HPP, supaya tidak dihitung dobel dengan baris buku modalnya.
           </p>
         </section>
@@ -203,7 +215,7 @@ export function LaporanKeuangan() {
                   <td className="py-2 font-medium text-slate-700">{p.name}{p.costMissing && <span className="block text-[11px] font-medium text-amber-700">Harga modal belum diisi</span>}</td>
                   <td className="py-2 text-right">{rupiah(p.price)}</td>
                   <td className="py-2 text-right">{rupiah(p.directCost)}</td>
-                  <td className={`py-2 text-right font-bold ${p.margin < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{rupiah(p.margin)} · {p.marginPct}%</td>
+                  <td className={`py-2 text-right font-bold ${p.margin < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{signed(p.margin)} · {pct(p.marginPct)}</td>
                   <td className="py-2 text-right">{p.sold}</td>
                 </tr>
               ))}
@@ -252,7 +264,7 @@ export function LaporanKeuangan() {
                     <td className="py-2.5 font-medium text-slate-800">{p.method}</td>
                     <td className="py-2.5 text-right">{p.count}</td>
                     <td className="py-2.5 text-right font-semibold text-slate-900">{rupiah(p.total)}</td>
-                    <td className="py-2.5 text-right">{p.share}%</td>
+                    <td className="py-2.5 text-right">{pct(p.share)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -403,9 +415,10 @@ export function LaporanKeuangan() {
       <Card className="print:hidden">
         <SectionTitle title="Cara baca laporan ini" subtitle="Rumus yang sama dengan Pusat Keuangan dan server" dense />
         <p className="text-xs leading-relaxed text-slate-500">
-          Laba prakiraan = omzet kotor − biaya kupon − hadiah tunai − biaya modal (semua status).
-          Laba aktual memakai biaya modal yang sudah dibeli/dibayar saja. Hadiah tunai dihitung per baris pemenang;
-          kupon Golden Ticket / Voucher yang ditebus dihitung sebagai biaya hadiah, bukan sebagai potongan pemasukan.
+          Laba prakiraan = omzet kotor − biaya kupon − potongan promo − komitmen hadiah tunai penuh semua slot − biaya modal prakiraan.
+          Laba aktual memakai hadiah tunai pemenang yang sudah ditetapkan dan biaya modal yang sudah dibeli/dibayar saja.
+          Kupon Golden Ticket / Voucher yang ditebus ditampilkan sebagai potongan pendapatan supaya tidak dobel dengan baris buku modalnya.
+          {b.swapScenarioNote ? ` ${b.swapScenarioNote}` : ''}
         </p>
       </Card>
     </div>

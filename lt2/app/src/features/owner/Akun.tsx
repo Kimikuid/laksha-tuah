@@ -6,11 +6,11 @@ import { useStore, type RecoveryResult, type StaffUserInput } from '../../store/
 import { resolveHasRecoveryCode } from '../../lib/setupWizard'
 import { getGasSessionExpiry } from '../../lib/gas'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, RecoveryCodeDisplay, SectionTitle, Select, useFokusSorot, useToast, useTabDariUrl } from '../../components/ui'
-import { formatDate } from '../../lib/utils'
+import { auditActionLabel, auditCategoryOf, formatDate } from '../../lib/utils'
 import type { AppUser, Role } from '../../types'
 
 /**
- * Akun staf & audit (Owner): akun tersimpan di server dengan password/PIN
+ * Akun staf & audit (Owner): akun tersimpan di server dengan kata sandi
  * hash. Owner membuat/mengedit/mengaktifkan/menonaktifkan/menghapus akun,
  * mengatur ulang password staf, mengganti passwordnya sendiri, dan melihat
  * siapa yang sedang login. Tidak ada kredensial bawaan.
@@ -23,7 +23,7 @@ import type { AppUser, Role } from '../../types'
  *    Admin yang lupa diatur ulang Owner dari menu ini.
  * 2. Akun Owner cadangan — Owner boleh punya lebih dari satu akun Owner;
  *    akun Owner pertama adalah "Utama", sisanya "Cadangan", haknya sama
- *    persis (termasuk mengatur ulang password Owner lain). Akun Owner
+ *    persis (termasuk mengatur ulang kata sandi Owner lain). Akun Owner
  *    terakhir tidak dapat dihapus (ditegakkan server).
  */
 export function Akun() {
@@ -75,7 +75,7 @@ export function Akun() {
   // OWNER-only, tanpa token) — bukan dari cache lokal. Sesi bisa dicabut
   // satu per satu (revokeSession). Di mode lokal, daftar berasal dari
   // state.sessions dan pencabutan hanya menghapusnya secara lokal.
-  type ServerSession = { id: string; userId: string; email: string; name: string; role: string; expiresAt: string; expired: boolean; createdAt: string }
+  type ServerSession = { id: string; userId: string; email: string; name: string; role: string; expiresAt: string; expired: boolean; createdAt: string; isCurrent?: boolean }
   const [serverSessions, setServerSessions] = useState<ServerSession[] | null>(null)
   const [sessionsLoading, setSessionsLoading] = useState(false)
   const [revokeBusyId, setRevokeBusyId] = useState<string | null>(null)
@@ -101,8 +101,8 @@ export function Akun() {
     setRevokeBusyId(null)
     toast(res.message, res.ok ? 'success' : 'error')
     if (!res.ok) return
-    if (s.userId === session?.userId) {
-      // Mencabut sesi sendiri = keluar sekarang.
+    if ((s as ServerSession).isCurrent) {
+      // Mencabut sesi INI (bukan sesi lain akun yang sama) = keluar sekarang.
       gasLogout()
       toast('Sesi Anda dicabut — Anda sudah keluar.')
       return
@@ -154,16 +154,29 @@ export function Akun() {
     ? `sesi ini berlaku s.d. ${formatDate(sessionExpiry, true)}`
     : 'sesi berlaku 24 jam sejak login'
   const [auditFilter, setAuditFilter] = useState('SEMUA')
-  const audit = [...state.auditLog]
-    .sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
-    .filter((a) => auditFilter === 'SEMUA' || String(a.action ?? '').toUpperCase().includes(auditFilter))
-    .slice(0, 50)
+  const audit = (() => {
+    const seen = new Set<string>()
+    return [...state.auditLog]
+      .sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
+      .filter((a) => auditFilter === 'SEMUA' || auditCategoryOf(a.action) === auditFilter)
+      .filter((a) => {
+        // Dedupe tampilan: baris sama persis (aksi+detail+pelaku+menit)
+        // dari catatan lokal + server tampil sekali.
+        const key = `${a.action}|${a.detail}|${a.actor}|${String(a.at ?? '').slice(0, 16)}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .slice(0, 50)
+  })()
 
   // Akun Owner diurutkan server berdasarkan waktu dibuat — yang pertama
   // adalah Owner utama, sisanya cadangan. Bila Owner utama dihapus dan
   // tinggal satu, yang tersisa menjadi Owner utama.
   const owners = state.users.filter((u) => u.role === 'OWNER')
-  const mainOwnerId = owners[0]?.id
+  const mainOwnerId = (state.staffUsers ?? []).find((u) => u.isPrimaryOwner)?.id ?? owners[0]?.id
+  const iAmMainOwner = session?.userId === mainOwnerId
+  const myHasPassword = myAccount?.hasPassword ?? true
 
   const startEdit = (u: AppUser) => {
     setEditing(u)
@@ -184,13 +197,13 @@ export function Akun() {
   const startBackupOwner = () => {
     resetForm()
     setRole('OWNER')
-    toast('Isi nama, email, dan password untuk akun Owner cadangan — haknya sama persis dengan Owner utama.')
+    toast('Isi nama dan email akun Owner cadangan — kata sandi boleh dikosongkan bila ia masuk lewat Google. Haknya sama persis dengan Owner utama, kecuali tidak bisa menghapus/menonaktifkan Owner utama.')
   }
 
   const submit = async () => {
     if (!name.trim() || !/^\S+@\S+\.\S+$/.test(email.trim())) { toast('Nama dan email valid wajib diisi.', 'error'); return }
-    if (!editing && password.length < 8) { toast('Akun baru wajib punya password/PIN (minimal 8 karakter) agar bisa login.', 'error'); return }
-    if (password && password.length < 8) { toast('Password/PIN minimal 8 karakter.', 'error'); return }
+    if (!editing && !password && !googleActive) { toast('Akun baru wajib punya kata sandi (minimal 8 karakter) selama login Google belum aktif.', 'error'); return }
+    if (password && password.length < 8) { toast('Kata sandi minimal 8 karakter.', 'error'); return }
     const dupe = state.users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase() && u.id !== editing?.id)
     if (dupe) { toast('Email sudah dipakai akun lain.', 'error'); return }
     const input: StaffUserInput = {
@@ -228,7 +241,7 @@ export function Akun() {
   }
 
   const submitOwnPassword = async () => {
-    if (newPw.length < 8) { toast('Password baru minimal 8 karakter.', 'error'); return }
+    if (newPw.length < 8) { toast('Kata sandi baru minimal 8 karakter.', 'error'); return }
     setPwBusy(true)
     // ADAPTASI PORT: `changeOwnPassword` live 2 argumen (server); shim lt2
     // 3 argumen sinkron `(userId, lama, baru)` dan TIDAK menerbitkan kode
@@ -290,17 +303,21 @@ export function Akun() {
             <p className="mt-0.5 break-words text-xs text-slate-500 [overflow-wrap:anywhere]">{session?.email} · peran {session?.role === 'OWNER' ? 'Owner' : 'Admin'} · {sessionLifetimeText}</p>
             {googleActive && myAccount && !myAccount.hasPassword && (
               <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-900 ring-1 ring-emerald-200">
-                Akun Anda masuk lewat <strong>login Google</strong> dan belum punya password — itu beres, bukan kekurangan. Password hanya cadangan: atur lewat tombol Edit akun Anda di tab Staf bila ingin punya jalan masuk kedua.
+                Akun Anda masuk lewat <strong>login Google</strong> dan belum punya kata sandi — itu beres, bukan kekurangan. Kata sandi hanya cadangan: atur lewat tombol Edit akun Anda di tab Staf bila ingin punya jalan masuk kedua.
               </p>
             )}
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <Input label="Password saat ini" type="password" value={curPw} onChange={(e) => setCurPw(e.target.value)} autoComplete="current-password" />
-              <Input label="Password baru" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" />
+              {myHasPassword && (
+                <Input label="Kata sandi saat ini" type="password" value={curPw} onChange={(e) => setCurPw(e.target.value)} autoComplete="current-password" />
+              )}
+              <Input label={myHasPassword ? 'Kata sandi baru (minimal 8 karakter)' : 'Atur kata sandi (minimal 8 karakter)'} type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" />
             </div>
-            <Button size="sm" className="mt-2" onClick={() => void submitOwnPassword()} disabled={pwBusy || !curPw || !newPw}>
-              <KeyRound size={13} /> {pwBusy ? 'Menyimpan…' : 'Ganti password saya'}
+            <Button size="sm" className="mt-2" onClick={() => void submitOwnPassword()} disabled={pwBusy || (myHasPassword && !curPw) || newPw.length < 8}>
+              <KeyRound size={13} /> {pwBusy ? 'Menyimpan…' : myHasPassword ? 'Ganti kata sandi saya' : 'Atur kata sandi saya'}
             </Button>
-            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Mengganti password menerbitkan kode pemulihan baru — kode lama langsung gugur dan kode baru ditampilkan sekali di sini.</p>
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-400">{myHasPassword
+              ? 'Mengganti kata sandi menerbitkan kode pemulihan baru — kode lama langsung gugur dan kode baru ditampilkan sekali di sini.'
+              : 'Akun Anda belum punya kata sandi, jadi tidak perlu kata sandi saat ini. Kata sandi ini jadi jalan masuk cadangan selain Google, dan kode pemulihan baru ditampilkan sekali di sini.'}</p>
           </div>
           <div className="min-w-0">
             <p className="label">Sesi aktif di server</p>
@@ -320,10 +337,10 @@ export function Akun() {
                     <div key={s.id} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm">
                       <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                       <span className="min-w-0 flex-1 basis-36 break-words text-slate-700 [overflow-wrap:anywhere]"><strong>{s.name}</strong> · {s.email}</span>
-                      <Badge tone={s.role === 'OWNER' ? 'amber' : 'blue'}>{s.role}</Badge>
+                      <Badge tone={s.role === 'OWNER' ? 'amber' : 'blue'}>{s.role === 'OWNER' ? 'Owner' : 'Admin'}</Badge>
                       <span className="shrink-0 text-[11px] text-slate-400">masuk {formatDate(s.createdAt, true)}{s.expiresAt ? ` · s.d. ${formatDate(s.expiresAt, true)}` : ''}</span>
                       <Button size="sm" variant="ghost" disabled={revokeBusyId === s.id} onClick={() => void revoke(s)}>
-                        <LogOut size={12} /> {revokeBusyId === s.id ? 'Mencabut…' : s.userId === session?.userId ? 'Cabut (saya)' : 'Cabut'}
+                        <LogOut size={12} /> {revokeBusyId === s.id ? 'Mencabut…' : s.isCurrent ? 'Cabut (sesi ini)' : 'Cabut'}
                       </Button>
                     </div>
                   ))}
@@ -340,7 +357,7 @@ export function Akun() {
                   <div key={`${s.userId}-${s.signedInAt}-${i}`} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm">
                     <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                     <span className="min-w-0 flex-1 basis-36 break-words text-slate-700 [overflow-wrap:anywhere]"><strong>{s.name}</strong> · {s.email}</span>
-                    <Badge tone={s.role === 'OWNER' ? 'amber' : 'blue'}>{s.role}</Badge>
+                    <Badge tone={s.role === 'OWNER' ? 'amber' : 'blue'}>{s.role === 'OWNER' ? 'Owner' : 'Admin'}</Badge>
                     <span className="shrink-0 text-[11px] text-slate-400">{formatDate(s.signedInAt, true)}</span>
                   </div>
                 ))}
@@ -353,7 +370,7 @@ export function Akun() {
 
       <Card>
         <div data-fokus="kode-pemulihan" />
-        <SectionTitle title="Kode Pemulihan (Lupa Password)" subtitle="Jalan masuk cadangan bila Anda lupa password — hanya untuk akun Owner" />
+        <SectionTitle title="Kode Pemulihan (Lupa Kata Sandi)" subtitle="Jalan masuk cadangan bila Anda lupa kata sandi — hanya untuk akun Owner" />
         {!recoveryKnown ? (
           <div className="space-y-2" role="status" aria-label="Memuat status kode pemulihan">
             <div className="h-12 animate-pulse rounded-xl bg-slate-100" />
@@ -363,7 +380,7 @@ export function Akun() {
           <div className="space-y-3">
             <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
               <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-              <span><strong>Anda belum punya kode pemulihan.</strong> Bila lupa password, Anda tidak bisa masuk lagi dan tidak ada jalan kembali. Buat kodenya sekarang dan simpan di tempat yang aman.</span>
+              <span><strong>Anda belum punya kode pemulihan.</strong> Bila lupa kata sandi, Anda tidak bisa masuk lagi dan tidak ada jalan kembali. Buat kodenya sekarang dan simpan di tempat yang aman.</span>
             </p>
             <Button size="sm" onClick={() => void submitGenerateCode()} disabled={codeBusy}>
               <KeyRound size={13} /> {codeBusy ? 'Membuat…' : 'Buat kode pemulihan'}
@@ -380,7 +397,7 @@ export function Akun() {
                 <KeyRound size={13} /> {codeBusy ? 'Membuat…' : 'Buat kode baru'}
               </Button>
             </div>
-            <p className="text-[11px] leading-relaxed text-slate-400">Dipakai lewat “Lupa password” di layar login: email akun Owner + kode ini → atur password baru dan langsung masuk. Setelah 5 kode salah, pemulihan akun ini dikunci 30 menit dan setiap percobaan tercatat di audit log.</p>
+            <p className="text-[11px] leading-relaxed text-slate-400">Dipakai lewat “Lupa kata sandi” di layar login: email akun Owner + kode ini → atur kata sandi baru dan langsung masuk. Setelah 5 kode salah, pemulihan akun ini dikunci 30 menit dan setiap percobaan tercatat di audit log.</p>
           </div>
         )}
       </Card>
@@ -445,11 +462,11 @@ export function Akun() {
           </li>
           <li className="flex items-start gap-2">
             <ShieldCheck size={14} className="mt-0.5 shrink-0 text-brand-700" />
-            <span><strong className="text-slate-800">Password Owner unik.</strong> Jangan memakai password yang sama dengan akun lain; percobaan login salah berulang dikunci otomatis, tapi password yang bocor dari layanan lain tetap bisa dicoba sekali dan langsung masuk.</span>
+            <span><strong className="text-slate-800">Password Owner unik.</strong> Jangan memakai password yang sama dengan akun lain; percobaan login salah berulang dikunci otomatis, tapi kata sandi yang bocor dari layanan lain tetap bisa dicoba sekali dan langsung masuk.</span>
           </li>
           <li className="flex items-start gap-2">
             <ShieldCheck size={14} className="mt-0.5 shrink-0 text-brand-700" />
-            <span><strong className="text-slate-800">Verifikasi dua langkah akun Google.</strong> Database lomba tersimpan di Google Sheets akun Anda — aktifkan verifikasi dua langkah di akun Google itu supaya database tidak bisa dibuka hanya dengan password Google.</span>
+            <span><strong className="text-slate-800">Verifikasi dua langkah akun Google.</strong> Database lomba tersimpan di Google Sheets akun Anda — aktifkan verifikasi dua langkah di akun Google itu supaya database tidak bisa dibuka hanya dengan kata sandi Google.</span>
           </li>
           <li className="flex items-start gap-2">
             <ShieldCheck size={14} className="mt-0.5 shrink-0 text-brand-700" />
@@ -461,11 +478,11 @@ export function Akun() {
       </div>
       <div className={tab === 'staf' ? '' : 'hidden'}>
       <Card>
-        <SectionTitle title="Akun Staf" subtitle="Akun Owner/Admin tersimpan di server — password tidak pernah ditampilkan, hanya statusnya" />
+        <SectionTitle title="Akun Staf" subtitle="Akun Owner/Admin tersimpan di server — kata sandi tidak pernah ditampilkan, hanya statusnya" />
         {owners.length <= 1 && (
           <p className="mb-3 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
             <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-            <span><strong>Hanya ada {owners.length} akun Owner.</strong> Buat akun Owner cadangan supaya tidak terkunci bila lupa password — akun cadangan punya hak yang sama persis, termasuk mengatur ulang password Owner lain.</span>
+            <span><strong>Hanya ada {owners.length} akun Owner.</strong> Buat akun Owner cadangan supaya tidak terkunci bila lupa kata sandi — akun cadangan punya hak yang sama persis, termasuk mengatur ulang kata sandi Owner lain.</span>
             <button type="button" onClick={startBackupOwner} className="app-press ml-auto shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-amber-700">
               Tambah Owner cadangan
             </button>
@@ -483,11 +500,11 @@ export function Akun() {
               </Select>
               {role === 'OWNER' && !editing && (
                 <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 ring-1 ring-amber-200">
-                  Akun Owner baru berfungsi sebagai <strong>Owner cadangan</strong>: haknya sama persis dengan Owner utama, termasuk mengatur ulang password Owner lain dari menu ini. Setelah dibuat, teruskan kode pemulihannya ke pemilik akun.
+                  Akun Owner baru berfungsi sebagai <strong>Owner cadangan</strong>: haknya sama persis dengan Owner utama, termasuk mengatur ulang kata sandi Owner lain dari menu ini. Setelah dibuat, teruskan kode pemulihannya ke pemilik akun.
                 </p>
               )}
               <Input
-                label={editing ? 'Password/PIN baru (kosongkan bila tidak diganti)' : 'Password/PIN (wajib, minimal 8 karakter)'}
+                label={editing ? 'Kata sandi baru (kosongkan bila tidak diganti)' : googleActive ? 'Kata sandi (opsional bila masuk lewat Google, minimal 8 karakter)' : 'Kata sandi (wajib, minimal 8 karakter)'}
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -512,7 +529,7 @@ export function Akun() {
                       <p className="break-words text-sm font-semibold leading-snug text-slate-800 [overflow-wrap:anywhere]">{u.name}</p>
                       <p className="mt-0.5 break-words text-xs leading-snug text-slate-400 [overflow-wrap:anywhere]">{u.email} · {u.isActive ? 'Aktif' : 'Nonaktif'}</p>
                       <div className="mt-1.5 flex flex-wrap gap-1">
-                        <Badge tone={u.role === 'OWNER' ? 'amber' : 'blue'}>{u.role}</Badge>
+                        <Badge tone={u.role === 'OWNER' ? 'amber' : 'blue'}>{u.role === 'OWNER' ? 'Owner' : 'Admin'}</Badge>
                         {u.role === 'OWNER' && (
                           u.id === mainOwnerId
                             ? <Badge tone="amber">Utama</Badge>
@@ -520,12 +537,12 @@ export function Akun() {
                         )}
                         {session?.userId === u.id && <Badge tone="amber">Anda</Badge>}
                         {u.hasPassword
-                          ? <Badge tone="green">Password diatur</Badge>
+                          ? <Badge tone="green">Kata sandi diatur</Badge>
                           : googleActive
-                            ? <Badge tone="green">Tanpa password · bisa login Google</Badge>
+                            ? <Badge tone="green">Tanpa kata sandi · bisa login Google</Badge>
                             : googleKnown
-                              ? <Badge tone="red">Belum ada password — belum bisa login</Badge>
-                              : <Badge tone="amber">Belum ada password</Badge>}
+                              ? <Badge tone="red">Belum ada kata sandi — belum bisa login</Badge>
+                              : <Badge tone="amber">Belum ada kata sandi</Badge>}
                       </div>
                     </div>
                   </div>
@@ -535,13 +552,14 @@ export function Akun() {
                     </button>
                     <button
                       aria-label={`${u.isActive ? 'Nonaktifkan' : 'Aktifkan'} ${u.name}`}
+                      title={u.id === mainOwnerId && !iAmMainOwner && u.isActive ? 'Owner utama tidak bisa dinonaktifkan oleh Owner cadangan' : undefined}
                       onClick={() => void toggleActive(u)}
-                      disabled={busyId === u.id || session?.userId === u.id}
+                      disabled={busyId === u.id || session?.userId === u.id || (u.id === mainOwnerId && !iAmMainOwner && u.isActive)}
                       className={`app-press rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition disabled:opacity-40 ${u.isActive ? 'bg-slate-100 text-slate-500 hover:bg-rose-50 hover:text-rose-600' : 'bg-emerald-50 text-emerald-700'}`}
                     >
                       {u.isActive ? 'Nonaktifkan' : 'Aktifkan'}
                     </button>
-                    {session?.userId !== u.id && (
+                    {session?.userId !== u.id && !(u.id === mainOwnerId && !iAmMainOwner) && (
                       <button aria-label={`Hapus ${u.name}`} onClick={() => setPendingDelete(u)} className="app-press ml-auto inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
                         <Trash2 size={13} /> Hapus
                       </button>
@@ -553,9 +571,9 @@ export function Akun() {
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
               {googleActive
-                ? 'Akun tanpa password tetap bisa login dengan akun Google beremail sama — password hanya cadangan, atur lewat tombol Edit bila diinginkan.'
-                : 'Akun tanpa password belum bisa login selama login Google belum aktif — atur password lewat tombol Edit, atau aktifkan login Google di tab Keamanan.'}
-              {' '}Akun Owner terakhir tidak dapat dihapus (ditegakkan server).
+                ? 'Akun tanpa kata sandi tetap bisa login dengan akun Google beremail sama — kata sandi hanya cadangan, atur lewat tombol Edit bila diinginkan.'
+                : 'Akun tanpa kata sandi belum bisa login selama login Google belum aktif — atur kata sandi lewat tombol Edit, atau aktifkan login Google di tab Keamanan.'}
+              {' '}Akun Owner terakhir tidak dapat dihapus, dan Owner cadangan tidak bisa menghapus/menonaktifkan Owner utama (ditegakkan server).
             </p>
           </div>
         </div>
@@ -566,19 +584,19 @@ export function Akun() {
       <Card>
         <SectionTitle title="Audit Log" subtitle="Aktivitas tercatat dari aksi nyata di aplikasi — terbaru di atas" />
         <div className="mb-2 flex flex-wrap gap-1.5">
-          {['SEMUA', 'LOGIN', 'EVENT', 'PRIZE', 'FINANCE', 'GENERATE'].map((f) => (
+          {['SEMUA', 'LOGIN', 'EVENT', 'HADIAH', 'KEUANGAN', 'GENERATE'].map((f) => (
             <button key={f} type="button" onClick={() => setAuditFilter(f)} aria-pressed={auditFilter === f}
               className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${auditFilter === f ? 'border-brand-700 bg-brand-700 text-white' : 'border-slate-200 bg-white text-slate-600'}`}>
-              {f === 'SEMUA' ? 'Semua' : f === 'LOGIN' ? 'Login' : f === 'EVENT' ? 'Event' : f === 'PRIZE' ? 'Hadiah' : f === 'FINANCE' ? 'Keuangan' : 'Generate'}
+              {f === 'SEMUA' ? 'Semua' : f === 'LOGIN' ? 'Login & akun' : f === 'EVENT' ? 'Event' : f === 'HADIAH' ? 'Hadiah' : f === 'KEUANGAN' ? 'Keuangan' : 'Generate'}
             </button>
           ))}
         </div>
-        {audit.length === 0 ? <p className="text-sm text-slate-500">Belum ada aktivitas tercatat.</p> : (
+        {audit.length === 0 ? <p className="rounded-xl bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">{auditFilter === 'SEMUA' ? 'Belum ada aktivitas tercatat. Kejadian penting (login, event, hadiah, keuangan) akan muncul di sini.' : 'Tidak ada aktivitas pada filter ini. Coba filter lain.'}</p> : (
           <div className="space-y-2">
             {audit.map((a) => (
               <div key={a.id} className="flex items-start gap-3 rounded-lg bg-slate-50 px-4 py-2.5 text-sm">
                 <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-400" />
-                <span className="min-w-0 flex-1 break-words text-slate-700 [overflow-wrap:anywhere]"><strong>{a.action}</strong> · {a.detail} <span className="text-xs text-slate-400">oleh {a.actor}</span></span>
+                <span className="min-w-0 flex-1 break-words text-slate-700 [overflow-wrap:anywhere]"><strong>{auditActionLabel(a.action)}</strong> · {a.detail} <span className="text-xs text-slate-400">oleh {a.actor}</span></span>
                 <span className="shrink-0 text-xs text-slate-400">{formatDate(a.at, true)}</span>
               </div>
             ))}

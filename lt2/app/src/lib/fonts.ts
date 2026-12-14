@@ -382,3 +382,25 @@ export const fontUsageByFamily = (
   }
   return usage
 }
+
+/** Jumlah family unik (satu family bisa punya beberapa file bobot —
+ *  BUILTIN_FONT_FILES 12 file = 8 family, bukan 12 family). */
+export const countFontFamilies = (entries: FontEntry[]): number =>
+  new Set(entries.map((e) => normalizeFamilyName(e.family))).size
+
+/** Kelompokkan entri per family untuk daftar font (satu baris/family). */
+export const groupFontsByFamily = (entries: FontEntry[]): { family: string; entries: FontEntry[] }[] => {
+  const byKey = new Map<string, { family: string; entries: FontEntry[] }>()
+  for (const e of entries) {
+    const key = normalizeFamilyName(e.family)
+    const group = byKey.get(key) ?? { family: e.family, entries: [] }
+    group.entries.push(e)
+    byKey.set(key, group)
+  }
+  return [...byKey.values()]
+}
+
+/** Font sisa pengujian (nama/file mengandung uji/test/dummy/contoh):
+ *  ditandai "font uji" di daftar, TIDAK dihapus otomatis. */
+export const isTestFont = (entry: Pick<FontEntry, 'family' | 'file'>): boolean =>
+  /(^|[^a-z])(uji|test|testing|dummy|contoh)([^a-z]|$)/i.test(`${entry.family} ${entry.file}`)

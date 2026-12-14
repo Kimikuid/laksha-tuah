@@ -53,7 +53,7 @@ export interface SetupServerFacts {
   hasRecoveryCode: boolean | null
   /**
    * Login dengan Google aktif (Client ID terpasang)? null/undefined =
-   * belum diketahui pemanggil. Akun tanpa password tetap bisa masuk
+   * belum diketahui pemanggil. Akun tanpa kata sandi tetap bisa masuk
    * lewat Google bila emailnya sama dengan akun Google-nya, jadi
    * ketiadaan password hanya penghalang keras bila Google DIPASTIKAN
    * tidak aktif — selain itu ia saran (password cadangan), bukan
@@ -94,6 +94,8 @@ export interface SetupStatus {
   backupDone: boolean
   backupStale: boolean
   backupDetail: string
+  /** Event target sudah OPEN: bahasa wizard = cek kelengkapan, bukan pra-peluncuran. */
+  eventOpen: boolean
   doneCount: number
   total: number
   ready: boolean
@@ -189,9 +191,9 @@ export const computeSetupStatus = (
   // --- 1. Akun & keamanan -----------------------------------------------
   const owners = state.users.filter((u) => u.role === 'OWNER')
   const staffNoPassword = state.users.filter((u) => u.isActive && !u.hasPassword)
-  // Akun tanpa password BUKAN otomatis tidak bisa login: bila login
+  // Akun tanpa kata sandi BUKAN otomatis tidak bisa login: bila login
   // Google aktif, akun itu masuk dengan akun Google beremail sama
-  // (itulah keadaan Owner yang dibuat tanpa password). Password kosong
+  // (itulah keadaan Owner yang dibuat tanpa kata sandi). Password kosong
   // hanya menahan langkah ini bila Google dipastikan TIDAK aktif
   // (googleLoginActive === false) — saat itu akun benar-benar tidak
   // punya jalan masuk. Bila status Google belum diketahui pemanggil,
@@ -199,10 +201,10 @@ export const computeSetupStatus = (
   const passwordBlocks = staffNoPassword.length > 0 && facts.googleLoginActive === false
   const akunMissing: string[] = []
   if (facts.hasRecoveryCode !== true) akunMissing.push('Kode pemulihan Owner belum dibuat')
-  if (passwordBlocks) akunMissing.push(`Akun tanpa password dan login Google belum aktif: ${staffNoPassword.map((u) => u.name).join(', ')} — akun ini belum bisa login`)
+  if (passwordBlocks) akunMissing.push(`Akun tanpa kata sandi dan login Google belum aktif: ${staffNoPassword.map((u) => u.name).join(', ')} — akun ini belum bisa login`)
   const akunTasks: SetupTask[] = [
     ...(facts.hasRecoveryCode !== true ? [{ id: 'kode-pemulihan', label: 'Kode pemulihan Owner belum dibuat', ke: wizardTaskUrl('/owner/akun', 'akun', { tab: 'keamanan', fokus: 'kode-pemulihan' }), tujuanLabel: 'Ke Akun · tab Keamanan' }] : []),
-    ...(passwordBlocks ? staffNoPassword.map((u) => ({ id: `password-${u.id}`, label: `Akun tanpa password: ${u.name} — atur password atau aktifkan login Google`, ke: wizardTaskUrl('/owner/akun', 'akun', { tab: 'staf', fokus: `akun-${u.id}` }), tujuanLabel: 'Ke Akun · tab Staf' })) : []),
+    ...(passwordBlocks ? staffNoPassword.map((u) => ({ id: `password-${u.id}`, label: `Akun tanpa kata sandi: ${u.name} — atur password atau aktifkan login Google`, ke: wizardTaskUrl('/owner/akun', 'akun', { tab: 'staf', fokus: `akun-${u.id}` }), tujuanLabel: 'Ke Akun · tab Staf' })) : []),
   ]
   const akunDetail: string[] = [
     owners.length > 1 ? `${owners.length} akun Owner (utama + cadangan)` : 'Hanya 1 akun Owner — disarankan tambah Owner cadangan',
@@ -346,11 +348,14 @@ export const computeSetupStatus = (
   const backupAgeDays = backupAt ? (Date.now() - new Date(backupAt).getTime()) / 86400000 : Infinity
   const backupStale = !!backupAt && backupAgeDays > 3
   const backupDone = !!backupAt && !backupStale
-  const backupDetail = facts.lastTelegramBackupAt
-    ? `Backup Telegram terakhir ${fmtDate(facts.lastTelegramBackupAt)}`
-    : facts.lastExportAt
-      ? `Cadangan penuh terakhir diunduh ${fmtDate(facts.lastExportAt)}`
-      : 'Belum ada cadangan — unduh cadangan penuh atau kirim ke Telegram'
+  // Satu sumber: detail menyebut cadangan TERBARU yang sama dengan
+  // tanggal penilai basi di atas (dulu Telegram selalu didahulukan
+  // walau unduhan lebih baru, tanggal tampil beda dari tanggal nilai).
+  const backupDetail = !backupAt
+    ? 'Belum ada cadangan — unduh cadangan penuh atau kirim ke Telegram'
+    : backupAt === facts.lastTelegramBackupAt
+      ? `Cadangan Telegram terakhir ${fmtDate(backupAt)}`
+      : `Cadangan penuh terakhir diunduh ${fmtDate(backupAt)}`
   const backupDetailFull = backupStale ? `${backupDetail} — sudah lebih dari 3 hari, buat cadangan baru` : backupDetail
 
   /** Dilewati ≠ beres: langkah yang dilewati tercatat (`skipped`) tapi
@@ -381,13 +386,14 @@ export const computeSetupStatus = (
   }
 
   const steps: SetupStepStatus[] = [
-    buildStep('akun', SETUP_STEPS[0].title, akunMissing, staffNoPassword.length > 0 ? 'Kode pemulihan ada · akun tanpa password bisa login Google' : 'Kode pemulihan ada · semua akun staf berpassword', akunDetail, akunTasks),
+    buildStep('akun', SETUP_STEPS[0].title, akunMissing, staffNoPassword.length > 0 ? 'Kode pemulihan ada · akun tanpa kata sandi bisa login Google' : 'Kode pemulihan ada · semua akun staf punya kata sandi', akunDetail, akunTasks),
     buildStep('pembayaran', SETUP_STEPS[1].title, bayarMissing, `${methods.length} metode aktif · instruksi resmi`, bayarDetail, bayarTasks),
     buildStep('biaya', SETUP_STEPS[2].title, biayaMissing, `${costItems.length} item biaya terisi harganya`, biayaDetail, biayaTasks),
     buildStep('event', SETUP_STEPS[3].title, eventMissing, `${eventLabel} · ${event?.theme ?? ''} · tanggal berurutan`, eventDetail, eventTasks),
     buildStep('desain', SETUP_STEPS[4].title, desainMissing, 'Tiap event aktif punya desain berbeda', desainDetail, desainTasks),
     buildStep('beranda', SETUP_STEPS[5].title, berandaMissing, `${faqs.length} FAQ aktif · konten Beranda terisi`, berandaDetail, berandaTasks),
   ]
+  const eventOpen = event?.status === 'OPEN'
   const checksDone = steps.filter((s) => s.done).length
   const peluncuranMissing: string[] = [
     ...steps.filter((s) => !s.done).map((s) => `${s.title}: ${s.missing[0] ?? 'belum beres'}`),
@@ -396,7 +402,7 @@ export const computeSetupStatus = (
   steps.push({
     id: 'peluncuran', title: SETUP_STEPS[6].title,
     done: checksDone === 6 && backupDone, skipped: skippedSet.has('peluncuran'),
-    summary: checksDone === 6 && backupDone ? 'Semua pemeriksaan lolos — siap diluncurkan' : peluncuranMissing[0] ?? 'Belum siap',
+    summary: checksDone === 6 && backupDone ? (eventOpen ? 'Semua pemeriksaan lolos — kelengkapan beres' : 'Semua pemeriksaan lolos — siap diluncurkan') : peluncuranMissing[0] ?? 'Belum siap',
     missing: peluncuranMissing,
     tasks: [
       ...steps.filter((s) => !s.done).flatMap((s) => s.tasks.slice(0, 1)),
@@ -408,7 +414,7 @@ export const computeSetupStatus = (
   const doneCount = steps.filter((s) => s.done).length
   const ready = doneCount === SETUP_STEP_IDS.length
   return {
-    event, eventLabel, steps, backupDone, backupStale, backupDetail: backupDetailFull,
+    event, eventLabel, steps, backupDone, backupStale, backupDetail: backupDetailFull, eventOpen,
     doneCount, total: SETUP_STEP_IDS.length, ready,
     launchReady: ready && !!progress.launchReadyAt,
     launchStale: !ready && !!progress.launchReadyAt,

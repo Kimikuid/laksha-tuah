@@ -914,7 +914,7 @@ export function Daftar() {
             return (
               <Card className="p-3 sm:p-5 [&_.mb-5]:mb-3">
                 <SectionTitle title="Pilih Paket Pendaftaran" subtitle="1 pendaftar = 1 nomor peserta untuk semua foto · sepasang anak kembar = 1 entri, harga tetap 1 paket" />
-                {offer && pkg && promoDiscount > 0 && (
+                {packageId !== 0 && offer && pkg && promoDiscount > 0 && (
                   <div className="mb-3 rounded-2xl border border-gold-300 bg-brand-800 px-3.5 py-3 text-white">
                     <label className="flex cursor-pointer items-start gap-2.5">
                       <input
@@ -937,7 +937,7 @@ export function Daftar() {
                     </label>
                   </div>
                 )}
-                {!promoOn && event && pkg && activeSpecialOfferFor(state.specialOffers, event.id, pkg.id) && (
+                {packageId !== 0 && !promoOn && event && pkg && activeSpecialOfferFor(state.specialOffers, event.id, pkg.id) && (
                   <button type="button" onClick={() => setPromoOn(true)} className="app-press mb-3 w-full rounded-2xl border border-gold-300 bg-gold-50 px-3.5 py-2.5 text-left text-xs font-bold text-brand-800">
                     Promo {activeSpecialOfferFor(state.specialOffers, event.id, pkg.id)?.title} tersedia untuk paket ini — ketuk untuk memakai harga promo.
                   </button>
@@ -968,9 +968,16 @@ export function Daftar() {
                     </span>
                   ))}
                 </div>
+                {packageId !== 0 && pkg ? (
                 <p className="mt-2.5 break-words rounded-xl border border-[var(--line)] bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-600 sm:text-xs sm:leading-relaxed">
                   Paket terpilih: <strong className="text-slate-900">{pkg.packageName}</strong> — <strong className={pkg.includesTrophy ? 'text-gold-700' : 'text-brand-700'}>{rupiah(offer && promoDiscount > 0 ? offer.promoPrice : pkg.price)}</strong>{offer && promoDiscount > 0 ? <> (harga promo {offer.title}, normal <span className="line-through">{rupiah(pkg.price)}</span>)</> : ''} untuk {pkg.photoQuota} foto.
                 </p>
+                ) : (
+                <p className="mt-2.5 break-words rounded-xl border border-dashed border-[var(--line)] bg-white px-3 py-2 text-[11px] font-semibold leading-relaxed text-slate-500 sm:text-xs">
+                  Belum memilih paket — ketuk kartu paket di atas untuk memilih.
+                </p>
+                )}
+                {errors.package && <p className="mt-1.5 text-[11px] font-medium text-rose-600" role="alert">{errors.package}</p>}
                 <p className="mt-2 break-words rounded-xl bg-brand-50 px-3 py-2 text-[11px] leading-relaxed text-brand-900 sm:text-xs">
                   Anak kembar? Sepasang kembar cukup pilih satu paket di sini — nanti tandai opsi <strong>anak kembar</strong> di langkah Data {participantWord}. Tidak perlu daftar dua kali dan tidak dihitung per anak.
                 </p>

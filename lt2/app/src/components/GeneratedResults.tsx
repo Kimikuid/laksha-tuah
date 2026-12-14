@@ -13,7 +13,10 @@ import { archiveGeneratedDesign, readLocalArchiveMarks, type LocalArchiveMark } 
 
 interface GeneratedResultsProps {
   designs: GeneratedDesign[]
-  registrations: Pick<Registration, 'id' | 'childFullName' | 'participantNumber'>[]
+  registrations: Pick<Registration, 'id' | 'childFullName' | 'participantNumber' | 'eventId'>[]
+  /** Event aktif yang sedang dibuka + daftar event untuk label Event Ke-N. */
+  activeEventId?: number
+  events?: { id: number; eventNumber: number }[]
   /** Teks kosong bila belum ada hasil sama sekali. */
   emptyText: string
   /** Sembunyikan tombol Edit per desain bila mengembalikan false. */
@@ -35,7 +38,7 @@ const fileBase = (design: GeneratedDesign): string =>
  * pencarian terbuka otomatis. ZIP PNG/PSD per peserta dari tombol di
  * kepala folder.
  */
-export function GeneratedResults({ designs, registrations, emptyText, canEdit, onEdit, onDownloadPng, onDownloadPsd, onDelete }: GeneratedResultsProps) {
+export function GeneratedResults({ designs, registrations, emptyText, canEdit, onEdit, onDownloadPng, onDownloadPsd, onDelete, activeEventId, events }: GeneratedResultsProps) {
   const toast = useToast()
   const [query, setQuery] = useState('')
   // null = belum disentuh user → pakai default (terbuka hanya bila sedikit).
@@ -56,8 +59,8 @@ export function GeneratedResults({ designs, registrations, emptyText, canEdit, o
   }
 
   const groups = useMemo(
-    () => groupGeneratedDesigns(designs, registrations, TEMPLATE_LABELS),
-    [designs, registrations],
+    () => groupGeneratedDesigns(designs, registrations, activeEventId, TEMPLATE_LABELS),
+    [designs, registrations, activeEventId],
   )
   const visible = useMemo(() => filterGeneratedGroups(groups, query), [groups, query])
   const searching = query.trim().length > 0
@@ -110,7 +113,7 @@ export function GeneratedResults({ designs, registrations, emptyText, canEdit, o
   }
 
   if (designs.length === 0) {
-    return <p className="text-sm text-slate-500">{emptyText}</p>
+    return <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-4 text-center text-sm leading-relaxed text-slate-500">{emptyText}</p>
   }
 
   return (
@@ -150,7 +153,11 @@ export function GeneratedResults({ designs, registrations, emptyText, canEdit, o
                   <span className="block text-[11px] text-slate-500">
                     {group.designs.length} hasil · PSD siap {group.psdReady}/{group.designs.length}
                     {group.psdFailed > 0 ? ` · PSD gagal ${group.psdFailed}` : ''}
+                    {group.eventId !== undefined ? ` · Event Ke-${events?.find((e) => e.id === group.eventId)?.eventNumber ?? group.eventId}` : ''}
                   </span>
+                  {!group.isActiveEventParticipant && (
+                    <span className="mt-1 inline-block"><Badge tone="amber">Bukan peserta event aktif — hasil lama, tidak dihapus</Badge></span>
+                  )}
                 </span>
               </button>
               {group.designs.length > 1 && (

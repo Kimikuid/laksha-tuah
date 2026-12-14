@@ -1,5 +1,5 @@
 import { buildFinance, catalogUsage, packageOf, paymentMethodLabelOf, type FinanceSummary } from './finance'
-import { formatDate } from './utils'
+import { categoryLabel, formatDate } from './utils'
 import type { AppState, ContestEvent, CostItem, Registration, Winner } from '../types'
 
 /**
@@ -70,7 +70,7 @@ const toTransactionRow = (state: AppState, r: Registration): LaporanTransactionR
     eventLabel: `Event Ke-${event?.eventNumber ?? r.eventId}`,
     name: r.childFullName,
     participantNumber: r.participantNumber,
-    category: r.category,
+    category: categoryLabel(r.category),
     packageName: packageOf(state, r)?.packageName ?? '-',
     method: paymentMethodLabelOf(state, r),
     date: (r.approvedAt ?? r.createdAt).slice(0, 10),
@@ -107,7 +107,7 @@ export function buildLaporanData(state: AppState, eventId: number): LaporanKeuan
       winner,
       name: reg?.childFullName ?? winner.childFullName ?? '-',
       participantNumber: reg?.participantNumber ?? winner.participantNumber,
-      category: winner.category ?? reg?.category ?? '-',
+      category: categoryLabel(winner.category ?? reg?.category),
     }
   })
 
@@ -145,21 +145,29 @@ export function buildLaporanCsv(state: AppState, eventId: number): string {
   const b = data.finance.business
   const rows: (string | number)[][] = [
     ['LAPORAN LABA RUGI (INCOME STATEMENT)', data.scopeLabel],
-    ['Uraian', 'Prakiraan (Rp)', 'Aktual (Rp)', 'Selisih (Rp)'],
-    ...b.incomeStatement.map((r) => [r.label, r.forecast, r.actual, r.actual - r.forecast]),
+    // Selisih bertanda sama dengan tampilan laporan/Keuangan: baris
+    // biaya/diskon (tampil dalam kurung) selisihnya prakiraan − aktual,
+    // positif = biaya aktual lebih kecil dari prakiraan.
+    ['Uraian', 'Prakiraan (Rp)', 'Aktual (Rp)', 'Selisih aktual − prakiraan (Rp; baris biaya bertanda terbalik)'],
+    ...b.incomeStatement.map((r) => [
+      r.label, r.forecast, r.actual,
+      (r.kind === 'deduction' || r.kind === 'cogs' || r.kind === 'opex')
+        ? r.forecast - r.actual : r.actual - r.forecast,
+    ]),
     [],
     ['KPI BISNIS'],
     ['Laba Bersih Prakiraan (Rp)', b.netProfitForecast],
     ['Margin Bersih Prakiraan (%)', b.netMarginForecastPct],
     ['Margin Kotor Prakiraan (%)', b.grossMarginForecastPct],
     ['Peserta Berbayar', b.paidParticipants],
-    ['ARPU (Rp)', b.arpu],
+    ['Pendapatan rata-rata per peserta berbayar (Rp)', b.arpu],
     ['Konversi Verifikasi (%)', b.verificationConversionPct],
     ['Saldo Kas Berjalan (Rp)', b.cashBalance],
     ['Kewajiban Hadiah Tunai (Rp)', b.cashPrizePayable],
     ...b.warnings.map((w) => ['Peringatan', w]),
+    ...(b.swapScenarioNote ? [['Skenario tukar piala', b.swapScenarioNote]] : []),
     [],
-    ['TITIK IMPAS (BREAK-EVEN POINT)', 'Peserta Minimal', 'Pendapatan saat Impas (Rp)', 'Kontribusi per Peserta (Rp)'],
+    ['TITIK IMPAS', 'Peserta Minimal', 'Pendapatan saat Impas (Rp)', 'Kontribusi per Peserta (Rp)'],
     ...b.breakEven.map((s) => [s.label, s.participants ?? '', s.revenueAtBreakEven ?? '', s.contributionPerParticipant]),
     [],
     ['MARGIN PER PAKET', 'Harga (Rp)', 'Modal Langsung (Rp)', 'Margin (Rp)', 'Margin (%)', 'Terjual'],

@@ -229,6 +229,8 @@ export function AsetSemua() {
         <GeneratedResults
           designs={designs}
           registrations={state.registrations}
+          activeEventId={eventId}
+          events={state.events}
           emptyText="Belum ada aset. Klik Generate pada jenis di atas, atau Generate Semua untuk semua jenis."
           canEdit={(design) => design.templateType === 'PARTICIPANT_FRAME' || design.templateType === 'WINNER_SINGLE_FRAME' || isAwardType(design.templateType) || isGridType(design.templateType) || isBannerType(design.templateType)}
           onEdit={setEditingDesign}

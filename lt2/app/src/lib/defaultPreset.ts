@@ -14,8 +14,8 @@ export const DEFAULT_ENABLED_CATEGORIES: Category[] = ['BABY', 'KIDS', 'OPEN']
 export const DEFAULT_DESCRIPTION = 'Lomba foto Laksha Tuah Photo Contest — tema bebas, untuk semua usia.'
 export const DEFAULT_GIVEAWAY_TITLE = 'Giveaway 3 Piala Marmer'
 export const DEFAULT_PAYMENT_INFO = 'Pilih QRIS, DANA, atau transfer BNI a.n. Laksha Tuah, lalu unggah bukti bayar di langkah pembayaran.'
-export const DEFAULT_TERMS = REQUIREMENTS.map((t) =>
-  t.replace('Anak berusia 0–13 tahun', 'Peserta dari semua usia (Baby, Kids, dan Open 14+)'))
+/** Syarat preset = syarat baku utuh (sudah menyebut semua usia + Open). */
+export const DEFAULT_TERMS = [...REQUIREMENTS]
 export const DEFAULT_CRITERIA = CRITERIA
 export const DEFAULT_CONTACTS = { wa: OFFICIAL_WA, ig: OFFICIAL_IG }
 

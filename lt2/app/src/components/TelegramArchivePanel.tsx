@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Archive, RefreshCw, Send } from 'lucide-react'
 import { Badge, Button, Card, SectionTitle, useToast } from './ui'
 import { isGasEnabled } from '../lib/gas'
@@ -17,6 +17,8 @@ const KINDS: ArchiveKind[] = ['GENERATED', 'FINANCE', 'MASTER', 'SHIPPING', 'AUD
 
 const statusTone = (status: string): 'green' | 'red' | 'amber' | 'slate' =>
   status === 'SENT' ? 'green' : status === 'FAILED' ? 'red' : status === 'PENDING' ? 'amber' : 'slate'
+const statusLabel = (status: string): string =>
+  status === 'SENT' ? 'Terkirim' : status === 'FAILED' ? 'Gagal' : status === 'PENDING' ? 'Menunggu' : status === 'SKIPPED' ? 'Dilewati' : 'Tercatat'
 
 /**
  * Pengaturan + status Arsip Telegram (Owner): saklar per jenis, hitungan
@@ -28,16 +30,49 @@ export function TelegramArchivePanel() {
   const [data, setData] = useState<ArchiveOverview | null>(null)
   const [busy, setBusy] = useState('')
 
-  const load = useCallback(async () => {
-    if (!isGasEnabled()) return
+  const load = useCallback(async (): Promise<ArchiveOverview | null> => {
+    if (!isGasEnabled()) return null
     try {
-      setData(await getTelegramArchive())
+      const next = await getTelegramArchive()
+      setData(next)
+      return next
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Gagal memuat status arsip Telegram.', 'error')
+      return null
     }
   }, [toast])
 
-  useEffect(() => { void load() }, [load])
+  // Antrean PENDING tidak boleh macet menunggu tombol (pernah 1,75 jam):
+  // saat panel dibuka dan tiap 60 detik selama masih ada antrean, proses
+  // otomatis lalu muat ulang. Ref mencegah tumpang tindih; proses
+  // otomatis tidak memunculkan toast berulang.
+  const autoBusyRef = useRef(false)
+  const pendingRef = useRef(0)
+  const processPending = useCallback(async () => {
+    if (autoBusyRef.current || pendingRef.current <= 0) return
+    autoBusyRef.current = true
+    try {
+      await processTelegramArchiveQueue()
+      const next = await load()
+      pendingRef.current = next ? KINDS.reduce((n, k) => n + next.counts[k].pending, 0) : 0
+    } catch {
+      // Diam: status terakhir tetap tampil, dicoba lagi putaran berikut.
+    } finally {
+      autoBusyRef.current = false
+    }
+  }, [load])
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const first = await load()
+      if (cancelled || !first) return
+      pendingRef.current = KINDS.reduce((n, k) => n + first.counts[k].pending, 0)
+      void processPending()
+    })()
+    const timer = window.setInterval(() => { void processPending() }, 60000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [load, processPending])
 
   if (!isGasEnabled()) {
     return (
@@ -114,7 +149,7 @@ export function TelegramArchivePanel() {
                   <p className="mt-1 text-[11px] text-slate-500">
                     Terkirim {c.sent} · menunggu {c.pending} · gagal {c.failed} · dilewati {c.skipped}
                   </p>
-                  <p className="mt-0.5 truncate text-[11px] text-slate-400">Topik: {data.topics[kind]}</p>
+                  <p className="mt-0.5 break-words text-[11px] text-slate-400 [overflow-wrap:anywhere]">Topik: {data.topics[kind]}</p>
                 </div>
               )
             })}
@@ -125,14 +160,17 @@ export function TelegramArchivePanel() {
             (Hasil Generate, Laporan Keuangan, Pengiriman). Alamat, tanggal lahir, dan nomor rekening peserta
             tidak pernah masuk arsip Telegram.
           </p>
+          {data.recent.length === 0 && (
+            <p className="mt-3 rounded-xl bg-slate-50 px-4 py-4 text-center text-xs text-slate-500">Belum ada arsip terkirim. Arsip pertama muncul di sini setelah generate, laporan, atau cadangan berjalan.</p>
+          )}
           {data.recent.length > 0 && (
             <div className="mt-3">
               <p className="mb-1.5 text-xs font-bold text-slate-700">Arsip terakhir</p>
               <ul className="divide-y divide-slate-100">
                 {data.recent.slice(0, 10).map((r) => (
                   <li key={r.id} className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
-                    <Badge tone={statusTone(r.status)}>{r.status}</Badge>
-                    <span className="min-w-0 flex-1 truncate text-slate-700">
+                    <Badge tone={statusTone(r.status)}>{statusLabel(r.status)}</Badge>
+                    <span className="min-w-0 flex-1 break-words text-slate-700 [overflow-wrap:anywhere]">
                       {r.fileName || r.caption.split('\n')[0]}
                     </span>
                     <span className="shrink-0 text-[11px] text-slate-400">{r.createdAt ? formatDate(r.createdAt, true) : ''}{r.attempts ? ` · ${r.attempts}× coba` : ''}</span>
@@ -141,7 +179,7 @@ export function TelegramArchivePanel() {
                         {r.status === 'PENDING' ? 'Proses sekarang' : 'Coba lagi'}
                       </Button>
                     )}
-                    {r.status === 'PENDING' && !r.lastError && <span className="w-full text-[11px] text-amber-700">Menunggu antrean diproses — tekan Proses sekarang.</span>}
+                    {r.status === 'PENDING' && !r.lastError && <span className="w-full text-[11px] text-amber-700">Antrean diproses otomatis saat panel dibuka dan tiap menit — atau tekan Proses sekarang.</span>}
                     {r.lastError && <span className="w-full text-[11px] text-red-600">Alasan: {r.lastError}</span>}
                   </li>
                 ))}

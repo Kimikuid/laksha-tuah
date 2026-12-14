@@ -15,6 +15,11 @@ export interface GeneratedGroup {
   /** Nama peserta (dari pendaftaran; bila pendaftaran hilang, dari judul hasil). */
   name: string
   participantNumber?: number
+  /** Event pemilik hasil (dari desain) — untuk label Event Ke-N. */
+  eventId?: number
+  /** false bila peserta hasil ini bukan peserta event aktif yang
+   *  sedang dibuka (hasil lama / pendaftaran sudah tidak ada). */
+  isActiveEventParticipant: boolean
   designs: GeneratedDesign[]
   /** Berapa hasil yang PSD-nya sudah siap. */
   psdReady: number
@@ -34,7 +39,8 @@ const nameFromTitle = (title: string): string => {
 
 export const groupGeneratedDesigns = (
   designs: GeneratedDesign[],
-  registrations: Pick<Registration, 'id' | 'childFullName' | 'participantNumber'>[],
+  registrations: Pick<Registration, 'id' | 'childFullName' | 'participantNumber' | 'eventId'>[],
+  activeEventId?: number,
   typeLabels?: Partial<Record<TemplateType, string>>,
 ): GeneratedGroup[] => {
   const regById = new Map(registrations.map((r) => [r.id, r]))
@@ -50,6 +56,10 @@ export const groupGeneratedDesigns = (
         name: reg?.childFullName
           ?? (design.registrationId ? nameFromTitle(design.title) : (typeLabels?.[design.templateType] ?? design.title)),
         participantNumber: reg?.participantNumber,
+        eventId: design.eventId,
+        isActiveEventParticipant: activeEventId === undefined
+          ? true
+          : design.eventId === activeEventId && (!design.registrationId || reg?.eventId === activeEventId),
         designs: [],
         psdReady: 0,
         psdFailed: 0,
@@ -93,7 +103,7 @@ export const filterGeneratedGroups = (groups: GeneratedGroup[], query: string): 
       if (padNumber(group.participantNumber) === padNumber(Number(qNumber))) return true
       if (String(group.participantNumber) === String(Number(qNumber))) return true
     }
-    return group.designs.some((d) => d.title.toLowerCase().includes(q))
+    return group.designs.some((d) => d.title.toLowerCase().includes(q)) || `event ke-${group.eventId ?? ''}`.includes(q)
   })
 }
 

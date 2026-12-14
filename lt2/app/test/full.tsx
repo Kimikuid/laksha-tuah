@@ -83,7 +83,7 @@ import { buildBannerPsd } from '../src/lib/protoEngine/psdWriter'
 import { bannerInputFromRow } from '../src/lib/protoEngine/generateBanner'
 import { layerLabel, moveUnit, canMoveUnit, sanitizeOrder, mergeOrder, reorderStack, unitObjs } from '../src/lib/protoEngine/layerModel'
 import { loadMasterPsd, renderPsdPng, renderPsdPngFromParsed, renderPsdPngFromParsedDetailed, generatePsd, readPsdLayers, mostCommonColor, psdFontStack, psdColorCss, isSubstitutedPsdFont, isBundledPsdFont, ensurePsdFonts, PSD_FONT_FILES, findFullCanvasBackgroundLayer, parseArcDef, computeArcLetters, findClipLayer, splitTextLines, reflowTextValue, anchorsFromInkBands, measureLayerTextInkBands } from '../src/lib/psdEngine'
-import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
+import { BUILTIN_FONT_FILES, detectStyleFromFileName, detectVariableFont, detectWeightFromFileName, fontFamilyError, fontFileNameFor, fontPagesUrl, fontStackFor, countFontFamilies, fontUsageByFamily, formatFontBytes, genericFallbackForFamily, normalizeFamilyName, registryFamilies, resolveRegistryFamily, suggestFamilyName, validateFontFile } from '../src/lib/fonts'
 import { BUNDLED_MASTER_FILES, MASTER_PSD_DEFAULT_LAYERS, bundledAssetKey, bundledDesignByFile, bundledFileFromKey, customDesignIdFromName, defaultMappingForLayers, designEngine, isBundledAssetKey, isCustomDesign, TEMPLATE_DESIGNS, designsForType, defaultDesignForType, designById, designForTemplate, designLabelFor, designBadgeLabel, visibleDesignsForType } from '../src/assets/masterPsd'
 import { makeDefaultPreset, DEFAULT_ENABLED_CATEGORIES } from '../src/lib/defaultPreset'
 import { normalizePaymentMethodType, paymentMethodTypeLabel } from '../src/lib/paymentMethod'
@@ -93,9 +93,10 @@ import { UploadPhotoGrid } from '../src/components/UploadPhotoGrid'
 import { PaymentMethodPicker, copyTextToClipboard, filterPickerMethods, groupPickerMethods, normalizePickerMethods, qrisDownloadFileName } from '../src/components/PaymentMethodPicker'
 import { computeSetupStatus, defaultSetupProgress, isPlaceholderPaymentInfo, normalizeSetupProgress, resolveHasRecoveryCode, resolveSetupEvent, SETUP_STEPS, type SetupProgress, type SetupServerFacts } from '../src/lib/setupWizard'
 import { Setup } from '../src/features/owner/Setup'
+import { LEGACY_HOME_HERO_TEXT, migrateLegacyHomeText } from '../src/lib/homeConfig'
 import { downloadCertificate } from '../src/lib/certificate'
 import type { Announcement, AppState, ContestEvent, Coupon, EventTemplate, GeneratedDesign, Registration, RegistrationPhoto, TemplateType, TestimonialItem, Winner } from '../src/types'
-import { Beranda } from '../src/features/public/Beranda'
+import { Beranda, closeCountdownTargetMs } from '../src/features/public/Beranda'
 import { Lightbox } from '../src/components/Lightbox'
 import { Daftar, STEPS, PAYMENT_METHODS, wizardEventFor, wizardPackagesFor, hasValidPackageSelection, clearWizardDraft } from '../src/features/public/Daftar'
 import { Status, ShareFrameSection, ParticipantCertificateSection, testimonialFormState, testimonialTokenFromSearch, WinnerTestimonialForm } from '../src/features/public/Status'
@@ -4125,12 +4126,12 @@ const pages: [string, () => ReactElement, string[]][] = [
   ['/admin/aset-semua?tab=pemenang', AsetPemenang, ['Aset Pemenang', 'Grid 20 Golden Ticket']],
   ['/admin/publikasi', Publikasi, ['Publikasi SOP', 'Katalog Caption']],
   ['/admin/pengiriman', Pengiriman, ['Pengiriman Hadiah']],
-  ['/owner/dashboard', OwnerDashboard, ['Owner Control Center']],
+  ['/owner/dashboard', OwnerDashboard, ['Pusat Kendali Owner']],
   ['/owner/event', Event, ['Manajemen Seri Event', 'Event Baru']],
-  ['/owner/template', Template, ['Visual Template Builder', 'Live Preview']],
+  ['/owner/template', Template, ['Pembuat Template Visual', 'Pratinjau langsung']],
   ['/owner/penjurian', Penjurian, ['Panel Penjurian', 'Terbitkan Pemenang']],
   ['/owner/histori', Histori, ['Histori Lintas Event']],
-  ['/owner/keuangan', Keuangan, ['Pusat Keuangan', 'KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas (Break-Even Point)', 'Arus Kas (Cash Flow)', 'Metode Pembayaran']],
+  ['/owner/keuangan', Keuangan, ['Pusat Keuangan', 'KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas', 'Arus Kas', 'Metode Pembayaran']],
   ['/owner/akun', Akun, ['Daftar Akun']],
   ['/owner/hadiah', Hadiah, ['Daftar Hadiah', 'Tambah Hadiah']],
   ['/owner/paket', Paket, ['Paket Pendaftaran', 'Tambah Paket']],
@@ -4390,7 +4391,9 @@ test('poster SOP berjumlah 7 dengan isi syarat/kriteria verbatim', () => {
   assert.equal(posters[3].lines.length, 12)
   assert.match(posters[3].lines.join(' '), /kecerdasan buatan \(AI\)/)
   assert.match(posters[1].caption, /085113742889/)
-  assert.match(posters[6].caption, /RESMI CLOSE/)
+  assert.match(posters[6].caption, /RESMI DITUTUP/)
+  assert.equal(posters[6].title, 'Banner Resmi Penutupan')
+  assert.doesNotMatch(posters[6].caption, /RESMI CLOSE/)
 })
 
 test('katalog caption SOP berjumlah 10 jenis', () => {
@@ -4398,8 +4401,12 @@ test('katalog caption SOP berjumlah 10 jenis', () => {
   const catalog = getCaptionCatalog(event)
   assert.equal(catalog.length, 10)
   assert.equal(catalog[6].jenis, 'Postingan Foto Peserta (Feed)')
-  assert.match(catalog[0].caption, /COMING SOON/)
-  assert.match(catalog[9].caption, /Event Ke-4/)
+  assert.match(catalog[0].caption, /SEGERA HADIR/)
+  assert.doesNotMatch(catalog[0].caption, /COMING SOON/)
+  // Tanpa hadiah GT/Voucher di data: katalog jujur belum diatur,
+  // tidak lagi menjanjikan klaim Event Ke-4.
+  assert.match(catalog[9].caption, /Golden Ticket\/Voucher Event Ke-3 belum diatur panitia/)
+  assert.doesNotMatch(catalog[9].caption, /Event Ke-4/)
   assert.match(catalog[4].caption, /ANTI ZONK/)
 })
 
@@ -4408,12 +4415,12 @@ test('buildParticipantCaption memakai format baku SOP', () => {
   const event = s.events[2]
   const cinta = s.registrations.find((r) => r.childFullName === 'Cinta Aulia')!
   const caption = buildParticipantCaption(cinta, event)
-  assert.match(caption, /LAKSHA TUAH PHOTO CONTEST — EVENT KE-3/)
+  assert.match(caption, /LOMBA FOTO LAKSHA TUAH — EVENT KE-3/)
   assert.match(caption, /Nomor Peserta : 001/)
   assert.match(caption, /Nama : Cinta Aulia/)
-  assert.match(caption, /Kategori : BABY \(0–2,5 Th\)/)
-  assert.match(caption, /Dukung Cinta menjadi BEST POPULAR/)
-  assert.match(caption, /Dilarang spam komentar/)
+  assert.match(caption, /Kategori : Baby \(Usia 0–2,5 tahun\)/)
+  assert.match(caption, /Dukung Cinta menjadi Juara Terpopuler \(Best Popular\)/)
+  assert.match(caption, /Dilarang komentar berulang \(spam\)/)
   assert.match(caption, /#LakshaTuahPhotoContest #LombaFotoAnak #LombaFotoAnakIndonesia #BabyAndKidsPhotoContest #LombaFotoBayi/)
 })
 
@@ -4423,7 +4430,7 @@ test('halaman Publikasi merender 7 poster, katalog caption, dan kontak resmi', (
       <StoreProvider><ToastProvider><Publikasi /></ToastProvider></StoreProvider>
     </MemoryRouter>,
   )
-  for (const marker of ['Publikasi SOP', '7 Poster SOP', 'Katalog Caption', 'Teaser Opening New Event', 'Banner Resmi Close', 'Caption Baku Peserta', '085113742889', '@lakshaphotocontest']) {
+  for (const marker of ['Publikasi SOP', '7 Poster SOP', 'Katalog Caption', 'Teaser Pembukaan Event Baru', 'Banner Resmi Penutupan', 'Caption Baku Peserta', '085113742889', '@lakshaphotocontest']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada`)
   }
 })
@@ -4951,7 +4958,11 @@ test('P&L: biaya Voucher/Golden Ticket dikecualikan, hadiah tunai hanya bila ada
   assert.equal(f.couponCost, 0)
   assert.equal(f.cashPrizes, 300000)
   assert.equal(f.totalPrizeValue, 300000)
+  // Event 2 tanpa baris Prize di fixture: komitmen prakiraan tidak
+  // pernah di bawah tunai pemenang (300rb), jadi prakiraan = aktual.
+  assert.equal(f.business.cashPrizeCommitment, 300000)
   assert.equal(f.profitForecast, -320000)
+  assert.equal(f.profitForecast, f.business.netProfitForecast)
   assert.equal(f.profitActual, -320000)
   assert.equal(f.profit, -320000, 'alias deprecated profit = profitActual')
   assert.equal(f.verdict, 'Rugi')
@@ -4967,12 +4978,18 @@ test('P&L: biaya Voucher/Golden Ticket dikecualikan, hadiah tunai hanya bila ada
   const f2 = buildFinance({ ...s2, winners: [...s2.winners, dup] }, 2)
   assert.equal(f2.cashPrizes, 500000)
   assert.equal(f2.prizes, 500000)
-  // Event OPEN tanpa pemenang: Prakiraan, hadiah tunai 0, laba = kotor.
+  // Event OPEN tanpa pemenang: Prakiraan. cashPrizes (aktual) 0, tetapi
+  // profitForecast kini komitmen tunai PENUH semua slot: hadiah tunai
+  // per kategori 200+100+75+50=425rb x 2 slot (Baby+Kids) = 850rb,
+  // biaya barang katalog Rp0 -> 230rb - 850rb = -620rb. Aktual tetap
+  // 230rb (belum ada tunai keluar), verdict mengikuti aktual.
   const f3 = buildFinance(demoState(), 3)
   assert.equal(f3.mode, 'Prakiraan')
   assert.equal(f3.cashPrizes, 0)
   assert.equal(f3.grossIncome, 230000)
-  assert.equal(f3.profitForecast, 230000)
+  assert.equal(f3.business.cashPrizeCommitment, 850000)
+  assert.equal(f3.profitForecast, -620000)
+  assert.equal(f3.profitForecast, f3.business.netProfitForecast)
   assert.equal(f3.profitActual, 230000)
   assert.equal(f3.verdict, 'Untung')
 })
@@ -5806,7 +5823,9 @@ test('Testimoni: empty state jujur + form kirim (tanpa testimoni palsu)', () => 
   const html = renderPublic('/public/testimoni', Testimoni)
   assert.ok(html.includes('Belum ada testimoni yang diterbitkan'), 'ajakan ringkas saat daftar kosong tidak ada')
   assert.ok(html.includes('Bagikan pengalaman Anda'), 'form kirim testimoni tidak ada')
-  assert.ok(html.includes('Minimal 4 kata (30 karakter)'), 'penjelasan penjaga kualitas tidak ada')
+  assert.ok(html.includes('cerita minimal 4 kata (30 karakter) untuk mengaktifkan tombol'), 'penjelasan penjaga kualitas tidak ada')
+  assert.ok(html.includes('tanpa foto/video/tautan'), 'cakupan form testimoni (tanpa media) tidak dijelaskan')
+  assert.ok(html.includes('Jangan tulis nomor WhatsApp atau alamat di cerita'), 'peringatan privasi form testimoni tidak ada')
   assert.equal(html.includes('Jadilah yang pertama membagikan pengalaman keluarga Anda lewat formulir di bawah'), false, 'kartu kosong besar harus sudah disederhanakan')
   assert.equal(html.includes('Contoh tampilan'), false, 'label contoh palsu masih ada')
   // 'Ibu Rina' live hanya ada sebagai placeholder contoh di field nama
@@ -6423,9 +6442,9 @@ test('Login first-run: form atur kata sandi Owner, tanpa kata sandi bawaan dan t
   )
   // Live (Login.tsx): subjudul + catatan setup + label field + tombol submit.
   assert.ok(html.includes('Satu langkah lagi: atur akun Owner pertama Anda'), 'subjudul setup Owner tidak tampil saat passwordHash null')
-  assert.ok(html.includes('Belum ada akun staf yang memiliki password'), 'penjelasan tanpa kata sandi bawaan tidak ada')
-  assert.ok(html.includes('Password / PIN baru'), 'field password baru tidak ada')
-  assert.ok(html.includes('Atur password'), 'tombol atur password tidak ada')
+  assert.ok(html.includes('Belum ada akun staf yang memiliki kata sandi'), 'penjelasan tanpa kata sandi bawaan tidak ada')
+  assert.ok(html.includes('Kata sandi baru'), 'field kata sandi baru tidak ada')
+  assert.ok(html.includes('Atur kata sandi'), 'tombol atur password tidak ada')
   assert.equal(html.includes('mode demo'), false, 'Login masih menyebut mode demo')
   assert.ok(html.includes('Buka portal publik (tanpa login)'), 'jalan masuk publik tidak ada')
 })
@@ -6591,16 +6610,20 @@ test('setEventStatus menolak re-OPEN event berpemenang, mengizinkan event tanpa 
   assert.equal(allowed.ok, true)
 })
 
-test('buildFinance P&L: mode Prakiraan untuk event OPEN, hadiah tunai hanya bila ada pemenang', () => {
+test('buildFinance P&L: mode Prakiraan event OPEN, aktual tunai pemenang, prakiraan komitmen penuh', () => {
   const seed = demoState()
   const f3 = buildFinance(seed, 3)
   assert.equal(f3.mode, 'Prakiraan')
   assert.equal(f3.cashPrizes, 0)
   assert.equal(f3.costItemsTotal, 0, 'semua baris biaya seed masih Rencana')
   assert.equal(f3.totalPrizeValue, 0)
-  // OC-6: laba = omzet KOTOR (230.000), bukan net (180.000).
+  // Omzet KOTOR 230.000 (bukan net 180.000). Prakiraan = 230rb -
+  // komitmen tunai penuh 850rb (425rb/kategori x 2 slot Baby+Kids)
+  // - biaya barang Rp0 = -620rb; aktual = kotor (tunai belum keluar).
   assert.equal(f3.grossIncome, 230000)
-  assert.equal(f3.profitForecast, 230000)
+  assert.equal(f3.business.cashPrizeCommitment, 850000)
+  assert.equal(f3.profitForecast, -620000)
+  assert.equal(f3.profitForecast, f3.business.netProfitForecast)
   assert.equal(f3.profitActual, f3.grossIncome)
   const f2 = buildFinance(seed, 2)
   assert.equal(f2.mode, 'Aktual')
@@ -6920,8 +6943,8 @@ test('penjurian: ringkasan 4 angka, daftar pemenang berbingkai, dan tombol predi
 
 test('akun: first-run Owner tanpa sandi, peringatan Owner cadangan, dan sesi aktif', () => {
   // Live (Akun.tsx): judul kartu 'Sesi Login' / 'Kode Pemulihan (Lupa
-  // Password)' / 'Akun Staf' / 'Audit Log'; peringatan 'Hanya ada 1 akun
-  // Owner' (seed punya 1 Owner); badge 'Belum ada password'; kartu kode
+  // Kata Sandi)' / 'Akun Staf' / 'Audit Log'; peringatan 'Hanya ada 1 akun
+  // Owner' (seed punya 1 Owner); badge 'Belum ada kata sandi'; kartu kode
   // 'Anda belum punya kode pemulihan'. Marker lama lt2 ('Pengaturan Awal
   // Owner', 'Owner Cadangan', 'Sesi Aktif', 'Belum ada sandi') tidak ada
   // di live — Akun lama lt2 diganti file asli (lihat laporan port).
@@ -6929,7 +6952,7 @@ test('akun: first-run Owner tanpa sandi, peringatan Owner cadangan, dan sesi akt
   // SSR menyisipkan komentar di antara teks dan ekspresi
   // (`Hanya ada <!-- -->1<!-- --> akun Owner`) — buang dulu.
   const clean = html.replace(/<!-- -->/g, '')
-  for (const marker of ['Sesi Login', 'Kode Pemulihan (Lupa Password)', 'Akun Staf', 'Audit Log', 'Hanya ada 1 akun Owner', 'Anda belum punya kode pemulihan', 'Belum ada password', 'Pengingat Keamanan', 'Verifikasi dua langkah akun Google', 'Grup Telegram hanya staf']) {
+  for (const marker of ['Sesi Login', 'Kode Pemulihan (Lupa Kata Sandi)', 'Akun Staf', 'Audit Log', 'Hanya ada 1 akun Owner', 'Anda belum punya kode pemulihan', 'Belum ada kata sandi', 'Pengingat Keamanan', 'Verifikasi dua langkah akun Google', 'Grup Telegram hanya staf']) {
     assert.ok(clean.includes(marker), `marker "${marker}" tidak ada di Akun`)
   }
 })
@@ -7002,9 +7025,11 @@ test('keuangan: panel P&L dan buku biaya modal tampil', () => {
   const html = renderOwner(Keuangan, '/owner/keuangan')
   // Keuangan bisnis 2026-12-14: KPI + laba rugi akuntansi + titik impas
   // + arus kas; buku biaya modal tetap ada di tab Biaya.
-  for (const marker of ['KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas (Break-Even Point)', 'Arus Kas (Cash Flow)', 'Buku Modal — Katalog Hadiah', 'Golden Ticket &amp; Voucher', 'Piala 4 Kaki', 'Tren Omzet']) {
+  for (const marker of ['KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas', 'Arus Kas', 'Buku Modal — Katalog Hadiah', 'Golden Ticket &amp; Voucher', 'Piala 4 Kaki', 'Tren Omzet']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Keuangan`)
   }
+  assert.equal(html.includes('Titik Impas (Break-Even Point)'), false, 'label Inggris Titik Impas masih tampil')
+  assert.equal(html.includes('Arus Kas (Cash Flow)'), false, 'label Inggris Arus Kas masih tampil')
 })
 
 test('katalog hadiah: buku modal datar per jenis, bukan basis jumlah', () => {
@@ -8153,7 +8178,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v83'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v84'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -8414,11 +8439,14 @@ test('MA-12: modal detail Verifikasi menandai "Belum ada bukti bayar" bila bukti
 
 test('Manual merender opsi kembar + paket aktif', () => {
   const html = renderPublic('/admin/manual', Manual)
+  const clean = html.replace(/<!-- -->/g, '')
   assert.ok(html.includes('Anak kembar — daftarkan sebagai satu'))
-  // Select kustom: hanya label terpilih yang tampil saat panel tertutup.
-  assert.ok(html.includes('Reguler 3 Foto'))
-  // Paket terpilih default (Reguler 3 Foto, kuota 3) — subjudul seksi foto.
-  assert.ok(html.includes('Maksimal 3 foto'))
+  // Default = paket aktif PERTAMA (Reguler 1 Foto), bukan paket ke-2/
+  // unggulan. Select kustom: hanya label terpilih tampil saat tertutup.
+  assert.ok(clean.includes('Paket terpilih: Reguler 1 Foto — Rp 20.000 untuk 1 foto.'), 'paket default bukan paket aktif pertama')
+  assert.equal(html.includes('Reguler 3 Foto'), false, 'paket unggulan masih jadi default Manual')
+  // Kuota paket terpilih default (1 foto) — subjudul seksi foto.
+  assert.ok(html.includes('Maksimal 1 foto'))
 })
 
 test('Pengiriman merender kartu pemenang + Kirim WA + penjelasan manual di modal Kelola', () => {
@@ -8516,7 +8544,8 @@ test('AsetSemua merender 15 kategori + catatan master PSD', () => {
 test('Template merender tanpa Photopea + tombol uji baru', () => {
   // Di Node (tanpa window) Template merender fallback SSR — tombol uji dicek di sumber.
   const html = renderPublic('/owner/template', Template)
-  assert.ok(html.includes('Visual Template Builder'))
+  assert.ok(html.includes('Pembuat Template Visual'))
+  assert.ok(html.includes('Pratinjau langsung tersedia di browser'))
   for (const token of ['{{nama_anak}}', '{{nomor_peserta}}', '{{tema_event}}']) {
     assert.ok(html.includes(token), `token "${token}" tidak ada`)
   }
@@ -8524,6 +8553,8 @@ test('Template merender tanpa Photopea + tombol uji baru', () => {
   // Live menulis '&' mentah di JSX (dirender React menjadi '&' juga) —
   // bukan '&amp;' seperti lt2 lama; yang diassert adalah keberadaan tombol.
   assert.ok(src.includes('Simpan, Uji & Unduh 1 Peserta'))
+  assert.ok(src.includes('Unggah Master PSD'), 'tombol Unggah Master PSD tidak ada')
+  assert.ok(src.includes('Pratinjau Langsung'), 'seksi Pratinjau Langsung tidak ada')
   assert.ok(src.includes('renderPsdPng'))
   // Pink bukan lagi slot ke-16 di TYPES Template Designer — pink adalah
   // VARIAN di dalam Frame Peserta: pemilih "Pilih desain" + kartu
@@ -10169,11 +10200,11 @@ test('Manual: paket direset saat event aktif berganti (BUG-1)', () => {
       )
     })
     const pkgSelect = () => r.root.findAllByType(Select).find((n: any) => n.props.label === 'Paket')
-    // Event 3 (base 30): paket ke-2 = Reguler 3 Foto id 32.
-    assert.equal(pkgSelect().props.value, 32)
+    // Event 3 (base 30): default paket aktif pertama = Reguler 1 Foto id 31.
+    assert.equal(pkgSelect().props.value, 31)
     act(() => { localStore.setActiveEvent(2) })
-    // Event 2 (base 20): paket ke-2 = Reguler 3 Foto id 22 — bukan 32 yang stale.
-    assert.equal(pkgSelect().props.value, 22)
+    // Event 2 (base 20): default pertama = Reguler 1 Foto id 21 — bukan 31 yang stale.
+    assert.equal(pkgSelect().props.value, 21)
   } finally {
     if (r) act(() => { r.unmount() })
   }
@@ -10775,7 +10806,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v83'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v84'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -11108,7 +11139,8 @@ test('special offer Beranda: kartu aktif tampil interaktif, kedaluwarsa hilang',
   const html = renderToString(
     <MemoryRouter><SpecialOfferCard offer={offer} packageName="Reguler 3 Foto" normalPrice={30000} /></MemoryRouter>,
   )
-  assert.ok(html.includes('Special Offer'), 'label promo tampil')
+  assert.ok(html.includes('> Promo') || html.includes('Promo terbatas'), 'label Promo tampil')
+  assert.equal(html.includes('Special Offer'), false, 'label Special Offer lama masih tampil')
   assert.ok(html.includes('Promo Akhir Pekan'), 'judul promo tampil')
   assert.ok(html.includes('Ambil Promo'), 'tombol Ambil Promo tampil')
   assert.ok(html.includes('paket=101') && html.includes('promo=so-uji'), 'CTA membawa paket+promo terpilih')
@@ -11528,7 +11560,7 @@ test('legal: halaman privasi + syarat tampil dan tertaut di menu publik', () => 
 })
 
 
-test('kategori Open nonaktif tampil tercoret Segera Hadir di Beranda + funnel penjurian tampil', () => {
+test('kategori Open nonaktif tampil tercoret Segera Hadir di Beranda + Seleksi Bertahap penjurian tampil', () => {
   const beranda = renderToString(
     <MemoryRouter initialEntries={['/public/beranda']}>
       <StoreProvider><ToastProvider><Beranda /></ToastProvider></StoreProvider>
@@ -11541,17 +11573,18 @@ test('kategori Open nonaktif tampil tercoret Segera Hadir di Beranda + funnel pe
       <StoreProvider><ToastProvider><Penjurian /></ToastProvider></StoreProvider>
     </MemoryRouter>,
   )
-  assert.ok(penjurian.includes('Seleksi Bertahap (Funnel)'), 'seksi funnel tidak tampil')
+  assert.ok(penjurian.includes('Seleksi Bertahap'), 'seksi Seleksi Bertahap tidak tampil')
+  assert.equal(penjurian.includes('Seleksi Bertahap (Funnel)'), false, 'label funnel lama masih tampil')
   assert.ok(penjurian.includes('Babak'), 'progres babak tidak tampil')
-  assert.ok(penjurian.includes('foto tersisa dari'), 'label progres funnel tidak tampil')
+  assert.ok(penjurian.includes('foto tersisa dari'), 'label progres seleksi tidak tampil')
   assert.ok(penjurian.includes('Mode Banding'), 'tombol mode banding tidak tampil')
   assert.ok(penjurian.includes('Lanjut Babak Berikutnya'), 'tombol lanjut babak tidak tampil')
-  // Mode Fokus = pengalaman utama: tombol besar ada dan funnel tampil
-  // SEBELUM kartu slot+galeri lama (tidak tenggelam di bawahnya).
+  // Mode Fokus = pengalaman utama: tombol besar ada dan Seleksi
+  // Bertahap tampil SEBELUM kartu slot+galeri lama (tidak tenggelam).
   assert.ok(penjurian.includes('Mulai Seleksi Fokus'), 'tombol Mulai Seleksi Fokus tidak tampil')
   assert.ok(
-    penjurian.indexOf('Seleksi Bertahap (Funnel)') < penjurian.indexOf('Tetapkan Pemenang — Slot'),
-    'funnel harus tampil sebelum kartu slot & galeri',
+    penjurian.indexOf('Seleksi Bertahap') < penjurian.indexOf('Tetapkan Pemenang — Slot'),
+    'Seleksi Bertahap harus tampil sebelum kartu slot & galeri',
   )
 })
 
@@ -12084,6 +12117,97 @@ test('review-2: tanggal form WIB = tanggal tampil, tutup akhir hari', () => {
   assert.ok(new Date(wibDateToIso('2027-01-02', true)).getTime() > new Date('2027-01-02T12:00:00+07:00').getTime())
 })
 
+
+
+// ── Sisir-3: perilaku baru ──────────────────────────────────────────
+test('sisir-3: closeCountdownTargetMs = akhir hari WIB tanggal tutup', () => {
+  const akhir2Jan = Date.UTC(2027, 0, 2, 16, 59, 59) // 2 Jan 23:59:59 WIB
+  assert.equal(closeCountdownTargetMs('2027-01-02'), akhir2Jan, 'tanggal polos = tanggal WIB itu')
+  // closeDate live tengah malam WIB (1 Jan 17.00 UTC = 2 Jan 00.00 WIB)
+  // tidak boleh membuat hitung mundur kurang sehari.
+  assert.equal(closeCountdownTargetMs('2027-01-01T17:00:00.000Z'), akhir2Jan)
+  assert.equal(closeCountdownTargetMs('2027-01-02T05:00:00.000Z'), akhir2Jan, 'siang WIB tanggal tutup')
+  // Lewat tengah malam WIB berikutnya -> akhir hari tanggal berikutnya.
+  assert.equal(closeCountdownTargetMs('2027-01-02T17:30:00.000Z'), Date.UTC(2027, 0, 3, 16, 59, 59))
+  assert.ok(Number.isNaN(closeCountdownTargetMs('bukan-tanggal')))
+  assert.ok(Number.isNaN(closeCountdownTargetMs('')))
+})
+
+test('sisir-3: judgingEmptyPredicateSlots dua Juara Umum tersisa 1 berlabel beda', () => {
+  const mk = (id: number, categories: string[]) => ({
+    id, eventId: 1, title: 'Juara Umum', categoryScope: 'ALL' as const, categories,
+  })
+  const prizes = [mk(920, ['BABY', 'KIDS', 'OPEN']), mk(921, ['BABY', 'KIDS'])]
+  const label = (x: never) => prizeDisplayTitle(x, prizes as never, ['BABY', 'KIDS', 'OPEN'])
+  const kosong = judgingEmptyPredicateSlots(prizes as never, [], 'BABY', label as never)
+  assert.equal(kosong.length, 2, 'dua Juara Umum = dua slot')
+  assert.deepEqual(kosong.map((x) => x.displayTitle),
+    ['Juara Umum — Baby+Kids+Open · 3 slot', 'Juara Umum — Baby+Kids · 2 slot'])
+  // Satu pemenang (ber-prizeId) hanya mengisi slotnya sendiri.
+  const sisa = judgingEmptyPredicateSlots(prizes as never,
+    [{ awardTitle: 'Juara Umum', categoryScope: 'BABY' as const, prizeId: 920 }], 'BABY', label as never)
+  assert.equal(sisa.length, 1)
+  assert.equal(sisa[0].prizeId, 921)
+  assert.equal(sisa[0].title, 'Juara Umum', 'awardTitle tersimpan tetap polos')
+  assert.equal(sisa[0].displayTitle, 'Juara Umum — Baby+Kids · 2 slot')
+  // Pemenang lama tanpa prizeId juga hanya mengisi satu slot bernama sama.
+  const sisaLama = judgingEmptyPredicateSlots(prizes as never,
+    [{ awardTitle: 'Juara Umum', categoryScope: 'BABY' as const }], 'BABY', label as never)
+  assert.deepEqual(sisaLama.map((x) => x.prizeId), [921])
+})
+
+test('sisir-3: migrateLegacyHomeText menyesuaikan Open, teks kustom lain utuh', () => {
+  const open = ['BABY', 'KIDS', 'OPEN'] as const
+  assert.equal(migrateLegacyHomeText(LEGACY_HOME_HERO_TEXT, [...open]),
+    'Lomba foto untuk semua usia (Baby, Kids & Open) dengan hadiah piala, piagam, dan uang tunai.')
+  assert.equal(migrateLegacyHomeText(LEGACY_HOME_HERO_TEXT, ['BABY', 'KIDS']),
+    LEGACY_HOME_HERO_TEXT, 'Open mati: teks lama tidak diubah')
+  assert.equal(migrateLegacyHomeText('Laksha Tuah Photo Contest', [...open]), 'Lomba Foto Laksha Tuah')
+  assert.equal(migrateLegacyHomeText('Kategori Baby & Kids seru!', [...open]), 'Kategori Baby, Kids & Open seru!')
+  assert.equal(migrateLegacyHomeText('Baby, Kids & Open seru!', [...open]), 'Baby, Kids & Open seru!', 'sudah menyebut Open: utuh')
+  assert.equal(migrateLegacyHomeText('Judul kustom Owner', [...open]), 'Judul kustom Owner')
+  assert.equal(migrateLegacyHomeText('', [...open]), null)
+  assert.equal(migrateLegacyHomeText(null, [...open]), null)
+})
+
+test('sisir-3: countFontFamilies menghitung family unik (bawaan 12 file = 8 family)', () => {
+  assert.equal(BUILTIN_FONT_FILES.length, 12)
+  assert.equal(countFontFamilies(BUILTIN_FONT_FILES), 8)
+  assert.equal(countFontFamilies([
+    { family: 'Montserrat' }, { family: 'montserrat' }, { family: 'Poppins' },
+  ] as never), 2, 'bobot/varian family sama tidak dihitung dobel')
+  assert.equal(countFontFamilies([]), 0)
+})
+
+test('sisir-3: catalogUsage potensi tukar dicatat tanpa dobel biaya prakiraan', () => {
+  const s = demoState()
+  const ev = s.events[0]
+  const harapan = {
+    id: 930, eventId: ev.id, title: 'Juara Harapan', cashAmount: 75000, prizeType: 'UANG_TUNAI',
+    certificate: 'NONE', categoryScope: 'ALL', awardGroup: 'MAIN_CATEGORY', sortOrder: 3,
+    slotCount: 2, categories: ['BABY', 'KIDS'], swapTrophyText: 'Piala 1 Kaki',
+    usageCount: 0, linkedCostCount: 0, linkedCostTotal: 0,
+  } as never
+  const state = { ...s, prizes: [harapan], winners: [],
+    costItems: [{ id: 'k1', eventId: ev.id, name: 'Piala 1 Kaki', category: 'PIALA', quantity: 1, unitCost: 45000, status: 'RENCANA' }] as never }
+  const line = catalogUsage(state as never, ev.id)[0]
+  // 2 slot belum berpemenang: potensi 2 x 45rb dicatat, tetapi TIDAK
+  // masuk prakiraan (tunai 75rb/slot sudah komitmen penuh).
+  assert.equal(line.potentialQty, 2)
+  assert.equal(line.potentialTotal, 90000)
+  assert.deepEqual(line.potentialBy, ['Juara Harapan (potensi tukar)'])
+  assert.equal(line.forecastQty, 0)
+  assert.equal(line.forecastTotal, 0)
+  // Satu pemenang menukar: 1 masuk prakiraan, potensi tersisa 1 —
+  // jumlahnya tetap 2 slot, bukan dobel jadi 3.
+  const swapped = { ...state, winners: [{ id: 'w1', eventId: ev.id, prizeId: 930, prizeChoice: 'TROPHY' }] as never }
+  const line2 = catalogUsage(swapped as never, ev.id)[0]
+  assert.equal(line2.forecastQty, 1)
+  assert.equal(line2.forecastTotal, 45000)
+  assert.equal(line2.potentialQty, 1)
+  assert.equal(line2.potentialTotal, 45000)
+  assert.equal(line2.forecastQty + line2.potentialQty, 2)
+})
 
 act(() => storeRenderer.unmount())
 

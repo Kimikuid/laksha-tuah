@@ -23,6 +23,7 @@ export function GeneratedThumb({ pngKey, alt, className, eager = false }: Genera
   const [failed, setFailed] = useState(false)
   const [inView, setInView] = useState(eager)
   const [fullOpen, setFullOpen] = useState(false)
+  const [retryTick, setRetryTick] = useState(0)
   const ref = useRef<HTMLSpanElement | null>(null)
 
   useEffect(() => {
@@ -76,12 +77,16 @@ export function GeneratedThumb({ pngKey, alt, className, eager = false }: Genera
         URL.revokeObjectURL(objectUrl)
       }
     }
-  }, [inView, pngKey])
+  }, [inView, pngKey, retryTick])
 
   const placeholder = (
     <span className="flex h-16 w-14 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-1 text-center text-[10px] font-medium leading-tight text-slate-400">
       <ImageOff size={16} />
       Pratinjau tidak tersedia
+      <button type="button" onClick={() => { setFailed(false); setUrl(null); setRetryTick((x) => x + 1) }}
+        className="rounded-full bg-white px-1.5 py-0.5 text-[9px] font-bold text-brand-700 shadow-sm">
+        Coba lagi
+      </button>
     </span>
   )
 
@@ -97,7 +102,7 @@ export function GeneratedThumb({ pngKey, alt, className, eager = false }: Genera
             title="Ketuk untuk melihat penuh"
             className="shrink-0 overflow-hidden rounded-lg border border-slate-200 transition hover:opacity-90"
           >
-            <img data-testid="generated-thumb" src={url} alt={alt} className={className ?? 'h-16 w-14 object-cover'} />
+            <img data-testid="generated-thumb" src={url} alt={alt} onError={() => { setUrl(null); setFailed(true) }} className={className ?? 'h-16 w-14 object-cover'} />
           </button>
           {fullOpen && <Lightbox photos={[{ src: url, alt }]} index={0} onClose={() => setFullOpen(false)} />}
         </>

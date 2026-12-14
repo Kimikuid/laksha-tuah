@@ -22,7 +22,7 @@ import type {
   JudgingMark, PackageUpgrade, Prize, PrizeType, Registration, RegistrationPhoto, SpecialOffer, StaffUser, TemplateType, TestimonialItem, TrophyType, Winner,
 } from '../types'
 import { makeHomeSlides, makeTemplates } from '../data/seed'
-import { defaultHomeConfig, enabledCategoriesOf, isTestEventTitle, parseEnabledCategories } from './utils'
+import { defaultHomeConfig, enabledCategoriesOf, formatWaDisplay, isTestEventTitle, normalizeWa, parseEnabledCategories } from './utils'
 import { parseHomeConfig } from './homeConfig'
 import { loadGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
 import { costItemTotal } from './finance'
@@ -605,7 +605,8 @@ export const mapGasRegistrationToLocal = (
   category: castOr(row.category, ['BABY', 'KIDS', 'OPEN'] as const, 'KIDS'),
   domicile: toStr(row.domicile),
   instagramHandle: toStr(row.instagramHandle),
-  whatsappNumber: toStr(row.whatsappNumber),
+  // Simpan server bentuk 62…; tampil/simpan lokal bentuk 08… yang sama di semua layar.
+  whatsappNumber: formatWaDisplay(toStr(row.whatsappNumber)),
   packageId: pkgIdMap.get(toStr(row.packageId)) ?? 0,
   /** Nama paket dari server (lookup) / hidrasi; kosong bila tidak dikirim. */
   packageName: optStr(row.packageName),
@@ -621,7 +622,9 @@ export const mapGasRegistrationToLocal = (
   finalAmount: toNum(row.finalAmount ?? row.amount),
   paymentMethod: optStr(row.paymentMethod),
   paymentMethodId: null,
-  paymentMethodLabel: optStr(row.paymentMethodLabel) ?? 'Lainnya',
+  // Metode lama tanpa bukti pilihan peserta: jujur 'Tidak tercatat',
+  // bukan 'Lainnya' yang terdengar seperti metode sungguhan.
+  paymentMethodLabel: optStr(row.paymentMethodLabel) ?? 'Tidak tercatat',
   // Server selalu mengosongkan paymentProofUrl (C3) — konten bukti bayar
   // diambil lewat getPhoto dengan paymentProofPhotoId.
   paymentProofPhotoId: optStr(row.paymentProofPhotoId),
@@ -1274,6 +1277,8 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
   let staffUsers: StaffUser[] = []
   let costItems: CostItem[] = []
   let eventCoupons: EventCoupon[] = []
+  let auditLog: AppState['auditLog'] | undefined
+  let userHasPassword = new Map<string, boolean>()
 
   if (hasSession) {
     // Pendaftaran lengkap per event (listRegistrations menyaring per event).
@@ -1351,6 +1356,24 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       const costRows = { items: source.ownerTables.CostItems }
       const couponRows = { items: source.ownerTables.Coupons }
       staffUsers = (userRows.items ?? []).map(mapGasStaffUserToLocal)
+      // Server mengirim hasPassword (bukan hash) — status kata sandi asli,
+      // bukan selalu false seperti sebelumnya (semua akun tampak tanpa
+      // kata sandi / hanya Google).
+      userHasPassword = new Map((userRows.items ?? []).map((r) => [toStr(r.id), toBool(r.hasPassword)]))
+      // Audit server (terbaru) — tanpa ini halaman Audit hanya berisi
+      // catatan lokal basi perangkat ini. Backend lama tanpa AuditLogs:
+      // auditLog tetap undefined -> catatan lokal dipertahankan.
+      if (Array.isArray(source.ownerTables.AuditLogs)) {
+        const seenAudit = new Set<string>()
+        auditLog = source.ownerTables.AuditLogs
+          .map((r) => ({
+            id: toStr(r.id), at: toStr(r.at), actor: toStr(r.actor),
+            action: toStr(r.action), detail: toStr(r.detail),
+          }))
+          .filter((a) => a.id && !seenAudit.has(a.id) && (seenAudit.add(a.id), true))
+          .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+          .slice(-200)
+      }
       costItems = (costRows.items ?? []).map(mapGasCostItemToLocal)
       eventCoupons = (couponRows.items ?? []).map(mapGasCouponToLocal)
       // Kaitan hadiah↔biaya dihitung dari CostItems (server live menghitung
@@ -1391,13 +1414,12 @@ function buildHydration(source: HydrationSource, role?: 'OWNER' | 'ADMIN' | null
       judgingMarks,
       packageUpgrades,
       staffUsers,
-      // GAS tidak pernah mengirim hash kata sandi (publicUser_) sehingga
-      // hasPassword tidak bisa diketahui dari hydrate — pakai false
-      // (konservatif: Dashboard menandai akun tanpa kata sandi; login staf
-      // tetap lewat GAS staffLogin, bukan dari flag ini).
+      // Hash tidak pernah dikirim; hasPassword dari server (publicUser_).
       users: staffUsers.map((u) => ({
-        id: u.id, name: u.name, email: u.email, role: u.role, isActive: u.active, hasPassword: false,
+        id: u.id, name: u.name, email: u.email, role: u.role, isActive: u.active,
+        hasPassword: userHasPassword.get(u.id) ?? false,
       })),
+      ...(auditLog ? { auditLog } : {}),
       coupons: [],
       activeEventId: eventId,
     },
@@ -1478,12 +1500,14 @@ async function loadGasStateLegacy(
     // MA-1/OM-36 — RBAC hidrasi: tabel OWNER-only HANYA dimuat bila peran
     // yang masuk OWNER (Admin ditolak server dan menggagalkan hidrasi).
     if (role === 'OWNER') {
-      const [userRows, costRows, couponRows] = await Promise.all([
+      const [userRows, costRows, couponRows, auditRows] = await Promise.all([
         gas<{ items: GasRow[] }>('listTable', { table: 'Users' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'CostItems' }, { withSession: true }),
         gas<{ items: GasRow[] }>('listTable', { table: 'Coupons' }, { withSession: true }),
+        gas<{ items: GasRow[] }>('listTable', { table: 'AuditLogs' }, { withSession: true })
+          .catch(() => ({ items: undefined as GasRow[] | undefined })),
       ])
-      ownerTables = { Users: userRows.items, CostItems: costRows.items, Coupons: couponRows.items }
+      ownerTables = { Users: userRows.items, CostItems: costRows.items, Coupons: couponRows.items, AuditLogs: auditRows.items }
     }
   }
   return buildHydration({
@@ -1787,12 +1811,17 @@ export const mirrorRegistrationToGas = async (
       birthDate: reg.birthDate,
       domicile: reg.domicile,
       instagramHandle: reg.instagramHandle,
-      whatsappNumber: reg.whatsappNumber,
+      whatsappNumber: normalizeWa(reg.whatsappNumber),
       photoIds,
       couponCode: opts.couponCode ?? '',
       specialOfferId: opts.specialOfferId ?? '',
       expectedPromoPrice: opts.expectedPromoPrice ?? '',
-      paymentMethodId: reg.paymentMethodId ?? '',
+      // Id lokal numerik hasil hash hidrasi BUKAN id Sheet — kembalikan
+      // ke id asli supaya server menemukan metode pilihan peserta
+      // (akar metode tercatat 'Lainnya').
+      paymentMethodId: reg.paymentMethodId != null && reg.paymentMethodId !== ''
+        ? resolveGasId('PaymentMethods', reg.paymentMethodId)
+        : '',
       paymentMethodKind: reg.paymentMethod ?? '',
       paymentMethodLabel: reg.paymentMethodLabel ?? '',
       paymentProofPhotoId: paymentProofPhotoId ?? '',
@@ -1868,12 +1897,16 @@ export const mirrorManualRegistrationToGas = async (
       birthDate: reg.birthDate,
       domicile: reg.domicile,
       instagramHandle: reg.instagramHandle,
-      whatsappNumber: reg.whatsappNumber,
+      whatsappNumber: normalizeWa(reg.whatsappNumber),
       photoIds,
       couponCode: opts.couponCode ?? '',
       specialOfferId: opts.specialOfferId ?? '',
       expectedPromoPrice: opts.expectedPromoPrice ?? '',
-      paymentMethodKind: opts.paymentMethodKind ?? '',
+      paymentMethodId: reg.paymentMethodId != null && reg.paymentMethodId !== ''
+        ? resolveGasId('PaymentMethods', reg.paymentMethodId)
+        : '',
+      paymentMethodLabel: reg.paymentMethodLabel ?? '',
+      paymentMethodKind: opts.paymentMethodKind ?? reg.paymentMethod ?? '',
       paymentProofPhotoId: paymentProofPhotoId ?? '',
       draftId: reg.id,
     }, { withSession: true })

@@ -256,13 +256,13 @@ export function Hadiah() {
         />
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <Badge tone="amber">Total hadiah uang tunai: {rupiah(totalCash)}</Badge>
-          <span>Dihitung otomatis dari hadiah utama di daftar ini — <strong className="text-slate-700">per slot pemenang</strong>: hadiah untuk semua kategori ({activeCategoryNames}) dihitung {activeCategories.length}× (satu slot per kategori aktif), hadiah satu kategori 1×. Angka yang sama tampil sebagai total hadiah uang tunai di Beranda. Jenis hadiah tidak harus piala — medali, emas, uang tunai, piagam, atau lainnya. Modal barangnya dari katalog hadiah (Keuangan → tab Biaya): tiap predikat memilih varian katalognya di form Edit Hadiah.</span>
+          <span>Dihitung otomatis dari hadiah utama di daftar ini — <strong className="text-slate-700">uang tunai per slot × jumlah slot nyata tiap predikat</strong> (rinciannya di chip bawah). Jumlah slot mengikuti kategori yang dipakai predikat itu dari kategori aktif ({activeCategoryNames}), atau jumlah slot yang kamu atur sendiri di form Edit Hadiah bila diisi. Hadiah undian tidak ikut total ini. Angka yang sama tampil sebagai total hadiah uang tunai di Beranda. Jenis hadiah tidak harus piala — medali, emas, uang tunai, piagam, atau lainnya. Modal barangnya dari katalog hadiah (Keuangan → tab Biaya): tiap predikat memilih varian katalognya di form Edit Hadiah.</span>
         </div>
         {cashBreakdown.length > 0 && (
           <div className="mb-3 flex flex-wrap gap-1.5">
             {cashBreakdown.map((b) => (
               <span key={b.prizeId} className="chip bg-gold-50 text-gold-800 ring-1 ring-gold-200">
-                {b.name}: {rupiah(b.cashPerSlot)} × {b.slots} slot = <strong>{rupiah(b.totalCash)}</strong>
+                {prizeDisplayTitle(prizes.find((x) => x.id === b.prizeId) ?? ({ title: b.name } as Prize), prizes, activeCategories)}: {rupiah(b.cashPerSlot)} × {b.slots} slot = <strong>{rupiah(b.totalCash)}</strong>
               </span>
             ))}
           </div>
@@ -310,7 +310,7 @@ export function Hadiah() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="break-words text-sm font-bold text-slate-900">{prizeDisplayTitle(p, prizes, activeCategories)}</p>
-                        <Badge tone={p.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'amber'}>{p.awardGroup === 'GIVEAWAY_LUCKY' ? 'Giveaway' : 'Utama'}</Badge>
+                        <Badge tone={p.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'amber'}>{p.awardGroup === 'GIVEAWAY_LUCKY' ? 'Undian' : 'Utama'}</Badge>
                         <Badge tone="slate">{prizeTypeLabel(p.prizeType)}</Badge>
                         <Badge tone="slate">{prizeCategories(p, activeCategories).map(categoryLabel).join(' + ') || 'Kategori mati'}</Badge>
                         <Badge tone="slate">{prizeSlotCount(p, activeCategories)} slot{p.slotCount ? ' (diatur Owner)' : ''}</Badge>
@@ -347,6 +347,9 @@ export function Hadiah() {
                                 <strong className="text-slate-800">{rupiah(totalTunai)}</strong>
                               </p>
                               <p className="flex justify-between gap-2"><span>Total modal hadiah ini (total event)</span><strong className="text-brand-700">{rupiah(modalBarang + totalTunai)}</strong></p>
+                              {p.swapTrophyText?.trim() && (
+                                <p className="text-amber-700">Skenario tukar: total di atas menganggarkan uang tunai penuh. Bila {catalogCost.swapPotentialQty} slot yang belum ada pemenangnya semua menukar jadi {p.swapTrophyText.trim()}, tunai {rupiah(p.cashAmount * catalogCost.swapPotentialQty)} tidak keluar dan modal piala tukar {rupiah(catalogCost.swapPotentialTotal)} ({rupiah(catalogCost.swapModalPerSlot)}/biji dari katalog) yang keluar — piala tukar tidak dianggarkan bersamaan dengan tunainya supaya tidak dobel.</p>
+                              )}
                             </div>
                           </>
                         ) : hasPhysicalGift ? (
@@ -360,14 +363,14 @@ export function Hadiah() {
                         ) : (
                           <p className="text-[11px] leading-relaxed text-slate-500">
                             {p.swapTrophyText?.trim()
-                              ? `Tanpa piala — pemenang boleh menukar uangnya jadi ${p.swapTrophyText.trim()} (modal ${rupiah(catalogCost.modalPerSlot)}/biji dari katalog bila ditukar)`
+                              ? `Tanpa piala termasuk — pemenang boleh menukar uangnya jadi ${p.swapTrophyText.trim()} (modal ${rupiah(catalogCost.swapModalPerSlot)}/biji dari katalog; potensi maks ${catalogCost.swapPotentialQty} biji = ${rupiah(catalogCost.swapPotentialTotal)} bila semua slot yang belum ada pemenangnya menukar, dan tunainya tidak keluar)`
                               : 'Hadiah uang tunai murni — tidak ada modal barang yang perlu ditautkan'}
                             {p.cashAmount > 0 && <>. Uang tunai {rupiah(p.cashAmount)} per slot menjadi biaya bila pemenang ditetapkan</>}.
                           </p>
                         )}
                       </div>
                     </div>
-                    <span className="shrink-0 text-[11px] font-semibold text-slate-400">#{prizeIndex + 1}</span>
+                    <span className="shrink-0 text-[11px] font-semibold text-slate-400" title="Urutan tampil di daftar ini">Urutan #{prizeIndex + 1}</span>
                   </div>
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-2.5">
                     <span className="flex-1" />
@@ -538,7 +541,7 @@ export function Hadiah() {
           </div>
           <Select label="Kelompok hadiah" value={form.awardGroup} onChange={(e) => setForm((f) => ({ ...f, awardGroup: e.target.value as Prize['awardGroup'] }))}>
             <option value="MAIN_CATEGORY">Utama — tampil di tabel hadiah Beranda</option>
-            <option value="GIVEAWAY_LUCKY">Giveaway — hadiah undian di luar juara utama</option>
+            <option value="GIVEAWAY_LUCKY">Undian — hadiah undian di luar juara utama</option>
           </Select>
 
           {!editing && (form.prizeType !== 'UANG_TUNAI' || form.trophyText.trim()) && (

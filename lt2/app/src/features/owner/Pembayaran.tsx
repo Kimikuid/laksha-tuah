@@ -81,7 +81,13 @@ export function Pembayaran() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qrisKeys])
 
-  if (!event) return null
+  if (!event) {
+    return (
+      <Card>
+        <SectionTitle title="Metode Pembayaran" subtitle="Belum ada event — buat event dulu di Manajemen Event, lalu metode pembayaran bisa diatur di sini." />
+      </Card>
+    )
+  }
 
   const location = useLocation()
   const deep = parseDeepLink(location.search)

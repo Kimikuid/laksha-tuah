@@ -3,7 +3,7 @@ import { ArrowRight, CheckCircle2, Clock3, Camera, Award, Users, Megaphone, Pack
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, SectionTitle, StatCard } from '../../components/ui'
 import { RefreshingPill, StatCardSkeleton } from '../../components/StatSkeleton'
-import { formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
+import { eventStatusLabel, formatDate, isApprovedStatus, rupiah } from '../../lib/utils'
 import { eventApprovedCount, isEventDataComplete } from '../owner/Dashboard'
 
 export function Dashboard() {
@@ -39,7 +39,7 @@ export function Dashboard() {
   return (
     <div className="space-y-3">
       <Card>
-        <SectionTitle dense title="Dashboard Operasional" subtitle={`Ruang kerja admin · Event Ke-${event?.eventNumber ?? '-'}`} action={<span className="flex flex-wrap items-center gap-2">{gasRefreshing && <RefreshingPill />}<Badge tone={event?.status === 'OPEN' ? 'green' : 'slate'}>{event?.status.replace(/_/g, ' ') ?? '-'}</Badge></span>} />
+        <SectionTitle dense title="Dashboard Operasional" subtitle={`Ruang kerja admin · Event Ke-${event?.eventNumber ?? '-'}`} action={<span className="flex flex-wrap items-center gap-2">{gasRefreshing && <RefreshingPill />}<Badge tone={event?.status === 'OPEN' ? 'green' : 'slate'}>{event ? eventStatusLabel(event.status) : 'Belum ada event'}</Badge></span>} />
         {!hydrationPending && pending > 0 && (
           <Link to="/admin/verifikasi" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2.5 transition hover:bg-brand-100 sm:mb-5 sm:px-4 sm:py-3">
             <span className="flex items-center gap-2 text-sm font-semibold text-brand-900"><Clock3 size={17} /> {sliceReady ? `${pending} pendaftar menunggu verifikasi` : 'Pendaftar menunggu verifikasi — data diperbarui…'}</span>

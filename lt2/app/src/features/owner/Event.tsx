@@ -4,9 +4,10 @@ import { parseDeepLink } from '../../lib/deepLink'
 import { AlertTriangle, CalendarDays, Copy, Gift, Package, Pencil, Plus, Sparkles, Trash2, Users } from 'lucide-react'
 import { eventFormDirty, registrationDays, validateEventForm } from '../../lib/eventForm'
 import { useStore } from '../../store/store'
+import { paymentMethodTypeLabel } from '../../lib/paymentMethod'
 import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Textarea, Toggle, useFokusSorot } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, CRITERIA, enabledCategoriesOf, eventIg, eventWa, formatDate, formatDateTimeWib, getEvent, eventStatusLabel, parseEnabledCategories, REQUIREMENTS, rupiah, wibDateInputValue, wibDateToIso } from '../../lib/utils'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, CRITERIA, enabledCategoriesOf, eventIg, eventWa, formatDate, formatWaDisplay, formatDateTimeWib, getEvent, eventStatusLabel, parseEnabledCategories, REQUIREMENTS, rupiah, wibDateInputValue, wibDateToIso } from '../../lib/utils'
 import type { Category, ContestEvent, EventStatus } from '../../types'
 import {
   eventDeleteConfirmMatches, eventDeleteProgressPct, eventDeleteSummaryLines,
@@ -165,7 +166,7 @@ export function Event() {
                     setDuplicatingId(null)
                     if (newId == null) { toast('Gagal menduplikasi event.', 'error'); return }
                     const newNumber = state.events.reduce((m, x) => Math.max(m, x.eventNumber), 0) + 1
-                    toast(`Event Ke-${newNumber} dibuat sebagai DRAFT dari Event Ke-${e.eventNumber}.`)
+                    toast(`Event Ke-${newNumber} dibuat sebagai draf dari Event Ke-${e.eventNumber}.`)
                     setActiveEvent(newId)
                   }}
                 >
@@ -177,7 +178,7 @@ export function Event() {
                 </Button>
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-                Duplikat menyalin paket, hadiah, pembayaran, template, dan struktur buku biaya (harga modal direset Rp0) sebagai event DRAFT berikutnya — pendaftar dan pemenang tidak ikut.
+                Duplikat menyalin paket, hadiah, pembayaran, template, dan struktur buku biaya (harga modal direset Rp0) sebagai event draf berikutnya — pendaftar dan pemenang tidak ikut.
               </p>
             </Card>
             )
@@ -380,7 +381,7 @@ export function Event() {
               <p className="text-sm font-bold text-slate-900">Kontak &amp; pembayaran</p>
               <p className="mb-2 text-[11px] text-slate-400">Yang dilihat peserta saat mau bertanya dan membayar.</p>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input label="Nomor WhatsApp panitia" value={form.waNumber ?? ''} error={errors.waNumber} onChange={(e) => updateForm({ ...form, waNumber: e.target.value })} placeholder="085113742889" hint="Kosong = pakai nomor baku Laksha Tuah." />
+                <Input label="Nomor WhatsApp panitia" value={form.waNumber ?? ''} error={errors.waNumber} onChange={(e) => updateForm({ ...form, waNumber: e.target.value })} onBlur={(e) => updateForm({ ...form, waNumber: e.target.value.trim() ? formatWaDisplay(e.target.value) : '' })} placeholder="085113742889" hint="Boleh ditulis 08… atau 62… — tersimpan dan tampil sebagai 08…. Kosong = pakai nomor baku Laksha Tuah." />
                 <Input label="Akun Instagram panitia" value={form.igHandle ?? ''} onChange={(e) => updateForm({ ...form, igHandle: e.target.value })} placeholder="lakshaphotocontest" hint="Kosong = pakai akun baku @lakshaphotocontest." />
               </div>
               <p className="mt-1.5 text-[11px] text-slate-400">Tampil di Beranda: WA {eventWa(form)} · IG {eventIg(form)}</p>
@@ -394,7 +395,7 @@ export function Event() {
                   {state.paymentMethods.filter((m) => m.eventId === form.id).map((m) => (
                     <li key={m.id} className="flex items-baseline justify-between gap-2 text-xs">
                       <span className="min-w-0 break-words font-semibold text-slate-700">{m.label}{m.isActive ? '' : ' · nonaktif'}</span>
-                      <span className="shrink-0 text-slate-500">{m.methodType}</span>
+                      <span className="shrink-0 text-slate-500">{paymentMethodTypeLabel(m.methodType)}</span>
                     </li>
                   ))}
                   {state.paymentMethods.filter((m) => m.eventId === form.id).length === 0 && (

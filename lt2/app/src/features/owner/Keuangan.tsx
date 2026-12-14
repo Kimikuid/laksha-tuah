@@ -7,9 +7,9 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, useFokusSorot, useTabDariUrl } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { buildFinance, catalogUsage, financeByEvent, packageOf, paymentMethodLabelOf } from '../../lib/finance'
-import { enabledCategoriesOf, formatDate, formatGrams, prizeGiftLabel, prizeSlotCount, rupiah } from '../../lib/utils'
+import { enabledCategoriesOf, formatDate, formatGrams, prizeDisplayTitle, prizeGiftLabel, prizeSlotCount, registrationStatusLabel, rupiah } from '../../lib/utils'
 import { automaticCostQty, costNeedsOwnerCheck, deriveCostQtyBasis, effectiveCostQty } from '../../lib/costBasis'
-import { KATALOG_KIND_META, katalogGroups } from '../../lib/katalogHadiah'
+import { KATALOG_KIND_META, katalogGroups, katalogVariantName } from '../../lib/katalogHadiah'
 import type { CostCategory, CostItem, CostQtyBasis, CostStatus, CostUnitBasis } from '../../types'
 import { gasFetchPurchaseImage, isGasEnabled } from '../../lib/gas'
 
@@ -317,8 +317,8 @@ export function Keuangan() {
     <div className="space-y-3">
       <PanelTabs ariaLabel="Bagian keuangan" active={tab} onChange={(id) => setTab(id as typeof tab)} tabs={[
         { id: 'kpi', label: 'KPI', icon: PieChart, hint: 'Untung & indikator' },
-        { id: 'laba', label: 'Laba Rugi', icon: Scale, hint: 'Income statement' },
-        { id: 'impas', label: 'Impas', icon: Landmark, hint: 'BEP & margin paket' },
+        { id: 'laba', label: 'Laba Rugi', icon: Scale, hint: 'Laporan laba rugi' },
+        { id: 'impas', label: 'Impas', icon: Landmark, hint: 'Titik impas & margin paket' },
         { id: 'kas', label: 'Arus Kas', icon: Wallet, hint: 'Uang masuk harian' },
         { id: 'biaya', label: 'Biaya', icon: Receipt, badge: costScope.length ? String(costScope.length) : undefined, hint: 'Katalog hadiah' },
         { id: 'transaksi', label: 'Transaksi', icon: ListOrdered, badge: transactions.length ? String(transactions.length) : undefined, hint: 'Semua pembayaran' },
@@ -326,7 +326,7 @@ export function Keuangan() {
       <div className="rounded-2xl border border-[var(--line)] bg-white px-4 py-3.5">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <Badge tone="amber"><PieChart size={12} /> Owner Only</Badge>
+            <Badge tone="amber"><PieChart size={12} /> Khusus Owner</Badge>
             <h1 className="mt-2 font-display text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">Pusat Keuangan</h1>
             <p className="mt-1 text-sm text-slate-500">KPI bisnis, laporan laba rugi, titik impas, margin paket, dan arus kas — bahasa akuntansi yang mudah dimengerti.</p>
           </div>
@@ -370,6 +370,17 @@ export function Keuangan() {
                     const qty = usage?.forecastQty ?? 0
                     const rowTotal = usage?.forecastTotal ?? 0
                     const linkedPrize = linkedPrizeOf(c)
+                    // Hadiah bisa-ditukar: baris piala lama yang tertaut
+                    // (mis. Piala 4 Kaki untuk Juara Harapan) BUKAN
+                    // pemakai piala itu — janji publiknya tunai atau
+                    // piala tukar. Label tidak boleh menyebutnya
+                    // "Hadiah: Juara Harapan · Piala 4 Kaki".
+                    const linkedSwap = linkedPrize?.swapTrophyText?.trim()
+                    const linkedIsSwapRow = !!linkedSwap
+                      && katalogVariantName(c.name).toLowerCase() === linkedSwap.toLowerCase()
+                    const linkedTitle = linkedPrize
+                      ? prizeDisplayTitle(linkedPrize, state.prizes, enabledCategoriesOf(state.events.find((e) => e.id === linkedPrize.eventId)))
+                      : ''
                     return (
                       <div key={c.id} data-fokus={`biaya-${c.id}`} className="rounded-xl border border-[var(--line)] p-3">
                         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -387,7 +398,11 @@ export function Keuangan() {
                               <Badge tone={c.status === 'RENCANA' ? 'amber' : c.status === 'DIBELI' ? 'blue' : 'green'}>{costStatusLabel(c.status)}</Badge>
                               {!eventId && <Badge tone="slate">Event Ke-{state.events.find((e) => e.id === c.eventId)?.eventNumber ?? c.eventId}</Badge>}
                               {linkedPrize && (
-                                <Badge tone="amber"><Link2 size={10} /> Hadiah: {linkedPrize.title}{(linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)) ? ` · ${linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)}` : ''}</Badge>
+                                <Badge tone="amber"><Link2 size={10} /> {linkedSwap && !linkedIsSwapRow
+                                  ? `Tautan lama: ${linkedTitle} bisa ditukar ${linkedSwap} — piala ini bukan termasuk, tidak dihitung biaya`
+                                  : linkedSwap
+                                    ? `Hadiah: ${linkedTitle} · piala tukar (potensi)`
+                                    : `Hadiah: ${linkedTitle}${(linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)) ? ` · ${linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)}` : ''}`}</Badge>
                               )}
                               {costNeedsOwnerCheck(c) && <Badge tone="red">Perlu dicek Owner</Badge>}
                             </div>
@@ -400,8 +415,14 @@ export function Keuangan() {
                               {c.unitBasis === 'PER_GRAM'
                                 ? <>{qty} keping × {formatGrams(c.gramsPerUnit ?? 0)} gram × {rupiah(c.unitCost)}/gram = <strong className="text-slate-800">{rupiah(rowTotal)}</strong></>
                                 : <>{qty} × {rupiah(c.unitCost)} = <strong className="text-slate-800">{rupiah(rowTotal)}</strong></>}
-                              <span className="text-slate-400"> · {usage && usage.forecastQty > 0 ? `dipakai: ${usage.usedBy.join(', ')}` : 'belum dipakai hadiah/paket mana pun — tidak dihitung biaya'}</span>
+                              <span className="text-slate-400"> · {usage && usage.forecastQty > 0 ? `dipakai: ${usage.usedBy.join(', ')}` : usage && usage.potentialQty > 0 ? 'belum terhitung biaya (lihat potensi tukar di bawah)' : 'belum dipakai hadiah/paket mana pun — tidak dihitung biaya'}</span>
                             </p>
+                            {usage && usage.potentialQty > 0 && (
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-amber-700">
+                                Potensi tukar: maks {usage.potentialQty} biji ({rupiah(usage.potentialTotal)}) untuk {usage.potentialBy.join(', ')}.
+                                Belum dianggarkan sebagai biaya karena prakiraan memakai uang tunai penuh — hanya pemenang yang benar-benar menukar yang masuk modal, supaya tidak dobel.
+                              </p>
+                            )}
                             {basis === 'PER_PESERTA' && (
                               <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Jumlahnya mengikuti peserta paket Anti Zonk yang masuk.</p>
                             )}
@@ -490,7 +511,7 @@ export function Keuangan() {
             ))}
           </div>
           <div className="mt-5 rounded-xl bg-brand-50 p-4">
-            <p className="flex items-center gap-2 text-xs font-semibold text-brand-900"><Ticket size={14} /> Redemption Kupon</p>
+            <p className="flex items-center gap-2 text-xs font-semibold text-brand-900"><Ticket size={14} /> Penukaran Kupon</p>
             <p className="mt-1 text-xs text-brand-800">{redeemed + eventRedeemed} dari {couponScope.length + eventCoupons.length} kupon terpakai · <strong>{rate}%</strong></p>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-white"><div className="h-full rounded-full bg-brand-500 transition-all duration-500" style={{ width: `${rate}%` }} /></div>
           </div>
@@ -543,7 +564,7 @@ export function Keuangan() {
                   <td className="text-rose-500">-{rupiah(e.promoDiscount)}</td>
                   <td className="text-amber-600" title={`Sudah jadi pemenang: ${rupiah(e.cashPrizesActual)}`}>{rupiah(e.cashPrizes)}</td>
                   <td>{rupiah(e.goodsCost)}</td>
-                  <td className={`font-bold ${e.profitForecast >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{rupiah(e.profitForecast)}</td>
+                  <td className={`font-bold ${e.profitForecast >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{e.profitForecast < 0 ? `−${rupiah(-e.profitForecast)}` : rupiah(e.profitForecast)}</td>
                 </tr>
               ))}
             </tbody>
@@ -555,7 +576,7 @@ export function Keuangan() {
       <div className={tab === 'transaksi' ? '' : 'hidden'}>
       <Card>
         <SectionTitle title="Transaksi" subtitle={`${transactions.length} transaksi ditampilkan`} action={
-          <Input className="max-w-xs" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama peserta atau Instagram" aria-label="Cari transaksi" />
+          <Input className="max-w-xs" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari peserta…" aria-label="Cari transaksi" />
         } />
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
@@ -568,7 +589,7 @@ export function Keuangan() {
                   <td className="py-3 font-semibold text-slate-800">{r.childFullName}</td>
                   <td className="text-slate-500">{r.participantNumber ? `#${String(r.participantNumber).padStart(3, '0')}` : '-'}</td>
                   <td className="text-slate-500">Ke-{state.events.find((e) => e.id === r.eventId)?.eventNumber ?? r.eventId}</td>
-                  <td className="text-slate-500">{r.status}</td>
+                  <td className="text-slate-500">{registrationStatusLabel(r.status)}</td>
                   <td className="text-slate-500">{packageOf(state, r)?.packageName ?? '-'}</td>
                   <td className="text-slate-500">{paymentMethodLabelOf(state, r)}</td>
                   <td className="text-slate-500">{formatDate(r.approvedAt ?? r.createdAt)}</td>

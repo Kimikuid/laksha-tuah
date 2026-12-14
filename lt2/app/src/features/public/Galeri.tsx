@@ -3,7 +3,7 @@ import { GalleryVerticalEnd, Search } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Card, EmptyState, Input, Lightbox, SectionTitle, Select, Tabs } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
-import { isApprovedStatus, isTestEventTitle, padNumber } from '../../lib/utils'
+import { categoryLabel, enabledCategoriesOf, isApprovedStatus, isTestEventTitle, padNumber } from '../../lib/utils'
 import { resolvePhotoUrls } from '../../lib/gasPhoto'
 import { OfflineBanner } from './OfflineBanner'
 
@@ -78,9 +78,12 @@ export function Galeri() {
         <Tabs
           tabs={[
             { id: 'ALL', label: 'Semua', count: counts.ALL },
-            { id: 'BABY', label: 'Baby', count: counts.BABY },
-            { id: 'KIDS', label: 'Kids', count: counts.KIDS },
-            ...(counts.OPEN > 0 ? [{ id: 'OPEN', label: 'Open', count: counts.OPEN }] : []),
+            // Kategori AKTIF event selalu tampil (termasuk Open walau
+            // belum ada fotonya), ditambah kategori berfoto yang kini
+            // dimatikan agar foto lamanya tetap bisa disaring.
+            ...(['BABY', 'KIDS', 'OPEN'] as const)
+              .filter((c) => enabledCategoriesOf(state.events.find((e) => e.id === eventId)).includes(c) || counts[c] > 0)
+              .map((c) => ({ id: c, label: categoryLabel(c), count: counts[c] })),
           ]}
           active={category}
           onChange={setCategory}
@@ -93,7 +96,7 @@ export function Galeri() {
             m19: foto tampil UTUH tanpa crop (object-contain dalam bingkai
             persegi, bukan object-cover 4:5 yang memotong foto). */}
         {items.length === 0 ? (
-          <EmptyState icon={<GalleryVerticalEnd size={28} />} title={query ? 'Tidak ditemukan' : 'Belum ada foto'} description={query ? `Tidak ada foto yang cocok dengan “${query}”.` : 'Foto akan tampil setelah diposting panitia.'} />
+          <EmptyState icon={<GalleryVerticalEnd size={28} />} title={query ? 'Tidak ditemukan' : 'Belum ada foto'} description={query ? `Tidak ada foto yang cocok dengan “${query}”.` : category !== 'ALL' ? `Belum ada foto kategori ${categoryLabel(category as 'BABY' | 'KIDS' | 'OPEN')} yang diposting di event ini.` : 'Foto akan tampil setelah diposting panitia.'} />
         ) : (
           <div key={`${category}-${query}`} className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5">
             {items.map((item, i) => (

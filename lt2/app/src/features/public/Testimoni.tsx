@@ -152,7 +152,7 @@ export function Testimoni() {
 
       <Card className="p-3.5 sm:p-4">
         <h2 className="flex items-center gap-2 font-display text-base font-bold text-slate-900 sm:text-lg"><PenLine size={17} className="text-brand-600" /> Bagikan pengalaman Anda</h2>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500 sm:text-sm">Ceritakan pengalaman keluarga Anda mengikuti Laksha Tuah Photo Contest. Testimoni tampil di halaman ini setelah disetujui Owner.</p>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500 sm:text-sm">Ceritakan pengalaman keluarga Anda mengikuti Laksha Tuah Photo Contest. Formulir ini hanya mengirim nama, peran, event, dan cerita Anda (tanpa foto/video/tautan) — tampil di halaman ini setelah disetujui Owner. Jangan tulis nomor WhatsApp atau alamat di cerita.</p>
         <form onSubmit={(e) => void submit(e)} className="mt-3 grid gap-2.5 sm:grid-cols-2">
           <Input label="Nama Anda" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Ibu Rina" />
           <Input label="Event yang diikuti" value={eventLabel} onChange={(e) => setEventLabel(e.target.value)} placeholder="Contoh: Event Ke-1" />
@@ -169,8 +169,8 @@ export function Testimoni() {
             <Textarea label="Cerita Anda" value={quote} onChange={(e) => setQuote(e.target.value)} placeholder="Tulis pengalaman Anda di sini…" rows={3} />
           </div>
           <div className="sm:col-span-2">
-            <Button type="submit" disabled={sending} className="w-full sm:w-auto">{sending ? 'Mengirim…' : 'Kirim testimoni'}</Button>
-            <span className="ml-2 text-[11px] text-slate-400">Minimal 4 kata (30 karakter) · Status awal: menunggu persetujuan Owner.</span>
+            <Button type="submit" disabled={sending || !name.trim() || !eventLabel.trim() || quote.trim().split(/\s+/).filter(Boolean).length < 4 || quote.trim().length < 30} className="w-full sm:w-auto">{sending ? 'Mengirim…' : 'Kirim testimoni'}</Button>
+            <span className="ml-2 text-[11px] text-slate-400">Isi nama, event, dan cerita minimal 4 kata (30 karakter) untuk mengaktifkan tombol · Status awal: menunggu persetujuan Owner.</span>
           </div>
         </form>
       </Card>

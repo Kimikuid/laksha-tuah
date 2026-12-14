@@ -311,7 +311,7 @@ export const OFFICIAL_WA_LINK = 'https://wa.me/6285113742889'
 
 /** 7 syarat mengikuti lomba — VERBATIM dari SOP Bagian I butir 3. */
 export const REQUIREMENTS = [
-  'Peserta dari semua usia sesuai kategori yang dibuka (Baby, Kids, dan Open 14+) dan diperbolehkan menggunakan koleksi foto lama.',
+  'Peserta dari semua usia sesuai kategori yang dibuka (Baby, Kids, dan Open 14+) boleh mengikuti lomba dan diperbolehkan menggunakan koleksi foto lama.',
   'Wajib menyelesaikan pembayaran biaya pendaftaran sesuai paket yang dipilih.',
   'Foto yang dikirimkan merupakan milik sendiri atau keluarga kandung.',
   'Tidak mendaftarkan foto yang sudah pernah memenangkan gelar pada event Laksha Tuah sebelumnya.',
@@ -357,6 +357,84 @@ export const SOP_STATUS_LABELS: Record<string, string> = {
 /** Peserta yang sudah disetujui (dulu 'APPROVED'): semua tahap dari REGISTERED ke atas. */
 export const isApprovedStatus = (status: string): boolean =>
   status === 'REGISTERED' || status === 'PUBLISHED' || status === 'JUDGED' || status === 'FULFILLED'
+
+/** Label Indonesia status pendaftaran (enum mentah tidak pernah tampil). */
+export const registrationStatusLabel = (status: string | undefined): string =>
+  SOP_STATUS_LABELS[String(status ?? '')] ?? 'Status tidak dikenal'
+
+/** Kategori filter audit dari kode aksi server/lokal (sisir-3): hadiah,
+ *  keuangan (buku modal/pembayaran/kupon), login, event, generate. */
+export type AuditCategory = 'LOGIN' | 'EVENT' | 'HADIAH' | 'KEUANGAN' | 'GENERATE' | 'LAINNYA'
+export const auditCategoryOf = (action: string | undefined): AuditCategory => {
+  const a = String(action ?? '').toUpperCase()
+  if (/LOGIN|LOGOUT|PASSWORD|RECOVERY|SESSION|STAFF|GOOGLE|SETUP_OWNER/.test(a)) return 'LOGIN'
+  if (/PRIZE|HADIAH|WINNER|PEMENANG/.test(a)) return 'HADIAH'
+  if (/COST|FINANCE|KEUANGAN|PAYMENT|PEMBAYARAN|COUPON|KUPON|PACKAGE|PAKET|EXPORT|BACKUP|CADANGAN/.test(a)) return 'KEUANGAN'
+  if (/GENERATE|ASET|MASTER|FONT|TEMPLATE/.test(a)) return 'GENERATE'
+  if (/EVENT/.test(a)) return 'EVENT'
+  return 'LAINNYA'
+}
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  LOGIN: 'Login berhasil', LOGIN_FAILED: 'Login gagal',
+  LOGIN_GOOGLE: 'Login dengan Google berhasil', LOGIN_GOOGLE_FAILED: 'Login dengan Google gagal',
+  SETUP_OWNER: 'Akun Owner pertama dibuat', SETUP_OWNER_REJECTED: 'Pembuatan Owner ditolak',
+  CHANGE_PASSWORD: 'Kata sandi diubah', CHANGE_PASSWORD_FAILED: 'Ganti kata sandi gagal',
+  CREATE_RECOVERY_CODE: 'Kode pemulihan dibuat', RECOVERY_USED: 'Kode pemulihan dipakai',
+  RECOVERY_FAILED: 'Kode pemulihan salah', CREATE_STAFF_USER: 'Akun staf dibuat',
+  UPDATE_STAFF_USER: 'Akun staf diperbarui', DELETE_STAFF_USER: 'Akun staf dihapus',
+  SET_STAFF_PASSWORD: 'Kata sandi staf diatur', ACTIVATE_STAFF: 'Akun staf diaktifkan',
+  DEACTIVATE_STAFF: 'Akun staf dinonaktifkan', REVOKE_SESSION: 'Sesi dicabut',
+  SET_GOOGLE_CLIENT_ID: 'Pengaturan login Google diubah',
+  SUBMIT_REGISTRATION: 'Pendaftaran masuk', APPROVE: 'Pendaftar disetujui', REJECT: 'Pendaftar ditolak',
+  SET_REGISTRATION_STATUS: 'Status peserta diubah', PUBLISH: 'Foto diposting',
+  UNPUBLISH: 'Posting dibatalkan', DELETE_REGISTRATION: 'Pendaftaran dihapus',
+  UPDATE_ENGAGEMENT: 'Interaksi Instagram diperbarui',
+  SET_WINNER: 'Pemenang ditetapkan', DELETE_WINNER: 'Pemenang dihapus',
+  UPDATE_WINNER: 'Pemenang diperbarui', PUBLISH_WINNERS: 'Pemenang diterbitkan',
+  UPDATE_FULFILLMENT: 'Pengiriman hadiah diperbarui', SUBMIT_WINNER_ADDRESS: 'Alamat pemenang diisi',
+  SET_EVENT_STATUS: 'Status event diubah', DELETE_EVENT: 'Event dihapus',
+  DELETE_EVENT_START: 'Penghapusan event dimulai', DUPLICATE_EVENT: 'Event diduplikasi',
+  CREATE_TEST_EVENT: 'Event uji dibuat', SEED_TEST_EVENT: 'Data uji dibuat', DELETE_TEST_EVENT: 'Event uji dihapus',
+  SAVE_SPECIAL_OFFER: 'Promo disimpan', DELETE_SPECIAL_OFFER: 'Promo dihapus',
+  SUBMIT_PACKAGE_UPGRADE: 'Upgrade paket diajukan', APPROVE_PACKAGE_UPGRADE: 'Upgrade paket disetujui',
+  REJECT_PACKAGE_UPGRADE: 'Upgrade paket ditolak', ADD_UPGRADE_PHOTOS: 'Foto tambahan upgrade masuk',
+  UPGRADE_IDENTITY_FAILED: 'Verifikasi identitas upgrade gagal',
+  RELEASE_COUPON: 'Kupon dilepas', EXPORT_DATA: 'Cadangan diunduh', RECORD_EXPORT: 'Ekspor dicatat',
+  BACKUP_TELEGRAM: 'Cadangan ke Telegram', BACKUP_TELEGRAM_MANUAL: 'Cadangan ke Telegram',
+  BACKUP_TELEGRAM_GAGAL: 'Cadangan ke Telegram gagal', SET_SETUP_PROGRESS: 'Progres wizard disimpan',
+  MASTER_UPLOAD: 'Master template diunggah', FONT_UPLOAD: 'Font diunggah', FONT_DELETE: 'Font dihapus',
+  DELETE_TESTIMONIAL: 'Testimoni dihapus', REGENERATE_TESTIMONIAL_TOKEN: 'Tautan testimoni dibuat ulang',
+  JUDGING_MARK: 'Tanda penjurian diubah', PHOTO_SHORTLIST: 'Foto kandidat diubah',
+  CLEANUP_ORPHAN_PHOTOS: 'Foto yatim dibersihkan',
+}
+
+const AUDIT_TABLE_LABELS: Record<string, string> = {
+  EVENTS: 'event', PACKAGES: 'paket', PRIZES: 'hadiah', COSTITEMS: 'buku modal',
+  PAYMENTMETHODS: 'metode pembayaran', COUPONS: 'kupon', FAQITEMS: 'FAQ',
+  ANNOUNCEMENTS: 'pengumuman', TEMPLATES: 'template', HOMESLIDES: 'slide Beranda',
+  SPECIALOFFERS: 'promo', TESTIMONIALS: 'testimoni', WINNERS: 'pemenang',
+  REGISTRATIONS: 'pendaftaran',
+}
+
+/** Label Indonesia satu aksi audit — kode mentah server (UPDATE_PRIZES
+ *  dst.) tidak pernah tampil apa adanya. Aksi lokal yang sudah Indonesia
+ *  diteruskan utuh. */
+export const auditActionLabel = (action: string | undefined): string => {
+  const raw = String(action ?? '').trim()
+  if (!raw) return 'Aktivitas'
+  if (AUDIT_ACTION_LABELS[raw]) return AUDIT_ACTION_LABELS[raw]
+  const generic = raw.match(/^(CREATE|UPDATE|DELETE)_([A-Z]+)$/)
+  if (generic) {
+    const what = AUDIT_TABLE_LABELS[generic[2]] ?? 'data'
+    return generic[1] === 'CREATE' ? `${what[0].toUpperCase()}${what.slice(1)} dibuat`
+      : generic[1] === 'UPDATE' ? `${what[0].toUpperCase()}${what.slice(1)} diperbarui`
+        : `${what[0].toUpperCase()}${what.slice(1)} dihapus`
+  }
+  if (/^(UPSERT|DELETE)_.*REJECTED$/.test(raw)) return 'Perubahan ditolak server'
+  if (/^[A-Z][A-Z0-9_]+$/.test(raw)) return 'Aktivitas tercatat'
+  return raw
+}
 
 export const stageIndex = (status: string): number => {
   const i = REGISTRATION_STAGES.findIndex((s) => s.id === status)
@@ -614,7 +692,7 @@ export const staleLockedCouponIds = (
 export const defaultHomeConfig = (eventId: number): HomeConfig => ({
   eventId,
   heroTitle: 'Laksha Tuah Photo Contest',
-  heroText: 'Lomba foto anak Baby & Kids dengan hadiah piala, piagam, dan uang tunai.',
+  heroText: 'Lomba foto untuk semua usia (Baby, Kids, dan Open 14+) dengan hadiah piala, piagam, dan uang tunai.',
   // m9: selaraskan dengan resolveHomeConfig yang membaca `ctaPrimaryLabel`
   // — `ctaLabel` saja tidak pernah terpakai. Keduanya diisi agar config
   // lama (yang hanya punya ctaLabel) tetap konsisten.
@@ -840,7 +918,8 @@ export const winnerTrophyLabel = (w: Pick<Winner, 'prizeGiftLabel' | 'prizeTroph
 
 /** Normalisasi nomor WA Indonesia ke bentuk tampil "08…" (data Sheets bisa
  *  datang sebagai angka tanpa 0 di depan, mis. 85113742889). */
-const waDisplay = (wa: string): string => {
+/** Nomor WA bentuk tampil Indonesia "08…" dari bentuk simpan 62…/8…/08…. */
+export const formatWaDisplay = (wa: string): string => {
   const digits = wa.replace(/\D/g, '')
   if (digits.startsWith('62')) return `0${digits.slice(2)}`
   if (digits.startsWith('8')) return `0${digits}`
@@ -848,7 +927,7 @@ const waDisplay = (wa: string): string => {
 }
 
 /** Nomor WA event (atau baku), dan tautan wa.me-nya. */
-export const eventWa = (event?: ContestEvent | null): string => waDisplay(event?.waNumber?.trim() || OFFICIAL_WA)
+export const eventWa = (event?: ContestEvent | null): string => formatWaDisplay(event?.waNumber?.trim() || OFFICIAL_WA)
 export const eventIg = (event?: ContestEvent | null): string =>
   event?.igHandle?.trim() ? `@${event.igHandle.trim().replace(/^@+/, '')}` : OFFICIAL_IG
 const waLink = (wa: string): string => {

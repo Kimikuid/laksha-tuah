@@ -45,8 +45,8 @@ export function Publikasi() {
   const setEventId = setActiveEvent
   const [downloading, setDownloading] = useState('')
   const event = state.events.find((e) => e.id === eventId) ?? state.events[0]
-  const posters = useMemo(() => (event ? getSopPosters(event, state.prizes) : []), [event, state.prizes])
-  const catalog = useMemo(() => (event ? getCaptionCatalog(event, state.prizes) : []), [event, state.prizes])
+  const posters = useMemo(() => (event ? getSopPosters(event, state.prizes, state.specialOffers ?? []) : []), [event, state.prizes, state.specialOffers])
+  const catalog = useMemo(() => (event ? getCaptionCatalog(event, state.prizes, state.specialOffers ?? []) : []), [event, state.prizes, state.specialOffers])
   if (!event) return <Card><p className="text-sm text-slate-500">Belum ada event.</p></Card>
 
   const copyText = (text: string, label: string) => {

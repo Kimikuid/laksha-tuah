@@ -112,6 +112,10 @@ export function PhotoImg({ photoId, src, alt, className, eager = false, onClick 
       className={loading && !url ? `${className ?? ''} animate-pulse bg-slate-200` : className}
       onClick={onClick}
       onError={(e) => {
+        // URL rusak: jangan tampilkan ikon gambar rusak — jatuh ke
+        // placeholder + tombol Coba lagi (bila ada photoId untuk
+        // diambil ulang lewat proksi), selain itu gambar cadangan.
+        if (photoId) { setFailed(true); setLoading(false); return }
         const img = e.currentTarget
         if (img.dataset.fallbackApplied) return
         img.dataset.fallbackApplied = '1'

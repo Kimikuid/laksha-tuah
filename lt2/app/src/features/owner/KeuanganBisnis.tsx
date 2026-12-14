@@ -44,7 +44,7 @@ export function KpiPanel({ f }: { f: FinanceSummary }) {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-[11px] font-semibold text-slate-500">
-              {f.mode === 'Aktual' ? 'Laba Bersih Aktual (Net Profit)' : 'Prakiraan Laba Bersih (Net Profit)'}
+              {f.mode === 'Aktual' ? 'Laba Bersih Aktual' : 'Prakiraan Laba Bersih'}
             </p>
             <p className={`mt-1 font-display text-3xl font-extrabold leading-none ${untung ? 'text-emerald-700' : 'text-rose-700'}`}>
               {signed(b.headlineProfit)}
@@ -62,6 +62,9 @@ export function KpiPanel({ f }: { f: FinanceSummary }) {
                 jadi tidak terlihat untung semu sebelum pengumuman.
               </p>
             )}
+            {b.swapScenarioNote && (
+              <p className="mt-1 text-[11px] leading-relaxed text-amber-700">{b.swapScenarioNote}</p>
+            )}
           </div>
           <Badge tone={b.headlineVerdict === 'Untung' ? 'green' : b.headlineVerdict === 'Rugi' ? 'red' : 'amber'}>
             {untung ? <TrendingUp size={12} /> : <TrendingDown size={12} />} {b.headlineVerdict}
@@ -75,14 +78,14 @@ export function KpiPanel({ f }: { f: FinanceSummary }) {
       <Card>
         <SectionTitle title="KPI Bisnis" subtitle="Indikator kunci event ini — istilah akuntansi + artinya" dense />
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <KpiCard label="Pendapatan Kotor (Gross Revenue)" value={rupiah(b.grossRevenue)} sub="Harga paket penuh semua peserta belum ditolak" />
-          <KpiCard label="Diskon Kupon + Promo" value={`−${rupiah(b.discountTotal)}`} sub="Golden Ticket, Voucher, dan Special Offer yang dipakai" />
-          <KpiCard label="Pendapatan Bersih (Net Revenue)" value={rupiah(b.netRevenue)} sub="Uang yang benar-benar jadi hak panitia" tone="gold" />
-          <KpiCard label="HPP (COGS) prakiraan" value={rupiah(b.cogsForecast)} sub="Hadiah tunai + piala/piagam + piala Anti Zonk" />
-          <KpiCard label="Laba Kotor (Gross Profit)" value={signed(b.grossProfitForecast)} sub={`Margin kotor ${pct(b.grossMarginForecastPct)} dari pendapatan bersih`} tone={b.grossProfitForecast >= 0 ? 'green' : 'red'} />
+          <KpiCard label="Pendapatan Kotor" value={rupiah(b.grossRevenue)} sub="Harga paket penuh semua peserta belum ditolak" />
+          <KpiCard label="Diskon Kupon + Promo" value={`−${rupiah(b.discountTotal)}`} sub="Golden Ticket, Voucher, dan promo yang dipakai" />
+          <KpiCard label="Pendapatan Bersih" value={rupiah(b.netRevenue)} sub="Uang yang benar-benar jadi hak panitia" tone="gold" />
+          <KpiCard label="HPP prakiraan" value={rupiah(b.cogsForecast)} sub="Hadiah tunai + piala/piagam + piala Anti Zonk" />
+          <KpiCard label="Laba Kotor" value={signed(b.grossProfitForecast)} sub={`Margin kotor ${pct(b.grossMarginForecastPct)} dari pendapatan bersih`} tone={b.grossProfitForecast >= 0 ? 'green' : 'red'} />
           <KpiCard label="Beban Operasional" value={rupiah(b.opexForecast)} sub="Biaya jalan event di luar hadiah" />
-          <KpiCard label="Laba Bersih (Net Profit)" value={signed(b.netProfitForecast)} sub={`Margin bersih ${pct(b.netMarginForecastPct)} · aktual ${signed(b.netProfitActual)}`} tone={b.netProfitForecast >= 0 ? 'green' : 'red'} />
-          <KpiCard label="ARPU per peserta berbayar" value={rupiah(b.arpu)} sub={`Pendapatan bersih rata-rata · tiket kotor ${rupiah(b.avgGrossTicket)}`} />
+          <KpiCard label="Laba Bersih" value={signed(b.netProfitForecast)} sub={`Margin bersih ${pct(b.netMarginForecastPct)} · aktual ${signed(b.netProfitActual)}`} tone={b.netProfitForecast >= 0 ? 'green' : 'red'} />
+          <KpiCard label="Pendapatan rata-rata per peserta berbayar" value={rupiah(b.arpu)} sub={`Pendapatan bersih rata-rata · tiket kotor ${rupiah(b.avgGrossTicket)}`} />
           <KpiCard label="Peserta berbayar" value={String(b.paidParticipants)} sub={`${b.countedParticipants} dihitung · ${b.pendingParticipants} menunggu verifikasi · ${b.rejectedParticipants} ditolak`} />
           <KpiCard label="Konversi verifikasi" value={pct(b.verificationConversionPct)} sub="Pendaftar yang lolos verifikasi pembayaran" />
           <KpiCard label="Titik impas (bauran sekarang)" value={b.breakEven[0].participants === null ? '—' : `${b.breakEven[0].participants} peserta`} sub={b.breakEvenRemaining === null ? 'Kontribusi per peserta belum positif' : b.breakEvenRemaining === 0 ? 'Sudah melewati titik impas' : `Kurang ${b.breakEvenRemaining} peserta lagi menuju impas`} tone={b.breakEvenRemaining === 0 ? 'green' : 'plain'} />
@@ -90,7 +93,7 @@ export function KpiPanel({ f }: { f: FinanceSummary }) {
         </div>
         {f.byPackage.length > 0 && (
           <div className="mt-3 border-t border-[var(--line)] pt-3">
-            <p className="text-xs font-bold text-slate-800">Bauran paket (package mix)</p>
+            <p className="text-xs font-bold text-slate-800">Bauran paket</p>
             <div className="mt-2 space-y-1.5">
               {f.byPackage.map((p) => (
                 <div key={p.code} className="flex items-center gap-2 text-[11px]">
@@ -152,7 +155,9 @@ export function IncomeStatementPanel({ f }: { f: FinanceSummary }) {
       </div>
       <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
         Margin kotor prakiraan {pct(b.grossMarginForecastPct)} · margin bersih prakiraan {pct(b.netMarginForecastPct)} ·
-        margin bersih aktual {pct(b.netMarginActualPct)}. Diskon kupon Golden Ticket/Voucher ditampilkan sebagai
+        margin bersih aktual {pct(b.netMarginActualPct)}. Selisih = aktual − prakiraan dengan tanda sesuai
+        tampilan barisnya: pada baris biaya/diskon (bertanda kurung), selisih positif berarti biaya aktual
+        lebih kecil dari prakiraan. Diskon kupon Golden Ticket/Voucher ditampilkan sebagai
         potongan pendapatan (bukan HPP) supaya tidak dihitung dobel dengan baris buku modalnya.
       </p>
     </Card>
@@ -165,7 +170,7 @@ export function PackageBreakEvenPanel({ f }: { f: FinanceSummary }) {
     <div className="space-y-3">
       <Card className="border-gold-200">
         <SectionTitle
-          title="Titik Impas (Break-Even Point)"
+          title="Titik Impas"
           subtitle={`Biaya tetap yang harus tertutup: ${rupiah(b.fixedCosts)} (hadiah tunai penuh + piala pemenang/piagam + operasional)`}
           dense
         />
@@ -245,7 +250,7 @@ export function CashflowPanel({ f }: { f: FinanceSummary }) {
   return (
     <div className="space-y-3">
       <Card>
-        <SectionTitle title="Arus Kas (Cash Flow)" subtitle="Uang masuk terverifikasi per hari — hanya pembayaran yang sudah disetujui Admin" dense />
+        <SectionTitle title="Arus Kas" subtitle="Uang masuk terverifikasi per hari — hanya pembayaran yang sudah disetujui Admin" dense />
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           <KpiCard label="Uang masuk terverifikasi" value={rupiah(b.cashInVerified)} sub={`${b.paidParticipants} peserta berbayar`} tone="green" />
           <KpiCard label="Uang keluar terealisasi" value={rupiah(b.cashOutRealized + b.cashPrizeActual)} sub="Biaya sudah dibeli/dibayar + hadiah tunai pemenang" />

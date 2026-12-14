@@ -5,7 +5,7 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { autoGenerateJobBadge, posterJobKey } from '../../lib/autoGenerate'
-import { categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeCategories, prizeGiftLabel, prizeSlotCount, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
+import { categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeCategories, prizeDisplayTitle, prizeGiftLabel, prizeSlotCount, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
 import { eventApprovedCount } from './Dashboard'
 import { PenjurianFunnel } from './PenjurianFunnel'
 import { judgingCategories, judgingCurrentRound, judgingIsEliminated, judgingRoundProgress } from '../../lib/judging'
@@ -169,14 +169,14 @@ export function Penjurian() {
         const c = cats.length ? cats[i % cats.length] : 'ALL' as const
         const suffix = slots > cats.length || p.slotCount ? ` #${i + 1}` : ''
         return {
-          id: `main-${p.id > 0 ? p.id : p.title}-${c}${suffix}`, label: `${p.title} · ${c === 'ALL' ? 'Semua kategori' : categoryLabel(c)}${suffix}`, title: p.title, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
+          id: `main-${p.id > 0 ? p.id : p.title}-${c}${suffix}`, label: `${prizeDisplayTitle(p, state.prizes, judgeCats)} · ${c === 'ALL' ? 'Semua kategori' : categoryLabel(c)}${suffix}`, title: p.title, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
         }
       })
     })
-  const giveawayPrizes = eventPrizes(eventId, state.prizes).filter((p) => p.awardGroup === 'GIVEAWAY_LUCKY')
+  const giveawayPrizes = eventPrizes(eventId, state.prizes).filter((p) => p.awardGroup === 'GIVEAWAY_LUCKY' && p.prizeType !== 'GOLDEN_TICKET' && p.prizeType !== 'VOUCHER')
   const luckySlots: Slot[] = currentEvent?.isGiveawayActive === false ? [] : giveawayPrizes.length
     ? giveawayPrizes.flatMap((p) => Array.from({ length: prizeSlotCount(p, judgeCats) }, (_, i) => ({
-        id: `lucky-${p.id}-${i}`, label: `${p.title}${prizeSlotCount(p, judgeCats) > 1 ? ` #${i + 1}` : ''} · ${prizeCategories(p, judgeCats).map(categoryLabel).join(' + ') || 'Semua kategori'}`,
+        id: `lucky-${p.id}-${i}`, label: `${prizeDisplayTitle(p, state.prizes, judgeCats)}${prizeSlotCount(p, judgeCats) > 1 ? ` #${i + 1}` : ''} · ${prizeCategories(p, judgeCats).map(categoryLabel).join(' + ') || 'Semua kategori'}`,
         title: p.title, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: p.cashAmount, prizeId: p.id > 0 ? p.id : undefined,
       })))
     : luckyLabels.map((label, i) => ({
@@ -186,8 +186,8 @@ export function Penjurian() {
   const voPrize = mainPrizes(eventId, state.prizes).find((p) => p.prizeType === 'VOUCHER')
   const gtCount = gtPrize ? prizeSlotCount(gtPrize, judgeCats) : 0
   const voCount = voPrize ? prizeSlotCount(voPrize, judgeCats) : 0
-  const gtSlots: Slot[] = Array.from({ length: gtCount }, (_, i) => ({ id: `gt-${i}`, label: `Golden Ticket #${i + 1}`, title: `Golden Ticket #${i + 1}`, group: 'GOLDEN_TICKET' as const, scope: 'ALL' as const, cash: 0 }))
-  const voSlots: Slot[] = Array.from({ length: voCount }, (_, i) => ({ id: `vo-${i}`, label: `Voucher 10rb #${i + 1}`, title: `Voucher 10rb #${i + 1}`, group: 'VOUCHER_EXTRA' as const, scope: 'ALL' as const, cash: 0 }))
+  const gtSlots: Slot[] = Array.from({ length: gtCount }, (_, i) => ({ id: `gt-${i}`, label: `${gtPrize ? prizeDisplayTitle(gtPrize, state.prizes, judgeCats) : 'Golden Ticket'} #${i + 1}`, title: `Golden Ticket #${i + 1}`, group: 'GOLDEN_TICKET' as const, scope: 'ALL' as const, cash: 0 }))
+  const voSlots: Slot[] = Array.from({ length: voCount }, (_, i) => ({ id: `vo-${i}`, label: `${voPrize ? prizeDisplayTitle(voPrize, state.prizes, judgeCats) : 'Voucher 10rb'} #${i + 1}`, title: `Voucher 10rb #${i + 1}`, group: 'VOUCHER_EXTRA' as const, scope: 'ALL' as const, cash: 0 }))
   const slots = tab === 'main' ? mainSlots : tab === 'lucky' ? luckySlots : tab === 'gt' ? gtSlots : voSlots
   const groupTabs = [
     { id: 'main', label: 'Utama' },
@@ -317,9 +317,9 @@ export function Penjurian() {
     return (ph.isShortlisted || !!mark?.isCandidate) && !judgingIsEliminated(mark)
   }).length, 0)
   const panelTabs: { id: PanelTab; label: string; icon: typeof ListChecks; badge?: string; hint: string }[] = [
-    { id: 'seleksi', label: 'Seleksi', icon: ListChecks, badge: pendingCount > 0 ? String(pendingCount) : undefined, hint: 'Babak funnel + Seleksi Fokus' },
+    { id: 'seleksi', label: 'Seleksi', icon: ListChecks, badge: pendingCount > 0 ? String(pendingCount) : undefined, hint: 'Babak bertahap + Seleksi Fokus' },
     { id: 'kandidat', label: 'Kandidat', icon: Star, badge: candidateCount > 0 ? String(candidateCount) : undefined, hint: 'Bandingkan & tetapkan predikat' },
-    { id: 'pemenang', label: 'Pemenang', icon: Trophy, badge: eventWinners.length > 0 ? String(eventWinners.length) : undefined, hint: 'Slot predikat & publish' },
+    { id: 'pemenang', label: 'Pemenang', icon: Trophy, badge: eventWinners.length > 0 ? String(eventWinners.length) : undefined, hint: 'Slot predikat & terbitkan' },
     { id: 'galeri', label: 'Galeri', icon: Images, badge: totalPhotos > 0 ? String(totalPhotos) : undefined, hint: 'Semua foto, favorit, Best Popular' },
   ]
 
@@ -392,7 +392,8 @@ export function Penjurian() {
                 <div className="h-full rounded-full bg-gold-400 transition-[width] duration-500" style={{ width: `${slots.length ? (tabFilled / slots.length) * 100 : 0}%` }} />
               </div>
             </div>
-            <div className={`max-h-[560px] space-y-2 overflow-y-auto rounded-xl border p-2 ${activeSlot ? 'border-brand-300' : 'border-slate-200'}`}>
+            <div key={tab} className={`max-h-[560px] space-y-2 overflow-y-auto rounded-xl border p-2 ${activeSlot ? 'border-brand-300' : 'border-slate-200'}`}>
+              {slots.length === 0 && <EmptyState title="Belum ada slot di tab ini" description="Slot tab ini mengikuti hadiah yang diatur Owner untuk event ini. Tab lain tidak ditampilkan di sini." />}
               {slots.map((slot) => {
                 const picked = selections[slot.id]
                 const isActive = activeSlot === slot.id
@@ -532,7 +533,7 @@ export function Penjurian() {
               <Select label="Hadiah" value={customPrizeId} onChange={(e) => setCustomPrizeId(e.target.value === '' ? '' : Number(e.target.value))}>
                 <option value="">Tanpa hadiah (hanya predikat)</option>
                 {eventPrizeList.map((p) => (
-                  <option key={p.id} value={p.id}>{p.title}{p.cashAmount > 0 ? ` — ${rupiah(p.cashAmount)}` : ''}{prizeGiftLabel(p) ? ` + ${prizeGiftLabel(p)}` : ''}</option>
+                  <option key={p.id} value={p.id}>{prizeDisplayTitle(p, state.prizes, judgeCats)}{p.cashAmount > 0 ? ` — ${rupiah(p.cashAmount)}` : ''}{prizeGiftLabel(p) ? ` + ${prizeGiftLabel(p)}` : ''}</option>
                 ))}
               </Select>
             </div>
@@ -679,7 +680,7 @@ export function Penjurian() {
             <Select label="Hadiah" value={editPrizeId} onChange={(e) => setEditPrizeId(e.target.value === '' ? '' : Number(e.target.value))}>
               <option value="">Tanpa hadiah (hanya predikat)</option>
               {eventPrizeList.map((p) => (
-                <option key={p.id} value={p.id}>{p.title}{p.cashAmount > 0 ? ` — ${rupiah(p.cashAmount)}` : ''}{prizeGiftLabel(p) ? ` + ${prizeGiftLabel(p)}` : ''}</option>
+                <option key={p.id} value={p.id}>{prizeDisplayTitle(p, state.prizes, judgeCats)}{p.cashAmount > 0 ? ` — ${rupiah(p.cashAmount)}` : ''}{prizeGiftLabel(p) ? ` + ${prizeGiftLabel(p)}` : ''}</option>
               ))}
             </Select>
             <p className="text-[11px] leading-relaxed text-slate-400">Uang tunai &amp; piala pemenang mengikuti hadiah yang dipilih. Hadiah lama yang sudah dipakai pemenang lain tetap tersimpan sebagai riwayat.</p>

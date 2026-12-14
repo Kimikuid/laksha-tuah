@@ -60,7 +60,7 @@ function SpecialOfferBody({ offer, packageName, normalPrice, now, onCta, padRigh
     <div className="px-3.5 py-3.5 md:px-7 md:py-6">
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="inline-flex items-center gap-1 rounded-full bg-gold-400 px-2.5 py-1 text-[10px] font-extrabold text-brand-900 md:text-[11px]">
-          <Sparkles size={12} /> Special Offer
+          <Sparkles size={12} /> Promo
         </span>
         <span className="inline-flex items-center gap-1 rounded-full border border-white/30 px-2.5 py-1 text-[10px] font-bold text-brand-100 md:text-[11px]">
           <Ticket size={12} className="text-gold-300" /> {packageName}
@@ -144,7 +144,7 @@ const isRenderable = (offer: SpecialOffer, normalPrice: number, now: Date) =>
   && !specialOfferCountdown(offer.endsAt, now).expired
 
 /**
- * Kartu Special Offer Beranda. Hilang sendiri saat promo berakhir/
+ * Kartu promo Beranda. Hilang sendiri saat promo berakhir/
  * habis/nonaktif (hitung mundur mencapai nol → kartu tidak dirender).
  */
 export function SpecialOfferCard({ offer, packageName, normalPrice }: {
@@ -156,7 +156,7 @@ export function SpecialOfferCard({ offer, packageName, normalPrice }: {
   if (!isRenderable(offer, normalPrice, now)) return null
   return (
     <section
-      aria-label={`Special offer: ${offer.title}`}
+      aria-label={`Promo: ${offer.title}`}
       className="animate-in mb-2.5 shrink-0 overflow-hidden rounded-[1.75rem] border border-gold-300 bg-brand-800 text-white shadow-[0_16px_36px_-18px_rgba(94,20,46,0.75)]"
     >
       <SpecialOfferBody offer={offer} packageName={packageName} normalPrice={normalPrice} now={now} />
@@ -165,7 +165,7 @@ export function SpecialOfferCard({ offer, packageName, normalPrice }: {
 }
 
 /**
- * Popup overlay Special Offer (tipe tampilan pilihan Owner): kartu
+ * Popup overlay promo (tipe tampilan pilihan Owner): kartu
  * promo besar di tengah Beranda publik, tombol tutup jelas, ketuk
  * latar/Esc menutup, fokus pindah ke tombol tutup dan kembali ke
  * elemen sebelumnya saat ditutup. Penolakan menurut frekuensi Owner ditangani
@@ -195,7 +195,7 @@ export function SpecialOfferPopup({ offer, packageName, normalPrice, onClose }: 
       className="fixed inset-0 z-50 flex items-center justify-center p-4 print:hidden"
       role="dialog"
       aria-modal="true"
-      aria-label={`Special offer: ${offer.title}`}
+      aria-label={`Promo: ${offer.title}`}
     >
       <button
         type="button"
@@ -220,7 +220,7 @@ export function SpecialOfferPopup({ offer, packageName, normalPrice, onClose }: 
 }
 
 /**
- * Bar lengket bawah Special Offer (tipe tampilan pilihan Owner):
+ * Bar lengket bawah promo (tipe tampilan pilihan Owner):
  * strip ringkas judul + hitung mundur + Ambil, menempel di atas
  * navbar bawah publik sebagai elemen layout (tidak menutupi konten).
  * Ditutup = sembunyi menurut frekuensi Owner (bawaan: hari itu saja,
@@ -240,13 +240,14 @@ export function SpecialOfferBar({ offer, packageName, normalPrice, onClose }: {
     : `${pad2(cd.hours)}:${pad2(cd.minutes)}:${pad2(cd.seconds)}`
   return (
     <div
-      aria-label={`Special offer: ${offer.title}`}
+      aria-label={`Promo: ${offer.title}`}
       className="animate-in shrink-0 border-t border-gold-300 bg-brand-800 text-white print:hidden"
     >
       <div className="mx-auto flex w-full max-w-5xl items-center gap-2 px-3 py-2 md:px-6">
         <Sparkles size={15} className="shrink-0 text-gold-300" aria-hidden="true" />
-        <p className="min-w-0 flex-1 truncate text-xs font-bold leading-tight md:text-sm">
-          {offer.title}
+        <p className="min-w-0 flex-1 text-xs font-bold leading-tight md:text-sm">
+          <span className="block truncate">{offer.title}</span>
+          <span className="block truncate text-[10px] font-semibold text-brand-100">Berakhir {formatDateTimeWib(offer.endsAt)}</span>
         </p>
         <span className="shrink-0 text-[11px] font-semibold text-brand-100 md:text-xs">
           <span className="hidden sm:inline">{packageName} · </span><span className="font-extrabold text-gold-300">{rupiah(offer.promoPrice)}</span>

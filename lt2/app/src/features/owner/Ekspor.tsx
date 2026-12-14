@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, DatabaseBackup, Download, FileSpreadsheet, RotateCcw, ShieldCheck } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select, useToast } from '../../components/ui'
-import { couponValueLabel, formatDate, prizeGiftLabel } from '../../lib/utils'
-import { couponViews } from '../../lib/couponView'
+import { couponValueLabel, formatDate, formatWaDisplay, prizeGiftLabel, registrationStatusLabel } from '../../lib/utils'
+import { couponDisplayStatusLabel, couponViews } from '../../lib/couponView'
 import type { ContestEvent } from '../../types'
 import { TelegramArchivePanel } from '../../components/TelegramArchivePanel'
 
@@ -29,6 +29,17 @@ function downloadText(text: string, filename: string, mime = 'text/csv;charset=u
 }
 
 const stamp = () => new Date().toISOString().slice(0, 10)
+
+// Label Indonesia untuk CSV — enum mentah tidak ikut terunduh.
+const INTAKE_LABEL: Record<string, string> = { PUBLIC: 'Pendaftaran mandiri', ADMIN_MANUAL: 'Input manual Admin' }
+const FULFILLMENT_LABEL: Record<string, string> = {
+  PENDING: 'Menunggu', PACKING: 'Dikemas', SHIPPED: 'Dikirim', DELIVERED: 'Terkirim', COMPLETED: 'Selesai', TRANSFERRED: 'Uang ditransfer',
+}
+const PRIZE_TYPE_LABEL: Record<string, string> = {
+  TROPHY: 'Piala', CASH: 'Uang tunai', CERTIFICATE: 'Piagam/sertifikat', GIFT: 'Hadiah barang', OTHER: 'Lainnya',
+}
+const CERTIFICATE_LABEL: Record<string, string> = { NONE: 'Tidak ada', E_CERTIFICATE: 'E-sertifikat', PHYSICAL: 'Piagam fisik', PIAGAM: 'Piagam fisik' }
+const COST_STATUS_LABEL: Record<string, string> = { PLANNED: 'Direncanakan', PURCHASED: 'Sudah dibeli', PAID: 'Sudah dibayar' }
 
 export function Ekspor() {
   const { state, setActiveEvent, recordExport, resetData, gasEnabled, gasExportBackup } = useStore()
@@ -56,7 +67,13 @@ export function Ekspor() {
     [state.winners, event],
   )
 
-  if (!event) return null
+  if (!event) {
+    return (
+      <Card>
+        <SectionTitle title="Ekspor & Cadangan" subtitle="Belum ada event — buat event dulu di Manajemen Event, lalu ekspor tersedia di sini." />
+      </Card>
+    )
+  }
   const ev = event
 
   const exportCsv = async (section: string, filename: string, csv: string) => {
@@ -81,8 +98,8 @@ export function Ekspor() {
           const method = state.paymentMethods.find((m) => m.id === r.paymentMethodId)
           return [
             r.participantNumber ?? '', r.childFullName, r.birthDate, r.ageDisplay, r.category, r.domicile,
-            r.instagramHandle, r.whatsappNumber, pkg?.packageName ?? '', r.originalAmount, r.discountAmount,
-            r.finalAmount, method?.label ?? r.paymentMethod ?? '', r.status, r.intakeSource,
+            r.instagramHandle, formatWaDisplay(r.whatsappNumber), pkg?.packageName ?? '', r.originalAmount, r.discountAmount,
+            r.finalAmount, method?.label ?? r.paymentMethodLabel ?? 'Tidak tercatat', registrationStatusLabel(r.status), INTAKE_LABEL[r.intakeSource] ?? 'Pendaftaran mandiri',
             r.likes ?? 0, r.comments ?? 0, r.createdAt,
           ]
         }),
@@ -99,7 +116,7 @@ export function Ekspor() {
           const reg = state.registrations.find((r) => r.id === w.registrationId)
           return [
             w.awardTitle, w.awardGroup, w.categoryScope, reg?.childFullName ?? '', reg?.participantNumber ?? '',
-            w.prizeTitle ?? '', w.cashPrize, w.fulfillmentStatus, w.trackingNumber, w.shippingAddress,
+            w.prizeTitle ?? '', w.cashPrize, FULFILLMENT_LABEL[w.fulfillmentStatus] ?? 'Menunggu', w.trackingNumber, w.shippingAddress,
           ]
         }),
       ),
@@ -112,7 +129,7 @@ export function Ekspor() {
       build: () => toCsv(
         ['Nama Hadiah', 'Jenis', 'Detail Hadiah', 'Uang Tunai', 'Sertifikat', 'Kategori', 'Kelompok', 'Dipakai Pemenang', 'Item Biaya Tertaut', 'Total Modal Tertaut'],
         state.prizes.filter((p) => p.eventId === ev.id).map((p) => [
-          p.title, p.prizeType, prizeGiftLabel(p), p.cashAmount, p.certificate, p.categoryScope, p.awardGroup,
+          p.title, PRIZE_TYPE_LABEL[p.prizeType] ?? 'Hadiah', prizeGiftLabel(p), p.cashAmount, CERTIFICATE_LABEL[p.certificate] ?? p.certificate, p.categoryScope, p.awardGroup,
           p.usageCount, p.linkedCostCount, p.linkedCostTotal,
         ]),
       ),
@@ -141,7 +158,7 @@ export function Ekspor() {
           const prize = state.prizes.find((p) => p.id === c.prizeId)
           return [
             c.name, c.category, prize?.title ?? '', c.quantity, c.unitCost, c.unitBasis,
-            c.gramsPerUnit ?? '', c.totalCost, c.status, c.purchaseUrl ?? '', c.notes ?? '',
+            c.gramsPerUnit ?? '', c.totalCost, COST_STATUS_LABEL[c.status] ?? c.status, c.purchaseUrl ?? '', c.notes ?? '',
           ]
         }),
       ),
@@ -155,12 +172,12 @@ export function Ekspor() {
         ['Kode', 'Jenis', 'Nilai', 'Cakupan Paket', 'Terpakai', 'Limit', 'Kedaluwarsa', 'Status', 'Dari Event', 'Pemilik (retensi)'],
         couponViews(state).map((c) => [
           c.couponCode,
-          c.kind === 'LEGACY' ? 'Retensi undian/publish' : c.kind === 'GOLDEN_TICKET' ? 'Golden Ticket' : 'Voucher Potongan',
+          c.kind === 'LEGACY' ? 'Retensi undian/publikasi' : c.kind === 'GOLDEN_TICKET' ? 'Golden Ticket' : 'Voucher Potongan',
           couponValueLabel(c),
           !c.appliesToPackageIds || c.appliesToPackageIds.length === 0
             ? 'Semua paket'
             : state.events.flatMap((e) => e.packages).filter((p) => c.appliesToPackageIds?.includes(p.id)).map((p) => p.packageName).join(', '),
-          c.usedCount, c.usageLimit ?? 'Tanpa limit', c.expiresAt ?? '', c.displayStatus,
+          c.usedCount, c.usageLimit ?? 'Tanpa limit', c.expiresAt ?? '', couponDisplayStatusLabel(c.displayStatus),
           c.issuedFromEventId ?? '', c.kind === 'LEGACY' ? `${c.ownerChildName} (${c.ownerInstagram})` : '',
         ]),
       ),
@@ -221,7 +238,7 @@ export function Ekspor() {
     setResetting(false)
     setResetOpen(false)
     if (!res.ok) { toast(res.message, 'error'); return }
-    toast('Data direset. Atur password Owner baru lewat setup awal.')
+    toast('Data direset. Atur kata sandi Owner baru lewat setup awal.')
     navigate('/login')
   }
 

@@ -1,7 +1,7 @@
 import type { SpecialOffer, SpecialOfferDisplayType, SpecialOfferFrequency } from '../types'
 
 /**
- * Special Offer — promo terbatas Beranda (2026-12-12). Aturan yang sama
+ * Promo terbatas Beranda (2026-12-12). Aturan yang sama
  * persis dengan server (Code.gs): satu promo aktif per event; promo live
  * hanya bila aktif, belum melewati batas waktu, dan klaim masih tersisa
  * (claimLimit 0 = tanpa batas jumlah). Promo TIDAK ditumpuk dengan
@@ -210,7 +210,7 @@ export const specialOfferBarDismissKey = (
 /** Bar lengket: frekuensi bawaan sekali sehari — ditutup hari ini
  *  sembunyi hari ini, kunjungan hari berikutnya muncul lagi (dulu
  *  sekali tutup hilang sampai promo berakhir). Owner bisa mengubah
- *  frekuensinya per promo di form Special Offer. */
+ *  frekuensinya per promo di form promo. */
 export const shouldShowSpecialOfferBar = (
   offer: SpecialOffer,
   storage: DismissStorage,

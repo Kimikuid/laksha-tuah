@@ -30,9 +30,9 @@ const INPUT_CREAM = 'FFF7ECD2'
 const SLATE = 'FF64748B'
 const LINE = 'FFE7DDD2'
 const RP_FMT = '"Rp" #,##0;[Red]("Rp" #,##0)'
-const PCT_FMT = '0"%";[Red]-0"%"'
-const PCT1_FMT = '0.0"%";[Red]-0.0"%"'
-const RATIO_PCT_FMT = '0.0%;[Red]-0.0%'
+const PCT_FMT = '#,##0"%";[Red]-#,##0"%"'
+const PCT1_FMT = '#,##0.0"%";[Red]-#,##0.0"%"'
+const RATIO_PCT_FMT = '#,##0.0%;[Red]-#,##0.0%'
 
 type Workbook = ExcelJS.Workbook
 type Worksheet = ExcelJS.Worksheet
@@ -216,9 +216,9 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
   const summaryRows: { label: string; value: number; formula: string; fmt?: string }[] = [
     { label: 'Omzet Kotor', value: f.grossIncome, formula: LR('gross', 'B') },
     { label: 'Biaya Kupon (Hadiah)', value: f.couponCost, formula: LR('coupon', 'B') },
-    { label: 'Potongan Special Offer', value: f.promoDiscount, formula: LR('promo', 'B') },
+    { label: 'Potongan Promo', value: f.promoDiscount, formula: LR('promo', 'B') },
     { label: 'Pemasukan Bersih', value: f.netIncome, formula: LR('net', 'B') },
-    { label: 'Hadiah Tunai', value: f.cashPrizes, formula: LR('cash', 'C') },
+    { label: 'Hadiah Tunai (Prakiraan, semua slot)', value: b.cashPrizeCommitment, formula: LR('cash', 'B') },
     {
       label: 'Biaya Modal (Prakiraan)', value: f.goodsCostForecast,
       formula: `${LR('goods', 'B')}+${LR('az', 'B')}+${LR('opex', 'B')}`,
@@ -228,7 +228,7 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
       formula: `${LR('goods', 'C')}+${LR('az', 'C')}+${LR('opex', 'C')}`,
     },
     { label: 'Laba (Prakiraan)', value: f.profitForecast, formula: 'B11-B12-B13' },
-    { label: 'Laba (Aktual)', value: f.profitActual, formula: 'B11-B12-B14' },
+    { label: 'Laba (Aktual)', value: f.profitActual, formula: `B11-${LR('cash', 'C')}-B14` },
     {
       label: 'Margin Prakiraan', value: f.marginForecast, fmt: PCT_FMT,
       formula: 'IF(B11=0,0,ROUND(B15/B11*100,0))',
@@ -248,11 +248,11 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
   ringkasan.getCell(`A${execHeaderRow}`).value = 'RINGKASAN EKSEKUTIF'
   ringkasan.getCell(`A${execHeaderRow}`).font = subtitleFont
   const execRows: { label: string; value: number | string; formula?: string; fmt?: string }[] = [
-    { label: `Verdict (${f.mode})`, value: b.headlineVerdict },
-    { label: 'Laba Bersih Prakiraan (Net Profit)', value: b.netProfitForecast, formula: KPI('B3') },
+    { label: `Kesimpulan (${f.mode})`, value: b.headlineVerdict },
+    { label: 'Laba Bersih Prakiraan', value: b.netProfitForecast, formula: KPI('B3') },
     { label: 'Margin Bersih Prakiraan', value: b.netMarginForecastPct, formula: KPI('B6'), fmt: PCT1_FMT },
     { label: 'Peserta Berbayar', value: b.paidParticipants, formula: KPI('B8'), fmt: '0' },
-    { label: 'ARPU (pendapatan bersih/peserta)', value: b.arpu, formula: KPI('B10') },
+    { label: 'Pendapatan rata-rata per peserta berbayar', value: b.arpu, formula: KPI('B10') },
     { label: 'Saldo Kas Berjalan', value: b.cashBalance, formula: KPI('B14') },
     {
       label: 'Titik Impas (bauran sekarang, peserta)',
@@ -295,7 +295,7 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
   ]
   kop(laba, data, 'LAPORAN LABA RUGI (INCOME STATEMENT)', 6)
   laba.getRow(4).values = [
-    'Uraian', 'Prakiraan (Rp)', 'Aktual (Rp)', 'Selisih (Rp)',
+    'Uraian', 'Prakiraan (Rp)', 'Aktual (Rp)', 'Selisih aktual − prakiraan (Rp; baris biaya bertanda terbalik)',
     '% Pendapatan Bersih (Prakiraan)', '% Pendapatan Bersih (Aktual)',
   ]
   styleHeaderRow(laba, 4, 6)
@@ -334,7 +334,14 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
     else inputCell(r.getCell(2), row.forecast)
     if (fC) formulaCell(r.getCell(3), fC, row.actual, RP_FMT, bold)
     else formulaCell(r.getCell(3), `B${rowNumber}`, row.actual)
-    formulaCell(r.getCell(4), `C${rowNumber}-B${rowNumber}`, row.actual - row.forecast)
+    // Selisih bertanda sama dengan tampilan laporan/Keuangan: baris
+    // biaya/diskon (dalam kurung) positif bila aktual lebih kecil.
+    const negRow = row.kind === 'deduction' || row.kind === 'cogs' || row.kind === 'opex'
+    formulaCell(
+      r.getCell(4),
+      negRow ? `B${rowNumber}-C${rowNumber}` : `C${rowNumber}-B${rowNumber}`,
+      negRow ? row.forecast - row.actual : row.actual - row.forecast,
+    )
     formulaCell(
       r.getCell(5), `IF($B$${labaRowOf.get('net')}=0,0,B${rowNumber}/$B$${labaRowOf.get('net')})`,
       pctOfNet(row.forecast, b.netRevenue), RATIO_PCT_FMT,
@@ -382,7 +389,7 @@ export function buildLaporanWorkbook(excel: typeof ExcelJS, data: LaporanKeuanga
     },
     { label: 'Total Pendaftar', value: f.registrations.length, fmt: '0', input: true },
     {
-      label: 'ARPU (Rp)', value: b.arpu,
+      label: 'Pendapatan rata-rata per peserta berbayar (Rp)', value: b.arpu,
       formula: 'IF(B8=0,0,ROUND(B5/B8,0))',
     },
     {

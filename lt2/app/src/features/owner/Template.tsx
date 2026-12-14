@@ -137,7 +137,7 @@ export const testOneBlocker = (hasMaster: boolean, approvedCount: number, withPh
   return null
 }
 
-/** Label generik untuk Live Preview — jelas-jelas bukan nama orang, supaya
+/** Label generik untuk Pratinjau Langsung — jelas-jelas bukan nama orang, supaya
  *  preview template tidak disangka menampilkan data peserta sungguhan
  *  (sebelumnya memakai nama contoh "Cinta Aulia"). */
 export const PREVIEW_LABELS: Record<string, string> = {
@@ -150,7 +150,7 @@ export const PREVIEW_LABELS: Record<string, string> = {
   biaya_daftar: 'Biaya Daftar',
 }
 
-/** Data teks + urutan pendaftar untuk Live Preview Template Designer.
+/** Data teks + urutan pendaftar untuk Pratinjau Langsung Pembuat Template.
  *  Mode default (selectedRegistrationId kosong): teks generik dari
  *  PREVIEW_LABELS. Bila peserta dipilih: nama, nomor (format #NNN), dan
  *  kategori memakai data asli peserta itu; foto-fotonya didahulukan.
@@ -237,7 +237,7 @@ export const setCachedPreview = (key: string, dataUrl: string): void => {
   }
 }
 
-/** Seksi lipat Template Designer — konten sekunder (token, font, Kelola
+/** Seksi lipat Pembuat Template — konten sekunder (token, font, Kelola
  *  Desain) tersimpan di balik ringkasan satu baris supaya alur inti (pilih
  *  kategori → pilih desain → lihat preview → uji) muat di layar HP tanpa
  *  scroll panjang. Konten tetap ada di DOM saat tertutup (bukan
@@ -276,7 +276,7 @@ export function Template() {
   const [previewAttempt, setPreviewAttempt] = useState(0)
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
-  // Pilihan data Live Preview: '' = label generik, atau id peserta approved
+  // Pilihan data Pratinjau Langsung: '' = label generik, atau id peserta approved
   // di event aktif (lihat buildPreviewData). Reset saat event/jenis berubah.
   const [previewRegId, setPreviewRegId] = useState('')
   const approvedRegs = useMemo(
@@ -339,7 +339,7 @@ export function Template() {
   // Desain aktif mesin prototipe (Frame Peserta / Poster Pemenang bawaan):
   // tanpa Baca Layer + mapping token. Frame kustom tetap seperti semula.
   const isProtoActive = !!activeDesign && designEngine(activeDesign) === 'proto'
-  const hideMasterTools = type === 'PARTICIPANT_FRAME' || isProtoActive
+  const hideMasterTools = isProtoActive
 
   useEffect(() => {
     const existing = state.events.find((e) => e.id === eventId)?.templates.find((t) => t.templateType === type)
@@ -419,7 +419,7 @@ export function Template() {
     setPreviewError('')
     // Batas waktu preview ±12 detik: resolve foto contoh (getPhoto) dan
     // render bisa menggantung tanpa pernah resolve/reject — tanpa batas
-    // ini UI macet selamanya di "Menyiapkan preview...". Lewat batas,
+    // ini UI macet selamanya di "Menyiapkan pratinjau…". Lewat batas,
     // permintaan ini dibatalkan (seq dinaikkan supaya hasil telat
     // diabaikan) dan pesan gagal + tombol Coba lagi ditampilkan. Bila
     // preview cache sudah tampil, render segar yang lambat tidak
@@ -428,7 +428,7 @@ export function Template() {
     const timeoutTimer = setTimeout(() => {
       if (alive && requestId === previewSeq.current && !previewSettled && !cachedPreview) {
         previewSeq.current += 1
-        setPreviewError('Preview gagal dibuat dalam 12 detik — koneksi atau foto contoh mungkin bermasalah. Ketuk Coba lagi untuk mengulang.')
+        setPreviewError('Pratinjau gagal dibuat dalam 12 detik — koneksi atau foto contoh mungkin bermasalah. Ketuk Coba lagi untuk mengulang.')
       }
     }, 12000)
     const timer = setTimeout(async () => {
@@ -789,7 +789,7 @@ export function Template() {
         toast(saveRes.message, 'error')
         return
       }
-      setStatus(`Desain ${designName} (${label}) terpasang — ${result.width}×${result.height}px, ${result.layers.length} layer terbaca, ${Object.keys(mapped).length} token terpetakan & template tersimpan. ${bytesOverride ? 'Master tersimpan di browser ini; deploy ke situs menyusul (~2 menit).' : 'Master tersimpan di situs, jadi Admin di perangkat lain bisa langsung generate tanpa upload.'}`)
+      setStatus(`Desain ${designName} (${label}) terpasang — ${result.width}×${result.height}px, ${result.layers.length} layer terbaca, ${Object.keys(mapped).length} token terpetakan & template tersimpan. ${bytesOverride ? 'Master tersimpan di browser ini; deploy ke situs menyusul (~2 menit).' : 'Master tersimpan di situs, jadi Admin di perangkat lain bisa langsung generate tanpa unggah.'}`)
       toast(auto ? `Desain ${designName} terpasang otomatis.` : `Desain ${designName} terpasang & tersimpan.`)
     } catch (error) {
       const detail = (error as { detail?: string } | null)?.detail
@@ -1368,8 +1368,8 @@ export function Template() {
   if (typeof window === 'undefined') {
     return (
       <Card>
-        <SectionTitle title="Visual Template Builder" subtitle="15 jenis template · desain bawaan memakai mesin prototipe; master PSD unggahan memakai pemetaan layer" />
-        <p className="text-sm text-slate-500">Token teks dinamis: {TOKENS.filter((t) => t.key !== 'foto').map((t) => `{{${t.key}}}`).join(', ')}. Live Preview tersedia di browser.</p>
+        <SectionTitle title="Pembuat Template Visual" subtitle="15 jenis template · desain aktif menentukan jalurnya: desain bawaan mesin prototipe tanpa master PSD, desain unggahan memakai master PSD + pemetaan layer" />
+        <p className="text-sm text-slate-500">Token teks dinamis: {TOKENS.filter((t) => t.key !== 'foto').map((t) => `{{${t.key}}}`).join(', ')}. Pratinjau langsung tersedia di browser.</p>
       </Card>
     )
   }
@@ -1377,7 +1377,7 @@ export function Template() {
   return (
     <div className="space-y-2" data-fokus="template-designer">
       <Card dense>
-        <SectionTitle dense title="Visual Template Builder" subtitle="15 jenis template · desain bawaan mesin prototipe; master unggahan pemetaan layer" action={
+        <SectionTitle dense title="Pembuat Template Visual" subtitle="15 jenis template · desain bawaan mesin prototipe; desain unggahan master PSD + pemetaan layer" action={
           <div className="flex w-full gap-2">
             <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="min-w-0 flex-1">
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
@@ -1395,7 +1395,7 @@ export function Template() {
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-semibold text-slate-700">Master Desain</p>
               <div className="flex flex-wrap gap-1.5">
-                <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()} disabled={busy || uploadingMaster}><FileUp size={14} /> Upload Master PSD</Button>
+                <Button size="sm" variant="ghost" onClick={() => masterRef.current?.click()} disabled={busy || uploadingMaster}><FileUp size={14} /> Unggah Master PSD</Button>
                 {!hideMasterTools && (
                   <>
                     <Button size="sm" variant="ghost" onClick={useSample} disabled={busy}><FileUp size={14} /> Master Bawaan</Button>
@@ -1407,7 +1407,7 @@ export function Template() {
             <input ref={masterRef} type="file" accept=".psd" hidden onChange={onUploadMasterFile} />
             {uploadFile && (
               <div className="mb-2 rounded-xl border border-brand-200 bg-brand-50/50 p-3">
-                <p className="text-xs font-semibold text-slate-700">Upload master PSD baru</p>
+                <p className="text-xs font-semibold text-slate-700">Unggah master PSD baru</p>
                 <p className="mt-0.5 text-[11px] text-slate-500">{uploadFile.name} · {(uploadFile.size / 1024 / 1024).toFixed(1)} MB · layer sudah terbaca, siap diunggah ke situs.</p>
                 <label className="mt-2 block">
                   <span className="text-[11px] font-semibold text-slate-600">Nama desain</span>
@@ -1434,16 +1434,16 @@ export function Template() {
                     <option key={d.id} value={d.id}>{designLabelFor(d, draft.layoutConfig)}</option>
                   ))}
                 </Select>
-                <span className="mt-1 block text-[10px] leading-relaxed text-slate-500">Dipilih sekali per event — preview, uji & generate memakai desain ini.</span>
+                <span className="mt-1 block text-[10px] leading-relaxed text-slate-500">Dipilih sekali per event — pratinjau, uji & generate memakai desain ini.</span>
               </label>
             )}
-            {type === 'PARTICIPANT_FRAME' || isProtoActive ? (
+            {isProtoActive || (type === 'PARTICIPANT_FRAME' && activeDesign?.custom) ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
                 {activeDesign?.custom ? (
                   <>
-                    Master: <strong>{activeDesign.file}</strong> <span className="text-xs text-slate-500">(desain upload — jalur mesin lama)</span>
+                    Master: <strong>{activeDesign.file}</strong> <span className="text-xs text-slate-500">(desain unggahan — jalur mesin lama)</span>
                     <p className="mt-1 text-xs text-slate-500">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
-                    <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">Master hasil upload sudah di-commit ke situs (deploy Pages ~2 menit); di browser ini langsung bisa dipakai generate.</p>
+                    <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">Master hasil unggahan sudah di-commit ke situs (deploy Pages ~2 menit); di browser ini langsung bisa dipakai generate.</p>
                   </>
                 ) : (
                   <>
@@ -1462,16 +1462,16 @@ export function Template() {
               </div>
             ) : (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
-                {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Upload file PSD atau pasang Master Bawaan.'}
+                {draft.photopea?.fileName ? <>Master: <strong>{draft.photopea.fileName}</strong></> : 'Belum ada master PSD. Unggah file PSD atau pasang Master Bawaan.'}
                 <p className="mt-1 text-xs text-slate-500">{draft.canvasWidth} × {draft.canvasHeight} px · {layers.length} layer</p>
                 {/* A2 (§B10): label jujur — master bawaan tersimpan di situs
                     dan bisa dipakai generate di perangkat mana pun; master
                     hasil upload (§B10) juga sudah di-commit ke situs
                     (deploy Pages ~2 menit), bukan hanya di browser ini. */}
                 {draft.photopea?.assetKey && isBundledAssetKey(draft.photopea.assetKey) ? (
-                  <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">Master bawaan tersimpan di situs — Admin di perangkat lain bisa langsung generate tanpa upload.</p>
+                  <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">Master bawaan tersimpan di situs — Admin di perangkat lain bisa langsung generate tanpa unggah.</p>
                 ) : draft.photopea?.assetKey ? (
-                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">Master hasil upload sudah di-commit ke situs (deploy Pages ~2 menit); di browser ini langsung bisa dipakai generate.</p>
+                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">Master hasil unggahan sudah di-commit ke situs (deploy Pages ~2 menit); di browser ini langsung bisa dipakai generate.</p>
                 ) : null}
               </div>
             )}
@@ -1488,7 +1488,7 @@ export function Template() {
                     Master PSD v2 terpasang: desain ulang dari nol di grid presisi 1254×1254 (50 layer, 30 teks editable, tanpa latar poster lama, tidak ada teks bertabrakan). Token foto, nama, nomor, kategori, predikat, tema, usia, domisili &amp; biaya daftar terpetakan otomatis dan diisi data asli pendaftar; baris hadiah adalah teks statis di dalam PSD.
                   </p>
                 )}
-                <p className="text-[11px] leading-relaxed text-slate-500">Semua proses lokal di browser: layer dibaca dari file PSD, preview & generate PNG dirender langsung dari layer PSD (tanpa Photopea, tanpa internet), dan PSD editable ditulis dari parse yang sama — jauh lebih cepat.</p>
+                <p className="text-[11px] leading-relaxed text-slate-500">Semua proses lokal di browser: layer dibaca dari file PSD, pratinjau & generate PNG dirender langsung dari layer PSD (tanpa Photopea, tanpa internet), dan PSD editable ditulis dari parse yang sama — jauh lebih cepat.</p>
                 <div className="grid grid-cols-2 gap-2">
                   <Input label="Lebar" type="number" value={draft.canvasWidth} onChange={(e) => setDraft({ ...draft, canvasWidth: Number(e.target.value) })} />
                   <Input label="Tinggi" type="number" value={draft.canvasHeight} onChange={(e) => setDraft({ ...draft, canvasHeight: Number(e.target.value) })} />
@@ -1500,10 +1500,10 @@ export function Template() {
           </Card>
 
           <Card dense>
-            <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Live Preview</p>
-            <p className="mb-2 text-[10px] text-slate-500">{hideMasterTools ? 'Dari mesin prototipe (tanpa master PSD)' : draft.photopea?.assetKey ? 'Dari master PSD asli' : 'Frame generik (upload PSD untuk preview asli)'}</p>
+            <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Pratinjau Langsung</p>
+            <p className="mb-2 text-[10px] text-slate-500">{hideMasterTools ? 'Dari mesin prototipe (tanpa master PSD)' : draft.photopea?.assetKey ? 'Dari master PSD asli (desain unggahan)' : 'Frame generik (unggah PSD untuk pratinjau asli)'}</p>
             <label className="mb-2 block">
-              <span className="text-[11px] font-semibold text-slate-600">Data preview</span>
+              <span className="text-[11px] font-semibold text-slate-600">Data pratinjau</span>
               <Select className="mt-1 w-full" value={previewRegId} onChange={(e) => setPreviewRegId(e.target.value)}>
                 <option value="">Label contoh</option>
                 {approvedRegs.map((r) => (
@@ -1511,9 +1511,9 @@ export function Template() {
                 ))}
               </Select>
             </label>
-            <p className="mb-2 text-[10px] leading-relaxed text-slate-500">Label contoh = teks generik; pilih peserta untuk melihat data aslinya.</p>
+            <p className="mb-2 text-[10px] leading-relaxed text-slate-500">Label contoh = teks generik; pilih peserta untuk melihat data aslinya. Pratinjau tampil besar di bawah — ketuk untuk membuka ukuran penuh.</p>
             {preview
-              ? <><a href={preview} target="_blank" rel="noreferrer" title="Ketuk untuk memperbesar preview"><img src={preview} alt="Preview template — ketuk untuk memperbesar" className="mx-auto max-h-56 cursor-zoom-in rounded-lg border border-slate-200" /></a><p className="mt-1 text-center text-[10px] text-slate-400">Ketuk preview untuk memperbesar</p></>
+              ? <><a href={preview} target="_blank" rel="noreferrer" title="Ketuk untuk memperbesar pratinjau"><img src={preview} alt="Pratinjau template — ketuk untuk memperbesar" className="mx-auto block max-h-[70vh] w-full max-w-xl cursor-zoom-in rounded-lg border border-slate-200 object-contain" /></a><p className="mt-1 text-center text-[10px] text-slate-400">Ketuk pratinjau untuk memperbesar</p></>
               : previewError
                 ? (
                   <div className="flex h-32 flex-col items-center justify-center gap-2 rounded-lg bg-rose-50 px-3 text-center">
@@ -1521,7 +1521,7 @@ export function Template() {
                     <Button size="sm" variant="ghost" onClick={() => { setPreviewError(''); setPreviewAttempt((a) => a + 1) }}>Coba lagi</Button>
                   </div>
                 )
-                : <div className="flex h-32 items-center justify-center text-xs text-slate-500">Menyiapkan preview...</div>}
+                : <div className="flex h-32 items-center justify-center text-xs text-slate-500">Menyiapkan pratinjau…</div>}
             {allDesigns.length > 1 && activeDesign && (
               <p className="mt-2 text-[11px] font-semibold text-slate-600">Desain: {activeDesignLabel}</p>
             )}
@@ -1730,7 +1730,7 @@ export function Template() {
 
       {/* Ruang gulir di bawah konten (≥ tinggi bar aksi + safe-area):
           bar aksi menempel (sticky bottom-0) sehingga tanpa ruang ini
-          bagian bawah konten terakhir — mis. bawah Live Preview — tetap
+          bagian bawah konten terakhir — mis. bawah Pratinjau Langsung — tetap
           tertutup bar saat preview selesai dirender setelah scroll
           (placeholder h-32 tumbuh jadi gambar 224px). Dengan ruang ini,
           scroll mentok menempatkan konten terakhir jelas di atas bar. */}

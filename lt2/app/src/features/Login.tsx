@@ -9,12 +9,12 @@ import { renderGoogleLoginButton, shouldShowGoogleLogin } from '../lib/googleLog
 /**
  * Layar masuk staf. Tiga keadaan:
  * 1. Setup pertama kali (belum ada akun staf yang punya password): Owner
- *    mengatur nama, email, dan password/PIN-nya SENDIRI — tidak ada
+ *    mengatur nama, email, dan kata sandinya SENDIRI — tidak ada
  *    kredensial bawaan di mana pun. Setelah setup, kode pemulihan sekali
  *    tampil ditunjukkan sebelum masuk ruang kerja.
  * 2. Login biasa: email + password akun staf yang dibuat Owner.
- * 3. Lupa password (khusus Owner): email + kode pemulihan sekali pakai →
- *    atur password baru, langsung masuk, dan kode pemulihan BARU
+ * 3. Lupa kata sandi (khusus Owner): email + kode pemulihan sekali pakai →
+ *    atur kata sandi baru, langsung masuk, dan kode pemulihan BARU
  *    ditunjukkan sekali (kode lama gugur). Akun Admin yang lupa password
  *    minta diatur ulang oleh Owner dari menu Akun.
  * Portal publik selalu terbuka tanpa login.
@@ -63,8 +63,8 @@ export function Login() {
     e.preventDefault()
     setError('')
     // OM-16: minimum kata sandi disamakan dengan server (8 karakter).
-    if (password.length < 8) { setError('Password/PIN minimal 8 karakter.'); return }
-    if (password !== confirm) { setError('Konfirmasi password tidak sama.'); return }
+    if (password.length < 8) { setError('Kata sandi minimal 8 karakter.'); return }
+    if (password !== confirm) { setError('Konfirmasi kata sandi tidak sama.'); return }
     setBusy(true)
     const res = await setupOwner(name, email, password)
     setBusy(false)
@@ -134,8 +134,8 @@ export function Login() {
     e.preventDefault()
     setError('')
     // OM-16: minimum kata sandi disamakan dengan server (8 karakter).
-    if (recNewPw.length < 8) { setError('Password baru minimal 8 karakter.'); return }
-    if (recNewPw !== recConfirm) { setError('Konfirmasi password baru tidak sama.'); return }
+    if (recNewPw.length < 8) { setError('Kata sandi baru minimal 8 karakter.'); return }
+    if (recNewPw !== recConfirm) { setError('Konfirmasi kata sandi baru tidak sama.'); return }
     setBusy(true)
     const res = await recoverWithCode(recEmail, recCode, recNewPw)
     setBusy(false)
@@ -190,11 +190,11 @@ export function Login() {
         ) : mode === 'setupCode' ? (
           <div className="card">
             <h2 className="font-display text-base font-bold text-slate-900">Akun Owner siap — simpan kode pemulihan ini</h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">Akun Owner Anda sudah jadi. Kode di bawah ini adalah satu-satunya jalan masuk bila suatu hari Anda lupa password.</p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">Akun Owner Anda sudah jadi. Kode di bawah ini adalah satu-satunya jalan masuk bila suatu hari Anda lupa kata sandi.</p>
             <div className="mt-3">
               <RecoveryCodeDisplay
                 code={freshCode}
-                note="Simpan kode ini di tempat yang aman (catat / tangkapan layar). Kode ini TIDAK akan ditampilkan lagi — dan setiap kali password diganti, kode baru diterbitkan menggantikannya."
+                note="Simpan kode ini di tempat yang aman (catat / tangkapan layar). Kode ini TIDAK akan ditampilkan lagi — dan setiap kali kata sandi diganti, kode baru diterbitkan menggantikannya."
                 doneLabel="Saya sudah menyimpannya — lanjut ke ruang kerja"
                 onDone={() => {
                   toast('Akun Owner siap. Selamat datang!')
@@ -205,8 +205,8 @@ export function Login() {
           </div>
         ) : mode === 'recovered' ? (
           <div className="card">
-            <h2 className="font-display text-base font-bold text-slate-900">Password berhasil direset — simpan kode baru ini</h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">Anda sudah masuk sebagai Owner dengan password baru. Kode pemulihan lama sudah gugur — yang berlaku sekarang adalah kode baru di bawah ini.</p>
+            <h2 className="font-display text-base font-bold text-slate-900">Kata sandi berhasil direset — simpan kode baru ini</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">Anda sudah masuk sebagai Owner dengan kata sandi baru. Kode pemulihan lama sudah gugur — yang berlaku sekarang adalah kode baru di bawah ini.</p>
             <div className="mt-3">
               <RecoveryCodeDisplay
                 code={freshCode}
@@ -220,30 +220,30 @@ export function Login() {
           <form onSubmit={(e) => void submitSetup(e)} className="card space-y-3">
             <p className="flex items-start gap-2 rounded-xl bg-gold-50 p-3 text-xs leading-relaxed text-gold-900">
               <KeyRound size={15} className="mt-0.5 shrink-0" />
-              <span>Belum ada akun staf yang memiliki password. Atur password/PIN Owner Anda sendiri di sini — password ini hanya Anda yang tahu, dan akun Admin dibuat belakangan dari menu Akun oleh Owner.</span>
+              <span>Belum ada akun staf yang memiliki kata sandi. Atur kata sandi Owner Anda sendiri di sini — kata sandi ini hanya Anda yang tahu, dan akun Admin dibuat belakangan dari menu Akun oleh Owner.</span>
             </p>
             <Input label="Nama Owner" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nama Anda" autoComplete="name" />
             <Input label="Email Owner" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@anda.id" autoComplete="email" />
-            <Input label="Password / PIN baru" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Minimal 8 karakter" autoComplete="new-password" />
+            <Input label="Kata sandi baru" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Minimal 8 karakter" autoComplete="new-password" />
             <Input label="Ulangi password / PIN" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Ketik ulang password" autoComplete="new-password" />
             {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
             <Button type="submit" className="w-full" disabled={busy || !name.trim() || !email.trim() || !password}>
-              {busy ? <Loader2 size={15} className="animate-spin" /> : <Crown size={15} />} Atur password & masuk sebagai Owner
+              {busy ? <Loader2 size={15} className="animate-spin" /> : <Crown size={15} />} Atur kata sandi & masuk sebagai Owner
             </Button>
           </form>
         ) : mode === 'recover' ? (
           <form onSubmit={(e) => void submitRecover(e)} className="card space-y-3">
             <p className="flex items-start gap-2 rounded-xl bg-gold-50 p-3 text-xs leading-relaxed text-gold-900">
               <KeyRound size={15} className="mt-0.5 shrink-0" />
-              <span>Masukkan email akun Owner dan kode pemulihan yang dulu Anda simpan. Bila kode cocok, Anda bisa langsung mengatur password baru — kode lama langsung gugur dan diganti kode baru.</span>
+              <span>Masukkan email akun Owner dan kode pemulihan yang dulu Anda simpan. Bila kode cocok, Anda bisa langsung mengatur kata sandi baru — kode lama langsung gugur dan diganti kode baru.</span>
             </p>
             <Input label="Email akun Owner" type="email" value={recEmail} onChange={(e) => setRecEmail(e.target.value)} placeholder="email@anda.id" autoComplete="email" />
             <Input label="Kode pemulihan" value={recCode} onChange={(e) => setRecCode(e.target.value.toUpperCase())} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="one-time-code" />
-            <Input label="Password / PIN baru" type="password" value={recNewPw} onChange={(e) => setRecNewPw(e.target.value)} placeholder="Minimal 8 karakter" autoComplete="new-password" />
-            <Input label="Ulangi password / PIN baru" type="password" value={recConfirm} onChange={(e) => setRecConfirm(e.target.value)} placeholder="Ketik ulang password baru" autoComplete="new-password" />
+            <Input label="Kata sandi baru" type="password" value={recNewPw} onChange={(e) => setRecNewPw(e.target.value)} placeholder="Minimal 8 karakter" autoComplete="new-password" />
+            <Input label="Ulangi password / PIN baru" type="password" value={recConfirm} onChange={(e) => setRecConfirm(e.target.value)} placeholder="Ketik ulang kata sandi baru" autoComplete="new-password" />
             {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
             <Button type="submit" className="w-full" disabled={busy || !recEmail.trim() || !recCode.trim() || !recNewPw}>
-              {busy ? <Loader2 size={15} className="animate-spin" /> : <KeyRound size={15} />} Reset password & masuk
+              {busy ? <Loader2 size={15} className="animate-spin" /> : <KeyRound size={15} />} Atur ulang kata sandi & masuk
             </Button>
             <button type="button" onClick={() => { setError(''); setMode('login') }} className="btn btn-ghost w-full">Kembali ke login</button>
             <p className="text-center text-[11px] leading-relaxed text-slate-400">
@@ -266,16 +266,16 @@ export function Login() {
               </>
             )}
             <Input label="Email akun staf" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@anda.id" autoComplete="email" />
-            <Input label="Password / PIN" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password akun Anda" autoComplete="current-password" />
+            <Input label="Kata sandi" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Kata sandi akun Anda" autoComplete="current-password" />
             {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{error}</p>}
             <Button type="submit" className="w-full" disabled={busy || !email.trim() || !password}>
               {busy ? <Loader2 size={15} className="animate-spin" /> : <LogIn size={15} />} Masuk
             </Button>
             <button type="button" onClick={startRecover} className="w-full text-center text-xs font-semibold text-brand-700 underline-offset-2 transition hover:text-brand-800 hover:underline">
-              Lupa password
+              Lupa kata sandi
             </button>
             <p className="text-center text-[11px] leading-relaxed text-slate-400">
-              Akun Admin dibuat dan diatur passwordnya oleh Owner dari menu Akun &amp; Audit.
+              Akun Admin dibuat dan diatur kata sandinya oleh Owner dari menu Akun &amp; Audit.
             </p>
           </form>
         )}

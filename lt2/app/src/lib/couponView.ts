@@ -55,10 +55,21 @@ export function eventCouponToCouponView(ec: EventCoupon, events: AppState['event
 }
 
 /** Semua kupon untuk tampilan Owner: kelolaan server dulu, lalu legacy
- *  lokal (undian/publish era lokal) yang id-nya tidak ada di server. */
+ *  lokal (undian/publikasi era lokal) yang id-nya tidak ada di server. */
 export function couponViews(state: Pick<AppState, 'coupons' | 'eventCoupons' | 'events'>): Coupon[] {
   const server = (state.eventCoupons ?? []).map((ec) => eventCouponToCouponView(ec, state.events))
   const serverIds = new Set(server.map((c) => c.id))
   const legacy = (state.coupons ?? []).filter((c) => !serverIds.has(c.id))
   return [...server, ...legacy]
 }
+
+/** Label Indonesia status kupon untuk tampilan/ekspor (enum internal
+ *  LOCKED/REDEEMED tidak pernah tampil mentah). */
+export const couponDisplayStatusLabel = (status: string | undefined): string =>
+  status === 'AKTIF' ? 'Aktif'
+  : status === 'LOCKED' ? 'Terkunci (menunggu verifikasi)'
+  : status === 'REDEEMED' ? 'Sudah dipakai'
+  : status === 'KEDALUWARSA' ? 'Kedaluwarsa'
+  : status === 'HABIS' ? 'Habis'
+  : status === 'NONAKTIF' ? 'Nonaktif'
+  : 'Tercatat'

@@ -19,7 +19,7 @@ export const LEGAL_CONTACT_WA = '085113742889'
 export const LEGAL_CONTACT_WA_LINK = 'https://wa.me/6285113742889'
 export const LEGAL_INSTAGRAM = '@lakshaphotocontest'
 /** Tanggal isi halaman ini terakhir diperbarui (tampil di halaman). */
-export const LEGAL_UPDATED_AT = '14 Desember 2026'
+export const LEGAL_UPDATED_AT = '15 Desember 2026'
 
 export interface LegalSection {
   heading: string
@@ -45,7 +45,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
       'Data orang tua/wali: nomor WhatsApp yang aktif (dipakai untuk verifikasi, kabar status, dan pengumuman), serta nama akun Instagram bila diisi.',
       'Data pembayaran: paket yang dipilih, metode pembayaran, dan foto bukti pembayaran yang Anda unggah.',
       'Data pemenang: bila peserta menjadi pemenang, nama penerima, alamat pengiriman hadiah, dan nomor telepon penerima yang Anda isi sendiri di halaman Cek Status.',
-      'Data testimoni: bila Anda mengirim testimoni, isi testimoni serta foto/video dan tautan postingan Instagram yang Anda kirimkan.',
+      'Data testimoni: bila Anda mengirim testimoni, nama yang Anda cantumkan, isi testimoni, foto/video, dan tautan postingan Instagram yang Anda kirimkan. Testimoni hanya ditampilkan ke publik setelah disetujui panitia; yang tampil adalah nama, isi, dan media/tautan yang Anda kirim — nomor WhatsApp tidak ikut ditampilkan.',
     ],
   },
   {
@@ -80,6 +80,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     heading: 'Persetujuan peserta dan orang tua',
     paragraphs: [
       'Dengan mendaftar dan mencentang pernyataan pada formulir, peserta (kategori Open) atau orang tua/wali (kategori Baby dan Kids, serta peserta Open yang belum dewasa) menyetujui data dan foto peserta dipakai sebagaimana dijelaskan di halaman ini, termasuk diposting ke Instagram @lakshaphotocontest. Bila Anda tidak setuju foto diposting, jangan selesaikan pendaftaran dan hubungi panitia lewat WhatsApp.',
+      'Mengirim testimoni berarti Anda mengizinkan panitia menampilkan testimoni itu (nama, isi, foto/video, dan tautan Instagram yang Anda kirim) di situs ini setelah disetujui panitia. Bila ingin testimoni diturunkan, hubungi panitia lewat WhatsApp resmi dan testimoni akan disembunyikan dari publik.',
     ],
   },
   {

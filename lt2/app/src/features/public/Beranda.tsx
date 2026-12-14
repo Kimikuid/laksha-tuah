@@ -4,8 +4,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, Badge, Card, SectionTitle } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, enabledCategoriesOf, adjustAgeText, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeCategories, prizeDetailLine, prizeDisplayTitle, prizeGiftLabel, prizePublicLabel, prizeSlotCount, rupiah, totalPrizeCash } from '../../lib/utils'
-import { resolveHomeConfig } from '../../lib/homeConfig'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, enabledCategoriesOf, adjustAgeText, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, formatDateTimeWib, isTestEventTitle, mainPrizes, prizeCategories, prizeDetailLine, prizeDisplayTitle, prizeGiftLabel, prizePublicLabel, prizeSlotCount, rupiah, totalPrizeCash } from '../../lib/utils'
+import { homeHeroParagraph, resolveHomeConfig } from '../../lib/homeConfig'
 import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
 import { OfflineBanner } from './OfflineBanner'
@@ -55,6 +55,23 @@ const TABS = [
 
 type TabId = typeof TABS[number]['id']
 
+/** Batas hitung mundur pendaftaran: akhir hari tanggal tutup menurut
+ *  WIB (23:59:59 Asia/Jakarta pada tanggal tutupnya). closeDate live
+ *  tersimpan sebagai tengah malam WIB ("2027-01-01T17:00:00.000Z" =
+ *  2 Jan 00.00 WIB) — memakai instant itu apa adanya membuat hitung
+ *  mundur kurang sehari (tutup terbaca 2 Jan 00.00, bukan 2 Jan
+ *  23.59). Tanggal kalender WIB dari closeDate diambil, lalu target =
+ *  23:59:59 WIB tanggal itu (= 16:59:59 UTC). Bentuk tanggal polos
+ *  "YYYY-MM-DD" diperlakukan sebagai tanggal WIB itu sendiri. */
+export const closeCountdownTargetMs = (closeDate: string): number => {
+  const plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec((closeDate ?? '').trim())
+  if (plain) return Date.UTC(Number(plain[1]), Number(plain[2]) - 1, Number(plain[3]), 16, 59, 59)
+  const instant = new Date(closeDate).getTime()
+  if (Number.isNaN(instant)) return Number.NaN
+  const wib = new Date(instant + 7 * 3_600_000)
+  return Date.UTC(wib.getUTCFullYear(), wib.getUTCMonth(), wib.getUTCDate(), 16, 59, 59)
+}
+
 /** Sisa waktu pendaftaran menuju tanggal tutup event — diperbarui tiap detik. */
 function useCountdown(closeDate: string) {
   const [now, setNow] = useState(() => Date.now())
@@ -62,10 +79,7 @@ function useCountdown(closeDate: string) {
     const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
   }, [])
-  // closeDate live berupa ISO penuh ("2027-01-01T17:00:00.000Z"); menempel
-  // "T23:59:59" ke sana menghasilkan Invalid Date (countdown NaN:NaN:NaN).
-  // Hanya tempel bila berupa tanggal "YYYY-MM-DD" saja.
-  const target = new Date(closeDate.includes('T') ? closeDate : `${closeDate}T23:59:59`).getTime()
+  const target = closeCountdownTargetMs(closeDate)
   // m4: closeDate kosong/rusak → target NaN; sembunyikan countdown
   // (expired: true) daripada menampilkan "NaN:NaN:NaN".
   if (Number.isNaN(target)) return { expired: true, days: 0, hours: 0, minutes: 0, seconds: 0 }
@@ -230,7 +244,7 @@ export function Beranda() {
   )
   // Tampilan Beranda yang diatur Owner (menu Konten Beranda); tanpa
   // pengaturan, nilai bakunya persis tampilan yang selama ini tampil.
-  const home = resolveHomeConfig(event.homeConfig)
+  const home = resolveHomeConfig(event.homeConfig, enabledCategoriesOf(event))
   // Hitungan pendaftar dari ringkasan event di server (tersedia untuk
   // tamu) — daftar pendaftaran lengkap tidak lagi dimuat untuk publik.
   const totalRegs = event.totalRegistrations ?? 0
@@ -271,11 +285,15 @@ export function Beranda() {
     .reduce((sum, x) => sum + x.cashAmount, 0)
   const cashIsPerCategory = prizes.every((x) => x.cashAmount === 0 || x.categoryScope === 'ALL')
     && perCategoryCash * activeCategories.length === totalCash
-  const cashExplanation = cashIsPerCategory && totalCash > 0
-    ? `${rupiah(perCategoryCash)} per kategori × ${activeCategories.length} kategori (${activeCategoryNames})`
-    : totalCash > 0
-      ? `Dihitung per slot pemenang kategori aktif (${activeCategoryNames})`
-      : ''
+  // Subtitle total tunai jujur per slot: nilai per slot tiap predikat
+  // berbeda, jadi yang dijelaskan adalah jumlah slotnya — bukan
+  // seolah total itu hadiah satu pemenang.
+  const totalCashSlots = prizes
+    .filter((x) => x.cashAmount > 0)
+    .reduce((sum, x) => sum + prizeSlotCount(x, activeCategories), 0)
+  const cashExplanation = totalCash > 0
+    ? `dari ${totalCashSlots} slot pemenang (${activeCategoryNames}); nilai per slot tertulis di tab Hadiah`
+    : ''
   const giveawayPrize = eventPrizes(event.id, state.prizes).find((p) => p.awardGroup === 'GIVEAWAY_LUCKY')
   const terms = eventTerms(event).map((t) => adjustAgeText(t, event))
   const criteria = eventCriteria(event)
@@ -338,7 +356,7 @@ export function Beranda() {
           <p className={`mt-0.5 break-words text-[11px] leading-relaxed md:text-sm ${bannerAnnouncement.kind === 'URGENT' ? 'text-brand-100' : 'text-gold-800'}`}>{bannerAnnouncement.body}</p>
         </section>
       )}
-      {/* ===== SPECIAL OFFER — promo terbatas Owner, tampil langsung di
+      {/* ===== PROMO — promo terbatas Owner, tampil langsung di
           Beranda di atas hero; hilang otomatis saat berakhir/habis/
           nonaktif. Hanya event yang sedang dibuka & bukan event TEST. ===== */}
       {isOpen && !isTestEventTitle(event.title) && (state.specialOffers ?? [])
@@ -373,11 +391,7 @@ export function Beranda() {
               {home.heroTitle}
             </h1>
             <p className="mt-1.5 max-w-xl break-words text-xs leading-relaxed text-slate-600 md:mt-3 md:text-base md:leading-relaxed">
-              {home.heroText ?? (() => {
-                const desc = adjustAgeText(event.description, event)
-                const mentionsCats = /\b(Baby|Kids|Open)\b/.test(desc)
-                return <>{desc}{mentionsCats ? '' : <> Terbuka untuk kategori {enabledCategoriesOf(event).map(categoryLabel).join(' & ')}.</>}</>
-              })()}
+              {homeHeroParagraph(event, home.heroText)}
             </p>
             <div className="mt-2.5 flex flex-wrap items-center gap-2 md:mt-6 md:gap-3">
               <Link to={primaryCta.to} className="btn btn-primary px-3.5 py-2 text-[13px] md:px-5 md:py-3 md:text-base">
@@ -668,6 +682,23 @@ export function Beranda() {
             {(() => {
               const visiblePkgs = event.packages.filter((p) => p.isActive)
               const cheapestId = cheapestPackageId(visiblePkgs)
+              // Badge "Paling dipilih" hanya dari penjualan NYATA:
+              // paket dengan pendaftar belum ditolak terbanyak dan
+              // jumlahnya > 0. isFeatured (tanda manual) tidak cukup —
+              // saat 0 terjual badge itu klaim palsu. Data publik tamu
+              // tanpa daftar pendaftaran = tidak ada badge.
+              const salesByPackage = new Map<number, number>()
+              for (const r of state.registrations) {
+                if (r.eventId === event.id && r.status !== 'REJECTED') {
+                  salesByPackage.set(r.packageId, (salesByPackage.get(r.packageId) ?? 0) + 1)
+                }
+              }
+              const salesRanked = [...salesByPackage.entries()]
+                .filter(([id, count]) => count > 0 && visiblePkgs.some((p) => p.id === id))
+                .sort((a, b) => b[1] - a[1])
+              // Seri di puncak = tidak ada satu yang paling dipilih.
+              const bestSellerId = salesRanked.length && salesRanked[0][1] > (salesRanked[1]?.[1] ?? 0)
+                ? salesRanked[0][0] : undefined
               return (
                 <div className="space-y-3">
                   {groupPackages(visiblePkgs).map((g) => (
@@ -691,9 +722,9 @@ export function Beranda() {
                               </span>
                               {isAntiZonkPackage(p) && <span className="chip shrink-0 bg-gold-500 text-white">Anti Zonk</span>}
                             </div>
-                            {(p.isFeatured || p.id === cheapestId) && (
+                            {(p.id === bestSellerId || p.id === cheapestId) && (
                               <div className="mt-1 flex flex-wrap gap-1">
-                                {p.isFeatured && <span className="rounded-full bg-brand-500 px-2 py-0.5 text-[9px] font-bold text-white md:text-[10px]">Paling dipilih</span>}
+                                {p.id === bestSellerId && <span className="rounded-full bg-brand-500 px-2 py-0.5 text-[9px] font-bold text-white md:text-[10px]">Paling dipilih</span>}
                                 {p.id === cheapestId && <span className="rounded-full bg-gold-100 px-2 py-0.5 text-[9px] font-bold text-gold-800 ring-1 ring-gold-200 md:text-[10px]">Paling hemat per foto</span>}
                               </div>
                             )}
@@ -708,7 +739,7 @@ export function Beranda() {
                                     <span className="text-[11px] font-medium text-slate-400 line-through md:text-xs">{rupiah(p.price)}</span>
                                     <span className="rounded-full bg-gold-400 px-2 py-0.5 text-[9px] font-extrabold text-brand-900 md:text-[10px]">Promo {cardOffer.title}</span>
                                   </p>
-                                  <p className="mt-0.5 text-[10px] text-slate-500 md:text-xs">≈ {rupiah(Math.round(cardOffer.promoPrice / Math.max(1, p.photoQuota)))} per foto</p>
+                                  <p className="mt-0.5 text-[10px] text-slate-500 md:text-xs">≈ {rupiah(Math.round(cardOffer.promoPrice / Math.max(1, p.photoQuota)))} per foto · promo berakhir {formatDateTimeWib(cardOffer.endsAt)}</p>
                                 </>
                               ) : (
                                 <>
@@ -785,7 +816,7 @@ export function Beranda() {
             <div className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
               {event.isGiveawayActive && (
                 <div className="rounded-xl bg-brand-50 p-2.5 text-brand-900">
-                  <p className="flex items-center gap-1.5 break-words text-xs font-bold md:text-sm"><Gift size={13} /> {giveawayPrize?.title ?? event.giveawayTitle ?? 'Giveaway Piala Marmer'}</p>
+                  <p className="flex items-center gap-1.5 break-words text-xs font-bold md:text-sm"><Gift size={13} /> {giveawayPrize?.title ?? event.giveawayTitle ?? 'Undian Piala Marmer'}</p>
                   <p className="mt-0.5 break-words text-[10px] leading-relaxed text-brand-800 md:text-xs md:leading-relaxed">Diundi untuk peserta beruntung di luar juara utama — semua peserta terverifikasi berkesempatan ikut.{giveawayPrize && prizeGiftLabel(giveawayPrize) ? ` Hadiah: ${prizeGiftLabel(giveawayPrize)}.` : ''}</p>
                 </div>
               )}

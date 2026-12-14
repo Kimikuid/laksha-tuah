@@ -19,7 +19,7 @@ const STATUS_TONE: Record<string, 'green' | 'amber' | 'red' | 'slate' | 'blue'> 
 const STATUS_LABEL: Record<string, string> = {
   AKTIF: 'Aktif',
   LOCKED: 'Terkunci (sedang diklaim)',
-  REDEEMED: 'Sudah ter-redeem',
+  REDEEMED: 'Sudah dipakai',
   HABIS: 'Habis (kuota penuh)',
   KEDALUWARSA: 'Kedaluwarsa',
   NONAKTIF: 'Nonaktif',
@@ -74,7 +74,13 @@ export function Kupon() {
     return [...managed, ...legacy]
   }, [state])
 
-  if (!event) return null
+  if (!event) {
+    return (
+      <Card>
+        <SectionTitle title="Kupon & Voucher" subtitle="Belum ada event — buat event dulu di Manajemen Event, lalu kupon bisa dikelola di sini." />
+      </Card>
+    )
+  }
   const packages = event.packages
 
   const openCreate = () => {
@@ -155,7 +161,7 @@ export function Kupon() {
   }
 
   const kindLabel = (c: Coupon) =>
-    c.kind === 'GOLDEN_TICKET' ? 'Golden Ticket' : c.kind === 'VOUCHER' ? 'Voucher Potongan' : 'Retensi (undian/publish)'
+    c.kind === 'GOLDEN_TICKET' ? 'Golden Ticket' : c.kind === 'VOUCHER' ? 'Voucher Potongan' : 'Retensi (undian/publikasi)'
 
   const scopeLabel = (c: Coupon) => {
     if (!c.appliesToPackageIds || c.appliesToPackageIds.length === 0) return 'Semua paket'

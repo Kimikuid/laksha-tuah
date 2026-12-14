@@ -1,4 +1,5 @@
-import type { HomeConfig } from '../types';
+import type { Category, ContestEvent, HomeConfig } from '../types';
+import { adjustAgeText, categoryLabel, enabledCategoriesOf } from './utils';
 
 /** Langkah "Cara Ikut" baku — sama persis dengan yang tampil sebelum
  *  Owner bisa mengaturnya. */
@@ -35,11 +36,46 @@ export interface ResolvedHomeConfig {
   showFaq: boolean
 }
 
-export function resolveHomeConfig(cfg: HomeConfig | null | undefined): ResolvedHomeConfig {
+/**
+ * Migrasi teks Beranda lama yang tersimpan sebelum kategori Open ada.
+ * Hanya teks baku lama / frasa kategori lama yang diubah; teks kustom
+ * Owner lain tidak disentuh. Koordinator: terapkan fungsi yang sama di
+ * Code.gs saat membaca/menyimpan home_config agar data tersimpan ikut
+ * bermigrasi (lihat laporan kelompok B).
+ */
+export const LEGACY_HOME_HERO_TEXT = 'Lomba foto anak Baby & Kids dengan hadiah piala, piagam, dan uang tunai.'
+export function migrateLegacyHomeText(text: string | null | undefined, enabledCategories?: readonly Category[]): string | null {
+  const t = text?.trim()
+  if (!t) return null
+  if (t === 'Laksha Tuah Photo Contest') return 'Lomba Foto Laksha Tuah'
+  const openActive = (enabledCategories ?? []).includes('OPEN')
+  if (!openActive || /\bOpen\b/.test(t)) return t
+  if (t === LEGACY_HOME_HERO_TEXT) {
+    return 'Lomba foto untuk semua usia (Baby, Kids & Open) dengan hadiah piala, piagam, dan uang tunai.'
+  }
+  return t.replace(/Baby\s*&\s*Kids/g, 'Baby, Kids & Open').replace(/Baby dan Kids/g, 'Baby, Kids, dan Open')
+}
+
+/** Paragraf hero persis seperti Beranda: teks Owner (sudah dimigrasi)
+ *  apa adanya; kosong = deskripsi event (usia disesuaikan kategori
+ *  aktif) + kalimat kategori aktif bila deskripsi belum menyebutnya. */
+export function homeHeroParagraph(
+  event: Pick<ContestEvent, 'description' | 'enabledCategories' | 'babyMaxMonths' | 'kidsMaxMonths'>,
+  heroText: string | null | undefined,
+): string {
+  const cats = enabledCategoriesOf(event)
+  const custom = migrateLegacyHomeText(heroText, cats)
+  if (custom) return custom
+  const desc = adjustAgeText(event.description ?? '', event)
+  const mentionsCats = /\b(Baby|Kids|Open)\b/.test(desc)
+  return mentionsCats ? desc : `${desc} Terbuka untuk kategori ${cats.map(categoryLabel).join(' & ')}.`
+}
+
+export function resolveHomeConfig(cfg: HomeConfig | null | undefined, enabledCategories?: readonly Category[]): ResolvedHomeConfig {
   const c = cfg ?? {}
   return {
-    heroTitle: c.heroTitle?.trim() || 'Lomba Foto Laksha Tuah',
-    heroText: c.heroText?.trim() ? c.heroText.trim() : null,
+    heroTitle: migrateLegacyHomeText(c.heroTitle, enabledCategories) || 'Lomba Foto Laksha Tuah',
+    heroText: migrateLegacyHomeText(c.heroText, enabledCategories),
     ctaPrimaryLabel: c.ctaPrimaryLabel?.trim() || c.ctaLabel?.trim() || 'Daftar Sekarang',
     ctaSecondaryLabel: c.ctaSecondaryLabel?.trim() || 'Cek Status',
     showCountdown: c.showCountdown !== false,

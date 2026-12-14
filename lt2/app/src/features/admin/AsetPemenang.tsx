@@ -293,13 +293,15 @@ export function AsetPemenang() {
                 <Link to="/admin/pengiriman" className="font-bold text-brand-700 underline">Pengiriman Hadiah</Link>.
               </p>
             )}
-            {generated.length > 0 && (
+            <>
               <div className="mt-6 border-t border-slate-100 pt-4">
                 <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700"><Sparkles size={15} /> Hasil Generate ({generated.length})</p>
                 {/* Folder per peserta, pola sama dengan Aset Peserta. */}
                 <GeneratedResults
                   designs={generated}
                   registrations={state.registrations}
+                  activeEventId={eventId}
+                  events={state.events}
                   emptyText="Belum ada hasil generate."
                   onEdit={setEditingDesign}
                   onDownloadPng={(design) => void downloadDesign(design)}
@@ -307,7 +309,7 @@ export function AsetPemenang() {
                   onDelete={(design) => { removeGeneratedDesign(design.id); toast('Hasil dihapus.') }}
                 />
               </div>
-            )}
+            </>
           </>
         )}
       </Card>

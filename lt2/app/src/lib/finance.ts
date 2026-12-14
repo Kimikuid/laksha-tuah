@@ -83,6 +83,15 @@ export interface CatalogUsageLine {
   forecastTotal: number
   actualTotal: number
   usedBy: string[]
+  /** Potensi tukar piala (Harapan/Favorite): slot yang MASIH bisa
+   *  memilih piala ini sebagai pengganti uang tunai. Dicatat supaya
+   *  katalog jujur soal kebutuhan maksimum, tetapi TIDAK masuk
+   *  forecastTotal/laba — prakiraan sudah menghitung uang tunainya
+   *  penuh, menghitung pialanya juga = dobel. Hanya tukar yang
+   *  benar-benar dipilih pemenang yang masuk forecast/actual. */
+  potentialQty: number
+  potentialTotal: number
+  potentialBy: string[]
   kind: 'prize' | 'participant' | 'certificate' | 'ticket' | 'operational' | 'unused'
   excludedFromPL: boolean
 }
@@ -99,7 +108,8 @@ export const catalogUsage = (state: AppState, eventId = 0): CatalogUsageLine[] =
     const key = String(item.id)
     if (!lines.has(key)) lines.set(key, {
       item, forecastQty: 0, actualQty: 0, forecastTotal: 0, actualTotal: 0,
-      usedBy: [], kind: 'unused', excludedFromPL: isTicketCat(item),
+      usedBy: [], potentialQty: 0, potentialTotal: 0, potentialBy: [],
+      kind: 'unused', excludedFromPL: isTicketCat(item),
     })
     return lines.get(key)!
   }
@@ -133,9 +143,19 @@ export const catalogUsage = (state: AppState, eventId = 0): CatalogUsageLine[] =
       // sekaligus (live Rp400.000 dobel). Hanya piala tukar yang benar-
       // benar dipilih pemenang yang masuk modal di bawah.
       const swapped = winners.filter((w) => Number(w.prizeId) === Number(prize.id) && w.prizeChoice === 'TROPHY').length
-      if (swapped > 0) {
-        const swapRow = evItems.find((c) => normVariant(c.name) === normVariant(prize.swapTrophyText!))
-        if (swapRow) add(swapRow, swapped, swapped, `${label} (ditukar piala)`, 'prize')
+      const swapRow = evItems.find((c) => normVariant(c.name) === normVariant(prize.swapTrophyText!))
+      if (swapRow && swapped > 0) {
+        add(swapRow, swapped, swapped, `${label} (ditukar piala)`, 'prize')
+      }
+      // Slot yang belum ada pemenangnya masih bisa menukar: catat
+      // sebagai potensi di baris piala tukar (mis. Piala 1 Kaki),
+      // tanpa menambah biaya prakiraan (tunainya sudah terhitung).
+      const potential = Math.max(0, slots - won)
+      if (swapRow && potential > 0) {
+        const line = lineOf(swapRow)
+        line.potentialQty += potential
+        const by = `${label} (potensi tukar)`
+        if (!line.potentialBy.includes(by)) line.potentialBy.push(by)
       }
     } else {
       // Piala: cocokkan teks piala hadiah ke nama varian katalog —
@@ -204,12 +224,18 @@ export const catalogUsage = (state: AppState, eventId = 0): CatalogUsageLine[] =
     }
     line.forecastTotal = line.forecastQty * perUnit
     line.actualTotal = line.actualQty * perUnit
+    line.potentialTotal = line.potentialQty * perUnit
   }
   return [...lines.values()]
 }
 
 /** Baris katalog satu hadiah + modalnya per slot (menu Hadiah). */
-export const prizeCatalogCost = (state: AppState, prize: Prize): { rows: CatalogUsageLine[]; modalPerSlot: number; modalTotal: number; missing: boolean } => {
+export const prizeCatalogCost = (state: AppState, prize: Prize): {
+  rows: CatalogUsageLine[]; modalPerSlot: number; modalTotal: number; missing: boolean
+  /** Modal piala tukar per biji (hadiah bisa-ditukar) — potensi saja,
+   *  bukan biaya prakiraan; 0 bila baris katalognya tidak ada. */
+  swapModalPerSlot: number; swapPotentialQty: number; swapPotentialTotal: number
+} => {
   const ev = state.events.find((e) => e.id === prize.eventId)
   const slots = Math.max(1, prizeSlotCount(prize, ev ? enabledCategoriesOf(ev) : undefined))
   const usage = catalogUsage(state, prize.eventId)
@@ -219,7 +245,19 @@ export const prizeCatalogCost = (state: AppState, prize: Prize): { rows: Catalog
     ? Math.round((l.item.gramsPerUnit ?? 1) * l.item.unitCost) : l.item.unitCost), 0)
   const needsPhysical = !prize.swapTrophyText?.trim() && !!(prize.trophyText?.trim())
     || ['PIALA', 'MEDALI', 'EMAS', 'GOLDEN_TICKET', 'VOUCHER'].includes(prize.prizeType)
-  return { rows, modalPerSlot: perSlot, modalTotal: perSlot * slots, missing: needsPhysical && rows.length === 0 }
+  const swapLine = prize.swapTrophyText?.trim()
+    ? usage.find((l) => normVariant(l.item.name) === normVariant(prize.swapTrophyText!))
+    : undefined
+  const swapPotentialQty = swapLine
+    ? Math.max(0, slots - state.winners.filter((w) => Number(w.prizeId) === Number(prize.id)).length)
+    : 0
+  return {
+    rows, modalPerSlot: perSlot, modalTotal: perSlot * slots,
+    missing: needsPhysical && rows.length === 0,
+    swapModalPerSlot: swapLine?.item.unitCost ?? 0,
+    swapPotentialQty,
+    swapPotentialTotal: swapPotentialQty * (swapLine?.item.unitCost ?? 0),
+  }
 }
 
 /** Pembacaan defensif dua bentuk (jembatan migrasi F1): data runtime
@@ -332,6 +370,14 @@ export interface BusinessFinance {
   cashBalance: number
   /** Kewajiban hadiah tunai yang belum dibayar (komitmen − pemenang). */
   cashPrizePayable: number
+  /** Skenario tukar piala: slot hadiah bisa-ditukar yang belum ada
+   *  pemenangnya. Prakiraan memakai uang tunai penuh; bila semua slot
+   *  itu menukar, tunai sebesar swapCashAtStake tidak keluar dan
+   *  modal piala sebesar swapTrophyCostIfAllSwap yang keluar. */
+  swapPotentialSlots: number
+  swapCashAtStake: number
+  swapTrophyCostIfAllSwap: number
+  swapScenarioNote: string
   announcementDate?: string
   /** Peringatan jujur: harga modal belum diisi dsb. Laba tidak bisa dipercaya penuh bila ada. */
   warnings: string[]
@@ -358,7 +404,7 @@ export interface FinanceSummary {
    *  REDEEMED (GT = harga paket penuh, Voucher = jumlah diskon; LOCKED
    *  belum dihitung; server: couponCostForEvent_). */
   couponCost: number
-  /** Potongan Special Offer = Σ promoDiscountAmount pendaftar belum
+  /** Potongan promo = Σ promoDiscountAmount pendaftar belum
    *  ditolak yang memakai promo (server: promoDiscountForEvent_). Baris
    *  tersendiri seperti couponCost — omzet kotor tetap harga normal,
    *  bersih/laba memakai harga promo yang dibayar. Tidak dobel dengan
@@ -420,9 +466,9 @@ export interface FinanceSummary {
    *  SUDAH tercermin sebagai biaya kupon dari pendaftaran REDEEMED;
    *  menghitungnya lagi = double-count. */
   couponCostExcluded: number
-  /** Laba prakiraan = grossIncome − couponCost − cashPrizes − goodsCostForecast. */
+  /** Laba prakiraan = grossIncome − couponCost − promoDiscount − komitmen tunai penuh semua slot − goodsCostForecast. Sama dengan business.netProfitForecast. */
   profitForecast: number
-  /** Laba aktual = grossIncome − couponCost − cashPrizes − goodsCostActual. */
+  /** Laba aktual = grossIncome − couponCost − promoDiscount − cashPrizes pemenang − goodsCostActual. Sama dengan business.netProfitActual. */
   profitActual: number
   /** Margin prakiraan (%) = profitForecast / netIncome. */
   marginForecast: number
@@ -451,7 +497,7 @@ export const paymentMethodLabelOf = (state: AppState, r: Registration): string =
   if (upper === 'EWALLET' || upper === 'E-WALLET') return 'E-Wallet'
   if (upper === 'TRANSFER') return 'Transfer Bank'
   if (kind && kind.toLowerCase() !== 'lainnya') return kind
-  return 'Lainnya'
+  return 'Tidak tercatat'
 }
 
 /**
@@ -470,8 +516,8 @@ export const paymentMethodLabelOf = (state: AppState, r: Registration): string =
  *   sebagai biaya kupon di atas); prakiraan = semua status, aktual =
  *   status DIBELI/DIBAYAR saja.
  * - totalPrizeValue = cashPrizes + couponCost.
- * - profitForecast = grossIncome − couponCost − cashPrizes − goodsCostForecast.
- * - profitActual = grossIncome − couponCost − cashPrizes − goodsCostActual.
+ * - profitForecast = grossIncome − couponCost − promoDiscount − komitmen tunai penuh − goodsCostForecast.
+ * - profitActual = grossIncome − couponCost − promoDiscount − cashPrizes − goodsCostActual.
  * Contoh yang harus lolos: GT Rp 30.000 + pemenang Rp 200.000 +
  * operasional Rp 50.000 → laba −Rp 250.000.
  */
@@ -522,7 +568,22 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
     const prize = (state.prizes ?? []).find((p) => Number(p.id) === Number(w.prizeId))
     return s + (prize?.cashAmount ?? w.cashPrize ?? 0)
   }, 0)
-  const profitForecast = grossIncome - couponCost - promoDiscount - cashPrizes - costForecast
+  // Komitmen tunai penuh semua slot — SATU definisi untuk laba
+  // prakiraan di semua permukaan (Keuangan, Histori, laporan, Excel).
+  // Dulu profitForecast memakai cashPrizes pemenang yang sudah
+  // ditetapkan (Rp0 sebelum penjurian) sedangkan lapisan bisnis
+  // memakai komitmen, sehingga Histori dan Keuangan selisih sebesar
+  // hadiah tunai. cashPrizes tetap definisi AKTUAL saja.
+  const scopedEvents = eventId ? state.events.filter((e) => e.id === eventId) : state.events
+  const scopedPrizes = (state.prizes ?? []).filter((p) => !eventId || p.eventId === eventId)
+  const cashCommitmentRaw = scopedEvents.reduce((s, ev) => {
+    const evPrizes = scopedPrizes.filter((p) => p.eventId === ev.id)
+    const main = prizeCashBreakdown(evPrizes, enabledCategoriesOf(ev)).reduce((a, b) => a + b.totalCash, 0)
+    const giveaway = evPrizes.filter((p) => p.awardGroup === 'GIVEAWAY_LUCKY').reduce((a, p) => a + p.cashAmount, 0)
+    return s + main + giveaway
+  }, 0)
+  const cashPrizeCommitment = Math.max(cashCommitmentRaw - swapCashSaved, cashPrizes)
+  const profitForecast = grossIncome - couponCost - promoDiscount - cashPrizeCommitment - costForecast
   const profitActual = grossIncome - couponCost - promoDiscount - cashPrizes - costActual
 
   const avgOrder = approved.length ? Math.round(net / approved.length) : 0
@@ -579,17 +640,37 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
 
   // ===== Lapisan bisnis/akuntansi (2026-12-14) =====
   const pct1 = (num: number, den: number) => (den ? Math.round((num / den) * 1000) / 10 : 0)
-  const scopedEvents = eventId ? state.events.filter((e) => e.id === eventId) : state.events
-  const scopedPrizes = (state.prizes ?? []).filter((p) => !eventId || p.eventId === eventId)
-  // Komitmen tunai penuh: hadiah utama per slot kategori aktif eventnya
-  // + hadiah giveaway tunai (sekali). Tidak pernah di bawah tunai pemenang.
-  const cashCommitmentRaw = scopedEvents.reduce((s, ev) => {
-    const evPrizes = scopedPrizes.filter((p) => p.eventId === ev.id)
-    const main = prizeCashBreakdown(evPrizes, enabledCategoriesOf(ev)).reduce((a, b) => a + b.totalCash, 0)
-    const giveaway = evPrizes.filter((p) => p.awardGroup === 'GIVEAWAY_LUCKY').reduce((a, p) => a + p.cashAmount, 0)
-    return s + main + giveaway
-  }, 0)
-  const cashPrizeCommitment = Math.max(cashCommitmentRaw - swapCashSaved, cashPrizes)
+  // scopedEvents/scopedPrizes/cashPrizeCommitment dihitung di atas,
+  // satu sumber dengan profitForecast.
+  // Skenario tukar piala (Harapan/Favorite): prakiraan menganggarkan
+  // uang tunai penuh. Bila slot yang belum ada pemenangnya semua
+  // menukar, tunai itu tidak keluar dan modal piala tukar yang keluar.
+  const rp = (n: number) => `Rp ${Math.round(n).toLocaleString('id-ID')}`
+  let swapPotentialSlots = 0
+  let swapCashAtStake = 0
+  let swapTrophyCostIfAllSwap = 0
+  let swapUnitMissing = false
+  for (const prize of scopedPrizes.filter((p) => p.swapTrophyText?.trim())) {
+    const ev = scopedEvents.find((e) => e.id === prize.eventId)
+    const slots = prizeSlotCount(prize, ev ? enabledCategoriesOf(ev) : undefined)
+    const won = winners.filter((w) => Number(w.prizeId) === Number(prize.id)).length
+    const potential = Math.max(0, slots - won)
+    if (!potential) continue
+    swapPotentialSlots += potential
+    swapCashAtStake += potential * prize.cashAmount
+    const row = costItems.find((c) => c.eventId === prize.eventId
+      && normVariant(c.name) === normVariant(prize.swapTrophyText!))
+    if (!row || row.unitCost === 0) swapUnitMissing = true
+    swapTrophyCostIfAllSwap += potential * (row?.unitCost ?? 0)
+  }
+  const swapScenarioNote = swapPotentialSlots > 0
+    ? `Skenario tukar piala: ${swapPotentialSlots} slot hadiah bisa-ditukar belum ada pemenangnya. `
+      + `Prakiraan di atas menganggarkan uang tunainya penuh (${rp(swapCashAtStake)}); bila semua slot itu `
+      + `menukar jadi piala, tunai itu tidak keluar dan modal piala tukar ${rp(swapTrophyCostIfAllSwap)} yang keluar`
+      + `${swapUnitMissing ? ' (harga modal piala tukar belum diisi di katalog, jadi angka modalnya belum nyata)' : ''} `
+      + `— selisihnya ${rp(swapCashAtStake - swapTrophyCostIfAllSwap)} lebih ringan. Piala tukar tidak dianggarkan `
+      + `bersamaan dengan tunainya supaya tidak dobel; hanya tukar yang benar-benar dipilih pemenang yang masuk biaya.`
+    : ''
 
   // Klasifikasi biaya: OPERASIONAL + LAINNYA = beban operasional;
   // PIALA_ANTI_ZONK = biaya variabel per peserta Anti Zonk (qty baris
@@ -731,17 +812,17 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   if (counted.length > 0 && pending.length > 0) warnings.push(`${pending.length} pendaftaran menunggu verifikasi ikut dihitung di pendapatan prakiraan; arus kas hanya menghitung yang sudah terverifikasi.`)
 
   const incomeStatement: IncomeStatementRow[] = [
-    { key: 'gross', label: 'Pendapatan Kotor (Gross Revenue)', kind: 'revenue', forecast: grossIncome, actual: grossIncome, note: `${counted.length} peserta dihitung (belum ditolak), harga paket penuh` },
+    { key: 'gross', label: 'Pendapatan Kotor', kind: 'revenue', forecast: grossIncome, actual: grossIncome, note: `${counted.length} peserta dihitung (belum ditolak), harga paket penuh` },
     { key: 'coupon', label: 'Diskon Kupon — Golden Ticket & Voucher', kind: 'deduction', forecast: couponCost, actual: couponCost, note: 'Kupon yang sudah ditebus; nilai hadiah dari event sebelumnya' },
-    { key: 'promo', label: 'Diskon Promo (Special Offer)', kind: 'deduction', forecast: promoDiscount, actual: promoDiscount },
-    { key: 'net', label: 'Pendapatan Bersih (Net Revenue)', kind: 'subtotal', forecast: netIncome, actual: netIncome },
-    { key: 'cash', label: 'Hadiah Tunai per Predikat', kind: 'cogs', forecast: cashPrizeCommitment, actual: cashPrizes, note: 'Prakiraan = komitmen penuh semua slot kategori aktif' },
+    { key: 'promo', label: 'Diskon Promo', kind: 'deduction', forecast: promoDiscount, actual: promoDiscount },
+    { key: 'net', label: 'Pendapatan Bersih', kind: 'subtotal', forecast: netIncome, actual: netIncome },
+    { key: 'cash', label: 'Hadiah Tunai per Predikat', kind: 'cogs', forecast: cashPrizeCommitment, actual: cashPrizes, note: swapScenarioNote || 'Prakiraan = komitmen penuh semua slot kategori aktif' },
     { key: 'goods', label: 'Piala Pemenang, Piagam & Giveaway', kind: 'cogs', forecast: fixedCogsForecast, actual: fixedCogsActual, note: 'Dari buku modal (selain Anti Zonk & operasional)' },
     { key: 'az', label: 'Piala Anti Zonk (per peserta)', kind: 'cogs', forecast: azVariableForecast, actual: azVariableActual, note: 'Modal piala × peserta paket Anti Zonk' },
-    { key: 'cogs', label: 'Total HPP (COGS)', kind: 'subtotal', forecast: cogsForecast, actual: cogsActual },
-    { key: 'grossProfit', label: 'Laba Kotor (Gross Profit)', kind: 'subtotal', forecast: grossProfitForecast, actual: grossProfitActual },
-    { key: 'opex', label: 'Beban Operasional (Operating Expenses)', kind: 'opex', forecast: opexForecast, actual: opexActual },
-    { key: 'netProfit', label: 'Laba Bersih (Net Profit)', kind: 'profit', forecast: netProfitForecast, actual: netProfitActual },
+    { key: 'cogs', label: 'Total HPP', kind: 'subtotal', forecast: cogsForecast, actual: cogsActual },
+    { key: 'grossProfit', label: 'Laba Kotor', kind: 'subtotal', forecast: grossProfitForecast, actual: grossProfitActual },
+    { key: 'opex', label: 'Beban Operasional', kind: 'opex', forecast: opexForecast, actual: opexActual },
+    { key: 'netProfit', label: 'Laba Bersih', kind: 'profit', forecast: netProfitForecast, actual: netProfitActual },
   ]
 
   const business: BusinessFinance = {
@@ -768,6 +849,7 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
     breakEvenRemaining, breakEvenProgressPct,
     cashflowDaily, cashInVerified, cashOutRealized, cashBalance,
     cashPrizePayable: Math.max(0, cashPrizeCommitment - cashPrizes),
+    swapPotentialSlots, swapCashAtStake, swapTrophyCostIfAllSwap, swapScenarioNote,
     announcementDate: scopedEvent?.announcementDate,
     warnings, reliable: zeroCostItems.length === 0 && plItems.length > 0,
   }

@@ -5,7 +5,7 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, SectionTitle, Select, Tabs } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
-import { categoryLabel, enabledCategoriesOf, eventPrizes, mainPrizes, padNumber, prizeGiftLabel, rupiah, uid } from '../../lib/utils'
+import { categoryLabel, enabledCategoriesOf, eventPrizes, mainPrizes, padNumber, prizeDisplayTitle, prizeGiftLabel, rupiah, uid } from '../../lib/utils'
 import {
   judgingCategories, judgingCurrentRound, judgingEmptyPredicateSlots, judgingFocusNext, judgingFocusProgress, judgingFocusQueue,
   judgingFocusSkip, judgingGridFilter, judgingIsEliminated, judgingNeedsSoftLimitWarning, judgingParticipantPhotoInfo,
@@ -13,7 +13,7 @@ import {
   judgingUndoPop, judgingUndoPush, type JudgingGridFilter, type JudgingPredicateSlot,
 } from '../../lib/judging'
 import { fetchPhotoDataUrl } from '../../lib/gasPhoto'
-import type { Category, ContestEvent, JudgingMark, Registration, RegistrationPhoto } from '../../types'
+import type { Category, ContestEvent, JudgingMark, Prize, Registration, RegistrationPhoto } from '../../types'
 
 interface FunnelPhoto {
   photoId: string
@@ -109,6 +109,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
     mainPrizes(event.id, state.prizes),
     (state.winners ?? []).filter((w) => w.eventId === event.id),
     activeCategory,
+    (p) => prizeDisplayTitle(p as Prize, state.prizes, categories),
   )
   const candidateIds = new Set(candidates.map((fp) => fp.photoId))
   const visiblePool = judgingGridFilter(pool, marks, round, gridFilter, candidateIds)
@@ -332,7 +333,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
     <Card dense>
       <SectionTitle
         dense
-        title="Seleksi Bertahap (Funnel)"
+        title="Seleksi Bertahap"
         subtitle="Babak seleksi berurutan per kategori — ketuk foto untuk detail besar, tandai Lolos/Gugur, bintang untuk kandidat juara. Keadaan tersimpan di server."
       />
       <button
@@ -517,7 +518,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
             setTrayCompare([])
           }}
         />
-        <span className="text-[11px] text-slate-500">{candidateCountLabel} {categoryLabel(activeCategory)} · slot kosong: {emptySlots.length > 0 ? emptySlots.map((sl) => sl.title).join(', ') : 'tidak ada'}</span>
+        <span className="text-[11px] text-slate-500">{candidateCountLabel} {categoryLabel(activeCategory)} · Babak berjalan {currentRound} · slot kosong: {emptySlots.length > 0 ? emptySlots.map((sl) => sl.displayTitle).join(', ') : 'tidak ada'}</span>
       </div>
       {candidates.length === 0 ? (
         <EmptyState title={`Belum ada kandidat ${categoryLabel(activeCategory)}`} description="Tandai bintang Kandidat pada foto yang menjanjikan di tab Seleksi atau Mode Fokus — mereka terkumpul di sini untuk dibandingkan dan ditetapkan predikatnya." />
@@ -535,7 +536,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                       <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className={`aspect-[4/5] w-full rounded-lg object-cover ${isEliminatedPhoto(fp) ? 'grayscale' : ''}`} />
                     </button>
                     <p className="mt-1.5 truncate text-xs font-bold text-slate-900">{fp.reg.childFullName}</p>
-                    <p className="text-[11px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
+                    <p className="text-[11px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak berjalan {currentRound}</p>
                     {candidateGugurBadge(fp)}
                     {isEliminatedPhoto(fp) ? (
                       <p className="mt-1.5 text-[10px] leading-relaxed text-rose-600">Sudah gugur — kembalikan dari tab Seleksi untuk menetapkan predikat.</p>
@@ -543,7 +544,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         {emptySlots.map((slot) => (
                           <button key={slot.prizeId} type="button" onClick={() => setPendingSlot({ fp, slot })} className="app-press rounded-full border border-gold-400 bg-gold-50 px-2 py-1 text-[10px] font-bold text-gold-900">
-                            <Trophy size={10} className="mr-0.5 inline" />{slot.title}
+                            <Trophy size={10} className="mr-0.5 inline" />{slot.displayTitle}
                           </button>
                         ))}
                       </div>
@@ -563,7 +564,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                     <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className={`aspect-[4/5] w-full rounded-lg object-cover ${gugur ? 'grayscale' : ''}`} />
                   </button>
                   <p className="mt-1 truncate text-[11px] font-semibold text-slate-800">{fp.reg.childFullName}</p>
-                  <p className="text-[10px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
+                  <p className="text-[10px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak berjalan {currentRound}</p>
                   {candidateGugurBadge(fp)}
                   {gugur ? (
                     <p className="mt-1 rounded-lg bg-rose-50 px-1 py-1.5 text-center text-[10px] font-semibold leading-snug text-rose-600">Gugur — kembalikan di Seleksi untuk predikat</p>
@@ -588,7 +589,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="purple">{categoryLabel(activeCategory)}</Badge>
               {stateBadge(detail)}
-              <span className="text-[11px] text-slate-500">Babak {round} dari penjurian bertahap</span>
+              <span className="text-[11px] text-slate-500">Babak berjalan {currentRound} dari penjurian bertahap</span>
             </div>
             {actionButtons(detail, true)}
             <div className="rounded-xl bg-slate-50 p-3">
@@ -632,7 +633,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                   <div className="flex flex-wrap gap-1.5">
                     {emptySlots.map((slot) => (
                       <button key={slot.prizeId} type="button" onClick={() => setPendingSlot({ fp: detail, slot })} className="app-press rounded-full border border-gold-400 bg-white px-3 py-1.5 text-xs font-bold text-gold-900">
-                        {slot.title}
+                        {slot.displayTitle}
                       </button>
                     ))}
                   </div>
@@ -645,7 +646,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                 <Select label="Hadiah" value={predicatePrizeId} onChange={(e) => setPredicatePrizeId(e.target.value === '' ? '' : Number(e.target.value))}>
                   <option value="">Tanpa hadiah (hanya predikat)</option>
                   {prizeList.map((p) => (
-                    <option key={p.id} value={p.id}>{p.title}{p.cashAmount > 0 ? ` — ${rupiah(p.cashAmount)}` : ''}{prizeGiftLabel(p) ? ` + ${prizeGiftLabel(p)}` : ''}</option>
+                    <option key={p.id} value={p.id}>{prizeDisplayTitle(p, state.prizes, categories)}{p.cashAmount > 0 ? ` — ${rupiah(p.cashAmount)}` : ''}{prizeGiftLabel(p) ? ` + ${prizeGiftLabel(p)}` : ''}</option>
                   ))}
                 </Select>
               </div>
@@ -822,7 +823,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                   <p className="py-6 text-center text-sm leading-relaxed text-slate-500">Belum ada kandidat. Tandai bintang pada foto yang menjanjikan selama seleksi — mereka terkumpul di sini untuk dibandingkan dan ditetapkan predikatnya.</p>
                 ) : (
                   <>
-                    <p className="mb-2 text-[11px] leading-relaxed text-slate-500">Ketuk dua kandidat untuk membandingkan berdampingan. Slot predikat kosong: {emptySlots.length > 0 ? emptySlots.map((sl) => sl.title).join(', ') : 'tidak ada'}.</p>
+                    <p className="mb-2 text-[11px] leading-relaxed text-slate-500">Ketuk dua kandidat untuk membandingkan berdampingan. Slot predikat kosong: {emptySlots.length > 0 ? emptySlots.map((sl) => sl.displayTitle).join(', ') : 'tidak ada'}.</p>
                     {trayCompare.length === 2 && (
                       <div className="mb-3 grid grid-cols-2 gap-2">
                         {trayCompare.map((id) => {
@@ -832,7 +833,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                             <div key={id} className={`min-w-0 rounded-xl border bg-white p-2 ${isEliminatedPhoto(fp) ? 'border-rose-200 opacity-80' : 'border-gold-200'}`}>
                               <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className={`aspect-[4/5] w-full rounded-lg object-cover ${isEliminatedPhoto(fp) ? 'grayscale' : ''}`} />
                               <p className="mt-1.5 truncate text-xs font-bold text-slate-900">{fp.reg.childFullName}</p>
-                              <p className="text-[11px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
+                              <p className="text-[11px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak berjalan {currentRound}</p>
                               {candidateGugurBadge(fp)}
                               {isEliminatedPhoto(fp) ? (
                                 <p className="mt-1.5 text-[10px] leading-relaxed text-rose-600">Sudah gugur — kembalikan dari grid Seleksi untuk menetapkan predikat.</p>
@@ -840,7 +841,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                                 <div className="mt-1.5 flex flex-wrap gap-1">
                                   {emptySlots.map((slot) => (
                                     <button key={slot.prizeId} type="button" onClick={() => setPendingSlot({ fp, slot })} className="app-press rounded-full border border-gold-400 bg-gold-50 px-2 py-1 text-[10px] font-bold text-gold-900">
-                                      <Trophy size={10} className="mr-0.5 inline" />{slot.title}
+                                      <Trophy size={10} className="mr-0.5 inline" />{slot.displayTitle}
                                     </button>
                                   ))}
                                 </div>
@@ -866,7 +867,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
                               <PhotoImg photoId={fp.photoId} src={fp.photo.rawPhotoUrl} alt={fp.reg.childFullName} className={`aspect-[4/5] w-full rounded-lg object-cover ${gugur ? 'grayscale' : ''}`} />
                             </button>
                             <p className="mt-1 truncate text-[11px] font-semibold text-slate-800">{fp.reg.childFullName}</p>
-                            <p className="text-[10px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak {markByPhoto.get(fp.photoId)?.round ?? 1}</p>
+                            <p className="text-[10px] text-slate-500">#{padNumber(fp.reg.participantNumber ?? 0)} · Babak berjalan {currentRound}</p>
                             {candidateGugurBadge(fp)}
                             {gugur ? (
                               <p className="mt-1 rounded-lg bg-rose-50 px-1 py-1.5 text-center text-[10px] font-semibold leading-snug text-rose-600">Gugur — kembalikan di Seleksi untuk predikat</p>
@@ -892,7 +893,7 @@ export function PenjurianFunnel({ event, approved, activeSection = 'seleksi' }: 
         open={!!pendingSlot}
         onClose={() => setPendingSlot(null)}
         title="Tetapkan predikat pemenang?"
-        message={pendingSlot ? `${pendingSlot.fp.reg.childFullName} (#${padNumber(pendingSlot.fp.reg.participantNumber ?? 0)}, ${categoryLabel(activeCategory)}) ditetapkan sebagai ${pendingSlot.slot.title} dengan foto ini. Penetapan ini memakai jalur pemenang resmi yang sama.` : ''}
+        message={pendingSlot ? `${pendingSlot.fp.reg.childFullName} (#${padNumber(pendingSlot.fp.reg.participantNumber ?? 0)}, ${categoryLabel(activeCategory)}) ditetapkan sebagai ${pendingSlot.slot.displayTitle} dengan foto ini. Penetapan ini memakai jalur pemenang resmi yang sama.` : ''}
         confirmLabel={predicateSaving ? 'Menyimpan…' : 'Ya, tetapkan'}
         onConfirm={() => { if (pendingSlot) void assignSlot(pendingSlot.fp, pendingSlot.slot) }}
       />

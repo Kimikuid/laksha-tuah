@@ -7,8 +7,8 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs
 import { TestimonialMedia } from '../../components/TestimonialMedia'
 import { resolveArtwork } from '../../lib/assetStore'
 import { dedupeFaqItems } from '../../lib/gasMap'
-import { formatDate, readFileAsDataURL, uid } from '../../lib/utils'
-import { resolveHomeConfig } from '../../lib/homeConfig'
+import { ctaForStatus, enabledCategoriesOf, formatDate, readFileAsDataURL, uid } from '../../lib/utils'
+import { homeHeroParagraph, migrateLegacyHomeText, resolveHomeConfig } from '../../lib/homeConfig'
 import type { FaqItem, HomeConfig, HomeSlide, TestimonialItem } from '../../types'
 
 // ADAPTASI PORT: live memakai react-query + api.listAllTestimonials dan
@@ -45,9 +45,9 @@ function HomeSettingsCard() {
   // saveHomeConfig lt2 pun menulis ke sana. Formulir memakai sumber yang
   // sama agar yang disimpan benar-benar tampil.
   const storedConfig = event ? (state.homeConfigs ?? []).find((c) => c.eventId === event.id) ?? event.homeConfig : undefined
-  const resolved = resolveHomeConfig(storedConfig)
+  const resolved = resolveHomeConfig(storedConfig, enabledCategoriesOf(event))
   // "Kustom" bila nilai yang berlaku berbeda dari tampilan baku.
-  const isCustom = JSON.stringify(resolved) !== JSON.stringify(resolveHomeConfig(null))
+  const isCustom = JSON.stringify(resolved) !== JSON.stringify(resolveHomeConfig(null, enabledCategoriesOf(event)))
   const [form, setForm] = useState(() => ({
     heroTitle: resolved.heroTitle,
     heroText: resolved.heroText ?? '',
@@ -74,7 +74,7 @@ function HomeSettingsCard() {
   // Ganti event → formulir mengikuti pengaturan event itu.
   useEffect(() => {
     if (!event) return
-    const r = resolveHomeConfig((state.homeConfigs ?? []).find((c) => c.eventId === event.id) ?? event.homeConfig)
+    const r = resolveHomeConfig((state.homeConfigs ?? []).find((c) => c.eventId === event.id) ?? event.homeConfig, enabledCategoriesOf(event))
     setForm({
       heroTitle: r.heroTitle,
       heroText: r.heroText ?? '',
@@ -153,10 +153,19 @@ function HomeSettingsCard() {
         <div>
           <Textarea label="Teks pembuka di bawah judul" value={form.heroText} onChange={(e) => setForm({ ...form, heroText: e.target.value })} rows={3} placeholder="Kosongkan untuk memakai deskripsi event + rentang usia otomatis" />
           <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Bila diisi, teks ini menggantikan paragraf pembuka Beranda apa adanya.</p>
-          <div className="mt-2 rounded-xl border border-[var(--line)] bg-[var(--canvas)] p-3" aria-label="Pratinjau hero Beranda">
-            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Pratinjau hero (persis yang tampil)</p>
-            <p className="font-display mt-1 text-lg font-bold text-slate-900">{form.heroTitle.trim() || 'Lomba Foto Laksha Tuah'}</p>
-            <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-slate-600">{form.heroText.trim() || '(paragraf otomatis dari deskripsi event + kategori aktif)'}</p>
+          <div className="mt-2 rounded-[1.75rem] border border-[var(--line)] bg-white p-3.5 shadow-[var(--shadow-soft)]" aria-label="Pratinjau hero Beranda">
+            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Pratinjau hero (persis yang tampil di Beranda)</p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <span className="chip bg-brand-700 text-white">Event Ke-{event.eventNumber}</span>
+              <Badge tone={event.status === 'OPEN' ? 'green' : 'slate'}>{event.status === 'OPEN' ? 'Pendaftaran Dibuka' : event.status === 'ANNOUNCED' ? 'Pemenang Diumumkan' : event.status === 'CLOSED_JUDGING' ? 'Penjurian Berlangsung' : event.status === 'DRAFT' ? 'Segera Dibuka' : 'Event Berakhir'}</Badge>
+              <span className="chip bg-gold-100 text-gold-800 ring-1 ring-gold-200">Tema: {event.theme}</span>
+            </div>
+            <p className="font-display mt-2 break-words text-[22px] font-extrabold leading-[1.08] text-slate-900">{migrateLegacyHomeText(form.heroTitle, enabledCategoriesOf(event)) || 'Lomba Foto Laksha Tuah'}</p>
+            <p className="mt-1.5 max-w-xl break-words text-xs leading-relaxed text-slate-600">{homeHeroParagraph(event, form.heroText)}</p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <span className="btn btn-primary px-3.5 py-2 text-[13px]">{event.status === 'OPEN' ? (form.ctaPrimaryLabel.trim() || 'Daftar Sekarang') : ctaForStatus(event.status)}</span>
+              {event.status === 'OPEN' && <span className="btn btn-ghost px-3.5 py-2 text-[13px]">{form.ctaSecondaryLabel.trim() || 'Cek Status'}</span>}
+            </div>
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -420,7 +429,7 @@ export function Konten() {
               </div>
             </div>
           ))}
-          {slides.length === 0 && <p className="py-4 text-center text-sm text-slate-500">Memuat gambar carousel…</p>}
+          {slides.length === 0 && <EmptyState icon={<Images size={26} />} title="Belum ada gambar carousel" description="Unggah gambar pertama lewat formulir di bawah — gambar tampil berputar di hero Beranda." />}
         </div>
         <div className="mt-2.5 flex flex-col gap-2 rounded-xl bg-[var(--canvas)] p-2.5 sm:flex-row sm:items-end">
           <Input label="Keterangan gambar baru (alt)" value={alt} onChange={(e) => setAlt(e.target.value)} placeholder="Contoh: Anak-anak memotret di studio" className="flex-1" />
@@ -456,7 +465,7 @@ export function Konten() {
               </div>
             </div>
           ))}
-          {faqs.length === 0 && <p className="py-4 text-center text-sm text-slate-500">Memuat FAQ…</p>}
+          {faqs.length === 0 && <EmptyState icon={<HelpCircle size={26} />} title="Belum ada FAQ untuk event ini" description="Tambah pertanyaan pertama lewat tombol Tambah FAQ — tampil di tab Info Beranda." />}
         </div>
       </Card>
       </div>
@@ -492,7 +501,10 @@ export function Konten() {
                 )}
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {t.status !== 'APPROVED' && (
-                    <Button size="sm" onClick={() => void run(t.id, () => setTestimonialStatus(t.id, 'APPROVED'))} disabled={busyId === t.id}><Check size={13} /> Setujui & tampilkan</Button>
+                    <span className="flex flex-col items-start gap-0.5">
+                      <Button size="sm" onClick={() => void run(t.id, () => setTestimonialStatus(t.id, 'APPROVED'))} disabled={busyId === t.id || !t.name?.trim() || !(t.quote?.trim() || t.mediaType)}><Check size={13} /> Setujui & tampilkan</Button>
+                      {(!t.name?.trim() || !(t.quote?.trim() || t.mediaType)) && <span className="text-[10px] text-slate-400">Lengkapi nama + isi/media dulu untuk menyetujui</span>}
+                    </span>
                   )}
                   {t.status !== 'HIDDEN' && (
                     <Button size="sm" variant="ghost" onClick={() => void run(t.id, () => setTestimonialStatus(t.id, 'HIDDEN'))} disabled={busyId === t.id}><EyeOff size={13} /> Sembunyikan</Button>

@@ -26,7 +26,7 @@ export function Manual() {
   // MA-15: nomor WhatsApp default KOSONG — jangan isi nomor contoh yang
   // bisa terkirim sebagai data asli bila Admin lupa menggantinya.
   const [whatsapp, setWhatsapp] = useState('')
-  const [packageId, setPackageId] = useState<number>(event?.packages[1]?.id ?? 0)
+  const [packageId, setPackageId] = useState<number>(event?.packages.find((p) => p.isActive)?.id ?? event?.packages[0]?.id ?? 0)
   const [paymentMethod, setPaymentMethod] = useState<Registration['paymentMethod']>('QRIS')
   const [photos, setPhotos] = useState<string[]>([])
   const [proof, setProof] = useState('')
@@ -39,7 +39,7 @@ export function Manual() {
   const eventId = event?.id
   useEffect(() => {
     if (!event) return
-    setPackageId(event.packages[1]?.id ?? event.packages[0]?.id ?? 0)
+    setPackageId(event.packages.find((p) => p.isActive)?.id ?? event.packages[0]?.id ?? 0)
     setPhotos([])
     setProof('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -47,7 +47,7 @@ export function Manual() {
 
   if (!event) return <Card><p className="text-sm text-slate-500">Belum ada event aktif.</p></Card>
   const activePackages = event.packages.filter((p) => p.isActive)
-  const pkg = activePackages.find((p) => p.id === packageId) ?? activePackages.find((p) => p.isFeatured) ?? activePackages[0]
+  const pkg = activePackages.find((p) => p.id === packageId) ?? activePackages[0]
   if (!pkg) return <Card><p className="text-sm text-slate-500">Paket pendaftaran belum tersedia untuk event ini.</p></Card>
   // M20: klasifikasi usia memakai tanggal BUKA event (bukan hari ini).
   const enabledCategories = enabledCategoriesOf(event)
@@ -130,9 +130,12 @@ export function Manual() {
           <Input label="Domisili *" value={domicile} onChange={(e) => setDomicile(e.target.value)} />
           <Input label="Akun Instagram *" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@username" />
           <Input label="Nomor WhatsApp *" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
-          <Select label="Paket" value={pkg.id} onChange={(e) => setPackageId(Number(e.target.value))}>
-            {activePackages.map((p) => <option key={p.id} value={p.id}>{p.packageName} · {rupiah(p.price)} ({p.photoQuota} foto)</option>)}
-          </Select>
+          <div>
+            <Select label="Paket" value={pkg.id} onChange={(e) => setPackageId(Number(e.target.value))}>
+              {activePackages.map((p) => <option key={p.id} value={p.id}>{p.packageName} · {rupiah(p.price)} ({p.photoQuota} foto)</option>)}
+            </Select>
+            <p className="mt-1 text-[11px] font-semibold text-brand-700">Paket terpilih: {pkg.packageName} — {rupiah(pkg.price)} untuk {pkg.photoQuota} foto.</p>
+          </div>
           <Select label="Metode Pembayaran" value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as Registration['paymentMethod'])}>
             {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
           </Select>

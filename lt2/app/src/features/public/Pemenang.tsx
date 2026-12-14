@@ -58,13 +58,15 @@ export function Pemenang() {
     <div className="mx-auto max-w-5xl space-y-2.5">
       <OfflineBanner />
       <Card dense>
-        <SectionTitle dense title="Pengumuman Pemenang" subtitle="E-Sertifikat siap cetak 300 DPI — unduh sendiri, tanpa menunggu panitia" action={
-          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-44">
-            {announced.length ? [...announced].sort((a, b) => b.eventNumber - a.eventNumber).map((e) => {
+        <SectionTitle dense title="Pengumuman Pemenang" subtitle="E-sertifikat peserta diunduh dari Cek Status setelah foto diposting panitia; tombol E-Sertifikat di kartu ini khusus pemenang (bila template tersedia)" action={
+          announced.length ? (
+          <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="w-44" aria-label="Pilih event pemenang">
+            {[...announced].sort((a, b) => b.eventNumber - a.eventNumber).map((e) => {
               const n = winnerCountByEvent(e.id)
               return <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}{n > 0 ? ` · ${n} pemenang` : ''}</option>
-            }) : <option value={0}>Belum ada</option>}
+            })}
           </Select>
+          ) : undefined
         } />
         {winners.length === 0 ? (
           <EmptyState icon={<Award size={28} />} title="Belum ada pemenang diumumkan" description="Hasil penjurian akan tampil di sini setelah Owner menerbitkan pemenang." />

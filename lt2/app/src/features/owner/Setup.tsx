@@ -132,12 +132,13 @@ export function Setup() {
     const res = await gasBackupToTelegram()
     setBusy('')
     toast(res.message, res.ok ? 'success' : 'error')
+    if (res.ok) void refreshSetupState(true)
   }
 
   const markReady = async () => {
     if (!status.ready) return
     const res = await saveSetupProgress({ launchReadyAt: new Date().toISOString() })
-    toast(res.ok ? 'Ditandai siap diluncurkan. Status event tidak berubah — peluncuran tetap keputusan Anda di Manajemen Event.' : res.message, res.ok ? 'success' : 'error')
+    toast(res.ok ? (status.eventOpen ? 'Kelengkapan ditandai beres. Event yang sudah dibuka tetap berjalan seperti semula.' : 'Ditandai siap diluncurkan. Status event tidak berubah — peluncuran tetap keputusan Anda di Manajemen Event.') : res.message, res.ok ? 'success' : 'error')
   }
 
   return (
@@ -145,8 +146,8 @@ export function Setup() {
       <Card>
         <SectionTitle
           title="Wizard Setup Owner"
-          subtitle="Tujuh langkah menuju peluncuran — dihitung dari data asli, bukan centang manual"
-          action={<Badge tone={status.launchReady ? 'green' : status.ready ? 'blue' : 'amber'}>{status.launchReady ? 'Siap diluncurkan' : `${status.doneCount} dari ${status.total} beres`}</Badge>}
+          subtitle={status.eventOpen ? 'Tujuh langkah cek kelengkapan — event sudah dibuka, dihitung dari data asli' : 'Tujuh langkah menuju peluncuran — dihitung dari data asli, bukan centang manual'}
+          action={<Badge tone={status.launchReady ? 'green' : status.ready ? 'blue' : 'amber'}>{status.launchReady ? (status.eventOpen ? 'Kelengkapan beres' : 'Siap diluncurkan') : `${status.doneCount} dari ${status.total} beres`}</Badge>}
         />
         <div className="flex items-center gap-3">
           <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={status.doneCount} aria-valuemin={0} aria-valuemax={status.total} aria-label={`Progres setup ${status.doneCount} dari ${status.total}`}>
@@ -245,17 +246,17 @@ export function Setup() {
                 <Button size="sm" onClick={() => void makeCode()} disabled={codeBusy}>
                   <KeyRound size={13} /> {codeBusy ? 'Membuat…' : 'Buat kode pemulihan saya'}
                 </Button>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">Kode ditampilkan sekali saja — simpan di tempat aman. Tanpa kode ini, lupa password berarti tidak bisa masuk lagi.</p>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">Kode ditampilkan sekali saja — simpan di tempat aman. Tanpa kode ini, lupa kata sandi berarti tidak bisa masuk lagi.</p>
               </div>
             )}
             {passwordless.length > 0 && (
               <div className="space-y-2">
-                <p className="label">{googleLoginActive === false ? 'Atur password staf di sini (tanpa pindah menu)' : 'Password cadangan untuk akun tanpa password (disarankan, tidak wajib)'}</p>
+                <p className="label">{googleLoginActive === false ? 'Atur kata sandi staf di sini (tanpa pindah menu)' : 'Kata sandi cadangan untuk akun tanpa kata sandi (disarankan, tidak wajib)'}</p>
                 {googleLoginActive !== false && (
                   <p className="text-[11px] leading-relaxed text-slate-500">
-                    Akun di bawah belum punya password. {googleLoginActive === true
-                      ? 'Login Google aktif, jadi akun ini tetap bisa masuk dengan akun Google beremail sama — langkah ini tidak tertahan. Password di sini hanya cadangan.'
-                      : 'Bila emailnya akun Google dan login Google aktif, akun ini tetap bisa masuk — password di sini hanya cadangan.'}
+                    Akun di bawah belum punya kata sandi. {googleLoginActive === true
+                      ? 'Login Google aktif, jadi akun ini tetap bisa masuk dengan akun Google beremail sama — langkah ini tidak tertahan. Kata sandi di sini hanya cadangan.'
+                      : 'Bila emailnya akun Google dan login Google aktif, akun ini tetap bisa masuk — kata sandi di sini hanya cadangan.'}
                   </p>
                 )}
                 {passwordless.map((u) => (
@@ -274,7 +275,7 @@ export function Setup() {
                       autoComplete="new-password"
                     />
                     <Button size="sm" onClick={() => void setPasswordFor(u.id)} disabled={pwBusyId === u.id || (pwByUser[u.id] ?? '').trim().length < 8}>
-                      {pwBusyId === u.id ? 'Menyimpan…' : 'Atur password'}
+                      {pwBusyId === u.id ? 'Menyimpan…' : 'Atur kata sandi'}
                     </Button>
                   </div>
                 ))}
@@ -331,17 +332,23 @@ export function Setup() {
             </div>
             <div className="flex flex-wrap items-center gap-2 rounded-xl bg-brand-50 p-3 ring-1 ring-brand-100">
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-1.5 text-sm font-bold text-brand-900"><Rocket size={15} /> Siap diluncurkan?</p>
+                <p className="flex items-center gap-1.5 text-sm font-bold text-brand-900"><Rocket size={15} /> {status.eventOpen ? 'Kelengkapan operasional beres?' : 'Siap diluncurkan?'}</p>
                 <p className="mt-0.5 text-[11px] leading-relaxed text-brand-800">
-                  {status.launchReady
-                    ? 'Sudah ditandai siap. Tombol ini hanya penanda — status event tidak berubah; peluncuran tetap Anda kendalikan di Manajemen Event.'
-                    : status.ready
-                      ? 'Semua pemeriksaan lolos. Menandai siap tidak mengubah status event atau mempublikasikan apa pun.'
-                      : status.backupStale ? 'Tombol aktif setelah semua pemeriksaan di atas lolos dan cadangan baru dibuat (cadangan terakhir sudah basi).' : 'Tombol aktif setelah semua pemeriksaan di atas lolos dan cadangan pertama ada.'}
+                  {status.eventOpen
+                    ? status.launchReady
+                      ? 'Sudah ditandai beres. Event sudah dibuka — penanda ini hanya catatan kelengkapan, tidak mengubah apa pun.'
+                      : status.ready
+                        ? 'Semua pemeriksaan lolos untuk event yang sedang berjalan. Menandai beres tidak mengubah status event.'
+                        : 'Event sudah dibuka; selesaikan pemeriksaan di atas supaya operasionalnya lengkap.'
+                    : status.launchReady
+                      ? 'Sudah ditandai siap. Tombol ini hanya penanda — status event tidak berubah; peluncuran tetap Anda kendalikan di Manajemen Event.'
+                      : status.ready
+                        ? 'Semua pemeriksaan lolos. Menandai siap tidak mengubah status event atau mempublikasikan apa pun.'
+                        : status.backupStale ? 'Tombol aktif setelah semua pemeriksaan di atas lolos dan cadangan baru dibuat (cadangan terakhir sudah basi).' : 'Tombol aktif setelah semua pemeriksaan di atas lolos dan cadangan pertama ada.'}
                 </p>
               </div>
               <Button onClick={() => void markReady()} disabled={!status.ready || status.launchReady}>
-                <ShieldCheck size={15} /> {status.launchReady ? 'Sudah ditandai siap' : 'Siap diluncurkan'}
+                <ShieldCheck size={15} /> {status.launchReady ? 'Sudah ditandai beres' : status.eventOpen ? 'Tandai kelengkapan beres' : 'Siap diluncurkan'}
               </Button>
             </div>
           </div>

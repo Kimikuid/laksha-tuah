@@ -1,7 +1,7 @@
 import type { Category, JudgingMark } from '../types'
 
 /**
- * Penjurian bertahap (funnel) — logika murni babak seleksi foto.
+ * Penjurian bertahap — logika murni babak seleksi foto.
  *
  * Model tanda per foto (JudgingMark, tersimpan server):
  * - `round` = babak tempat foto kini berada. Lolos dari babak N berarti
@@ -189,7 +189,7 @@ export const judgingSwipeDecision = (
 
 export type JudgingGridFilter = 'all' | 'pending' | 'advanced' | 'eliminated' | 'candidate'
 
-/** Filter cepat grid funnel per keadaan foto di babak yang dilihat. */
+/** Filter cepat grid seleksi bertahap per keadaan foto di babak yang dilihat. */
 export const judgingGridFilter = <T extends JudgingPhotoRef>(
   photos: T[],
   marks: JudgingMark[],
@@ -237,6 +237,10 @@ export const judgingUndoPop = <T,>(stack: T[]): { entry: T | undefined; stack: T
 export interface JudgingPredicateSlot {
   prizeId: number
   title: string
+  /** Judul tampil dengan pembeda bila ada hadiah bernama sama
+   *  (prizeDisplayTitle dari utils, disuntik pemanggil) — title polos
+   *  tetap dipakai sebagai awardTitle tersimpan. */
+  displayTitle: string
   category: Category
 }
 
@@ -245,18 +249,48 @@ export interface JudgingPredicateSlot {
  *  (awardTitle sama + categoryScope kategori itu). */
 export const judgingEmptyPredicateSlots = (
   prizes: { id: number; title: string; categoryScope: Category | 'ALL'; categories?: string; prizeType?: string }[],
-  winners: { awardTitle: string; categoryScope: Category | 'ALL' }[],
+  winners: { awardTitle: string; categoryScope: Category | 'ALL'; prizeId?: number | string | null }[],
   category: Category,
-): JudgingPredicateSlot[] =>
-  prizes
+  displayTitleFor?: (prize: { id: number; title: string; categoryScope: Category | 'ALL'; categories?: string; prizeType?: string }) => string,
+): JudgingPredicateSlot[] => {
+  const eligible = prizes
     .filter((p) => p.prizeType !== 'GOLDEN_TICKET' && p.prizeType !== 'VOUCHER')
     .filter((p) => {
-      const chosen = String(p.categories ?? '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)
+      const chosen = String(p.categories ?? '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean)
       if (chosen.length) return chosen.includes(category)
       return p.categoryScope === 'ALL' || p.categoryScope === category
     })
-    .filter((p) => !winners.some((w) => w.awardTitle === p.title && w.categoryScope === category))
-    .map((p) => ({ prizeId: p.id, title: p.title, category }))
+  // Dua hadiah bernama sama (mis. dua "Juara Umum") adalah DUA slot:
+  // satu pemenang hanya mengisi satu slot, bukan menghapus keduanya.
+  // Pemenang ber-prizeId mengisi slot hadiah itu; pemenang tanpa
+  // prizeId mengisi slot bernama sama berikutnya menurut urutan.
+  const filledPrizeIds = new Set(winners.filter((w) => w.categoryScope === category).map((w) => w.prizeId).filter((x) => x != null).map(String))
+  const unlinkedByTitle = new Map<string, number>()
+  for (const w of winners) {
+    if (w.categoryScope !== category || w.prizeId != null) continue
+    const key = w.awardTitle.trim().toLowerCase()
+    unlinkedByTitle.set(key, (unlinkedByTitle.get(key) ?? 0) + 1)
+  }
+  const empty = eligible.filter((p) => {
+    if (filledPrizeIds.has(String(p.id))) return false
+    const key = p.title.trim().toLowerCase()
+    const unlinked = unlinkedByTitle.get(key) ?? 0
+    if (unlinked > 0) { unlinkedByTitle.set(key, unlinked - 1); return false }
+    return true
+  })
+  const titleCounts = new Map<string, number>()
+  for (const p of empty) titleCounts.set(p.title.trim().toLowerCase(), (titleCounts.get(p.title.trim().toLowerCase()) ?? 0) + 1)
+  const seen = new Map<string, number>()
+  return empty.map((p) => {
+    const key = p.title.trim().toLowerCase()
+    const nth = (seen.get(key) ?? 0) + 1
+    seen.set(key, nth)
+    const base = displayTitleFor ? displayTitleFor(p) : p.title
+    // Pembeda terakhir bila judul tampil masih persis sama antar slot.
+    const displayTitle = (titleCounts.get(key) ?? 0) > 1 && base === p.title ? `${p.title} (${nth})` : base
+    return { prizeId: p.id, title: p.title, displayTitle, category }
+  })
+}
 
 /** Kategori yang tampil di penjurian satu event: kategori AKTIF ditambah
  *  kategori yang sudah punya peserta terverifikasi atau pemenang —
