@@ -244,12 +244,17 @@ export interface JudgingPredicateSlot {
  *  utama yang berlaku untuk kategori itu dan belum ada pemenangnya
  *  (awardTitle sama + categoryScope kategori itu). */
 export const judgingEmptyPredicateSlots = (
-  prizes: { id: number; title: string; categoryScope: Category | 'ALL' }[],
+  prizes: { id: number; title: string; categoryScope: Category | 'ALL'; categories?: string; prizeType?: string }[],
   winners: { awardTitle: string; categoryScope: Category | 'ALL' }[],
   category: Category,
 ): JudgingPredicateSlot[] =>
   prizes
-    .filter((p) => p.categoryScope === 'ALL' || p.categoryScope === category)
+    .filter((p) => p.prizeType !== 'GOLDEN_TICKET' && p.prizeType !== 'VOUCHER')
+    .filter((p) => {
+      const chosen = String(p.categories ?? '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)
+      if (chosen.length) return chosen.includes(category)
+      return p.categoryScope === 'ALL' || p.categoryScope === category
+    })
     .filter((p) => !winners.some((w) => w.awardTitle === p.title && w.categoryScope === category))
     .map((p) => ({ prizeId: p.id, title: p.title, category }))
 

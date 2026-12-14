@@ -79,7 +79,7 @@ export const formatPrizeDetail = (p: Prize): string => {
 
 /** Daftar hadiah event → baris panel (2 baris per hadiah, maks 5 + baris sisa). */
 export const formatPrizeLines = (prizes: Prize[]): string[] => {
-  const sorted = [...prizes].sort((a, b) =>
+  const sorted = prizes.filter((p) => p.prizeType !== 'GOLDEN_TICKET' && p.prizeType !== 'VOUCHER').sort((a, b) =>
     a.awardGroup !== b.awardGroup
       ? a.awardGroup === 'MAIN_CATEGORY' ? -1 : 1
       : a.sortOrder - b.sortOrder)

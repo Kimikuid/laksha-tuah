@@ -152,6 +152,7 @@ export function Pengiriman() {
   const [form, setForm] = useState({
     recipientName: '', addressLine: '', districtCity: '', postalCode: '', recipientPhone: '',
     paymentAccount: '', paymentMethod: '', trackingNumber: '', fulfillmentStatus: 'PENDING' as FulfillmentStatus,
+    prizeChoice: 'CASH' as 'CASH' | 'TROPHY',
   })
   const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -281,6 +282,7 @@ export function Pengiriman() {
       postalCode: w.postalCode ?? '', recipientPhone: w.recipientPhone ?? '',
       paymentAccount: w.paymentAccount ?? '', paymentMethod: w.paymentMethod ?? '',
       trackingNumber: w.trackingNumber ?? '', fulfillmentStatus: w.fulfillmentStatus,
+      prizeChoice: w.prizeChoice ?? 'CASH',
     })
   }
   const save = async () => {
@@ -328,6 +330,7 @@ export function Pengiriman() {
       paymentMethod: form.paymentMethod,
       trackingNumber: form.trackingNumber.trim(),
       fulfillmentStatus: target,
+      prizeChoice: form.prizeChoice,
     })
     setSaving(false)
     if (!res.ok) { setSaveError(res.message); toast(res.message, 'error'); return }
@@ -604,6 +607,17 @@ export function Pengiriman() {
           </p>
           {/* MA-11: status kirim per predikat — alamat di bawah ini berlaku
               untuk semua predikat peserta yang sama. */}
+          {edit && (() => {
+            const prize = state.prizes.find((p) => Number(p.id) === Number(edit.prizeId))
+            if (!prize?.swapTrophyText?.trim()) return null
+            return (
+              <Select label="Pilihan pemenang — uang tunai atau piala" value={form.prizeChoice}
+                onChange={(e) => setForm({ ...form, prizeChoice: e.target.value as 'CASH' | 'TROPHY' })}>
+                <option value="CASH">Uang tunai {prize.cashAmount.toLocaleString('id-ID')}</option>
+                <option value="TROPHY">Ditukar {prize.swapTrophyText.trim()} (tanpa uang tunai)</option>
+              </Select>
+            )
+          })()}
           {edit && siblingWinners.length > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-900">
               <strong>Peserta ini punya {siblingWinners.length + 1} predikat.</strong> Alamat di bawah berlaku untuk semua predikatnya. Status kirim per predikat:

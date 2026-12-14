@@ -177,6 +177,8 @@ const prizeTypeFromGasKind = (kind: string): PrizeType => {
     case 'Emas': return 'EMAS'
     case 'Uang Tunai': return 'UANG_TUNAI'
     case 'Piagam/Sertifikat': return 'PIAGAM'
+    case 'Golden Ticket': return 'GOLDEN_TICKET'
+    case 'Voucher': return 'VOUCHER'
     default: return 'LAINNYA'
   }
 }
@@ -189,6 +191,8 @@ const gasKindFromPrizeType = (t: PrizeType): string => {
     case 'EMAS': return 'Emas'
     case 'UANG_TUNAI': return 'Uang Tunai'
     case 'PIAGAM': return 'Piagam/Sertifikat'
+    case 'GOLDEN_TICKET': return 'Golden Ticket'
+    case 'VOUCHER': return 'Voucher'
     default: return 'Lainnya'
   }
 }
@@ -351,6 +355,9 @@ export const mapGasPrizeToLocal = (row: GasRow): Prize => {
     categoryScope: toStr(row.scope) === 'Baby' ? 'BABY' : toStr(row.scope) === 'Kids' ? 'KIDS' : toStr(row.scope) === 'Open' ? 'OPEN' : 'ALL',
     awardGroup: toStr(row.groupName) === 'Giveaway' ? 'GIVEAWAY_LUCKY' : 'MAIN_CATEGORY',
     sortOrder: toNum(row.sortOrder, 1),
+    slotCount: toNum(row.slotCount) || undefined,
+    categories: optStr(row.categories),
+    swapTrophyText: optStr(row.swapTrophyText),
     usageCount: toNum(row.usageCount),
     linkedCostCount: 0,
     linkedCostTotal: 0,
@@ -728,6 +735,7 @@ export const mapGasWinnerToLocal = (row: GasRow, regs: Registration[] = []): Win
     categoryScope: castOr(row.categoryScope, ['BABY', 'KIDS', 'OPEN', 'ALL'] as const, 'ALL'),
     awardTitle: toStr(row.awardTitle),
     cashPrize: toNum(row.cashPrize),
+    prizeChoice: row.prizeChoice === 'TROPHY' ? 'TROPHY' : row.prizeChoice === 'CASH' ? 'CASH' : undefined,
     trophyType: row.trophyType ? (toStr(row.trophyType) as TrophyType) : undefined,
     fulfillmentStatus: castOr(
       row.fulfillmentStatus,
@@ -869,6 +877,9 @@ export const prizeToGasRow = (p: Prize): GasRow => ({
   medalMaterial: p.prizeType === 'MEDALI' ? (p.typeDetail ?? '') : '',
   medalFinish: '',
   goldGrams: p.goldGrams ?? '',
+  slotCount: p.slotCount ?? '',
+  categories: p.categories ?? '',
+  swapTrophyText: p.swapTrophyText ?? '',
 })
 
 /** `PaymentMethodItem` live → baris Sheet PaymentMethods (`id` dikembalikan

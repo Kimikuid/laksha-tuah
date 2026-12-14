@@ -34,7 +34,7 @@ import {
   SOP_STATUS_LABELS, OFFICIAL_WA, OFFICIAL_IG, eventCouponDiscount, findRegistrationByWa,
   isDuplicateRegistration, validateWaNumber, checkPhotoQuota, validateAgeAtEvent,
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto, participantWaLink,
-  totalPrizeCash, prizeCashBreakdown, parseStatusQuery, parseEnabledCategories, enabledCategoriesOf, adjustAgeText, prizeSlotCount, registrationAgeError, birthDateBoundsForEvent,
+  totalPrizeCash, prizeCashBreakdown, parseStatusQuery, parseEnabledCategories, enabledCategoriesOf, adjustAgeText, prizeSlotCount, prizeCategories, prizePublicLabel, registrationAgeError, birthDateBoundsForEvent,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, gasUploadMaster, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile, GAS_REQUEST_TIMEOUT_MS, GAS_UPLOAD_TIMEOUT_MS } from '../src/lib/gas'
@@ -914,7 +914,7 @@ test('createEvent membuat event DRAFT dengan preset default lengkap', () => {
   assert.equal(created.packages.length, 5)
   assert.equal(created.templates.length, 15)
   assert.deepEqual(created.enabledCategories, ['BABY', 'KIDS', 'OPEN'])
-  assert.equal(store.state.prizes.filter((x) => x.eventId === created.id).length, 6)
+  assert.equal(store.state.prizes.filter((x) => x.eventId === created.id).length, 8)
   assert.equal(store.state.costItems.filter((x) => x.eventId === created.id).length, 9)
   assert.equal(store.state.faqItems.filter((x) => x.eventId === created.id).length, 5)
   const methods = store.state.paymentMethods.filter((x) => x.eventId === created.id && x.isActive)
@@ -926,7 +926,7 @@ test('createEvent membuat event DRAFT dengan preset default lengkap', () => {
 test('default preset: bentuk lengkap dan teks peserta', () => {
   const preset = makeDefaultPreset(9)
   assert.equal(preset.packages.length, 5)
-  assert.equal(preset.prizes.length, 6)
+  assert.equal(preset.prizes.length, 8)
   assert.equal(preset.faqItems.length, 5)
   assert.equal(preset.templates.length, 15)
   assert.equal(preset.costItems[0].quantity, 3)
@@ -1935,7 +1935,7 @@ test('proto-engine: kerapian §B9 — kartu hadiah memuat isi, ritme kolom kanan
 
 test('proto-engine: panel info — formatPrizeLines dari hadiah asli event', () => {
   const prizes = makePrizes(1)
-  assert.equal(prizes.length, 6, 'seed harus punya 6 hadiah SOP per event')
+  assert.equal(prizes.length, 8, 'seed 8 hadiah: 6 SOP + Golden Ticket + Voucher')
   const lines = formatPrizeLines(prizes)
   assert.equal(lines.length, 11, '6 hadiah → 5×2 baris + 1 baris sisa')
   assert.equal(lines[0], 'BEST OF THE BEST', 'baris judul kapital per hadiah (ala kartu Pink)')
@@ -4717,7 +4717,7 @@ test('re-OPEN event berpemenang ditolak (guard + helper)', () => {
 test('seed data fondasi live: 6 hadiah SOP (Harapan/Favorite tanpa piala), 9 baris biaya Rp 0/RENCANA, Anti Zonk free ongkir', () => {
   const s = createSeedState()
   assert.equal(s.schemaVersion, 4)
-  assert.equal(s.prizes.filter((p) => p.eventId === 1).length, 6)
+  assert.equal(s.prizes.filter((p) => p.eventId === 1).length, 8)
   assert.equal(s.prizes.find((p) => p.title === 'Best of the Best')?.cashAmount, 200000)
   assert.equal(s.prizes.find((p) => p.title === 'Juara Harapan')?.trophyText, undefined)
   assert.equal(s.prizes.find((p) => p.title === 'Juara Favorite')?.trophyText, undefined)
@@ -5040,7 +5040,7 @@ test('duplicateEvent menyalin hadiah/biaya (harga direset) tanpa pendaftar/pemen
   assert.ok(typeof newId === 'number' && newId > 4)
   const ev = store.state.events.find((e) => e.id === newId)!
   assert.equal(ev.status, 'DRAFT')
-  assert.equal(store.state.prizes.filter((p) => p.eventId === newId).length, 6)
+  assert.equal(store.state.prizes.filter((p) => p.eventId === newId).length, 8)
   const costs = store.state.costItems.filter((c) => c.eventId === newId)
   assert.equal(costs.length, 9)
   assert.ok(costs.every((c) => c.unitCost === 0 && c.status === 'RENCANA'))
@@ -7024,6 +7024,56 @@ test('katalog hadiah: buku modal datar per jenis, bukan basis jumlah', () => {
   assert.ok(!html.includes('Jumlah rencana'), 'kelompok jumlah rencana tidak tampil lagi')
 })
 
+test('penetapan hadiah: slot bebas, kategori bebas, tukar piala, GT hadiah', () => {
+  const all = ['BABY', 'KIDS', 'OPEN'] as const
+  // Slot bebas Owner: 1 slot dan 5 slot, tidak terkunci 3 kategori.
+  assert.equal(prizeSlotCount({ categoryScope: 'ALL', slotCount: 1 }, [...all]), 1)
+  assert.equal(prizeSlotCount({ categoryScope: 'ALL', slotCount: 5 }, [...all]), 5)
+  assert.equal(prizeSlotCount({ categoryScope: 'ALL', slotCount: 40 }, [...all]), 40, 'Golden Ticket 40 slot')
+  // Kategori bebas: hanya Kids, atau Baby+Open.
+  assert.deepEqual(prizeCategories({ categoryScope: 'ALL', categories: 'KIDS' }, [...all]), ['KIDS'])
+  assert.equal(prizeSlotCount({ categoryScope: 'ALL', categories: 'KIDS' }, [...all]), 1)
+  assert.deepEqual(prizeCategories({ categoryScope: 'ALL', categories: 'BABY,OPEN' }, [...all]), ['BABY', 'OPEN'])
+  assert.equal(prizeSlotCount({ categoryScope: 'ALL', categories: 'BABY,OPEN' }, [...all]), 2)
+  // Harapan/Favorite tanpa piala, bisa ditukar Piala 1 Kaki.
+  const s = demoState()
+  const harapan = s.prizes.find((p) => p.title === 'Juara Harapan')!
+  const favorite = s.prizes.find((p) => p.title === 'Juara Favorite')!
+  assert.equal(harapan.cashAmount, 75000)
+  assert.ok(!harapan.trophyText, 'Harapan tanpa piala')
+  assert.equal(harapan.swapTrophyText, 'Piala 1 Kaki')
+  assert.equal(favorite.cashAmount, 50000)
+  assert.ok(!favorite.trophyText, 'Favorite tanpa piala')
+  assert.equal(prizePublicLabel(harapan, [...all]), 'Rp 75.000 atau Piala 1 Kaki')
+  assert.equal(prizePublicLabel(favorite, [...all]), 'Rp 50.000 atau Piala 1 Kaki')
+  // Golden Ticket + Voucher adalah hadiah event dengan slot bebas.
+  const gt = s.prizes.find((p) => p.prizeType === 'GOLDEN_TICKET')!
+  assert.ok(gt, 'Golden Ticket masuk penetapan hadiah')
+  assert.equal(prizeSlotCount(gt, [...all]), 20)
+  assert.equal(prizeSlotCount({ ...gt, slotCount: 40 }, [...all]), 40)
+  assert.ok(s.prizes.some((p) => p.prizeType === 'VOUCHER'))
+  // Tidak dobel: tidak ada baris biaya Harapan/Favorite sebesar tunainya.
+  assert.ok(!s.costItems.some((c) => /^harapan$/i.test(c.name) && c.unitCost === 75000))
+  assert.ok(!s.costItems.some((c) => /^favorite$/i.test(c.name) && c.unitCost === 50000))
+  // Tukar piala mengubah modal: tunai tidak keluar, modal katalog masuk.
+  const evId = harapan.eventId
+  const base = buildFinance(s, evId)
+  const swapped = {
+    ...s,
+    winners: [...s.winners, {
+      id: 'win-swap-test', eventId: evId, registrationId: s.registrations[0]?.id ?? 'reg-x',
+      selectedPhotoId: null, awardGroup: 'MAIN_CATEGORY' as const, categoryScope: 'BABY' as const,
+      awardTitle: 'Juara Harapan', cashPrize: 75000, prizeId: harapan.id, prizeChoice: 'TROPHY' as const,
+      fulfillmentStatus: 'PENDING' as const, trackingNumber: '', shippingAddress: '', paymentAccount: '', createdAt: '2026-12-14',
+    }],
+  }
+  const after = buildFinance(swapped, evId)
+  const piala1 = s.costItems.find((c) => c.eventId === evId && /piala 1 kaki/i.test(c.name) && c.category === 'PIALA')
+  assert.equal(after.cashPrizes, base.cashPrizes, 'tunai pemenang tukar tidak terhitung keluar')
+  assert.equal(after.business.cashPrizeCommitment, base.business.cashPrizeCommitment - 75000, 'komitmen tunai turun sebesar tunai yang ditukar')
+  assert.equal(after.business.cogsForecast, base.business.cogsForecast - 75000 + (piala1?.unitCost ?? 0), 'modal piala katalog menggantikan tunai')
+})
+
 test('laporan: total laporan sama dengan buildFinance (satu definisi)', () => {
   const s = demoState()
   const data = buildLaporanData(s, 3)
@@ -8049,7 +8099,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v78'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v79'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10669,7 +10719,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v78'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v79'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

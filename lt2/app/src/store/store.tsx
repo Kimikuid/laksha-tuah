@@ -1324,6 +1324,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (patch.awardGroup !== undefined) winnerFields.awardGroup = patch.awardGroup
       if (patch.categoryScope !== undefined) winnerFields.categoryScope = patch.categoryScope
       if (patch.cashPrize !== undefined) winnerFields.cashPrize = patch.cashPrize
+      if (patch.prizeChoice !== undefined) winnerFields.prizeChoice = patch.prizeChoice
       if (patch.trophyType !== undefined) winnerFields.trophyType = patch.trophyType
       if (patch.prizeId !== undefined) winnerFields.prizeId = patch.prizeId === null ? null : resolveGasId('Prizes', patch.prizeId)
       if (Object.keys(winnerFields).length > 0) {

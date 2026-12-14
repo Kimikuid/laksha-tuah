@@ -5,7 +5,7 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs
 import { useToast } from '../../components/ui'
 import { PhotoImg } from '../../components/PhotoImg'
 import { autoGenerateJobBadge, posterJobKey } from '../../lib/autoGenerate'
-import { categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeGiftLabel, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
+import { categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, getEvent, isApprovedStatus, mainPrizes, padNumber, prizeCategories, prizeGiftLabel, prizeSlotCount, rupiah, sortByPopularity, totalEngagement, trophyTextToCode, winnerTrophyLabel } from '../../lib/utils'
 import { eventApprovedCount } from './Dashboard'
 import { PenjurianFunnel } from './PenjurianFunnel'
 import { judgingCategories, judgingCurrentRound, judgingIsEliminated, judgingRoundProgress } from '../../lib/judging'
@@ -160,21 +160,34 @@ export function Penjurian() {
     enabledCategoriesOf(currentEvent), approved,
     state.winners.filter((w) => w.eventId === eventId),
   )
-  const mainSlots: Slot[] = mainPrizes(eventId, state.prizes).flatMap((p) =>
-    (p.categoryScope === 'ALL' ? judgeCats : judgeCats.filter((c) => c === p.categoryScope)).map((c) => ({
-      id: `main-${p.id > 0 ? p.id : p.title}-${c}`, label: `${p.title} · ${categoryLabel(c)}`, title: p.title, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
-    })))
+  const mainSlots: Slot[] = mainPrizes(eventId, state.prizes)
+    .filter((p) => p.prizeType !== 'GOLDEN_TICKET' && p.prizeType !== 'VOUCHER')
+    .flatMap((p) => {
+      const cats = prizeCategories(p, judgeCats)
+      const slots = prizeSlotCount(p, judgeCats)
+      return Array.from({ length: slots }, (_, i) => {
+        const c = cats.length ? cats[i % cats.length] : 'ALL' as const
+        const suffix = slots > cats.length || p.slotCount ? ` #${i + 1}` : ''
+        return {
+          id: `main-${p.id > 0 ? p.id : p.title}-${c}${suffix}`, label: `${p.title} · ${c === 'ALL' ? 'Semua kategori' : categoryLabel(c)}${suffix}`, title: p.title, group: 'MAIN_CATEGORY' as const, scope: c, cash: p.cashAmount, trophy: p.prizeType === 'PIALA' ? trophyTextToCode(p.trophyText) : undefined, prizeId: p.id > 0 ? p.id : undefined,
+        }
+      })
+    })
   const luckySlots: Slot[] = currentEvent?.isGiveawayActive === false ? [] : luckyLabels.map((label, i) => ({
     id: `lucky-${i}`, label, title: label, group: 'GIVEAWAY_LUCKY' as const, scope: 'ALL' as const, cash: 0, trophy: '1_LEG' as const,
   }))
-  const gtSlots: Slot[] = Array.from({ length: 20 }, (_, i) => ({ id: `gt-${i}`, label: `Golden Ticket #${i + 1}`, title: `Golden Ticket #${i + 1}`, group: 'GOLDEN_TICKET' as const, scope: 'ALL' as const, cash: 0 }))
-  const voSlots: Slot[] = Array.from({ length: 20 }, (_, i) => ({ id: `vo-${i}`, label: `Voucher 10rb #${i + 1}`, title: `Voucher 10rb #${i + 1}`, group: 'VOUCHER_EXTRA' as const, scope: 'ALL' as const, cash: 0 }))
+  const gtPrize = mainPrizes(eventId, state.prizes).find((p) => p.prizeType === 'GOLDEN_TICKET')
+  const voPrize = mainPrizes(eventId, state.prizes).find((p) => p.prizeType === 'VOUCHER')
+  const gtCount = gtPrize ? prizeSlotCount(gtPrize, judgeCats) : 20
+  const voCount = voPrize ? prizeSlotCount(voPrize, judgeCats) : 20
+  const gtSlots: Slot[] = Array.from({ length: gtCount }, (_, i) => ({ id: `gt-${i}`, label: `Golden Ticket #${i + 1}`, title: `Golden Ticket #${i + 1}`, group: 'GOLDEN_TICKET' as const, scope: 'ALL' as const, cash: 0 }))
+  const voSlots: Slot[] = Array.from({ length: voCount }, (_, i) => ({ id: `vo-${i}`, label: `Voucher 10rb #${i + 1}`, title: `Voucher 10rb #${i + 1}`, group: 'VOUCHER_EXTRA' as const, scope: 'ALL' as const, cash: 0 }))
   const slots = tab === 'main' ? mainSlots : tab === 'lucky' ? luckySlots : tab === 'gt' ? gtSlots : voSlots
   const groupTabs = [
     { id: 'main', label: 'Utama' },
     ...(currentEvent?.isGiveawayActive === false ? [] : [{ id: 'lucky', label: 'Lucky' }]),
-    { id: 'gt', label: 'GT 20' },
-    { id: 'vo', label: 'Voucher 20' },
+    { id: 'gt', label: `GT ${gtCount}` },
+    { id: 'vo', label: `Voucher ${voCount}` },
   ]
 
   const pick = (regId: string, photoId: string, photoUrl: string, name: string) => {

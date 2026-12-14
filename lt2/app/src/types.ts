@@ -33,7 +33,7 @@ export type TrophyType = '1_LEG' | '2_LEGS' | '4_LEGS' | 'MARBLE'
 export type CertificateKind = 'NONE' | 'PIAGAM' | 'E_PIAGAM'
 
 /** Jenis hadiah: tidak selalu piala — bisa medali, emas, uang, piagam, atau lainnya. */
-export type PrizeType = 'PIALA' | 'MEDALI' | 'EMAS' | 'UANG_TUNAI' | 'PIAGAM' | 'LAINNYA'
+export type PrizeType = 'PIALA' | 'MEDALI' | 'EMAS' | 'UANG_TUNAI' | 'PIAGAM' | 'GOLDEN_TICKET' | 'VOUCHER' | 'LAINNYA'
 
 /** Satu baris daftar hadiah per event yang dikelola Owner. */
 export interface Prize {
@@ -53,6 +53,15 @@ export interface Prize {
   awardGroup: 'MAIN_CATEGORY' | 'GIVEAWAY_LUCKY'
   sortOrder: number
   /** Jumlah pemenang yang memakai hadiah ini (tidak boleh dihapus bila > 0). */
+  /** Slot bebas Owner: >0 = jumlah slot persis ini; 0/kosong = otomatis
+   *  satu slot per kategori yang dipakai hadiah ini. */
+  slotCount?: number
+  /** Kategori yang dipakai hadiah ini, CSV "BABY,KIDS" — bebas dipilih
+   *  Owner; kosong = semua kategori aktif event. */
+  categories?: string
+  /** Boleh ditukar: pemenang memilih uang tunai ATAU piala ini
+   *  (mis. "Piala 1 Kaki" untuk Juara Harapan/Favorite tanpa piala). */
+  swapTrophyText?: string
   usageCount: number
   /** Item buku biaya yang tertaut ke hadiah ini + total modal barangnya. */
   linkedCostCount: number
@@ -478,6 +487,9 @@ export interface Winner {
   categoryScope: Category | 'ALL'
   awardTitle: string
   cashPrize: number
+  /** Pilihan pemenang hadiah yang bisa ditukar: 'CASH' uang tunai atau
+   *  'TROPHY' piala pengganti (bukan keduanya). */
+  prizeChoice?: 'CASH' | 'TROPHY'
   trophyType?: TrophyType
   /** Hadiah dari daftar hadiah yang dipakai pemenang ini (null = custom / tanpa hadiah). */
   /* LT2: id hadiah di lt2 adalah string (PrizeLocal.id). Live memakai

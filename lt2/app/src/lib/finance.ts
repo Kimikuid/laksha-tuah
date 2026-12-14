@@ -348,7 +348,7 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
     (s, r) => s + (r.specialOfferId ? (r.promoDiscountAmount ?? 0) : 0), 0,
   )
   const netIncome = grossIncome - couponCost - promoDiscount
-  const cashPrizes = winners.reduce((s, w) => s + w.cashPrize, 0)
+  const cashPrizes = winners.filter((w) => w.prizeChoice !== 'TROPHY').reduce((s, w) => s + w.cashPrize, 0)
   const totalPrizeValue = cashPrizes + couponCost
   const redeemed = coupons.filter((c) => c.status === 'REDEEMED').length
   const eventRedeemed = eventCoupons.filter((c) => c.status === 'REDEEMED').length
@@ -369,8 +369,21 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const couponCostExcluded = costItems
     .filter((c) => isPromoCategory(c.category))
     .reduce((s, c) => s + effectiveCostItemTotal(state, c), 0)
-  const profitForecast = grossIncome - couponCost - promoDiscount - cashPrizes - costForecast
-  const profitActual = grossIncome - couponCost - promoDiscount - cashPrizes - costActual
+  // Tukar piala: pemenang Harapan/Favorite memilih Piala 1 Kaki —
+  // uang tunainya tidak keluar, modalnya harga katalog piala itu.
+  const swappedWinners = winners.filter((w) => w.prizeChoice === 'TROPHY')
+  const swapTrophyUnit = (eventIdForSwap: number) => {
+    const row = (state.costItems ?? []).find((c) => c.eventId === eventIdForSwap && /piala 1 kaki/i.test(c.name) && c.category === 'PIALA')
+      ?? (state.costItems ?? []).find((c) => c.eventId === eventIdForSwap && /piala 1 kaki/i.test(c.name))
+    return row?.unitCost ?? 0
+  }
+  const swapTrophyCost = swappedWinners.reduce((s, w) => s + swapTrophyUnit(w.eventId), 0)
+  const swapCashSaved = swappedWinners.reduce((s, w) => {
+    const prize = (state.prizes ?? []).find((p) => Number(p.id) === Number(w.prizeId))
+    return s + (prize?.cashAmount ?? w.cashPrize ?? 0)
+  }, 0)
+  const profitForecast = grossIncome - couponCost - promoDiscount - cashPrizes - costForecast - swapTrophyCost
+  const profitActual = grossIncome - couponCost - promoDiscount - cashPrizes - costActual - swapTrophyCost
 
   const avgOrder = approved.length ? Math.round(net / approved.length) : 0
   const scopedEvent = eventId ? state.events.find((e) => e.id === eventId) : undefined
@@ -436,7 +449,7 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
     const giveaway = evPrizes.filter((p) => p.awardGroup === 'GIVEAWAY_LUCKY').reduce((a, p) => a + p.cashAmount, 0)
     return s + main + giveaway
   }, 0)
-  const cashPrizeCommitment = Math.max(cashCommitmentRaw, cashPrizes)
+  const cashPrizeCommitment = Math.max(cashCommitmentRaw - swapCashSaved, cashPrizes)
 
   // Klasifikasi biaya: OPERASIONAL + LAINNYA = beban operasional;
   // PIALA_ANTI_ZONK = biaya variabel per peserta Anti Zonk (qty baris
@@ -483,8 +496,8 @@ export const buildFinance = (state: AppState, eventId = 0): FinanceSummary => {
   const azVariableForecast = sumItems(azCostItems)
   const azVariableActual = sumItems(azCostItems.filter((c) => !isPlannedStatus(c.status)))
 
-  const cogsForecast = cashPrizeCommitment + fixedCogsForecast + azVariableForecast
-  const cogsActual = cashPrizes + fixedCogsActual + azVariableActual
+  const cogsForecast = cashPrizeCommitment + fixedCogsForecast + azVariableForecast + swapTrophyCost
+  const cogsActual = cashPrizes + fixedCogsActual + azVariableActual + swapTrophyCost
   const grossProfitForecast = netIncome - cogsForecast
   const grossProfitActual = netIncome - cogsActual
   const netProfitForecast = grossProfitForecast - opexForecast

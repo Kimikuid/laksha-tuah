@@ -632,6 +632,8 @@ export const PRIZE_TYPES: { id: Prize['prizeType']; label: string }[] = [
   { id: 'EMAS', label: 'Emas' },
   { id: 'UANG_TUNAI', label: 'Uang Tunai' },
   { id: 'PIAGAM', label: 'Piagam / Sertifikat' },
+  { id: 'GOLDEN_TICKET', label: 'Golden Ticket' },
+  { id: 'VOUCHER', label: 'Voucher' },
   { id: 'LAINNYA', label: 'Lainnya (teks bebas)' },
 ]
 
@@ -658,6 +660,10 @@ export const prizeGiftLabel = (
       return p.goldGrams != null && p.goldGrams > 0 ? `Emas ${formatGrams(p.goldGrams)} gram` : 'Emas'
     case 'UANG_TUNAI':
       return ''
+    case 'GOLDEN_TICKET':
+      return 'Golden Ticket'
+    case 'VOUCHER':
+      return 'Voucher'
     case 'PIAGAM':
       return certificateLabel(p.certificate) === 'Tanpa sertifikat' ? '' : certificateLabel(p.certificate)
     case 'LAINNYA':
@@ -696,21 +702,46 @@ export const mainPrizes = (eventId: number, prizes: Prize[]): Prize[] =>
  * (Baby+Kids = 2, +Open = 3, hanya Open = 1). Tanpa enabledCategories
  * = Baby+Kids, perilaku lama.
  */
+export const prizeCategories = (
+  prize: Pick<Prize, 'categoryScope' | 'categories'>,
+  enabledCategories?: readonly Category[],
+): Category[] => {
+  const enabled = enabledCategories ? parseEnabledCategories([...enabledCategories]) : ['BABY', 'KIDS'] as Category[]
+  const chosen = String(prize.categories ?? '').split(',').map((s) => s.trim().toUpperCase())
+    .filter((s): s is Category => s === 'BABY' || s === 'KIDS' || s === 'OPEN')
+  if (chosen.length) return chosen.filter((c) => enabled.includes(c))
+  if (prize.categoryScope === 'BABY' || prize.categoryScope === 'KIDS' || prize.categoryScope === 'OPEN') {
+    return enabled.includes(prize.categoryScope) ? [prize.categoryScope] : []
+  }
+  return enabled
+}
+
 export const prizeSlotCount = (
-  prize: Pick<Prize, 'categoryScope'>,
+  prize: Pick<Prize, 'categoryScope' | 'categories' | 'slotCount'>,
   enabledCategories?: readonly Category[],
 ): number => {
-  const enabled = enabledCategories ? parseEnabledCategories([...enabledCategories]) : ['BABY', 'KIDS'] as Category[]
-  if (prize.categoryScope === 'BABY' || prize.categoryScope === 'KIDS' || prize.categoryScope === 'OPEN') {
-    return enabled.includes(prize.categoryScope) ? 1 : 0
+  const custom = Math.floor(Number(prize.slotCount) || 0)
+  if (custom > 0) return custom
+  return prizeCategories(prize, enabledCategories).length
+}
+
+/** Label publik satu hadiah: "Rp 75.000 atau Piala 1 Kaki" bila bisa
+ *  ditukar; Golden Ticket/Voucher menyebut jumlah slotnya. */
+export const prizePublicLabel = (p: Prize, enabledCategories?: readonly Category[]): string => {
+  if (p.prizeType === 'GOLDEN_TICKET' || p.prizeType === 'VOUCHER') {
+    const slots = prizeSlotCount(p, enabledCategories)
+    return `${p.title} × ${slots} slot`
   }
-  return enabled.length
+  if (p.cashAmount > 0 && p.swapTrophyText?.trim()) {
+    return `${rupiah(p.cashAmount)} atau ${p.swapTrophyText.trim()}`
+  }
+  return p.cashAmount > 0 ? rupiah(p.cashAmount) : (prizeGiftLabel(p) || certificateLabel(p.certificate))
 }
 
 /** Rincian total tunai per predikat (OC-5 — cermin server prizeCashBreakdown_). */
 export const prizeCashBreakdown = (prizes: Prize[], enabledCategories?: readonly Category[]): { prizeId: Prize['id']; name: string; cashPerSlot: number; slots: number; totalCash: number }[] =>
   prizes
-    .filter((p) => p.awardGroup === 'MAIN_CATEGORY')
+    .filter((p) => p.awardGroup === 'MAIN_CATEGORY' && p.prizeType !== 'GOLDEN_TICKET' && p.prizeType !== 'VOUCHER')
     .map((p) => {
       const slots = prizeSlotCount(p, enabledCategories)
       return { prizeId: p.id, name: p.title, cashPerSlot: p.cashAmount, slots, totalCash: p.cashAmount * slots }

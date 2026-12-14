@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, Badge, Card, SectionTitle } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, certificateLabel, enabledCategoriesOf, adjustAgeText, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeDetailLine, prizeGiftLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, enabledCategoriesOf, adjustAgeText, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeDetailLine, prizeGiftLabel, prizePublicLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
 import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
@@ -755,7 +755,7 @@ export function Beranda() {
                       <p className="break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">{prizeDetail(a)}</p>
                     </div>
                   </div>
-                  <span className="font-display text-[13px] font-extrabold text-brand-700 md:text-base">{a.cashAmount > 0 ? rupiah(a.cashAmount) : (prizeGiftLabel(a) || certificateLabel(a.certificate))}</span>
+                  <span className="font-display text-[13px] font-extrabold text-brand-700 md:text-base">{prizePublicLabel(a, activeCategories)}</span>
                 </div>
               ))}
             </div>

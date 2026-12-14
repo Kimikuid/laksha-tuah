@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Award, Banknote, Coins, Gem, Gift, Link2, Medal, Pencil, Plus, Trash2, Trophy, Unlink } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
-import { PRIZE_TYPES, categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, formatGrams, prizeCashBreakdown, prizeGiftLabel, prizeSlotCount, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
-import type { CostItem, Prize, PrizeType } from '../../types'
+import { PRIZE_TYPES, categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, formatGrams, prizeCashBreakdown, prizeCategories, prizeGiftLabel, prizePublicLabel, prizeSlotCount, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import type { Category, CostItem, Prize, PrizeType } from '../../types'
 import { katalogPiala, katalogVariantName } from '../../lib/katalogHadiah'
 
 const TROPHY_CHIPS = ['Piala 1 Kaki', 'Piala 2 Kaki', 'Piala 4 Kaki', 'Piala Marmer']
@@ -28,12 +28,16 @@ interface PrizeForm {
   katalogPialaId: string
   goldenTicketQty: string
   voucherQty: string
+  /** Slot bebas: '' = otomatis per kategori yang dipakai. */
+  slotCount: string
+  categories: Category[]
+  swapTrophy: boolean
 }
 
 const emptyForm = (sortOrder: number): PrizeForm => ({
   title: '', cashAmount: 0, prizeType: 'PIALA', trophyText: '', typeDetail: '', goldGrams: '',
   certificate: 'E_PIAGAM', categoryScope: 'ALL', awardGroup: 'MAIN_CATEGORY', sortOrder,
-  createCostItem: true, katalogPialaId: '', goldenTicketQty: '', voucherQty: '',
+  createCostItem: true, katalogPialaId: '', goldenTicketQty: '', voucherQty: '', slotCount: '', categories: [], swapTrophy: false,
 })
 
 export function Hadiah() {
@@ -85,6 +89,7 @@ export function Hadiah() {
     setEditing(null)
     setForm({
       ...emptyForm(prizes.length + 1),
+      categories: activeCategories,
       goldenTicketQty: String(katalogItem('GOLDEN_TICKET')?.quantity ?? ''),
       voucherQty: String(katalogItem('VOUCHER')?.quantity ?? ''),
     })
@@ -108,6 +113,9 @@ export function Hadiah() {
       katalogPialaId: String(linkedCostsOf(p.id).find((c) => c.category === 'PIALA' || c.category === 'PIALA_ANTI_ZONK')?.id ?? ''),
       goldenTicketQty: String(katalogItem('GOLDEN_TICKET')?.quantity ?? ''),
       voucherQty: String(katalogItem('VOUCHER')?.quantity ?? ''),
+      slotCount: p.slotCount ? String(p.slotCount) : '',
+      categories: prizeCategories(p, activeCategories),
+      swapTrophy: !!p.swapTrophyText?.trim(),
     })
     setFormOpen(true)
   }
@@ -138,6 +146,9 @@ export function Hadiah() {
       categoryScope: form.categoryScope,
       awardGroup: form.awardGroup,
       sortOrder: Math.round(form.sortOrder) || 1,
+      slotCount: Math.floor(Number(form.slotCount) || 0) > 0 ? Math.floor(Number(form.slotCount)) : undefined,
+      categories: form.categories.length && form.categories.length < activeCategories.length ? form.categories.join(',') : undefined,
+      swapTrophyText: form.swapTrophy ? 'Piala 1 Kaki' : undefined,
       usageCount: editing?.usageCount ?? 0,
       // Dari costItems saat ini, bukan nilai lama di state hadiah.
       linkedCostCount: editing ? linkedCostsOf(editing.id).length : 0,
@@ -305,11 +316,13 @@ export function Hadiah() {
                         <p className="break-words text-sm font-bold text-slate-900">{p.title}</p>
                         <Badge tone={p.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'amber'}>{p.awardGroup === 'GIVEAWAY_LUCKY' ? 'Giveaway' : 'Utama'}</Badge>
                         <Badge tone="slate">{prizeTypeLabel(p.prizeType)}</Badge>
-                        <Badge tone="slate">{p.categoryScope === 'ALL' ? 'Semua kategori' : categoryLabel(p.categoryScope)}</Badge>
+                        <Badge tone="slate">{prizeCategories(p, activeCategories).map(categoryLabel).join(' + ') || 'Kategori mati'}</Badge>
+                        <Badge tone="slate">{prizeSlotCount(p, activeCategories)} slot{p.slotCount ? ' (diatur Owner)' : ''}</Badge>
+                        {p.swapTrophyText?.trim() && <Badge tone="amber">Bisa ditukar {p.swapTrophyText.trim()}</Badge>}
                         {p.usageCount > 0 && <Badge tone="amber">Dipakai {p.usageCount} pemenang</Badge>}
                       </div>
                       <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
-                        {p.cashAmount > 0 ? rupiah(p.cashAmount) : 'Tanpa uang tunai'}
+                        {prizePublicLabel(p, activeCategories)}
                         {gift ? ` · ${gift}` : ''}
                         {` · ${certificateLabel(p.certificate)}`}
                       </p>
@@ -512,6 +525,28 @@ export function Hadiah() {
               onChange={(e) => setForm((f) => ({ ...f, voucherQty: e.target.value }))}
               hint={katalogItem('VOUCHER') ? `Modal ${rupiah(katalogItem('VOUCHER')!.unitCost)}/biji dari katalog.` : 'Belum ada voucher di katalog.'}
             />
+          </div>
+          <div className="rounded-xl border border-[var(--line)] bg-slate-50 px-3 py-2.5">
+            <p className="text-xs font-bold text-slate-800">Slot & kategori hadiah ini — bebas kamu atur</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {activeCategories.map((c) => (
+                <button key={c} type="button" onClick={() => setForm((f) => ({ ...f, categories: f.categories.includes(c) ? f.categories.filter((x) => x !== c) : [...f.categories, c] }))}
+                  className={`app-press rounded-full border px-3 py-1.5 text-xs font-semibold ${form.categories.includes(c) ? 'border-brand-700 bg-brand-50 text-brand-700' : 'border-[var(--line)] bg-white text-slate-500'}`}>
+                  {categoryLabel(c)}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500">Kategori yang dipakai hadiah ini. Semua terpilih = semua kategori aktif.</p>
+            <div className="mt-2">
+              <Input label="Jumlah slot (kosong = otomatis per kategori)" type="number" min={0} value={form.slotCount}
+                onChange={(e) => setForm((f) => ({ ...f, slotCount: e.target.value }))}
+                hint="Mis. Golden Ticket 40, atau Best of the Best hanya 1 slot." />
+            </div>
+            <label className="mt-2 flex cursor-pointer items-start gap-2.5">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#7c1d3e]" checked={form.swapTrophy}
+                onChange={(e) => setForm((f) => ({ ...f, swapTrophy: e.target.checked }))} />
+              <span className="text-xs leading-relaxed text-slate-600"><strong className="text-slate-800">Pemenang boleh menukar uang tunai jadi Piala 1 Kaki</strong> — pilih salah satu, bukan keduanya (mis. Juara Harapan/Favorite tanpa piala).</span>
+            </label>
           </div>
           <Select label="Kelompok hadiah" value={form.awardGroup} onChange={(e) => setForm((f) => ({ ...f, awardGroup: e.target.value as Prize['awardGroup'] }))}>
             <option value="MAIN_CATEGORY">Utama — tampil di tabel hadiah Beranda</option>
