@@ -35,7 +35,7 @@ import {
   SOP_STATUS_LABELS, OFFICIAL_WA, OFFICIAL_IG, eventCouponDiscount, findRegistrationByWa,
   isDuplicateRegistration, validateWaNumber, checkPhotoQuota, validateAgeAtEvent,
   validateTestimonial, ctaForStatus, canReopenEvent, resolveWinnerPhoto, participantWaLink,
-  totalPrizeCash, prizeCashBreakdown, parseStatusQuery, parseEnabledCategories, enabledCategoriesOf, adjustAgeText, prizeSlotCount, prizeCategories, prizePublicLabel, registrationAgeError, birthDateBoundsForEvent, wibDateInputValue, wibDateToIso,
+  totalPrizeCash, prizeCashBreakdown, parseStatusQuery, parseEnabledCategories, enabledCategoriesOf, adjustAgeText, prizeSlotCount, prizeCategories, prizeDetailLine, prizeDisplayTitle, prizePublicLabel, formatDateTimeWib, registrationAgeError, birthDateBoundsForEvent, wibDateInputValue, wibDateToIso,
 } from '../src/lib/utils'
 import { sha256Hex, randomRecoveryCode, hashRecoveryCode, randomSalt, hashPassword, verifyPassword } from '../src/lib/hash'
 import { buildGasPayload, clearGasSession, computeResizeDimensions, dataUrlToBase64, gas, gasCreateStaffUser, gasSetStaffPassword, gasUploadMaster, isGasEnabled, isInstagramPostUrl, normalizePostUrl, setGasSession, unwrapGasResponse, GasError, uploadPhotoToGas, validateTestimonialMediaFile, GAS_REQUEST_TIMEOUT_MS, GAS_UPLOAD_TIMEOUT_MS } from '../src/lib/gas'
@@ -8153,7 +8153,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v82'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v83'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10775,7 +10775,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v82'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v83'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
@@ -12020,6 +12020,62 @@ test('review-2: katalog dari pemakaian — dua Juara Umum satu varian, AZ 4 Kaki
   assert.equal(byId.k4.forecastTotal, 0, 'varian tak terpakai tidak masuk biaya')
   assert.equal(byId.ke.forecastQty, 4, 'E-Piagam per penerima/slot')
   assert.equal(prizeCatalogCost(state as never, (state.prizes as never[])[0] as never).modalPerSlot, 65000)
+})
+
+test('sisa-bug: hadiah bisa-ditukar tidak menghitung piala lama + tunai dobel', () => {
+  const s = demoState()
+  const ev = s.events[0]
+  const harapan = {
+    id: 910, eventId: ev.id, title: 'Juara Harapan', cashAmount: 75000, prizeType: 'PIALA', certificate: 'E_PIAGAM',
+    categoryScope: 'ALL', awardGroup: 'MAIN_CATEGORY', sortOrder: 3, slotCount: 2, categories: ['BABY', 'KIDS'],
+    trophyText: 'Piala 4 Kaki', swapTrophyText: 'Piala 1 Kaki', usageCount: 0, linkedCostCount: 0, linkedCostTotal: 0,
+  } as never
+  const state = { ...s, prizes: [harapan],
+    costItems: [
+      { id: 'k4', eventId: ev.id, name: 'Piala 4 Kaki', category: 'PIALA', quantity: 1, unitCost: 200000, status: 'RENCANA' },
+      { id: 'k1', eventId: ev.id, name: 'Piala 1 Kaki', category: 'PIALA', quantity: 1, unitCost: 45000, status: 'RENCANA' },
+      { id: 'ke', eventId: ev.id, name: 'E-Piagam', category: 'SERTIFIKAT', quantity: 1, unitCost: 5000, status: 'RENCANA' },
+    ] as never, winners: [] }
+  const usage = catalogUsage(state as never, ev.id)
+  const byId = Object.fromEntries(usage.map((l) => [String(l.item.id), l]))
+  assert.equal(byId.k4.forecastTotal, 0, 'Piala 4 Kaki Harapan tidak terhitung (tunai sudah komitmen)')
+  assert.equal(byId.k1.forecastTotal, 0, 'piala tukar belum dipilih pemenang')
+  assert.equal(byId.ke.forecastQty, 2, 'E-Piagam tetap per slot')
+  assert.equal(prizeDetailLine(harapan as never), 'E-Piagam', 'publik tidak menampilkan piala lama')
+  // Pemenang memilih tukar: modal piala tukar masuk sekali.
+  const swapped = { ...state, winners: [{ id: 'w1', eventId: ev.id, prizeId: 910, prizeChoice: 'TROPHY' }] as never }
+  const usage2 = catalogUsage(swapped as never, ev.id)
+  const byId2 = Object.fromEntries(usage2.map((l) => [String(l.item.id), l]))
+  assert.equal(byId2.k1.forecastTotal, 45000, 'piala tukar terpilih terhitung sekali')
+  assert.equal(byId2.k4.forecastTotal, 0)
+})
+
+test('sisa-bug: nama hadiah sama diberi pembeda kategori/slot', () => {
+  const s = demoState()
+  const ev = s.events[0]
+  const mk = (id: number, categories: string[]) => ({
+    id, eventId: ev.id, title: 'Juara Umum', cashAmount: 100000, prizeType: 'UANG_TUNAI', certificate: 'E_PIAGAM',
+    categoryScope: 'ALL', awardGroup: 'MAIN_CATEGORY', sortOrder: id, categories,
+    trophyText: 'Piala 2 Kaki', usageCount: 0, linkedCostCount: 0, linkedCostTotal: 0,
+  }) as never
+  const a = mk(920, ['BABY', 'KIDS', 'OPEN'])
+  const b = mk(921, ['BABY', 'KIDS'])
+  assert.equal(prizeDisplayTitle(a as never, [a, b] as never, ['BABY', 'KIDS', 'OPEN']), 'Juara Umum — Baby+Kids+Open · 3 slot')
+  assert.equal(prizeDisplayTitle(b as never, [a, b] as never, ['BABY', 'KIDS', 'OPEN']), 'Juara Umum — Baby+Kids · 2 slot')
+  assert.equal(prizeDisplayTitle(a as never, [a] as never, ['BABY', 'KIDS', 'OPEN']), 'Juara Umum', 'nama unik tidak diubah')
+})
+
+test('sisa-bug: hero usia, akhir promo persis, backup basi selaras', () => {
+  assert.equal(
+    adjustAgeText('Lomba foto anak — tema bebas, usia semua usia (Baby, Kids, dan Open 14+).', { enabledCategories: ['BABY', 'KIDS', 'OPEN'] } as never),
+    'Lomba foto anak — tema bebas, untuk semua usia (Baby, Kids, dan Open 14+).')
+  assert.equal(formatDateTimeWib('2026-12-15T16:59:59.000Z'), '15 Des 2026 23.59 WIB')
+  const stale = computeSetupStatus(demoState(),
+    { hasRecoveryCode: true, lastExportAt: null, lastTelegramBackupAt: new Date(Date.now() - 7 * 86400000).toISOString() },
+    defaultSetupProgress())
+  assert.equal(stale.backupStale, true)
+  assert.ok(!stale.steps.flatMap((x) => x.tasks).some((t) => t.label === 'Cadangan pertama belum ada'),
+    'backup ada tapi basi tidak disebut belum ada')
 })
 
 test('review-2: tanggal form WIB = tanggal tampil, tutup akhir hari', () => {

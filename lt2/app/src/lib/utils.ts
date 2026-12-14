@@ -30,6 +30,20 @@ export const formatDate = (value: string, withTime = false) => {
   })
 }
 
+/** Tanggal + jam WIB persis, mis. "15 Des 2026 23.59 WIB" — label akhir
+ *  promo wajib menyebut jamnya agar hitung mundur (berakhir tengah malam)
+ *  tidak terlihat bertentangan dengan "s/d 15 Des". */
+export const formatDateTimeWib = (value: string): string => {
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return value
+  const parts = new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d)
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? ''
+  return `${get('day')} ${get('month')} ${get('year')} ${get('hour')}.${get('minute')} WIB`
+}
+
 /** Tanggal kalender WIB (YYYY-MM-DD) dari timestamp tersimpan —
  *  form Edit Event wajib memakai ini, bukan slice(0,10) UTC yang
  *  selisih sehari (2026-12-02T17:00Z = 3 Des di WIB). */
@@ -92,6 +106,8 @@ export const adjustAgeText = (text: string, event?: Pick<ContestEvent, 'enabledC
   if (cats.length === 3) {
     // Baby+Kids+Open = semua usia; "0 tahun ke atas" terdengar janggal.
     return text
+      .replace(/, usia semua usia/gi, ', untuk semua usia')
+      .replace(/\busia semua usia\b/gi, 'untuk semua usia')
       .replace(/, usia [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, ', untuk semua usia')
       .replace(/anak berusia [0-9][0-9.,]*\s*[–-]\s*[0-9][0-9.,]* tahun/gi, 'Peserta dari semua usia')
       .replace(/^peserta dari semua usia/, 'Peserta dari semua usia')
@@ -694,7 +710,11 @@ export const prizeGiftLabel = (
 
 /** Baris detail hadiah untuk tabel publik: bentuk hadiah + sertifikat, tanpa duplikat. */
 export const prizeDetailLine = (p: Prize): string => {
-  const gift = prizeGiftLabel(p)
+  // Hadiah bisa-ditukar (Harapan/Favorite): pemenang memilih uang ATAU
+  // piala tukar — teks piala lama di data hadiah TIDAK boleh tampil
+  // seolah piala itu termasuk (live: "Piala 4 Kaki · E-Piagam /
+  // Rp75.000 atau Piala 1 Kaki" terbaca dapat keduanya).
+  const gift = p.swapTrophyText?.trim() ? '' : prizeGiftLabel(p)
   const parts = [gift]
   if (p.prizeType !== 'PIAGAM') parts.push(certificateLabel(p.certificate))
   return parts.filter((x, i, arr) => !!x && arr.indexOf(x) === i).join(' · ')
@@ -741,6 +761,28 @@ export const prizeSlotCount = (
   const custom = Math.floor(Number(prize.slotCount) || 0)
   if (custom > 0) return custom
   return prizeCategories(prize, enabledCategories).length
+}
+
+/** Judul tampil hadiah: bila ada hadiah lain di event yang sama dengan
+ *  nama persis sama (dua "Juara Umum" pengaturan Owner), tambahkan
+ *  pembeda kategori/slotnya — nama tersimpan tidak diubah. */
+export const prizeDisplayTitle = (
+  prize: Prize,
+  siblings: Prize[],
+  enabledCategories?: readonly Category[],
+): string => {
+  const same = siblings.filter((x) => x.eventId === prize.eventId
+    && x.title.trim().toLowerCase() === prize.title.trim().toLowerCase())
+  if (same.length < 2) return prize.title
+  const cats = prizeCategories(prize, enabledCategories).map(categoryLabel).join('+')
+  const slots = prizeSlotCount(prize, enabledCategories)
+  const label = `${prize.title} — ${cats || 'Semua kategori'} · ${slots} slot`
+  const dupes = same.filter((x) => {
+    const c = prizeCategories(x, enabledCategories).map(categoryLabel).join('+')
+    return c === cats && prizeSlotCount(x, enabledCategories) === slots
+  })
+  if (dupes.length < 2) return label
+  return `${label} (${dupes.findIndex((x) => x.id === prize.id) + 1})`
 }
 
 /** Label publik satu hadiah: "Rp 75.000 atau Piala 1 Kaki" bila bisa

@@ -1,6 +1,6 @@
 import type { AppState, CostItem, EventCoupon, EventPackage, Prize, Registration } from '../types'
 import { deriveCostQtyBasis, effectiveCostQty, effectiveCostRowTotal, type CostQtyContext } from './costBasis'
-import { enabledCategoriesOf, isApprovedStatus, prizeCashBreakdown, prizeSlotCount } from './utils'
+import { enabledCategoriesOf, isApprovedStatus, prizeCashBreakdown, prizeDisplayTitle, prizeSlotCount } from './utils'
 import { katalogVariantName } from './katalogHadiah'
 
 export const isAntiZonk = (pkg?: EventPackage) => !!pkg?.includesTrophy
@@ -121,9 +121,22 @@ export const catalogUsage = (state: AppState, eventId = 0): CatalogUsageLine[] =
     const slots = prizeSlotCount(prize, ev ? enabledCategoriesOf(ev) : undefined)
     const won = winnerCountOf(prize)
     const evItems = items.filter((c) => c.eventId === prize.eventId)
+    const label = prizeDisplayTitle(prize, prizes, ev ? enabledCategoriesOf(ev) : undefined)
     if (prize.prizeType === 'GOLDEN_TICKET' || prize.prizeType === 'VOUCHER') {
       const row = evItems.find((c) => c.category === prize.prizeType)
-      if (row) add(row, slots, won, prize.title, 'ticket')
+      if (row) add(row, slots, won, label, 'ticket')
+    } else if (prize.swapTrophyText?.trim()) {
+      // Hadiah bisa-ditukar: pemenang memilih uang ATAU piala tukar.
+      // Prakiraan sudah menghitung uang tunainya penuh (komitmen tunai),
+      // jadi teks piala lama di data hadiah (Harapan: "Piala 4 Kaki")
+      // TIDAK boleh ikut terhitung — itu menghitung piala + tunai
+      // sekaligus (live Rp400.000 dobel). Hanya piala tukar yang benar-
+      // benar dipilih pemenang yang masuk modal di bawah.
+      const swapped = winners.filter((w) => Number(w.prizeId) === Number(prize.id) && w.prizeChoice === 'TROPHY').length
+      if (swapped > 0) {
+        const swapRow = evItems.find((c) => normVariant(c.name) === normVariant(prize.swapTrophyText!))
+        if (swapRow) add(swapRow, swapped, swapped, `${label} (ditukar piala)`, 'prize')
+      }
     } else {
       // Piala: cocokkan teks piala hadiah ke nama varian katalog —
       // satu varian boleh dipakai banyak predikat (dua Juara Umum).
@@ -134,15 +147,9 @@ export const catalogUsage = (state: AppState, eventId = 0): CatalogUsageLine[] =
       // Baris kustom tertaut (medali/emas/lainnya) tetap dihormati.
       const linked = evItems.filter((c) => c.prizeId != null && Number(c.prizeId) === Number(prize.id) && !isTicketCat(c) && c.category !== 'SERTIFIKAT')
       if (!row && linked.length) row = linked[0]
-      if (row) add(row, slots, won, prize.title, 'prize')
+      if (row) add(row, slots, won, label, 'prize')
       for (const extra of linked.filter((c) => c !== row && c.category !== 'PIALA' && c.category !== 'PIALA_ANTI_ZONK')) {
-        add(extra, slots, won, prize.title, 'prize')
-      }
-      // Tukar piala yang sudah dipilih pemenang: modal piala tukar.
-      const swapped = winners.filter((w) => Number(w.prizeId) === Number(prize.id) && w.prizeChoice === 'TROPHY').length
-      if (swapped > 0 && prize.swapTrophyText) {
-        const swapRow = evItems.find((c) => normVariant(c.name) === normVariant(prize.swapTrophyText!))
-        if (swapRow) add(swapRow, swapped, swapped, `${prize.title} (ditukar piala)`, 'prize')
+        add(extra, slots, won, label, 'prize')
       }
     }
     // Sertifikat penerima hadiah: E-Piagam per slot, Piagam fisik per slot.
@@ -151,7 +158,7 @@ export const catalogUsage = (state: AppState, eventId = 0): CatalogUsageLine[] =
       const row = evItems.find((c) => c.category === 'SERTIFIKAT'
         && (wantE ? /e-?piagam|sertifikat/i.test(c.name) : /piagam/i.test(c.name) && !/e-?piagam/i.test(c.name)))
         ?? (wantE ? evItems.find((c) => c.category === 'SERTIFIKAT') : undefined)
-      if (row) add(row, slots, won, prize.title, 'certificate')
+      if (row) add(row, slots, won, label, 'certificate')
     }
   }
 
@@ -206,10 +213,11 @@ export const prizeCatalogCost = (state: AppState, prize: Prize): { rows: Catalog
   const ev = state.events.find((e) => e.id === prize.eventId)
   const slots = Math.max(1, prizeSlotCount(prize, ev ? enabledCategoriesOf(ev) : undefined))
   const usage = catalogUsage(state, prize.eventId)
-  const rows = usage.filter((l) => l.usedBy.includes(prize.title))
+  const label = prizeDisplayTitle(prize, state.prizes ?? [], ev ? enabledCategoriesOf(ev) : undefined)
+  const rows = usage.filter((l) => l.usedBy.includes(label))
   const perSlot = rows.reduce((s, l) => s + (l.item.unitBasis === 'PER_GRAM'
     ? Math.round((l.item.gramsPerUnit ?? 1) * l.item.unitCost) : l.item.unitCost), 0)
-  const needsPhysical = !!(prize.trophyText?.trim())
+  const needsPhysical = !prize.swapTrophyText?.trim() && !!(prize.trophyText?.trim())
     || ['PIALA', 'MEDALI', 'EMAS', 'GOLDEN_TICKET', 'VOUCHER'].includes(prize.prizeType)
   return { rows, modalPerSlot: perSlot, modalTotal: perSlot * slots, missing: needsPhysical && rows.length === 0 }
 }

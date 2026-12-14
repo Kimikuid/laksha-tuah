@@ -308,7 +308,7 @@ export function Setup() {
               ))}
               <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[13px]">
                 {status.backupDone ? <CircleCheck size={16} className="shrink-0 text-emerald-600" /> : <CircleAlert size={16} className="shrink-0 text-amber-600" />}
-                <span className="min-w-0 flex-1 font-semibold text-slate-800">Cadangan pertama</span>
+                <span className="min-w-0 flex-1 font-semibold text-slate-800">{status.backupStale ? 'Cadangan terakhir (sudah basi)' : 'Cadangan pertama'}</span>
                 <span className="shrink-0 text-[11px] text-slate-500">{status.backupDetail}</span>
               </div>
             </div>
@@ -337,7 +337,7 @@ export function Setup() {
                     ? 'Sudah ditandai siap. Tombol ini hanya penanda — status event tidak berubah; peluncuran tetap Anda kendalikan di Manajemen Event.'
                     : status.ready
                       ? 'Semua pemeriksaan lolos. Menandai siap tidak mengubah status event atau mempublikasikan apa pun.'
-                      : 'Tombol aktif setelah semua pemeriksaan di atas lolos dan cadangan pertama ada.'}
+                      : status.backupStale ? 'Tombol aktif setelah semua pemeriksaan di atas lolos dan cadangan baru dibuat (cadangan terakhir sudah basi).' : 'Tombol aktif setelah semua pemeriksaan di atas lolos dan cadangan pertama ada.'}
                 </p>
               </div>
               <Button onClick={() => void markReady()} disabled={!status.ready || status.launchReady}>

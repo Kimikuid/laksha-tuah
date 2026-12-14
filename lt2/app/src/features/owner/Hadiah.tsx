@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Award, Banknote, Coins, Gem, Gift, Link2, Medal, Pencil, Plus, Trash2, Trophy, Unlink } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, useToast } from '../../components/ui'
-import { PRIZE_TYPES, categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, formatGrams, prizeCashBreakdown, prizeCategories, prizeGiftLabel, prizePublicLabel, prizeSlotCount, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
+import { PRIZE_TYPES, categoryLabel, certificateLabel, enabledCategoriesOf, eventPrizes, formatGrams, prizeCashBreakdown, prizeCategories, prizeDisplayTitle, prizeGiftLabel, prizePublicLabel, prizeSlotCount, prizeTypeLabel, rupiah, totalPrizeCash } from '../../lib/utils'
 import type { Category, CostItem, Prize, PrizeType } from '../../types'
 import { katalogPiala, katalogVariantName } from '../../lib/katalogHadiah'
 import { prizeCatalogCost } from '../../lib/finance'
@@ -282,12 +282,12 @@ export function Hadiah() {
         ) : (
           <div className="space-y-2">
             {prizes.map((p, prizeIndex) => {
-              const Icon = p.trophyText?.trim() ? Trophy : prizeTypeIcon(p.prizeType)
+              const Icon = p.swapTrophyText?.trim() ? Banknote : p.trophyText?.trim() ? Trophy : prizeTypeIcon(p.prizeType)
               // trophyText tampil apa adanya seperti Beranda publik —
               // prizeGiftLabel kosong untuk UANG_TUNAI, padahal Best of
               // the Best membawa "Piala 4 Kaki" di trophyText-nya.
-              const giftLabel = prizeGiftLabel(p)
-              const trophy = p.trophyText?.trim() ?? ''
+              const giftLabel = p.swapTrophyText?.trim() ? '' : prizeGiftLabel(p)
+              const trophy = p.swapTrophyText?.trim() ? '' : (p.trophyText?.trim() ?? '')
               const gift = [trophy, giftLabel].filter((x, i, arr) => !!x && arr.indexOf(x) === i).join(' · ')
               const catalogCost = prizeCatalogCost(state, p)
               const modalBarang = catalogCost.modalTotal
@@ -309,7 +309,7 @@ export function Hadiah() {
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="break-words text-sm font-bold text-slate-900">{p.title}</p>
+                        <p className="break-words text-sm font-bold text-slate-900">{prizeDisplayTitle(p, prizes, activeCategories)}</p>
                         <Badge tone={p.awardGroup === 'GIVEAWAY_LUCKY' ? 'purple' : 'amber'}>{p.awardGroup === 'GIVEAWAY_LUCKY' ? 'Giveaway' : 'Utama'}</Badge>
                         <Badge tone="slate">{prizeTypeLabel(p.prizeType)}</Badge>
                         <Badge tone="slate">{prizeCategories(p, activeCategories).map(categoryLabel).join(' + ') || 'Kategori mati'}</Badge>

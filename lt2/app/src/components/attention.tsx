@@ -120,6 +120,10 @@ export function AttentionWatcher() {
     const { state, increases: all } = advanceAttentionWatch(watchRef.current, items)
     watchRef.current = state
     const increases = all
+      // Wizard setup tidak di-toast: banner Dashboard + badge menu sudah
+      // mengingatkan hal yang sama — toast-nya membuat peringatan
+      // cadangan basi muncul dua kali sekaligus.
+      .filter((d) => d.route.split('?')[0] !== '/owner/setup')
       .filter((d) => !location.pathname.startsWith(d.route.split('?')[0] as string))
     if (increases.length === 0) return
     if (increases.length === 1) {

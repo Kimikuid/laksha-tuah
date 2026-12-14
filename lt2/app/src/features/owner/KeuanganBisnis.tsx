@@ -52,7 +52,9 @@ export function KpiPanel({ f }: { f: FinanceSummary }) {
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
               Event ini {b.headlineVerdict.toLowerCase()} <strong>{rupiah(Math.abs(b.headlineProfit))}</strong> dari{' '}
               <strong>{b.countedParticipants} peserta</strong> · margin bersih {pct(b.headlineMarginPct)}
-              {b.netRevenue > 0 && <> — dari tiap Rp100rb yang masuk, {rupiah(Math.round(b.headlineMarginPct * 1000))} jadi laba</>}.
+              {b.netRevenue > 0 && (b.headlineProfit >= 0
+                ? <> — dari tiap Rp100rb pendapatan bersih, {rupiah(Math.round(b.headlineMarginPct * 1000))} jadi laba</>
+                : <> — biaya melebihi pendapatan bersih sebesar {rupiah(Math.abs(b.headlineProfit))}, jadi marginnya negatif</>)}.
             </p>
             {f.mode !== 'Aktual' && (
               <p className="mt-1 text-[11px] leading-relaxed text-slate-400">

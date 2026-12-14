@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Sparkles, Ticket, Timer, X } from 'lucide-react'
 import type { SpecialOffer } from '../types'
-import { rupiah } from '../lib/utils'
+import { formatDateTimeWib, rupiah } from '../lib/utils'
 import { isSpecialOfferLive, offerBarFrequency, offerPopupFrequency, specialOfferCountdown } from '../lib/specialOffer'
 import type { SpecialOfferFrequency } from '../types'
 
@@ -106,6 +106,9 @@ function SpecialOfferBody({ offer, packageName, normalPrice, now, onCta, padRigh
             </span>
           ))}
         </div>
+        <span className="text-[11px] font-semibold text-brand-100 md:text-xs">
+          Berakhir {formatDateTimeWib(offer.endsAt)}
+        </span>
         {limited && (
           <span className="text-[11px] font-bold text-gold-300 md:text-xs">
             Sisa {remaining} dari {offer.claimLimit} klaim

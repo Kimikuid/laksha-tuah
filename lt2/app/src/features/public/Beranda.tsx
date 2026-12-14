@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useStore } from '../../store/store'
 import { Accordion, Badge, Card, SectionTitle } from '../../components/ui'
 import { PackageDetailModal, cheapestPackageId, groupPackages, isAntiZonkPackage, packageTrophyText, pricePerPhoto } from '../../components/PackageDetail'
-import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, enabledCategoriesOf, adjustAgeText, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeCategories, prizeDetailLine, prizeGiftLabel, prizePublicLabel, prizeSlotCount, rupiah, totalPrizeCash } from '../../lib/utils'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, enabledCategoriesOf, adjustAgeText, ctaForStatus, eventStatusLabel, eventCriteria, eventIg, eventIgLink, eventPrizes, eventTerms, eventWa, eventWaLink, formatDate, isTestEventTitle, mainPrizes, prizeCategories, prizeDetailLine, prizeDisplayTitle, prizeGiftLabel, prizePublicLabel, prizeSlotCount, rupiah, totalPrizeCash } from '../../lib/utils'
 import { resolveHomeConfig } from '../../lib/homeConfig'
 import { publicFaqItemsForEvent } from '../../lib/gasMap'
 import { handleImgError } from './imgFallback'
@@ -27,7 +27,7 @@ const carouselPialaImg = 'slides/carousel-piala.webp'
  *  Hadiah UANG_TUNAI yang membawa teks piala dari data ("Piala 4 Kaki")
  *  memakai ikon piala, bukan uang (m1). */
 const prizeRowIcon = (p: Prize) =>
-  p.prizeType === 'MEDALI' ? Medal : p.prizeType === 'EMAS' ? Gem : p.prizeType === 'UANG_TUNAI' ? (p.trophyText?.trim() ? Trophy : Banknote) : p.prizeType === 'PIAGAM' ? Award : p.prizeType === 'LAINNYA' ? Gift : Trophy
+  p.swapTrophyText?.trim() ? Banknote : p.prizeType === 'MEDALI' ? Medal : p.prizeType === 'EMAS' ? Gem : p.prizeType === 'UANG_TUNAI' ? (p.trophyText?.trim() ? Trophy : Banknote) : p.prizeType === 'PIAGAM' ? Award : p.prizeType === 'LAINNYA' ? Gift : Trophy
 
 /** Baris detail hadiah (m1): teks piala dari data hadiah ("Piala 4 Kaki")
  *  harus tampil juga untuk hadiah UANG_TUNAI — prizeGiftLabel mengembalikan
@@ -373,7 +373,11 @@ export function Beranda() {
               {home.heroTitle}
             </h1>
             <p className="mt-1.5 max-w-xl break-words text-xs leading-relaxed text-slate-600 md:mt-3 md:text-base md:leading-relaxed">
-              {home.heroText ?? <>{adjustAgeText(event.description, event)} Terbuka untuk kategori {enabledCategoriesOf(event).map(categoryLabel).join(' & ')}.</>}
+              {home.heroText ?? (() => {
+                const desc = adjustAgeText(event.description, event)
+                const mentionsCats = /\b(Baby|Kids|Open)\b/.test(desc)
+                return <>{desc}{mentionsCats ? '' : <> Terbuka untuk kategori {enabledCategoriesOf(event).map(categoryLabel).join(' & ')}.</>}</>
+              })()}
             </p>
             <div className="mt-2.5 flex flex-wrap items-center gap-2 md:mt-6 md:gap-3">
               <Link to={primaryCta.to} className="btn btn-primary px-3.5 py-2 text-[13px] md:px-5 md:py-3 md:text-base">
@@ -754,7 +758,7 @@ export function Beranda() {
                       {(() => { const RowIcon = prizeRowIcon(a); return <RowIcon size={13} /> })()}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="break-words text-xs font-bold leading-snug text-slate-900 md:text-sm">{a.title}</p>
+                      <p className="break-words text-xs font-bold leading-snug text-slate-900 md:text-sm">{prizeDisplayTitle(a, prizes, activeCategories)}</p>
                       <p className="break-words text-[10px] leading-relaxed text-slate-500 md:text-xs">
                         {prizeDetail(a)} · {prizeCategories(a, activeCategories).map(categoryLabel).join(' + ') || 'Semua kategori'} · {prizeSlotCount(a, activeCategories)} slot
                         {(a.prizeType === 'GOLDEN_TICKET' || a.prizeType === 'VOUCHER') && (() => {

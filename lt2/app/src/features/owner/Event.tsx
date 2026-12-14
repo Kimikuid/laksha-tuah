@@ -6,7 +6,7 @@ import { eventFormDirty, registrationDays, validateEventForm } from '../../lib/e
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Textarea, Toggle, useFokusSorot } from '../../components/ui'
 import { useToast } from '../../components/ui'
-import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, CRITERIA, enabledCategoriesOf, eventIg, eventWa, formatDate, getEvent, eventStatusLabel, parseEnabledCategories, REQUIREMENTS, rupiah, wibDateInputValue, wibDateToIso } from '../../lib/utils'
+import { ALL_CATEGORIES, categoryLabel, categoryRangeLabel, CRITERIA, enabledCategoriesOf, eventIg, eventWa, formatDate, formatDateTimeWib, getEvent, eventStatusLabel, parseEnabledCategories, REQUIREMENTS, rupiah, wibDateInputValue, wibDateToIso } from '../../lib/utils'
 import type { Category, ContestEvent, EventStatus } from '../../types'
 import {
   eventDeleteConfirmMatches, eventDeleteProgressPct, eventDeleteSummaryLines,
@@ -146,7 +146,7 @@ export function Event() {
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Users size={13} /> {peserta} peserta</span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Package size={13} /> {e.packages.filter((x) => x.isActive).length} paket aktif</span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Gift size={13} /> {hadiah} hadiah</span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Sparkles size={13} /> {promo.length ? promo.map((x) => `${x.title}${x.claimLimit > 0 ? ` · sisa ${x.remainingClaims ?? 0}/${x.claimLimit}` : ''} · s/d ${formatDate(x.endsAt)}`).join(', ') : 'Tanpa promo'}</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--canvas)] px-2.5 py-1"><Sparkles size={13} /> {promo.length ? promo.map((x) => `${x.title}${x.claimLimit > 0 ? ` · sisa ${x.remainingClaims ?? 0}/${x.claimLimit}` : ''} · s/d ${formatDateTimeWib(x.endsAt)}`).join(', ') : 'Tanpa promo'}</span>
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Button size="sm" onClick={() => openEdit(e)}><Pencil size={14} /> Edit Event</Button>
@@ -329,9 +329,9 @@ export function Event() {
                 {registrationDays(form) ? ` Pendaftaran berjalan ${registrationDays(form)} hari.` : ''}
               </p>
               <div className="grid gap-3 sm:grid-cols-3" data-fokus="tanggal-event">
-                <Input label="Tanggal buka *" type="date" value={wibDateInputValue(form.openDate)} error={errors.openDate} onChange={(e) => updateForm({ ...form, openDate: e.target.value ? wibDateToIso(e.target.value) : '' })} />
-                <Input label="Tanggal tutup *" type="date" value={wibDateInputValue(form.closeDate)} error={errors.closeDate} onChange={(e) => updateForm({ ...form, closeDate: e.target.value ? wibDateToIso(e.target.value, true) : '' })} />
-                <Input label="Tanggal pengumuman *" type="date" value={wibDateInputValue(form.announcementDate)} error={errors.announcementDate} onChange={(e) => updateForm({ ...form, announcementDate: e.target.value ? wibDateToIso(e.target.value) : '' })} />
+                <Input label="Tanggal buka *" type="date" hint={form.openDate ? `Terbaca: ${formatDate(form.openDate)}` : undefined} value={wibDateInputValue(form.openDate)} error={errors.openDate} onChange={(e) => updateForm({ ...form, openDate: e.target.value ? wibDateToIso(e.target.value) : '' })} />
+                <Input label="Tanggal tutup *" type="date" hint={form.closeDate ? `Terbaca: ${formatDate(form.closeDate)} · tutup 23.59 WIB` : undefined} value={wibDateInputValue(form.closeDate)} error={errors.closeDate} onChange={(e) => updateForm({ ...form, closeDate: e.target.value ? wibDateToIso(e.target.value, true) : '' })} />
+                <Input label="Tanggal pengumuman *" type="date" hint={form.announcementDate ? `Terbaca: ${formatDate(form.announcementDate)}` : undefined} value={wibDateInputValue(form.announcementDate)} error={errors.announcementDate} onChange={(e) => updateForm({ ...form, announcementDate: e.target.value ? wibDateToIso(e.target.value) : '' })} />
               </div>
             </section>
 

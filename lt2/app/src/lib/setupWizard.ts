@@ -92,6 +92,7 @@ export interface SetupStatus {
   eventLabel: string
   steps: SetupStepStatus[]
   backupDone: boolean
+  backupStale: boolean
   backupDetail: string
   doneCount: number
   total: number
@@ -399,7 +400,7 @@ export const computeSetupStatus = (
     missing: peluncuranMissing,
     tasks: [
       ...steps.filter((s) => !s.done).flatMap((s) => s.tasks.slice(0, 1)),
-      ...(backupDone ? [] : [{ id: 'cadangan', label: 'Cadangan pertama belum ada', ke: '/owner/setup?langkah=peluncuran', tujuanLabel: 'Di langkah ini · unduh cadangan' }]),
+      ...(backupDone ? [] : [{ id: 'cadangan', label: backupStale ? 'Cadangan terakhir sudah basi — buat cadangan baru' : 'Cadangan pertama belum ada', ke: '/owner/setup?langkah=peluncuran', tujuanLabel: 'Di langkah ini · unduh cadangan' }]),
     ],
     detail: [backupDetailFull],
   })
@@ -407,7 +408,7 @@ export const computeSetupStatus = (
   const doneCount = steps.filter((s) => s.done).length
   const ready = doneCount === SETUP_STEP_IDS.length
   return {
-    event, eventLabel, steps, backupDone, backupDetail: backupDetailFull,
+    event, eventLabel, steps, backupDone, backupStale, backupDetail: backupDetailFull,
     doneCount, total: SETUP_STEP_IDS.length, ready,
     launchReady: ready && !!progress.launchReadyAt,
     launchStale: !ready && !!progress.launchReadyAt,

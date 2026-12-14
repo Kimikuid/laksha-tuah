@@ -217,9 +217,9 @@ export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): 
     prizeId: linkedPrize ? prizeId(linkedPrize) : undefined, notes,
   })
   return [
-    row(1, 'Piala 4 Kaki', 'PIALA', slotCount, 'Best of the Best', 'Juara Best of the Best per kategori aktif.', 'PER_PEMENANG'),
-    row(2, 'Piala 2 Kaki', 'PIALA', slotCount, 'Juara Umum', 'Juara Umum per kategori aktif.', 'PER_PEMENANG'),
-    row(3, 'Piala 1 Kaki', 'PIALA', slotCount, 'Best Popular', 'Best Popular per kategori aktif (like + komentar terbanyak).', 'PER_PEMENANG'),
+    row(1, 'Piala 4 Kaki', 'PIALA', slotCount, 'Best of the Best', 'Varian piala 4 kaki — dipakai predikat yang memilih varian ini; pemakaian nyata tampil di tab Biaya.', 'PER_PEMENANG'),
+    row(2, 'Piala 2 Kaki', 'PIALA', slotCount, 'Juara Umum', 'Varian piala 2 kaki — dipakai predikat yang memilih varian ini; pemakaian nyata tampil di tab Biaya.', 'PER_PEMENANG'),
+    row(3, 'Piala 1 Kaki', 'PIALA', slotCount, 'Best Popular', 'Varian piala 1 kaki — dipakai predikat yang memilih varian ini dan sebagai piala tukar hadiah bisa-ditukar.', 'PER_PEMENANG'),
     row(4, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 1 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.', 'PER_PESERTA'),
     row(5, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 2 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.', 'PER_PESERTA'),
     row(10, 'Piala Anti Zonk 4 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Varian piala Anti Zonk 4 kaki — dipakai bila Owner menetapkannya di hadiah/paket event ini.', 'RENCANA'),
