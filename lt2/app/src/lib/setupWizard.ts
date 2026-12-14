@@ -2,6 +2,7 @@ import type { AppState, ContestEvent, FaqItem } from '../types'
 import { designForTemplate } from '../assets/masterPsd'
 import { isTestEventTitle } from './utils'
 import { resolveHomeConfig } from './homeConfig'
+import { wizardTaskUrl } from './deepLink'
 
 /**
  * Logika kelengkapan Wizard Setup Owner (murni, bisa diuji unit).
@@ -52,6 +53,16 @@ export interface SetupServerFacts {
   lastTelegramBackupAt?: string | null
 }
 
+/** Satu tugas belum beres yang bisa diketuk langsung ke tempatnya. */
+export interface SetupTask {
+  id: string
+  label: string
+  /** Tujuan persis: rute + tab + fokus/aksi (deep-link). */
+  ke: string
+  /** Label tombol tujuan, mis. "Ke Keuangan · tab Biaya". */
+  tujuanLabel: string
+}
+
 export interface SetupStepStatus {
   id: SetupStepId
   title: string
@@ -59,6 +70,8 @@ export interface SetupStepStatus {
   skipped: boolean
   summary: string
   missing: string[]
+  /** Tugas belum beres, tiap baris menavigasi langsung ke tempatnya. */
+  tasks: SetupTask[]
   /** Baris info tambahan (bukan penghalang) untuk ditampilkan di langkah. */
   detail: string[]
 }
@@ -167,6 +180,10 @@ export const computeSetupStatus = (
   const akunMissing: string[] = []
   if (facts.hasRecoveryCode !== true) akunMissing.push('Kode pemulihan Owner belum dibuat')
   if (staffNoPassword.length > 0) akunMissing.push(`Akun tanpa password: ${staffNoPassword.map((u) => u.name).join(', ')}`)
+  const akunTasks: SetupTask[] = [
+    ...(facts.hasRecoveryCode !== true ? [{ id: 'kode-pemulihan', label: 'Kode pemulihan Owner belum dibuat', ke: wizardTaskUrl('/owner/akun', 'akun', { tab: 'keamanan', fokus: 'kode-pemulihan' }), tujuanLabel: 'Ke Akun · tab Keamanan' }] : []),
+    ...staffNoPassword.map((u) => ({ id: `password-${u.id}`, label: `Akun tanpa password: ${u.name}`, ke: wizardTaskUrl('/owner/akun', 'akun', { tab: 'staf', fokus: `akun-${u.id}` }), tujuanLabel: 'Ke Akun · tab Staf' })),
+  ]
   const akunDetail: string[] = [
     owners.length > 1 ? `${owners.length} akun Owner (utama + cadangan)` : 'Hanya 1 akun Owner — disarankan tambah Owner cadangan',
     `${state.users.filter((u) => u.isActive).length} akun staf aktif`,
@@ -181,6 +198,10 @@ export const computeSetupStatus = (
   if (methods.length === 0) bayarMissing.push('Belum ada metode pembayaran aktif untuk event ini')
   if (infoEmpty) bayarMissing.push('Instruksi pembayaran masih kosong')
   if (infoPlaceholder) bayarMissing.push('Instruksi pembayaran masih contoh/placeholder — ganti dengan instruksi resmi')
+  const bayarTasks: SetupTask[] = [
+    ...(methods.length === 0 ? [{ id: 'metode-bayar', label: 'Belum ada metode pembayaran aktif untuk event ini', ke: wizardTaskUrl('/owner/pembayaran', 'pembayaran', { fokus: 'tambah-metode', aksi: 'tambah-metode' }), tujuanLabel: 'Ke Pembayaran · tambah metode' }] : []),
+    ...(infoEmpty || infoPlaceholder ? [{ id: 'instruksi-bayar', label: infoEmpty ? 'Instruksi pembayaran masih kosong' : 'Instruksi pembayaran masih contoh/placeholder — ganti dengan instruksi resmi', ke: wizardTaskUrl('/owner/event', 'pembayaran', { fokus: 'instruksi-pembayaran', aksi: 'edit-event' }), tujuanLabel: 'Ke Event · edit instruksi' }] : []),
+  ]
   const bayarDetail: string[] = methods.length > 0
     ? methods.map((m) => `${m.label}${m.accountName ? ` · a.n. ${m.accountName}` : ''}`)
     : []
@@ -191,6 +212,9 @@ export const computeSetupStatus = (
   const biayaMissing: string[] = []
   if (costItems.length === 0) biayaMissing.push('Belum ada item biaya untuk event ini')
   if (zeroCost.length > 0) biayaMissing.push(`${zeroCost.length} item biaya masih Rp 0: ${zeroCost.slice(0, 3).map((c) => c.name).join(', ')}${zeroCost.length > 3 ? '…' : ''}`)
+  const biayaTasks: SetupTask[] = costItems.length === 0
+    ? [{ id: 'biaya-kosong', label: 'Belum ada item biaya untuk event ini', ke: wizardTaskUrl('/owner/keuangan', 'biaya', { tab: 'biaya', fokus: 'tambah-biaya', aksi: 'tambah-biaya' }), tujuanLabel: 'Ke Keuangan · tab Biaya' }]
+    : zeroCost.map((c) => ({ id: `biaya-${c.id}`, label: `Harga modal masih Rp 0: ${c.name}`, ke: wizardTaskUrl('/owner/keuangan', 'biaya', { tab: 'biaya', fokus: `biaya-${c.id}`, aksi: `edit-biaya-${c.id}` }), tujuanLabel: 'Ke Keuangan · tab Biaya' }))
   const biayaDetail: string[] = costItems.length > 0
     ? [`${costItems.length} item biaya · ${zeroCost.length} belum diisi harganya`]
     : []
@@ -211,6 +235,18 @@ export const computeSetupStatus = (
     if (prizes.length === 0) eventMissing.push('Belum ada hadiah')
     if (event.templates.length === 0) eventMissing.push('Template default belum terpasang (0 dari 15)')
   }
+  const eventTasks: SetupTask[] = !event
+    ? [{ id: 'buat-event', label: 'Belum ada event sama sekali', ke: wizardTaskUrl('/owner/event', 'event', { fokus: 'buat-event-pertama' }), tujuanLabel: 'Ke Manajemen Event' }]
+    : [
+        ...(!event.title.trim() || !event.theme.trim() ? [{ id: 'judul-tema', label: !event.title.trim() ? 'Judul event kosong' : 'Tema lomba kosong', ke: wizardTaskUrl('/owner/event', 'event', { fokus: 'edit-event', aksi: 'edit-event' }), tujuanLabel: 'Ke Event · edit event' }] : []),
+        ...((!event.openDate || !event.closeDate || !event.announcementDate
+          || (event.openDate && event.closeDate && event.closeDate.slice(0, 10) <= event.openDate.slice(0, 10))
+          || (event.closeDate && event.announcementDate && event.announcementDate.slice(0, 10) <= event.closeDate.slice(0, 10)))
+          ? [{ id: 'tanggal-event', label: 'Tanggal buka/tutup/pengumuman belum berurutan', ke: wizardTaskUrl('/owner/event', 'event', { fokus: 'tanggal-event', aksi: 'edit-event' }), tujuanLabel: 'Ke Event · edit tanggal' }] : []),
+        ...(event.packages.filter((p) => p.isActive).length === 0 ? [{ id: 'paket-aktif', label: 'Belum ada paket aktif', ke: wizardTaskUrl('/owner/paket', 'event', { tab: 'paket' }), tujuanLabel: 'Ke Paket · tab Paket' }] : []),
+        ...(state.prizes.filter((p) => p.eventId === event.id).length === 0 ? [{ id: 'hadiah', label: 'Belum ada hadiah', ke: wizardTaskUrl('/owner/hadiah', 'event', {}), tujuanLabel: 'Ke Hadiah' }] : []),
+        ...(event.templates.length === 0 ? [{ id: 'template-default', label: 'Template default belum terpasang (0 dari 15)', ke: wizardTaskUrl('/owner/template', 'event', { fokus: 'template-designer' }), tujuanLabel: 'Ke Template Designer' }] : []),
+      ]
   const eventDetail: string[] = event ? [
     `Tema: ${event.theme || '-'}`,
     `Buka ${fmtDate(event.openDate)} · Tutup ${fmtDate(event.closeDate)} · Umumkan ${fmtDate(event.announcementDate)}`,
@@ -242,6 +278,11 @@ export const computeSetupStatus = (
       desainMissing.push(`Desain ${label} dipakai ${ids.length} event (${ids.map((id) => `Ke-${state.events.find((e) => e.id === id)?.eventNumber ?? id}`).join(', ')}) — tiap event harus punya desain berbeda`)
     }
   }
+  const desainTasks: SetupTask[] = desainMissing.map((m, i) => ({
+    id: `desain-${i}`, label: m,
+    ke: wizardTaskUrl('/owner/template', 'desain', { fokus: 'kelola-desain' }),
+    tujuanLabel: 'Ke Template Designer · Kelola Desain',
+  }))
   const desainDetail: string[] = liveEvents.map((e) => {
     const frame = e.templates.find((t) => t.templateType === 'PARTICIPANT_FRAME')
     const design = frame ? designForTemplate(frame) : undefined
@@ -262,6 +303,9 @@ export const computeSetupStatus = (
   const resolved = resolveHomeConfig(homeConfig ?? null)
   const berandaMissing: string[] = []
   if (faqs.length === 0) berandaMissing.push('Belum ada FAQ aktif untuk event ini')
+  const berandaTasks: SetupTask[] = faqs.length === 0
+    ? [{ id: 'faq', label: 'Belum ada FAQ aktif untuk event ini', ke: wizardTaskUrl('/owner/konten', 'beranda', { tab: 'faq', fokus: 'tambah-faq', aksi: 'tambah-faq' }), tujuanLabel: 'Ke Konten · tab FAQ' }]
+    : []
   const berandaDetail: string[] = [
     `Hero: “${resolved.heroTitle}”`,
     `${resolved.steps.length} langkah Cara Ikut · ${faqs.length} FAQ aktif (default 5)`,
@@ -285,6 +329,7 @@ export const computeSetupStatus = (
     missing: string[],
     doneSummary: string,
     detail: string[],
+    tasks: SetupTask[] = [],
   ): SetupStepStatus => {
     const skipped = skippedSet.has(id)
     const effectiveMissing = skipped && missing.length === 0
@@ -296,17 +341,18 @@ export const computeSetupStatus = (
       skipped,
       summary: skipped ? 'Dilewati — selesaikan langkah ini untuk meluncurkan' : (missing.length === 0 ? doneSummary : missing[0]),
       missing: effectiveMissing,
+      tasks: skipped && missing.length === 0 ? [] : tasks,
       detail,
     }
   }
 
   const steps: SetupStepStatus[] = [
-    buildStep('akun', SETUP_STEPS[0].title, akunMissing, 'Kode pemulihan ada · semua akun staf berpassword', akunDetail),
-    buildStep('pembayaran', SETUP_STEPS[1].title, bayarMissing, `${methods.length} metode aktif · instruksi resmi`, bayarDetail),
-    buildStep('biaya', SETUP_STEPS[2].title, biayaMissing, `${costItems.length} item biaya terisi harganya`, biayaDetail),
-    buildStep('event', SETUP_STEPS[3].title, eventMissing, `${eventLabel} · ${event?.theme ?? ''} · tanggal berurutan`, eventDetail),
-    buildStep('desain', SETUP_STEPS[4].title, desainMissing, 'Tiap event aktif punya desain berbeda', desainDetail),
-    buildStep('beranda', SETUP_STEPS[5].title, berandaMissing, `${faqs.length} FAQ aktif · konten Beranda terisi`, berandaDetail),
+    buildStep('akun', SETUP_STEPS[0].title, akunMissing, 'Kode pemulihan ada · semua akun staf berpassword', akunDetail, akunTasks),
+    buildStep('pembayaran', SETUP_STEPS[1].title, bayarMissing, `${methods.length} metode aktif · instruksi resmi`, bayarDetail, bayarTasks),
+    buildStep('biaya', SETUP_STEPS[2].title, biayaMissing, `${costItems.length} item biaya terisi harganya`, biayaDetail, biayaTasks),
+    buildStep('event', SETUP_STEPS[3].title, eventMissing, `${eventLabel} · ${event?.theme ?? ''} · tanggal berurutan`, eventDetail, eventTasks),
+    buildStep('desain', SETUP_STEPS[4].title, desainMissing, 'Tiap event aktif punya desain berbeda', desainDetail, desainTasks),
+    buildStep('beranda', SETUP_STEPS[5].title, berandaMissing, `${faqs.length} FAQ aktif · konten Beranda terisi`, berandaDetail, berandaTasks),
   ]
   const checksDone = steps.filter((s) => s.done).length
   const peluncuranMissing: string[] = [
@@ -317,7 +363,12 @@ export const computeSetupStatus = (
     id: 'peluncuran', title: SETUP_STEPS[6].title,
     done: checksDone === 6 && backupDone, skipped: skippedSet.has('peluncuran'),
     summary: checksDone === 6 && backupDone ? 'Semua pemeriksaan lolos — siap diluncurkan' : peluncuranMissing[0] ?? 'Belum siap',
-    missing: peluncuranMissing, detail: [backupDetail],
+    missing: peluncuranMissing,
+    tasks: [
+      ...steps.filter((s) => !s.done).flatMap((s) => s.tasks.slice(0, 1)),
+      ...(backupDone ? [] : [{ id: 'cadangan', label: 'Cadangan pertama belum ada', ke: '/owner/setup?langkah=peluncuran', tujuanLabel: 'Di langkah ini · unduh cadangan' }]),
+    ],
+    detail: [backupDetail],
   })
 
   const doneCount = steps.filter((s) => s.done).length

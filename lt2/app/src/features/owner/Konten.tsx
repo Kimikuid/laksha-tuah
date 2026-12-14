@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { parseDeepLink, tabAwalDariUrl } from '../../lib/deepLink'
 import { ArrowDown, ArrowUp, Check, ExternalLink, Eye, EyeOff, HelpCircle, Home, ImagePlus, Images, MessagesSquare, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, PanelTabs, SectionTitle, Select, Textarea, Toggle, useFokusSorot, useToast } from '../../components/ui'
 import { TestimonialMedia } from '../../components/TestimonialMedia'
 import { resolveArtwork } from '../../lib/assetStore'
 import { dedupeFaqItems } from '../../lib/gasMap'
@@ -254,7 +255,12 @@ export function Konten() {
     saveFaqItem, deleteFaqItem, moveFaqItem, setTestimonialStatus, deleteTestimonial,
   } = useStore()
   const toast = useToast()
-  const [tab, setTab] = useState<'beranda' | 'carousel' | 'faq' | 'testimoni'>('beranda')
+  const location = useLocation()
+  const deep = parseDeepLink(location.search)
+  const [tab, setTab] = useState<'beranda' | 'carousel' | 'faq' | 'testimoni'>(() => tabAwalDariUrl(location.search, ['beranda', 'carousel', 'faq', 'testimoni'] as const, 'beranda'))
+  useFokusSorot(deep.fokus)
+  const deepDone = useRef(false)
+  useEffect(() => { if (!deepDone.current && deep.aksi === 'tambah-faq') { deepDone.current = true; openFaqForm() } })
   const fileRef = useRef<HTMLInputElement>(null)
   const [alt, setAlt] = useState('')
   const [uploading, setUploading] = useState(false)
@@ -430,7 +436,7 @@ export function Konten() {
           dense
           title="Sering Ditanyakan (FAQ)"
           subtitle={`FAQ Event Ke-${faqEventNumber ?? '-'} — tampil di tab Info Beranda`}
-          action={<Button size="sm" onClick={() => openFaqForm()}><Plus size={14} /> Tambah FAQ</Button>}
+          action={<span data-fokus="tambah-faq"><Button size="sm" onClick={() => openFaqForm()}><Plus size={14} /> Tambah FAQ</Button></span>}
         />
         <div className="space-y-1.5">
           {faqs.map((f, i) => (

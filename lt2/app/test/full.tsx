@@ -7889,7 +7889,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v70'), 'CACHE sw.js belum naik ke v70')
+  assert.ok(sw.includes('laksha-tuah-v71'), 'CACHE sw.js belum naik ke v71')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10301,8 +10301,44 @@ test('wizard: langkah 1 selalu punya tombol Tambah akun staf', () => {
   assert.ok(html.includes('Tambah akun staf'), 'langkah 1 harus punya tombol Tambah akun staf')
   // renderOwner memakai MemoryRouter (bukan HashRouter produksi) → Link
   // merender href="/owner/akun" tanpa '#'.
-  assert.ok(html.includes('href="/owner/akun"'), 'tombol harus deep-link ke halaman Akun')
+  assert.ok(html.includes('href="/owner/akun?tab=staf'), 'tombol harus deep-link ke Akun tab Staf')
   assert.ok(html.includes('harus dibuat dulu di menu Akun'), 'petunjuk harus menjelaskan akun dibuat dulu sebelum atur password')
+})
+
+test('wizard: tiap tugas belum beres deep-link ke halaman+tab+tempat yang benar', () => {
+  const st = computeSetupStatus(demoState(), setupFactsNone, defaultSetupProgress())
+  const byId = (id: string) => st.steps.find((x) => x.id === id)!
+  const ke = (id: string) => byId(id).tasks.map((t) => t.ke)
+  assert.ok(ke('akun').some((u) => u.startsWith('/owner/akun?tab=keamanan&fokus=kode-pemulihan')), 'kode pemulihan -> Akun tab Keamanan tersorot')
+  assert.ok(ke('akun').some((u) => u.includes('tab=staf&fokus=akun-')), 'staf tanpa password -> Akun tab Staf baris akunnya')
+  assert.ok(ke('pembayaran').some((u) => u.startsWith('/owner/pembayaran?') && u.includes('aksi=tambah-metode')), 'metode bayar -> form tambah metode langsung terbuka')
+  assert.ok(ke('pembayaran').some((u) => u.startsWith('/owner/event?') && u.includes('aksi=edit-event')), 'instruksi placeholder -> modal edit event')
+  assert.ok(byId('biaya').tasks.length > 0 && ke('biaya').every((u) => u.startsWith('/owner/keuangan?tab=biaya&fokus=biaya-')), 'item Rp0 -> Keuangan tab Biaya item itu')
+  assert.ok(ke('desain').every((u) => u.startsWith('/owner/template?') && u.includes('fokus=kelola-desain')), 'desain ganda -> Template Designer Kelola Desain')
+  for (const step of st.steps) for (const t of step.tasks) {
+    if (t.ke.startsWith('/owner/setup')) continue
+    assert.ok(t.ke.includes('dari=wizard') && t.ke.includes('langkah='), `tugas ${t.id} membawa penanda asal wizard untuk jalan pulang`)
+  }
+  // Tanpa event + FAQ kosong: tujuan masing-masing tetap persis.
+  const kosong = demoState(); kosong.events = []
+  const stKosong = computeSetupStatus(kosong, setupFactsNone, defaultSetupProgress())
+  assert.ok(stKosong.steps.find((x) => x.id === 'event')!.tasks[0].ke.includes('fokus=buat-event-pertama'), 'belum ada event -> tombol Buat Event Pertama')
+  const tanpaFaq = setupDoneState(); tanpaFaq.faqs = []; tanpaFaq.faqItems = []
+  const stFaq = computeSetupStatus(tanpaFaq, setupFactsDone, defaultSetupProgress())
+  assert.ok(stFaq.steps.find((x) => x.id === 'beranda')!.tasks[0].ke.startsWith('/owner/konten?tab=faq'), 'FAQ kosong -> Konten tab FAQ')
+  // Semua beres: tidak ada tugas tersisa.
+  const beres = computeSetupStatus(setupDoneState(), setupFactsDone, defaultSetupProgress())
+  assert.ok(beres.steps.every((x) => x.tasks.length === 0), 'semua beres = tanpa tugas')
+})
+
+test('deep-link: tab awal dari URL valid saja, sisanya bawaan', async () => {
+  const { tabAwalDariUrl, parseDeepLink, wizardTaskUrl } = await import('../src/lib/deepLink')
+  assert.equal(tabAwalDariUrl('?tab=biaya', ['kpi', 'biaya'] as const, 'kpi'), 'biaya', 'tab valid dari URL dipakai')
+  assert.equal(tabAwalDariUrl('?tab=ngawur', ['kpi', 'biaya'] as const, 'kpi'), 'kpi', 'tab tak dikenal -> bawaan')
+  assert.equal(tabAwalDariUrl('', ['kpi', 'biaya'] as const, 'kpi'), 'kpi', 'tanpa parameter -> bawaan (halaman dibuka langsung tetap normal)')
+  assert.deepEqual(parseDeepLink('?tab=faq&fokus=tambah-faq&dari=wizard&langkah=beranda'),
+    { tab: 'faq', fokus: 'tambah-faq', aksi: undefined, dari: 'wizard', langkah: 'beranda' }, 'parse deep-link utuh')
+  assert.equal(wizardTaskUrl('/owner/konten', 'beranda', { tab: 'faq' }), '/owner/konten?tab=faq&dari=wizard&langkah=beranda', 'URL tugas membawa asal+langkah')
 })
 
 test('akun: status kode pemulihan memakai fakta server, bukan cermin lokal per-browser', () => {
@@ -10456,7 +10492,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v70'), 'CACHE sw.js belum naik ke v70')
+  assert.ok(sw.includes('laksha-tuah-v71'), 'CACHE sw.js belum naik ke v71')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

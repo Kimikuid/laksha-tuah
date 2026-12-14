@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { parseDeepLink } from '../../lib/deepLink'
 import { AlertTriangle, Copy, ImagePlus, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Textarea, Toggle } from '../../components/ui'
+import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Textarea, Toggle, useFokusSorot } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { deleteArtwork, qrisImageSrc, saveArtwork } from '../../lib/assetStore'
 import { dataUrlToBase64, gasUploadQrisImage, isGasEnabled } from '../../lib/gas'
@@ -124,7 +125,20 @@ export function Event() {
     setQrisUrl('')
   }
 
+  const location = useLocation()
+  const deep = parseDeepLink(location.search)
+  useFokusSorot(deep.fokus)
+  const deepDone = useRef(false)
   const openEdit = (e: ContestEvent) => { setEditId(e.id); const copy = JSON.parse(JSON.stringify(e)) as ContestEvent; copy.enabledCategories = enabledCategoriesOf(copy); setForm(copy); setErrors({}) }
+  // Deep-link Wizard Setup: langsung buka modal edit event yang disiapkan.
+  useEffect(() => {
+    if (deepDone.current || deep.aksi !== 'edit-event') return
+    const target = state.events.find((e) => e.id === state.activeEventId && e.status === 'OPEN')
+      ?? state.events.find((e) => e.status === 'OPEN')
+      ?? [...state.events].sort((a, b) => b.eventNumber - a.eventNumber)[0]
+    if (target) { deepDone.current = true; openEdit(target) }
+  })
+
   const validateForm = (f: ContestEvent): Record<string, string> => {
     const errs: Record<string, string> = {}
     if (!f.title.trim()) errs.title = 'Judul event wajib diisi.'
@@ -160,7 +174,7 @@ export function Event() {
             <div className="rounded-2xl bg-[var(--canvas)] p-4 text-sm leading-relaxed text-slate-600">
               <p className="font-display text-base font-bold text-slate-900">Belum ada event — semua default sudah siap</p>
               <p className="mt-1">Buat event pertama dan preset bawaan langsung terpasang: 5 paket, 6 hadiah, pembayaran QRIS/DANA/BNI, FAQ, 15 template, buku modal, dan kategori Baby + Kids + Open. Owner tinggal mengecek lalu menambah atau mengurangi seperlunya.</p>
-              <Button className="mt-3" onClick={() => setCreateOpen(true)}><Plus size={16} /> Buat Event Pertama</Button>
+              <span data-fokus="buat-event-pertama" className="inline-block"><Button className="mt-3" onClick={() => setCreateOpen(true)}><Plus size={16} /> Buat Event Pertama</Button></span>
             </div>
           )}
           {[...state.events].reverse().map((e) => (
@@ -331,15 +345,15 @@ export function Event() {
             <div>
               <p className="mb-2 text-sm font-bold text-slate-900">Detail event</p>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input label="Judul *" value={form.title} error={errors.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-                <Input label="Tema lomba *" value={form.theme} error={errors.theme} onChange={(e) => setForm({ ...form, theme: e.target.value })} placeholder="Contoh: Sadar Kamera" />
+                <div data-fokus="edit-event"><Input label="Judul *" value={form.title} error={errors.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+                <Input label="Tema lomba *" value={form.theme} error={errors.theme} onChange={(e) => setForm({ ...form, theme: e.target.value })} placeholder="Contoh: Sadar Kamera" /></div>
                 <Select label="Status event" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as EventStatus })}>
                   {statuses.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
                 </Select>
                 <div />
-                <Input label="Tanggal Buka *" type="date" value={form.openDate.slice(0, 10)} error={errors.openDate} onChange={(e) => setForm({ ...form, openDate: e.target.value ? new Date(e.target.value).toISOString() : '' })} />
+                <div data-fokus="tanggal-event"><Input label="Tanggal Buka *" type="date" value={form.openDate.slice(0, 10)} error={errors.openDate} onChange={(e) => setForm({ ...form, openDate: e.target.value ? new Date(e.target.value).toISOString() : '' })} />
                 <Input label="Tanggal Tutup *" type="date" value={form.closeDate.slice(0, 10)} error={errors.closeDate} onChange={(e) => setForm({ ...form, closeDate: e.target.value ? new Date(e.target.value).toISOString() : '' })} />
-                <Input label="Tanggal Pengumuman *" type="date" value={form.announcementDate.slice(0, 10)} error={errors.announcementDate} onChange={(e) => setForm({ ...form, announcementDate: e.target.value ? new Date(e.target.value).toISOString() : '' })} />
+                <Input label="Tanggal Pengumuman *" type="date" value={form.announcementDate.slice(0, 10)} error={errors.announcementDate} onChange={(e) => setForm({ ...form, announcementDate: e.target.value ? new Date(e.target.value).toISOString() : '' })} /></div>
               </div>
               <label className="mt-3 block"><span className="label">Deskripsi</span><textarea className="input min-h-[80px]" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
             </div>
@@ -420,7 +434,7 @@ export function Event() {
               </div>
               <p className="mt-2 text-[11px] text-slate-400">Gambar QRIS asli milik panitia. Jika kosong, pendaftar tetap bisa memilih transfer/e-wallet.</p>
             </div>
-            <label className="block"><span className="label">Instruksi Pembayaran</span><textarea className="input min-h-[72px]" value={form.paymentInfo ?? ''} onChange={(e) => setForm({ ...form, paymentInfo: e.target.value })} placeholder="Contoh: Transfer BCA 123... a.n. Panitia" /></label>
+            <label className="block" data-fokus="instruksi-pembayaran"><span className="label">Instruksi Pembayaran</span><textarea className="input min-h-[72px]" value={form.paymentInfo ?? ''} onChange={(e) => setForm({ ...form, paymentInfo: e.target.value })} placeholder="Contoh: Transfer BCA 123... a.n. Panitia" /></label>
             <div>
               <p className="label">Paket Pendaftaran</p>
               <div className="rounded-xl border border-slate-200 p-3">

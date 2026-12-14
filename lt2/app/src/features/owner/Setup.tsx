@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { parseDeepLink } from '../../lib/deepLink'
 import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleAlert, CircleCheck, Download, KeyRound, Rocket, Send, ShieldCheck, Wand2 } from 'lucide-react'
 import { useStore } from '../../store/store'
 import { Badge, Button, Card, Input, Modal, RecoveryCodeDisplay, SectionTitle, useToast } from '../../components/ui'
@@ -24,7 +25,9 @@ export function Setup() {
   const toast = useToast()
   const navigate = useNavigate()
   const progress = setupProgress ?? defaultSetupProgress()
-  const [step, setStep] = useState(progress.currentStep ?? 0)
+  const location = useLocation()
+  const langkahAwal = SETUP_STEPS.findIndex((s) => s.id === parseDeepLink(location.search).langkah)
+  const [step, setStep] = useState(langkahAwal >= 0 ? langkahAwal : (progress.currentStep ?? 0))
   const [busy, setBusy] = useState('')
   const [showCode, setShowCode] = useState<{ code: string; note: string } | null>(null)
   const [codeBusy, setCodeBusy] = useState(false)
@@ -172,7 +175,27 @@ export function Setup() {
         />
         <p className="text-[13px] leading-relaxed text-slate-700">{currentStatus.summary}</p>
 
-        {currentStatus.missing.length > 0 && (
+        {currentStatus.tasks.length > 0 ? (
+          <ul className="mt-2.5 space-y-1.5" aria-label="Tugas yang perlu diselesaikan">
+            {currentStatus.tasks.map((t) => (
+              <li key={t.id}>
+                <Link to={t.ke} className="app-press flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2.5 text-[12px] leading-relaxed text-amber-900 ring-1 ring-amber-200 transition hover:bg-amber-100">
+                  <CircleAlert size={15} className="shrink-0 text-amber-600" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">{t.label}</span>
+                    <span className="block text-[11px] font-bold text-brand-700">{t.tujuanLabel} — ketuk untuk langsung ke sana</span>
+                  </span>
+                  <ChevronRight size={16} className="shrink-0 text-brand-700" />
+                </Link>
+              </li>
+            ))}
+            {currentStatus.skipped && (
+              <li className="px-1 pt-0.5 text-[12px] text-slate-500">
+                Langkah ini dilewati. <button type="button" onClick={() => void unskip(current.id)} className="font-bold text-brand-700 underline underline-offset-2">Kembalikan ke daftar</button>
+              </li>
+            )}
+          </ul>
+        ) : currentStatus.missing.length > 0 && (
           <ul className="mt-2.5 space-y-1.5">
             {currentStatus.missing.map((m) => (
               <li key={m} className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-900 ring-1 ring-amber-200">
@@ -231,7 +254,7 @@ export function Setup() {
               </div>
             )}
             <div>
-              <Link to="/owner/akun" className="btn btn-primary px-4 py-2 text-sm">
+              <Link to="/owner/akun?tab=staf&dari=wizard&langkah=akun" className="btn btn-primary px-4 py-2 text-sm">
                 Tambah akun staf <ArrowRight size={15} />
               </Link>
               <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
@@ -300,10 +323,10 @@ export function Setup() {
         {/* Deep-link ke editor yang sudah ada (langkah 2–6). */}
         {current.id !== 'akun' && current.id !== 'peluncuran' && (
           <div className="mt-3 border-t border-[var(--line)] pt-3">
-            <Link to={current.to} className="btn btn-primary px-4 py-2 text-sm">
+            <Link to={`${current.to}?dari=wizard&langkah=${current.id}`} className="btn btn-primary px-4 py-2 text-sm">
               Buka {current.title} <ArrowRight size={15} />
             </Link>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">Pengaturan dilakukan di editor aslinya — kembali ke sini lewat menu Wizard Setup, statusnya terhitung ulang otomatis.</p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">Ketuk tugas di atas untuk langsung ke tempatnya. Di halaman tujuan ada tombol Kembali ke Wizard Setup, dan statusnya terhitung ulang otomatis.</p>
           </div>
         )}
       </Card>

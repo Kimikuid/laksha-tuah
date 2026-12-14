@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { parseDeepLink, tabAwalDariUrl } from '../../lib/deepLink'
 import { ExternalLink, Landmark, Link2, ListOrdered, Pencil, PieChart, Plus, Receipt, Scale, Ticket, Trash2, Wallet } from 'lucide-react'
 import { CashflowPanel, IncomeStatementPanel, KpiPanel, PackageBreakEvenPanel } from './KeuanganBisnis'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, useFokusSorot } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { buildFinance, costItemTotal, financeByEvent, packageOf } from '../../lib/finance'
 import { formatDate, formatGrams, prizeGiftLabel, rupiah } from '../../lib/utils'
@@ -71,7 +72,10 @@ export function Keuangan() {
   const { state, saveCostItem, deleteCostItem } = useStore()
   const toast = useToast()
   const [eventId, setEventId] = useState<number>(0)
-  const [tab, setTab] = useState<'kpi' | 'laba' | 'impas' | 'kas' | 'biaya' | 'transaksi'>('kpi')
+  const location = useLocation()
+  const deep = parseDeepLink(location.search)
+  const [tab, setTab] = useState<'kpi' | 'laba' | 'impas' | 'kas' | 'biaya' | 'transaksi'>(() => tabAwalDariUrl(location.search, ['kpi', 'laba', 'impas', 'kas', 'biaya', 'transaksi'] as const, 'kpi'))
+  useFokusSorot(deep.fokus)
   const [selectedMonth, setSelectedMonth] = useState('')
   const [query, setQuery] = useState('')
   const [costFormOpen, setCostFormOpen] = useState(false)
@@ -118,6 +122,16 @@ export function Keuangan() {
   const formPrize = formPrizes.find((p) => String(p.id) === costForm.prizeId)
 
   const openCostCreate = () => { setCostEditing(null); setCostForm(emptyCostForm); setCostFormOpen(true) }
+  // Deep-link Wizard Setup: langsung buka form biaya yang dimaksud.
+  const deepDone = useRef(false)
+  useEffect(() => {
+    if (deepDone.current || !deep.aksi) return
+    if (deep.aksi === 'tambah-biaya') { deepDone.current = true; openCostCreate() }
+    else if (deep.aksi.startsWith('edit-biaya-')) {
+      const item = state.costItems.find((c) => `edit-biaya-${c.id}` === deep.aksi)
+      if (item) { deepDone.current = true; openCostEdit(item) }
+    }
+  })
   const openCostEdit = (item: CostItem) => {
     setCostEditing(item)
     setCostForm({
@@ -239,7 +253,7 @@ export function Keuangan() {
         <SectionTitle
           title="Buku Biaya Modal"
           subtitle="Harga modal hadiah & operasional per event — total otomatis; item dapat ditautkan ke hadiahnya di Daftar Hadiah"
-          action={<Button size="sm" onClick={openCostCreate}><Plus size={14} /> Tambah Biaya</Button>}
+          action={<span data-fokus="tambah-biaya"><Button size="sm" onClick={openCostCreate}><Plus size={14} /> Tambah Biaya</Button></span>}
         />
         {!eventId && <p className="-mt-1 mb-2 text-[11px] text-slate-400">Menampilkan semua event. Item baru ditambahkan ke event yang sedang dibuka/aktif — pilih event di atas untuk mempersempit.</p>}
         {costScope.length === 0 ? (
@@ -247,7 +261,7 @@ export function Keuangan() {
         ) : (
           <div className="space-y-2">
             {costScope.map((c) => (
-              <div key={c.id} className="rounded-xl border border-[var(--line)] p-3">
+              <div key={c.id} data-fokus={`biaya-${c.id}`} className="rounded-xl border border-[var(--line)] p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">

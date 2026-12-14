@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { ArrowDown, ArrowUp, CreditCard, ImagePlus, Landmark, Pencil, Plus, QrCode, Trash2, Wallet } from 'lucide-react'
 import { useStore, type PaymentMethodInput } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Toggle, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, Select, Toggle, useFokusSorot, useToast } from '../../components/ui'
 import { qrisImageSrc, saveArtwork } from '../../lib/assetStore'
+import { useLocation } from 'react-router-dom'
+import { parseDeepLink } from '../../lib/deepLink'
 import { dataUrlToBase64, gasUploadQrisImage, isGasEnabled } from '../../lib/gas'
 import { readFileAsDataURL } from '../../lib/utils'
 import { normalizePaymentMethodType } from '../../lib/paymentMethod'
@@ -81,11 +83,17 @@ export function Pembayaran() {
 
   if (!event) return null
 
+  const location = useLocation()
+  const deep = parseDeepLink(location.search)
+  useFokusSorot(deep.fokus)
+  const deepDone = useRef(false)
   const openCreate = (type: PaymentMethodType = 'QRIS') => {
     setEditing(null)
     setForm({ ...emptyForm, methodType: type })
     setFormOpen(true)
   }
+
+  useEffect(() => { if (!deepDone.current && deep.aksi === 'tambah-metode') { deepDone.current = true; openCreate() } })
 
   const openEdit = (m: PaymentMethodItem) => {
     setEditing(m)
@@ -185,7 +193,7 @@ export function Pembayaran() {
               <Select value={event.id} onChange={(e) => setEventId(Number(e.target.value))} className="w-40" aria-label="Pilih event">
                 {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
               </Select>
-              <Button onClick={() => openCreate()}><Plus size={15} /> Tambah Metode</Button>
+              <span data-fokus="tambah-metode"><Button onClick={() => openCreate()}><Plus size={15} /> Tambah Metode</Button></span>
             </div>
           }
         />

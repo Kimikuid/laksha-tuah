@@ -444,6 +444,12 @@ export function Layout({ children }: { children: ReactNode }) {
             {storageError}
           </div>
         )}
+        {new URLSearchParams(location.search).get('dari') === 'wizard' && !location.pathname.startsWith('/owner/setup') && (
+          <div className="mx-3 mt-2 flex items-center gap-2 rounded-xl border border-brand-100 bg-brand-50 px-3 py-2 print:hidden lg:mx-7">
+            <p className="min-w-0 flex-1 text-xs font-medium text-brand-900">Anda datang dari Wizard Setup — selesaikan di sini, lalu kembali untuk melihat statusnya terbarui.</p>
+            <Link to={`/owner/setup?langkah=${new URLSearchParams(location.search).get('langkah') ?? ''}`} className="btn btn-primary shrink-0 px-3 py-1.5 text-xs">Kembali ke Wizard Setup</Link>
+          </div>
+        )}
         <main key={location.pathname} id="main" className={`animate-page min-h-0 flex-1 print:overflow-visible print:p-0 ${isFitPage ? 'overflow-hidden' : 'fit-scroll overflow-y-auto p-2.5 pb-3 md:p-6'}`}>{children}</main>
 
       {/* Bar lengket Special Offer: elemen layout di atas navbar bawah

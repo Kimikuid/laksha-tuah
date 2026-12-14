@@ -3,6 +3,22 @@ import { createPortal } from 'react-dom'
 import { Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Copy, Info, KeyRound, X, XCircle } from 'lucide-react'
 import { handleImgError } from '../features/public/imgFallback'
 
+/** Deep-link fokus: scroll ke elemen `data-fokus="<id>"` lalu sorot
+ *  sebentar (ring emas) supaya mata langsung ketemu tempatnya. */
+export const useFokusSorot = (fokus?: string) => {
+  useEffect(() => {
+    if (!fokus || typeof document === 'undefined') return
+    const t = setTimeout(() => {
+      const el = document.querySelector(`[data-fokus="${CSS.escape(fokus)}"]`)
+      if (!el) return
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      el.classList.add('fokus-sorot')
+      setTimeout(() => el.classList.remove('fokus-sorot'), 2600)
+    }, 350)
+    return () => clearTimeout(t)
+  }, [fokus])
+}
+
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'dark' | 'ghost' | 'danger'
   size?: 'sm' | 'md'

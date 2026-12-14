@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import { tabAwalDariUrl } from '../../lib/deepLink'
 import { Package, Pencil, Percent, Plus, Sparkles, Trash2, Trophy } from 'lucide-react'
 import { useStore, type PackageInput } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, Textarea, Toggle, useToast } from '../../components/ui'
@@ -89,7 +91,8 @@ export function Paket() {
   const [editingOffer, setEditingOffer] = useState<SpecialOffer | null>(null)
   const [offerForm, setOfferForm] = useState<OfferForm>({ title: '', packageId: 0, promoPrice: 0, endsAtLocal: '', claimLimit: '', blurb: '', displayTypes: ['card', 'popup', 'bar'], popupFrequency: 'daily', barFrequency: 'daily', isActive: true })
   const [offerSaving, setOfferSaving] = useState(false)
-  const [tab, setTab] = useState<'paket' | 'promo'>('paket')
+  const location = useLocation()
+  const [tab, setTab] = useState<'paket' | 'promo'>(() => tabAwalDariUrl(location.search, ['paket', 'promo'] as const, 'paket'))
   const [deleteOfferTarget, setDeleteOfferTarget] = useState<SpecialOffer | null>(null)
 
   if (!event) return null

@@ -479,3 +479,7 @@ button { touch-action: manipulation; }
   .shipping-label-sheet { display: grid !important; grid-template-columns: 1fr 1fr; gap: 6mm; }
   .shipping-label { page-break-inside: avoid; break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
+
+/* Sorotan deep-link Wizard Setup: ring emas berdenyut sebentar. */
+@keyframes fokus-sorot { 0%,100% { box-shadow: 0 0 0 0 rgba(189,138,36,0) } 25%,75% { box-shadow: 0 0 0 4px rgba(189,138,36,.55) } }
+.fokus-sorot { animation: fokus-sorot 1.3s ease-in-out 2; border-radius: 1rem; }

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { parseDeepLink } from '../../lib/deepLink'
 import { ArrowUpFromLine, ChevronDown, Eye, FileUp, Loader2, Save, Trash2 } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, SectionTitle, Select, useFokusSorot } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { saveArtwork } from '../../lib/assetStore'
 import { fetchPhotoDataUrl, resolveRegistrationPhotos } from '../../lib/gasPhoto'
@@ -255,6 +256,8 @@ function Fold({ title, summary, children }: { title: string; summary?: string; c
 }
 
 export function Template() {
+  const location = useLocation()
+  useFokusSorot(parseDeepLink(location.search).fokus)
   const { state, setActiveEvent, saveTemplate } = useStore()
   const toast = useToast()
   // Pilihan event satu sumber global (activeEventId) — pemilih halaman
@@ -1332,7 +1335,7 @@ export function Template() {
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" data-fokus="template-designer">
       <Card dense>
         <SectionTitle dense title="Visual Template Builder" subtitle="Master PSD → petakan layer → generate otomatis" action={
           <div className="flex w-full gap-2">
@@ -1624,7 +1627,7 @@ export function Template() {
             </Fold>
           )}
 
-          <Fold title="Kelola Desain" summary={`Aktif: ${activeDesignLabel}`}>
+          <div data-fokus="kelola-desain" /><Fold title="Kelola Desain" summary={`Aktif: ${activeDesignLabel}`}>
             <p className="text-[10px] leading-relaxed text-slate-500">Ganti nama tampilan atau sembunyikan varian desain kategori ini. Desain yang disembunyikan tidak muncul di pemilih desain, tapi file master-nya tetap tersimpan di situs dan bisa dipulihkan. Bila desain yang sedang aktif disembunyikan, desain aktif beralih otomatis ke desain default. Desain hasil upload bisa dihapus (file master-nya ikut dihapus dari situs bila tidak dipakai template lain); desain bawaan hanya bisa disembunyikan.</p>
             <div className="mt-3 space-y-2">
               {allDesigns.map((d) => {

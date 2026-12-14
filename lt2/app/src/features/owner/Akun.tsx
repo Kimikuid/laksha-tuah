@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import { parseDeepLink, tabAwalDariUrl } from '../../lib/deepLink'
 import { AlertTriangle, Crown, History, KeyRound, LogOut, Pencil, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
 import { useStore, type RecoveryResult, type StaffUserInput } from '../../store/store'
 import { resolveHasRecoveryCode } from '../../lib/setupWizard'
-import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, RecoveryCodeDisplay, SectionTitle, Select, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, RecoveryCodeDisplay, SectionTitle, Select, useFokusSorot, useToast } from '../../components/ui'
 import { formatDate } from '../../lib/utils'
 import type { AppUser, Role } from '../../types'
 
@@ -26,7 +28,9 @@ import type { AppUser, Role } from '../../types'
 export function Akun() {
   const { state, session, saveUser, setUserActive, removeUser, changeOwnPassword, generateRecoveryCode, gasEnabled, gasChangePassword, listSessions, revokeSession, gasLogout, ownerHasRecoveryCode, refreshSetupState, gasAuthStatus, setGoogleClientId } = useStore()
   const toast = useToast()
-  const [tab, setTab] = useState<'staf' | 'keamanan' | 'audit'>('staf')
+  const location = useLocation()
+  const [tab, setTab] = useState<'staf' | 'keamanan' | 'audit'>(() => tabAwalDariUrl(location.search, ['staf', 'keamanan', 'audit'] as const, 'staf'))
+  useFokusSorot(parseDeepLink(location.search).fokus)
   const [editing, setEditing] = useState<AppUser | null>(null)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -316,6 +320,7 @@ export function Akun() {
       </Card>
 
       <Card>
+        <div data-fokus="kode-pemulihan" />
         <SectionTitle title="Kode Pemulihan (Lupa Password)" subtitle="Jalan masuk cadangan bila Anda lupa password — hanya untuk akun Owner" />
         {!hasRecoveryCode ? (
           <div className="space-y-3">
@@ -458,7 +463,7 @@ export function Akun() {
             <p className="label">Daftar Akun</p>
             <div className="space-y-2">
               {state.users.map((u) => (
-                <div key={u.id} className={`rounded-xl border p-3 ${u.isActive ? 'border-slate-200' : 'border-slate-200 bg-slate-50 opacity-70'}`}>
+                <div key={u.id} data-fokus={`akun-${u.id}`} className={`rounded-xl border p-3 ${u.isActive ? 'border-slate-200' : 'border-slate-200 bg-slate-50 opacity-70'}`}>
                   <div className="flex min-w-0 items-start gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500"><ShieldCheck size={18} /></div>
                     <div className="min-w-0 flex-1">
