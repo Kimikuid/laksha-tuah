@@ -9,6 +9,7 @@ import { StoreProvider, useStore, type StatusLookupResult } from '../src/store/s
 import { GasHydrationGate, RequireStaff } from '../src/App'
 import { Accordion, AnimatedNumber, Button, Lightbox as UiLightbox, Modal, Select, ToastProvider } from '../src/components/ui'
 import { isValidGoogleClientId, shouldShowGoogleLogin } from '../src/lib/googleLogin'
+import { eventFormDirty, registrationDays, validateEventForm } from '../src/lib/eventForm'
 import { activeSpecialOfferFor, dismissSpecialOfferBar, dismissSpecialOfferPopup, isSpecialOfferLive, normalizeSpecialOfferDisplayTypes, offerBarFrequency, offerHasDisplayType, offerPopupFrequency, parseSpecialOfferDisplayTypes, parseSpecialOfferFrequency, resolvePromoCoupon, shouldShowSpecialOfferBar, shouldShowSpecialOfferPopup, specialOfferCountdown, specialOfferDiscount } from '../src/lib/specialOffer'
 import { canWaPaymentReminder, canWaPrizeShipped, canWaWinnerCongrats, normalizeWaNumber, waPaymentReminder, waPrizeShipped, waWinnerCongrats } from '../src/lib/waMessages'
 import { frameShareAvailability, frameShareFileName, frameShareText } from '../src/lib/shareFrame'
@@ -7294,6 +7295,27 @@ test('event: tombol duplikat per event tersedia', () => {
   assert.ok(html.includes('Manajemen Seri Event'))
 })
 
+test('menu event owner: ringkasan sekilas + validasi edit event', () => {
+  const html = renderOwner(Event, '/owner/event')
+  for (const marker of ['Edit Event', 'peserta', 'paket aktif', 'hadiah', 'Status']) {
+    assert.ok(html.includes(marker), `marker "${marker}" tidak ada di daftar event`)
+  }
+  const ev = demoState().events[0]
+  assert.deepEqual(validateEventForm({ ...ev, babyMaxMonths: 30, kidsMaxMonths: 156, enabledCategories: ['BABY', 'KIDS', 'OPEN'] }), {})
+  assert.ok(validateEventForm({ ...ev, theme: '  ' }).theme?.includes('Tema lomba wajib'))
+  assert.ok(validateEventForm({ ...ev, enabledCategories: [] }).enabledCategories?.includes('Minimal satu kategori'))
+  assert.ok(validateEventForm({ ...ev, closeDate: ev.openDate }).closeDate?.includes('harus sesudah tanggal buka'))
+  assert.ok(validateEventForm({ ...ev, announcementDate: ev.closeDate }).announcementDate?.includes('harus sesudah tanggal tutup'))
+  assert.equal(registrationDays({ openDate: '2026-12-03T00:00:00.000Z', closeDate: '2027-01-02T00:00:00.000Z' }), 30)
+  assert.equal(registrationDays({ openDate: '2027-01-02', closeDate: '2026-12-03' }), null)
+  assert.equal(eventFormDirty(ev, JSON.parse(JSON.stringify(ev))), false)
+  assert.equal(eventFormDirty(ev, { ...ev, theme: 'Lain' }), true)
+  const src = readFileSync('src/features/owner/Event.tsx', 'utf8')
+  for (const marker of ['Tanggal pendaftaran', 'Kategori peserta', 'Kontak &amp; pembayaran', 'Tampilan &amp; teks lomba', 'Perubahan belum tersimpan', 'Buang perubahan?', 'Lanjut mengedit', 'data-fokus="instruksi-pembayaran"', 'data-fokus="tanggal-event"', 'data-fokus="edit-event"']) {
+    assert.ok(src.includes(marker), `marker edit event "${marker}" hilang`)
+  }
+})
+
 test('paket: 12 ikon + Otomatis tersedia', () => {
   assert.equal(PACKAGE_ICON_OPTIONS.length, 12)
   assert.deepEqual(PACKAGE_ICON_OPTIONS.map((i) => i.key), ['camera', 'sparkles', 'crown', 'trophy', 'medal', 'gift', 'star', 'heart', 'gem', 'ticket', 'baby', 'rocket'])
@@ -8127,7 +8149,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v80'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v81'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10747,7 +10769,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v80'), 'CACHE sw.js belum naik ke v78')
+  assert.ok(sw.includes('laksha-tuah-v81'), 'CACHE sw.js belum naik ke v78')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")
