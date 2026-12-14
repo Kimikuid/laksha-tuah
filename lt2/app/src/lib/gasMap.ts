@@ -26,6 +26,7 @@ import { defaultHomeConfig, enabledCategoriesOf, isTestEventTitle, parseEnabledC
 import { parseHomeConfig } from './homeConfig'
 import { loadGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
 import { costItemTotal } from './finance'
+import { isCostQtyBasis } from './costBasis'
 import { gas, getGasSession, isGasEnabled, resizeImageToJpeg, uploadPhotoToGas } from './gas'
 import { parseSpecialOfferDisplayTypes, parseSpecialOfferFrequency } from './specialOffer'
 import { normalizePaymentMethodType } from './paymentMethod'
@@ -421,6 +422,8 @@ export const mapGasCostItemToLocal = (row: GasRow): CostItem => {
     purchaseUrl: optStr(row.purchaseLink),
     notes: optStr(row.notes),
     prizeId: optStr(row.prizeId) ? gasIdToNumber(row.prizeId) : undefined,
+    qtyBasis: isCostQtyBasis(row.qtyBasis) ? row.qtyBasis : undefined,
+    qtyManual: toBool(row.qtyManual, false) || undefined,
   }
 }
 
@@ -903,6 +906,8 @@ export const costItemToGasRow = (c: CostItem): GasRow => ({
   purchaseLink: c.purchaseUrl ?? '',
   notes: c.notes ?? '',
   prizeId: c.prizeId === undefined ? '' : resolveGasId('Prizes', c.prizeId),
+  qtyBasis: c.qtyBasis ?? '',
+  qtyManual: c.qtyManual ? true : '',
 })
 
 export const eventCouponToGasRow = (c: EventCoupon): GasRow => ({

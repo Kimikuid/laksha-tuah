@@ -660,6 +660,16 @@ export type CostStatus = 'RENCANA' | 'DIBELI' | 'DIBAYAR'
 /** Basis harga satuan biaya: per buah, atau per gram untuk hadiah emas. */
 export type CostUnitBasis = 'PER_UNIT' | 'PER_GRAM'
 
+/** Basis JUMLAH satu baris buku modal (keputusan Owner 2026-12-14:
+ *  buku modal = daftar harga satuan murni; yang membedakan baris
+ *  adalah dari mana jumlahnya berasal).
+ *  - PER_PEMENANG: jumlah otomatis = slot hadiah tertaut (kategori aktif).
+ *  - PER_PESERTA: jumlah otomatis = pembeli paket terkait (Anti Zonk).
+ *  - SEKALI_EVENT: jumlah selalu 1 (operasional sekali per event).
+ *  - RENCANA: jumlah diisi Owner (voucher/golden ticket/giveaway) —
+ *    tetap harga satuan × rencana, dilabeli jujur sebagai rencana. */
+export type CostQtyBasis = 'PER_PEMENANG' | 'PER_PESERTA' | 'SEKALI_EVENT' | 'RENCANA'
+
 /** Satu baris buku biaya modal Owner. totalCost = quantity × unitCost
  *  (× gramsPerUnit bila basis PER_GRAM). */
 export interface CostItem {
@@ -669,6 +679,14 @@ export interface CostItem {
   category: CostCategory
   /** Hadiah yang ditautkan (opsional); biaya Operasional dsb. tanpa tautan. */
   prizeId?: number
+  /** Basis jumlah (lihat CostQtyBasis). Kosong = data lama, diturunkan
+   *  dari kategori/tautan oleh deriveCostQtyBasis (lib/costBasis). */
+  qtyBasis?: CostQtyBasis
+  /** Jumlah baris ini diatur manual Owner untuk event ini, menimpa
+   *  jumlah otomatis basisnya (slot/peserta/sekali). Harga satuan
+   *  tidak ikut berubah dan event lain tidak terpengaruh — jumlah
+   *  hidup per event, buku modal hanya harga satuan murni. */
+  qtyManual?: boolean
   quantity: number
   /** Harga modal per unit; untuk VOUCHER/GOLDEN_TICKET = nilai potongan/hadiah per klaim; untuk PER_GRAM = harga per gram. */
   unitCost: number

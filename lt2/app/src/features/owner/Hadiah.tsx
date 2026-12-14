@@ -481,7 +481,7 @@ export function Hadiah() {
                   </li>
                 ))}
               </ul>
-              <p className="mt-1 text-[11px] text-slate-400">Ubah tautan & harga modalnya di Owner → Keuangan → Buku Biaya Modal.</p>
+              <p className="mt-1 text-[11px] text-slate-400">Ubah tautan & harga modalnya di Owner → Keuangan → Buku Modal — Harga Satuan.</p>
             </div>
           )}
 

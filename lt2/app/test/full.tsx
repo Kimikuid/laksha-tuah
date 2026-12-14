@@ -46,6 +46,7 @@ import { renderTemplate, renderGrid20, downloadZip, generateTemplateGuide, withD
 import { saveArtwork, resolveArtwork, saveGeneratedDesignMeta, loadGeneratedDesignMeta, removeGeneratedDesignMeta, cleanupOrphanArtwork, listArtworkKeys, LOCAL_ONLY_GENERATED_LABEL } from '../src/lib/assetStore'
 import { recordAssetEvent, readAssetAuditLog, clearAssetAuditLog } from '../src/lib/assetAudit'
 import { buildFinance, costItemTotal } from '../src/lib/finance'
+import { costNeedsOwnerCheck, costQtySourceLabel, deriveCostQtyBasis, effectiveCostQty } from '../src/lib/costBasis'
 import { buildLaporanCsv, buildLaporanData, laporanFileBase } from '../src/lib/laporanKeuangan'
 import { buildLaporanWorkbook } from '../src/lib/laporanExcel'
 import ExcelJS from 'exceljs'
@@ -6724,6 +6725,74 @@ test('keuangan bisnis: KPI, laba rugi, BEP, margin paket — 100 peserta campura
   assert.equal(b.incomeStatement.find((r) => r.key === 'netProfit')!.forecast, 2475000)
 })
 
+test('buku modal satuan: basis jumlah, Golden Ticket 40 vs 20 antar-event, laba tidak berubah', () => {
+  // Pemetaan 12 item live (preset 9 + operasional + 2 meragukan).
+  const prizes = makePrizes(1)
+  const byTitle = (title: string) => prizes.find((p) => p.title === title)
+  const item = (name: string, category: string, quantity: number, unitCost: number, prizeTitle?: string, eventId = 1) => ({
+    id: Math.abs([...name].reduce((s, ch) => s * 31 + ch.charCodeAt(0), eventId)), eventId, name, category,
+    quantity, unitCost, unitBasis: 'PER_UNIT', totalCost: quantity * unitCost, status: 'RENCANA',
+    prizeId: prizeTitle ? byTitle(prizeTitle)?.id : undefined,
+  }) as never
+  const live12 = [
+    item('Piala Best of the Best (4 Kaki)', 'PIALA', 3, 150000, 'Best of the Best'),
+    item('Piala Juara Umum (2 Kaki)', 'PIALA', 3, 60000, 'Juara Umum'),
+    item('Piala Best Popular (1 Kaki)', 'PIALA', 3, 50000, 'Best Popular'),
+    item('Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, 45000),
+    item('Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, 65000),
+    item('E-Piagam / Sertifikat', 'SERTIFIKAT', 1, 5000),
+    item('Giveaway 3 Piala Marmer', 'PIALA', 3, 35000, 'Giveaway 3 Piala Marmer'),
+    item('Voucher Potongan', 'VOUCHER', 20, 10000),
+    item('Golden Ticket', 'GOLDEN_TICKET', 20, 10000),
+    item('Operasional event', 'OPERASIONAL', 1, 125000),
+    item('Anti zonk 4 kaki', 'LAINNYA', 1, 200000),
+    item('Harapan', 'LAINNYA', 1, 75000),
+  ] as { name: string; category: never; prizeId?: number; quantity: number; unitCost: number; totalCost: number }[]
+  const basisOf = (name: string) => {
+    const c = live12.find((x) => x.name === name)!
+    return deriveCostQtyBasis(c as never, prizes.find((p) => p.id === c.prizeId))
+  }
+  assert.equal(basisOf('Piala Best of the Best (4 Kaki)'), 'PER_PEMENANG')
+  assert.equal(basisOf('Piala Anti Zonk 1 Kaki'), 'PER_PESERTA')
+  assert.equal(basisOf('Operasional event'), 'SEKALI_EVENT')
+  assert.equal(basisOf('Voucher Potongan'), 'RENCANA')
+  assert.equal(basisOf('Golden Ticket'), 'RENCANA')
+  assert.equal(basisOf('Giveaway 3 Piala Marmer'), 'RENCANA')
+  assert.equal(costNeedsOwnerCheck(live12.find((x) => x.name === 'Anti zonk 4 kaki') as never), true, 'meragukan ditandai, tidak dihapus')
+  assert.equal(costNeedsOwnerCheck(live12.find((x) => x.name === 'Harapan') as never), true)
+  assert.equal(costNeedsOwnerCheck(live12.find((x) => x.name === 'Piala Best of the Best (4 Kaki)') as never), false)
+  // Preset default membawa basis yang sama.
+  const presetCosts = makeDefaultPreset(7).costItems
+  assert.ok(presetCosts.every((c) => c.qtyBasis), 'preset: semua item ber-basis')
+  assert.equal(presetCosts.find((c) => c.name.includes('Anti Zonk 1'))?.qtyBasis, 'PER_PESERTA')
+  assert.equal(presetCosts.find((c) => c.name === 'Golden Ticket')?.qtyBasis, 'RENCANA')
+  // Jumlah otomatis + timpaan per event.
+  assert.equal(effectiveCostQty('PER_PEMENANG', { quantity: 3 }, { prizeSlots: 3 }), 3)
+  assert.equal(effectiveCostQty('PER_PEMENANG', { quantity: 2, qtyManual: true }, { prizeSlots: 3 }), 2, 'timpaan event ini menang')
+  assert.equal(effectiveCostQty('PER_PESERTA', { quantity: 1 }, { packageBuyers: 17 }), 17)
+  assert.equal(costQtySourceLabel('PER_PEMENANG', { prizeSlots: 3 }), 'otomatis: 3 slot kategori')
+  assert.ok(costQtySourceLabel('PER_PEMENANG', { prizeSlots: 3 }, true).includes('diatur untuk event ini'))
+  // Skenario user: Golden Ticket event A 40, event B tetap 20,
+  // harga satuan sama, event lain tidak terpengaruh.
+  const gtA = { ...item('Golden Ticket', 'GOLDEN_TICKET', 40, 10000, undefined, 1), qtyBasis: 'RENCANA' } as never
+  const gtB = { ...item('Golden Ticket', 'GOLDEN_TICKET', 20, 10000, undefined, 2), qtyBasis: 'RENCANA' } as never
+  assert.equal((gtA as { unitCost: number }).unitCost, (gtB as { unitCost: number }).unitCost, 'harga satuan sama')
+  assert.equal(costItemTotal(gtA), 400000, '40 x Rp10.000 di event A')
+  assert.equal(costItemTotal(gtB), 200000, 'event B tetap 20 x Rp10.000')
+  // Pengelompokan tidak mengubah laba: item sama tanpa qtyBasis vs
+  // dengan qtyBasis menghasilkan buildFinance identik.
+  const s = demoState()
+  const ev = { ...s.events[2], id: 9, eventNumber: 9, status: 'OPEN' as const, enabledCategories: ['BABY', 'KIDS', 'OPEN'] as never, packages: makePackages(9, 90) }
+  const base = live12.map((c, i) => ({ ...c, id: 900 + i, eventId: 9 }))
+  const withBasis = base.map((c) => ({ ...c, qtyBasis: deriveCostQtyBasis(c as never, prizes.find((p) => p.id === (c as { prizeId?: number }).prizeId)) }))
+  const mkState = (costItems: never[]) => ({ ...s, events: [ev], registrations: [], winners: [], prizes: makePrizes(9), costItems } as never)
+  const f1 = buildFinance(mkState(base as never[]), 9)
+  const f2 = buildFinance(mkState(withBasis as never[]), 9)
+  assert.equal(f2.business.netProfitForecast, f1.business.netProfitForecast, 'laba prakiraan sama sesudah pengelompokan')
+  assert.equal(f2.costForecast, f1.costForecast, 'total dihitung laba sama')
+  assert.equal(f2.couponCostExcluded, 400000, 'voucher+GT 20+20 tetap di luar laba')
+})
+
 test('keuangan bisnis: harga modal Rp0 → peringatan jujur, laba tidak reliable', () => {
   const s = demoState()
   const b = buildFinance(s, 3).business
@@ -6871,7 +6940,7 @@ test('keuangan: panel P&L dan buku biaya modal tampil', () => {
   const html = renderOwner(Keuangan, '/owner/keuangan')
   // Keuangan bisnis 2026-12-14: KPI + laba rugi akuntansi + titik impas
   // + arus kas; buku biaya modal tetap ada di tab Biaya.
-  for (const marker of ['KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas (Break-Even Point)', 'Arus Kas (Cash Flow)', 'Buku Biaya Modal', 'Piala Best of the Best', 'Tren Omzet']) {
+  for (const marker of ['KPI Bisnis', 'Laporan Laba Rugi (Income Statement)', 'Titik Impas (Break-Even Point)', 'Arus Kas (Cash Flow)', 'Buku Modal — Harga Satuan', 'Per pemenang', 'Piala Best of the Best', 'Tren Omzet']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada di Keuangan`)
   }
 })
@@ -7901,7 +7970,7 @@ test('measureLayerTextInkBands mengembalikan null di harness stub (fallback jalu
 
 test('sw.js memakai network-first untuk master PSD agar redesign tidak basi di cache', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v75'), 'CACHE sw.js belum naik ke v75')
+  assert.ok(sw.includes('laksha-tuah-v76'), 'CACHE sw.js belum naik ke v76')
   assert.ok(sw.includes('/templates/') && sw.includes('.psd'), 'sw.js tidak punya cabang khusus PSD')
   assert.ok(sw.includes("caches.match(event.request)"), 'fallback cache offline untuk PSD hilang')
   // Font upload-an juga network-first (nama file tidak ber-hash).
@@ -10300,7 +10369,7 @@ test('wizard: normalizeSetupProgress membersihkan masukan liar dari server/local
 test('wizard: halaman Setup merender 7 langkah + tombol aksi', () => {
   const html = renderOwner(Setup, '/owner/setup')
   // renderToString meng-escape '&' menjadi '&amp;' (konvensi file ini, lih. tes Kupon).
-  for (const marker of ['Wizard Setup Owner', 'Akun &amp; keamanan', 'Pembayaran', 'Harga modal', 'Event &amp; paket', 'Desain per event', 'Beranda &amp; konten', 'Cek akhir']) {
+  for (const marker of ['Wizard Setup Owner', 'Akun &amp; keamanan', 'Pembayaran', 'Harga satuan buku modal', 'Event &amp; paket', 'Desain per event', 'Beranda &amp; konten', 'Cek akhir']) {
     assert.ok(html.includes(marker), `marker "${marker}" tidak ada di halaman Setup`)
   }
 })
@@ -10521,7 +10590,7 @@ test('percepat-2: prefetch chunk berat hanya staf, bukan hemat-data/koneksi lamb
 
 test('percepat-2: sw.js artwork proto cache-first, master PSD tetap network-first, versi naik', () => {
   const sw = readSrc('public/sw.js')
-  assert.ok(sw.includes('laksha-tuah-v75'), 'CACHE sw.js belum naik ke v75')
+  assert.ok(sw.includes('laksha-tuah-v76'), 'CACHE sw.js belum naik ke v76')
   assert.ok(sw.includes("'/templates/proto/'"), 'sw.js tidak punya cabang artwork proto')
   // Cabang proto harus cache-first: caches.match sebelum fetch di cabang itu.
   const protoIdx = sw.indexOf("'/templates/proto/'")

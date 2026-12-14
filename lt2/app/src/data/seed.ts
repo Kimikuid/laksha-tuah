@@ -209,21 +209,21 @@ export const makePrizes = (eventId: number): Prize[] => [
  */
 export const makeCostItems = (eventId: number, prizes: Prize[], slotCount = 2): CostItem[] => {
   const prizeId = (title: string) => prizes.find((p) => p.title === title)?.id
-  const row = (index: number, name: string, category: CostItem['category'], quantity: number, linkedPrize?: string, notes?: string): CostItem => ({
-    id: eventId * 1000 + index, eventId, name, category, quantity, unitCost: 0, unitBasis: 'PER_UNIT',
+  const row = (index: number, name: string, category: CostItem['category'], quantity: number, linkedPrize?: string, notes?: string, qtyBasis?: CostItem['qtyBasis']): CostItem => ({
+    id: eventId * 1000 + index, eventId, name, category, quantity, qtyBasis, unitCost: 0, unitBasis: 'PER_UNIT',
     totalCost: 0, status: 'RENCANA',
     prizeId: linkedPrize ? prizeId(linkedPrize) : undefined, notes,
   })
   return [
-    row(1, 'Piala Best of the Best (4 Kaki)', 'PIALA', slotCount, 'Best of the Best', 'Juara Best of the Best per kategori aktif.'),
-    row(2, 'Piala Juara Umum (2 Kaki)', 'PIALA', slotCount, 'Juara Umum', 'Juara Umum per kategori aktif.'),
-    row(3, 'Piala Best Popular (1 Kaki)', 'PIALA', slotCount, 'Best Popular', 'Best Popular per kategori aktif (like + komentar terbanyak).'),
-    row(4, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 1 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.'),
-    row(5, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 2 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.'),
-    row(6, 'E-Piagam / Sertifikat', 'SERTIFIKAT', 1, undefined, 'Biaya desain/cetak sertifikat — sesuaikan jumlah dengan kebutuhan event.'),
-    row(7, 'Giveaway 3 Piala Marmer', 'PIALA', 3, 'Giveaway 3 Piala Marmer', 'Tepat 3 Piala Marmer untuk 3 Lucky Winners (SOP).'),
-    row(8, 'Voucher Potongan', 'VOUCHER', 20, undefined, 'Nilai potongan per klaim untuk catatan Owner (maksimal 20 klaim). Tidak dihitung sebagai biaya di untung/rugi — pemasukan bersih sudah terpotong diskon kupon.'),
-    row(9, 'Golden Ticket', 'GOLDEN_TICKET', 20, undefined, 'Nilai hadiah per klaim untuk catatan Owner (maksimal 20 klaim). Tidak dihitung sebagai biaya di untung/rugi — pemasukan bersih sudah terpotong diskon kupon.'),
+    row(1, 'Piala Best of the Best (4 Kaki)', 'PIALA', slotCount, 'Best of the Best', 'Juara Best of the Best per kategori aktif.', 'PER_PEMENANG'),
+    row(2, 'Piala Juara Umum (2 Kaki)', 'PIALA', slotCount, 'Juara Umum', 'Juara Umum per kategori aktif.', 'PER_PEMENANG'),
+    row(3, 'Piala Best Popular (1 Kaki)', 'PIALA', slotCount, 'Best Popular', 'Best Popular per kategori aktif (like + komentar terbanyak).', 'PER_PEMENANG'),
+    row(4, 'Piala Anti Zonk 1 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 1 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.', 'PER_PESERTA'),
+    row(5, 'Piala Anti Zonk 2 Kaki', 'PIALA_ANTI_ZONK', 1, undefined, 'Satu piala per peserta paket Anti Zonk 2 Kaki — jumlah tampil mengikuti jumlah pendaftar paket ini.', 'PER_PESERTA'),
+    row(6, 'E-Piagam / Sertifikat', 'SERTIFIKAT', 1, undefined, 'Biaya desain/cetak sertifikat — sesuaikan jumlah dengan kebutuhan event.', 'RENCANA'),
+    row(7, 'Giveaway 3 Piala Marmer', 'PIALA', 3, 'Giveaway 3 Piala Marmer', 'Tepat 3 Piala Marmer untuk 3 Lucky Winners (SOP).', 'RENCANA'),
+    row(8, 'Voucher Potongan', 'VOUCHER', 20, undefined, 'Nilai potongan per klaim untuk catatan Owner (maksimal 20 klaim). Tidak dihitung sebagai biaya di untung/rugi — pemasukan bersih sudah terpotong diskon kupon.', 'RENCANA'),
+    row(9, 'Golden Ticket', 'GOLDEN_TICKET', 20, undefined, 'Nilai hadiah per klaim untuk catatan Owner (maksimal 20 klaim). Tidak dihitung sebagai biaya di untung/rugi — pemasukan bersih sudah terpotong diskon kupon.', 'RENCANA'),
   ]
 }
 

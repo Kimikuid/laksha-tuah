@@ -7,8 +7,9 @@ import { useStore } from '../../store/store'
 import { Badge, Button, Card, ConfirmDialog, Input, Modal, PanelTabs, SectionTitle, Select, useFokusSorot, useTabDariUrl } from '../../components/ui'
 import { useToast } from '../../components/ui'
 import { buildFinance, costItemTotal, financeByEvent, packageOf, paymentMethodLabelOf } from '../../lib/finance'
-import { formatDate, formatGrams, prizeGiftLabel, rupiah } from '../../lib/utils'
-import type { CostCategory, CostItem, CostStatus, CostUnitBasis } from '../../types'
+import { enabledCategoriesOf, formatDate, formatGrams, prizeGiftLabel, prizeSlotCount, rupiah } from '../../lib/utils'
+import { COST_QTY_BASIS_META, COST_QTY_BASIS_ORDER, automaticCostQty, costNeedsOwnerCheck, costQtySourceLabel, deriveCostQtyBasis, effectiveCostQty } from '../../lib/costBasis'
+import type { CostCategory, CostItem, CostQtyBasis, CostStatus, CostUnitBasis } from '../../types'
 
 export const COST_CATEGORIES: { id: CostCategory; label: string }[] = [
   { id: 'PIALA', label: 'Piala' },
@@ -57,6 +58,8 @@ interface CostForm {
   name: string
   category: CostCategory
   prizeId: string
+  qtyBasis: CostQtyBasis
+  qtyManual: boolean
   quantity: string
   unitCost: string
   unitBasis: CostUnitBasis
@@ -66,7 +69,7 @@ interface CostForm {
   notes: string
 }
 
-const emptyCostForm: CostForm = { name: '', category: 'PIALA', prizeId: '', quantity: '1', unitCost: '0', unitBasis: 'PER_UNIT', gramsPerUnit: '', status: 'RENCANA', purchaseUrl: '', notes: '' }
+const emptyCostForm: CostForm = { name: '', category: 'PIALA', prizeId: '', qtyBasis: 'RENCANA', qtyManual: false, quantity: '1', unitCost: '0', unitBasis: 'PER_UNIT', gramsPerUnit: '', status: 'RENCANA', purchaseUrl: '', notes: '' }
 
 export function Keuangan() {
   const { state, saveCostItem, deleteCostItem } = useStore()
@@ -129,6 +132,33 @@ export function Keuangan() {
   const excludedPlannedCost = sumCost(costScope.filter((c) => isExcludedCost(c) && c.status === 'RENCANA'))
   const excludedRealizedCost = sumCost(costScope.filter((c) => isExcludedCost(c) && c.status !== 'RENCANA'))
   const excludedCost = excludedPlannedCost + excludedRealizedCost
+  // Buku modal = harga satuan murni; jumlah hidup per event.
+  // Basis menentukan default otomatis jumlah; Owner boleh menimpanya
+  // per event (qtyManual) tanpa mengubah harga satuan/event lain.
+  const linkedPrizeOf = (c: CostItem) => (c.prizeId ? state.prizes.find((x) => x.id === c.prizeId) : undefined)
+  const basisOf = (c: CostItem): CostQtyBasis => deriveCostQtyBasis(c, linkedPrizeOf(c))
+  const azBuyersOf = (c: CostItem): number => {
+    const kaki = /2\s*kaki/i.test(c.name) ? '2' : /1\s*kaki/i.test(c.name) ? '1' : ''
+    return state.registrations.filter((r) => {
+      if (r.eventId !== c.eventId || r.status === 'REJECTED') return false
+      const pkg = packageOf(state, r)
+      if (!pkg?.includesTrophy) return false
+      if (!kaki) return true
+      const pkgKaki = pkg.trophyType === '2_LEGS' || /2\s*kaki/i.test(pkg.trophyText ?? '') ? '2' : '1'
+      return pkgKaki === kaki
+    }).length
+  }
+  const qtyCtxOf = (c: CostItem) => {
+    const prize = linkedPrizeOf(c)
+    const ev = state.events.find((e) => e.id === c.eventId)
+    return {
+      prizeSlots: prize ? prizeSlotCount(prize, ev ? enabledCategoriesOf(ev) : undefined) : undefined,
+      packageBuyers: azBuyersOf(c),
+    }
+  }
+  const costGroups = COST_QTY_BASIS_ORDER
+    .map((basis) => ({ basis, items: costScope.filter((c) => basisOf(c) === basis) }))
+    .filter((g) => g.items.length > 0)
   const costFormGrams = Number(costForm.gramsPerUnit.replace(',', '.')) || 0
   const costFormTotal = costForm.unitBasis === 'PER_GRAM'
     ? Math.round((Number(costForm.quantity) || 0) * costFormGrams * (Number(costForm.unitCost) || 0))
@@ -152,10 +182,13 @@ export function Keuangan() {
   })
   const openCostEdit = (item: CostItem) => {
     setCostEditing(item)
+    const basis = basisOf(item)
     setCostForm({
       name: item.name, category: item.category,
       prizeId: item.prizeId ? String(item.prizeId) : '',
-      quantity: String(item.quantity),
+      qtyBasis: basis,
+      qtyManual: !!item.qtyManual,
+      quantity: String(effectiveCostQty(basis, item, qtyCtxOf(item))),
       unitCost: String(item.unitCost),
       unitBasis: item.unitBasis,
       gramsPerUnit: item.gramsPerUnit != null ? String(item.gramsPerUnit) : '',
@@ -197,17 +230,25 @@ export function Keuangan() {
     // (perilaku CREATE server terverifikasi) — hanya Events yang wajib
     // memakai jalur tanpa-id (createGasRow).
     const numericCostIds = state.costItems.map((c) => Number(c.id)).filter((n) => Number.isFinite(n))
+    // Per peserta tanpa timpaan: quantity tersimpan penanda 1 (jumlah
+    // sebenarnya pembeli paket); total tersimpan = 1 x harga satuan
+    // supaya total tab/laba tidak berubah hanya karena membuka form.
+    const azMarker = costForm.qtyBasis === 'PER_PESERTA' && !costForm.qtyManual
+    const formQty = Math.max(0, Math.floor(Number(costForm.quantity) || 0))
+    const formUnit = Math.max(0, Math.floor(Number(costForm.unitCost) || 0))
     const item: CostItem = {
       id: costEditing?.id ?? (numericCostIds.length ? Math.max(...numericCostIds) + 1 : costEventId * 100 + 1),
       eventId: costEditing?.eventId ?? costEventId,
       name: costForm.name.trim(),
       category: costForm.category,
       prizeId: costForm.prizeId ? Number(costForm.prizeId) : undefined,
-      quantity: Math.max(0, Math.floor(Number(costForm.quantity) || 0)),
-      unitCost: Math.max(0, Math.floor(Number(costForm.unitCost) || 0)),
+      qtyBasis: costForm.qtyBasis,
+      qtyManual: costForm.qtyManual || undefined,
+      quantity: azMarker ? 1 : formQty,
+      unitCost: formUnit,
       unitBasis: costForm.unitBasis,
       gramsPerUnit: costForm.unitBasis === 'PER_GRAM' ? costFormGrams : undefined,
-      totalCost: costFormTotal,
+      totalCost: azMarker ? formUnit : costFormTotal,
       status: costForm.status,
       purchaseUrl: costForm.purchaseUrl.trim() || undefined,
       notes: costForm.notes.trim() || undefined,
@@ -269,56 +310,81 @@ export function Keuangan() {
       <div className={tab === 'biaya' ? '' : 'hidden'}>
       <Card>
         <SectionTitle
-          title="Buku Biaya Modal"
-          subtitle="Harga modal hadiah & operasional per event — total otomatis; item dapat ditautkan ke hadiahnya di Daftar Hadiah"
+          title="Buku Modal — Harga Satuan"
+          subtitle="Satu baris = satu jenis barang, harga per biji. Jumlahnya ditentukan per event: otomatis dari slot pemenang/peserta, atau kamu atur sendiri untuk event ini — mengubah jumlah tidak mengubah harga satuan dan tidak memengaruhi event lain."
           action={<span data-fokus="tambah-biaya"><Button size="sm" onClick={openCostCreate}><Plus size={14} /> Tambah Biaya</Button></span>}
         />
         {!eventId && <p className="-mt-1 mb-2 text-[11px] text-slate-400">Menampilkan semua event. Item baru ditambahkan ke event yang sedang dibuka/aktif — pilih event di atas untuk mempersempit.</p>}
         {costScope.length === 0 ? (
           <p className="py-4 text-center text-sm text-slate-500">Belum ada item biaya pada cakupan ini.</p>
         ) : (
-          <div className="space-y-2">
-            {costScope.map((c) => (
-              <div key={c.id} data-fokus={`biaya-${c.id}`} className="rounded-xl border border-[var(--line)] p-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="break-words text-sm font-bold text-slate-900">{c.name}</p>
-                      <Badge tone="slate">{costCategoryLabel(c.category)}</Badge>
-                      <Badge tone={c.status === 'RENCANA' ? 'amber' : c.status === 'DIBELI' ? 'blue' : 'green'}>{costStatusLabel(c.status)}</Badge>
-                      {!eventId && <Badge tone="slate">Event Ke-{state.events.find((e) => e.id === c.eventId)?.eventNumber ?? c.eventId}</Badge>}
-                      {(() => {
-                        const linkedPrize = c.prizeId ? state.prizes.find((p) => p.id === c.prizeId) : undefined
-                        return linkedPrize ? (
-                          <Badge tone="amber"><Link2 size={10} /> Hadiah: {linkedPrize.title}{(linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)) ? ` · ${linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)}` : ''}</Badge>
-                        ) : null
-                      })()}
-                    </div>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {c.unitBasis === 'PER_GRAM'
-                        ? <>{c.quantity} keping × {formatGrams(c.gramsPerUnit ?? 0)} gram × {rupiah(c.unitCost)}/gram = <strong className="text-slate-800">{rupiah(costItemTotal(c))}</strong></>
-                        : <>{c.quantity} × {rupiah(c.unitCost)} = <strong className="text-slate-800">{rupiah(costItemTotal(c))}</strong></>}
-                      {c.unitCost === 0 && <span className="text-amber-700"> · harga modal belum diisi Owner</span>}
-                    </p>
-                    {c.unitBasis === 'PER_GRAM' && (
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Harga per gram mengikuti harga emas terakhir yang kamu isi — ubah harga per gramnya saja, total terhitung ulang otomatis.</p>
-                    )}
-                    {(c.category === 'VOUCHER' || c.category === 'GOLDEN_TICKET') && (
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Biaya per unit = nilai {c.category === 'VOUCHER' ? 'potongan' : 'hadiah'} yang ditanggung saat diklaim/ditebus peserta.</p>
-                    )}
-                    {c.notes && <p className="mt-0.5 break-words text-[11px] leading-relaxed text-slate-400">{c.notes}</p>}
-                    {c.purchaseUrl && (
-                      <a href={c.purchaseUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-800">
-                        <ExternalLink size={11} /> Link pembelian
-                      </a>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 gap-1.5">
-                    <Button size="sm" variant="ghost" onClick={() => openCostEdit(c)} aria-label={`Edit biaya ${c.name}`}><Pencil size={13} /> Edit</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setCostDelete(c)} aria-label={`Hapus biaya ${c.name}`} className="text-rose-600 hover:text-rose-700"><Trash2 size={13} /></Button>
-                  </div>
+          <div className="space-y-4">
+            {costGroups.map(({ basis, items }) => (
+              <section key={basis} aria-label={`Kelompok biaya ${COST_QTY_BASIS_META[basis].label}`}>
+                <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2">
+                  <h3 className="text-[13px] font-extrabold text-brand-800">{COST_QTY_BASIS_META[basis].label}</h3>
+                  <span className="text-[11px] text-slate-400">{items.length} item</span>
                 </div>
-              </div>
+                <p className="mb-2 text-[11px] leading-relaxed text-slate-500">{COST_QTY_BASIS_META[basis].desc}</p>
+                <div className="space-y-2">
+                  {items.map((c) => {
+                    const ctx = qtyCtxOf(c)
+                    const qty = effectiveCostQty(basis, c, ctx)
+                    const rowTotal = c.unitBasis === 'PER_GRAM'
+                      ? Math.round(qty * (c.gramsPerUnit ?? 1) * c.unitCost)
+                      : qty * c.unitCost
+                    const linkedPrize = linkedPrizeOf(c)
+                    return (
+                      <div key={c.id} data-fokus={`biaya-${c.id}`} className="rounded-xl border border-[var(--line)] p-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="break-words text-sm font-bold text-slate-900">{c.name}</p>
+                              <Badge tone="slate">{costCategoryLabel(c.category)}</Badge>
+                              <Badge tone={c.status === 'RENCANA' ? 'amber' : c.status === 'DIBELI' ? 'blue' : 'green'}>{costStatusLabel(c.status)}</Badge>
+                              {!eventId && <Badge tone="slate">Event Ke-{state.events.find((e) => e.id === c.eventId)?.eventNumber ?? c.eventId}</Badge>}
+                              {linkedPrize && (
+                                <Badge tone="amber"><Link2 size={10} /> Hadiah: {linkedPrize.title}{(linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)) ? ` · ${linkedPrize.trophyText?.trim() || prizeGiftLabel(linkedPrize)}` : ''}</Badge>
+                              )}
+                              {costNeedsOwnerCheck(c) && <Badge tone="red">Perlu dicek Owner</Badge>}
+                            </div>
+                            <p className="mt-1 text-sm text-slate-700">
+                              Harga satuan <strong className="font-display text-base font-extrabold text-brand-700">{rupiah(c.unitCost)}</strong>
+                              <span className="text-xs text-slate-500"> {c.unitBasis === 'PER_GRAM' ? 'per gram' : COST_QTY_BASIS_META[basis].unitLabel}</span>
+                              {c.unitCost === 0 && <span className="text-xs text-amber-700"> · harga satuan belum diisi Owner</span>}
+                            </p>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              {c.unitBasis === 'PER_GRAM'
+                                ? <>{qty} keping × {formatGrams(c.gramsPerUnit ?? 0)} gram × {rupiah(c.unitCost)}/gram = <strong className="text-slate-800">{rupiah(rowTotal)}</strong></>
+                                : <>{qty} × {rupiah(c.unitCost)} = <strong className="text-slate-800">{rupiah(rowTotal)}</strong></>}
+                              <span className="text-slate-400"> · jumlah {costQtySourceLabel(basis, ctx, c.qtyManual)}</span>
+                            </p>
+                            {basis === 'PER_PESERTA' && c.qtyManual && (
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Jumlah ini rencana pesan untuk event ini; laba tetap dihitung per peserta paket yang benar-benar masuk.</p>
+                            )}
+                            {costNeedsOwnerCheck(c) && (
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-rose-600">Item ini belum jelas klasifikasinya — cek apakah memang biaya barang, atau hadiah tunai yang sudah dihitung di menu Hadiah. Tidak dihapus otomatis.</p>
+                            )}
+                            {(c.category === 'VOUCHER' || c.category === 'GOLDEN_TICKET') && (
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">Harga satuan = nilai {c.category === 'VOUCHER' ? 'potongan' : 'hadiah'} per klaim; jumlahnya kamu tentukan per event (mis. 20 atau 40).</p>
+                            )}
+                            {c.notes && <p className="mt-0.5 break-words text-[11px] leading-relaxed text-slate-400">{c.notes}</p>}
+                            {c.purchaseUrl && (
+                              <a href={c.purchaseUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-800">
+                                <ExternalLink size={11} /> Link pembelian
+                              </a>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 gap-1.5">
+                            <Button size="sm" variant="ghost" onClick={() => openCostEdit(c)} aria-label={`Edit biaya ${c.name}`}><Pencil size={13} /> Edit</Button>
+                            <Button size="sm" variant="ghost" onClick={() => setCostDelete(c)} aria-label={`Hapus biaya ${c.name}`} className="text-rose-600 hover:text-rose-700"><Trash2 size={13} /></Button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
             ))}
           </div>
         )}
@@ -515,6 +581,15 @@ export function Keuangan() {
               {COST_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
             </Select>
           </div>
+          <Select label="Jumlahnya dari mana?" value={costForm.qtyBasis} onChange={(e) => setCostForm((f) => ({ ...f, qtyBasis: e.target.value as CostQtyBasis, qtyManual: false }))}>
+            {COST_QTY_BASIS_ORDER.map((b) => <option key={b} value={b}>{COST_QTY_BASIS_META[b].label} — {COST_QTY_BASIS_META[b].desc}</option>)}
+          </Select>
+          <p className="rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-relaxed text-slate-600">
+            Buku modal hanya menyimpan <strong>harga satuan</strong>. Jumlah di bawah adalah jumlah <strong>untuk event ini saja</strong> — mengubahnya tidak mengubah harga satuan dan tidak memengaruhi event lain.
+            {costForm.qtyBasis !== 'RENCANA' && (costForm.qtyManual
+              ? <> Jumlah ini sedang kamu atur sendiri untuk event ini. <button type="button" className="font-bold text-brand-700 underline" onClick={() => setCostForm((f) => ({ ...f, qtyManual: false, quantity: costEditing ? String(automaticCostQty(f.qtyBasis, costEditing, qtyCtxOf(costEditing))) : f.quantity }))}>Kembali ke jumlah otomatis</button></>
+              : <> Jumlah mengikuti hitungan otomatis; ubah angkanya bila event ini butuh jumlah lain.</>)}
+          </p>
           {(costForm.category === 'VOUCHER' || costForm.category === 'GOLDEN_TICKET') && (
             <p className="rounded-lg bg-gold-50 px-3 py-2 text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200">
               Untuk {costForm.category === 'VOUCHER' ? 'Voucher Potongan' : 'Golden Ticket'}, biaya per unit adalah <strong>nilai {costForm.category === 'VOUCHER' ? 'potongan' : 'hadiah'} yang ditanggung panitia setiap kali diklaim/ditebus</strong> — bukan harga beli fisik. Jumlah = perkiraan jumlah klaim.
@@ -528,7 +603,7 @@ export function Keuangan() {
           {costForm.unitBasis === 'PER_GRAM' ? (
             <>
               <div className="grid grid-cols-3 gap-2">
-                <Input label="Jumlah keping" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value }))} />
+                <Input label="Jumlah untuk event ini" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value, qtyManual: f.qtyBasis === 'RENCANA' ? f.qtyManual : true }))} />
                 <Input label="Gram per keping" type="number" min={0} step="0.1" value={costForm.gramsPerUnit} onChange={(e) => setCostForm((f) => ({ ...f, gramsPerUnit: e.target.value }))} />
                 <Input label={unitCostLabel(costForm.category, 'PER_GRAM')} type="number" min={0} value={costForm.unitCost} onChange={(e) => setCostForm((f) => ({ ...f, unitCost: e.target.value }))} />
               </div>
@@ -539,7 +614,7 @@ export function Keuangan() {
           ) : (
             <>
               <div className="grid grid-cols-2 gap-2">
-                <Input label="Jumlah" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value }))} />
+                <Input label="Jumlah untuk event ini" type="number" min={0} value={costForm.quantity} onChange={(e) => setCostForm((f) => ({ ...f, quantity: e.target.value, qtyManual: f.qtyBasis === 'RENCANA' ? f.qtyManual : true }))} />
                 <Input label={unitCostLabel(costForm.category)} type="number" min={0} value={costForm.unitCost} onChange={(e) => setCostForm((f) => ({ ...f, unitCost: e.target.value }))} />
               </div>
               <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
