@@ -87,8 +87,8 @@ const validateRegistrationInput = (reg: Registration, s: AppState): ActionResult
     && r.childFullName.trim().toLowerCase() === name.toLowerCase()
     && normalizeHandle(r.instagramHandle) === normalizeHandle(ig))
   if (dupe) return { ok: false, message: 'Anak ini sudah terdaftar di event ini dengan Instagram yang sama.' }
-  if (reg.photos.length !== pkg.photoQuota) {
-    return { ok: false, message: `Jumlah foto harus tepat ${pkg.photoQuota} foto sesuai paket yang dipilih.` }
+  if (reg.photos.length < 1 || reg.photos.length > pkg.photoQuota) {
+    return { ok: false, message: `Jumlah foto minimal 1 dan maksimal ${pkg.photoQuota} foto sesuai paket yang dipilih.` }
   }
   return { ok: true, message: 'Valid.' }
 }

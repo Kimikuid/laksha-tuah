@@ -28,7 +28,7 @@ export const pricePerPhoto = (p: EventPackage, effectivePrice: number = p.price)
 export function packageBenefits(p: EventPackage, giveawayActive = false): string[] {
   const list = [...(p.benefits ?? [])]
   list.push(
-    `${p.photoQuota} foto untuk 1 nomor peserta — semua foto dinilai juri`,
+    `Maksimal ${p.photoQuota} foto untuk 1 nomor peserta — semua foto yang diunggah dinilai juri`,
     'Sepasang anak kembar boleh didaftar sebagai satu entri dengan paket ini — satu nomor peserta untuk berdua, harga tetap satu paket (bukan per anak)',
     `Semua foto diposting di Instagram ${OFFICIAL_IG} dengan frame peserta resmi`,
     'E-sertifikat peserta dapat diunduh dari halaman Cek Status setelah foto peserta diposting panitia',
@@ -124,7 +124,7 @@ export function PackageDetailModal({
   const effectivePrice = hasPromo ? promoPrice : pkg.price
   const facts: { label: string; value: ReactNode }[] = [
     { label: 'Kelompok', value: pkg.groupLabel },
-    { label: 'Jumlah foto', value: `${pkg.photoQuota} foto` },
+    { label: 'Jumlah foto', value: `Maksimal ${pkg.photoQuota} foto` },
     { label: 'Nomor peserta', value: '1 nomor untuk semua foto' },
     {
       label: 'Piala',

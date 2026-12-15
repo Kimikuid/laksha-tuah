@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowUpCircle, Award, Bell, Camera, Check, CheckCircle2, Clock3, Copy, Download, Hash, Heart, ImagePlus, Loader2, MapPin, MessageCircle, PackageCheck, Pencil, Search, Share2, ShieldCheck, Sparkles, Truck, XCircle } from 'lucide-react'
 import { useStore, type StatusLookupResult, type WinnerAddressInput } from '../../store/store'
-import { Badge, Button, Card, EmptyState, Input, Lightbox, Select, Textarea, useToast, type LightboxImage } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Lightbox, Select, Textarea, useToast, type LightboxImage } from '../../components/ui'
 import { resolveArtwork } from '../../lib/assetStore'
 import { PhotoImg } from '../../components/PhotoImg'
 import { resolvePhotoUrls, resolveRegistrationPhotos } from '../../lib/gasPhoto'
 import { isGasEnabled, isInstagramPostUrl, normalizePostUrl, readFileAsDataUrl, resizeImageToJpeg, uploadPhotoToGas, uploadTestimonialMediaToGas, validateTestimonialMediaFile } from '../../lib/gas'
-import { categoryLabel, eventIg, eventIgLink, eventWa, eventWaLink, formatBiayaRibu, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateTestimonial, validateWaNumber } from '../../lib/utils'
+import { belowPhotoQuotaMessage, categoryLabel, eventIg, eventIgLink, eventWa, eventWaLink, formatBiayaRibu, formatDate, isApprovedStatus, padNumber, REGISTRATION_STAGES, rupiah, SOP_STATUS_LABELS, stageIndex, totalEngagement, validateTestimonial, validateWaNumber } from '../../lib/utils'
 import { frameShareAvailability, frameShareFileName, frameShareText, frameVariantFromDesignId } from '../../lib/shareFrame'
 import { participantCertificateAvailability, PARTICIPANT_CERTIFICATE_PREDICATE, participantCertificateFileName } from '../../lib/participantCertificate'
 import { OfflineBanner } from './OfflineBanner'
@@ -598,6 +598,7 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
   const [proofFile, setProofFile] = useState<File | null>(null)
   const [upgradePhotoFiles, setUpgradePhotoFiles] = useState<File[]>([])
   const [photoFiles, setPhotoFiles] = useState<File[]>([])
+  const [confirmBelow, setConfirmBelow] = useState<'upgrade' | 'add' | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   // Penanda seketika sesudah mengajukan (lookup ulang mode lokal bisa
@@ -612,7 +613,7 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
   const showAddPhotos = info.canAddPhotos && remainingPhotos > 0
   const selectedMethod = info.paymentMethods.find((m) => m.id === methodId) ?? info.paymentMethods[0]
 
-  const submitUpgrade = async () => {
+  const submitUpgrade = async (confirmedBelow = false) => {
     if (!selected) { setError('Pilih paket tujuan dulu.'); return }
     if (!selectedMethod) { setError('Metode pembayaran untuk event ini belum diatur Owner. Hubungi Admin lewat WhatsApp untuk upgrade paket.'); return }
     if (!wa.trim()) { setError('Isi nomor WhatsApp yang dipakai saat mendaftar.'); return }
@@ -621,6 +622,10 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
     if (upgradePhotoFiles.length > maxAdditionalPhotos) {
       setError(`Foto tambahan maksimal ${maxAdditionalPhotos} foto untuk paket ${selected.name}. Kurangi pilihan fotomu.`)
       return
+    }
+    // Kuota = maksimal: total di bawah kuota baru boleh, konfirmasi dulu.
+    if (!confirmedBelow && belowPhotoQuotaMessage(info.photoCount + upgradePhotoFiles.length, selected.photoQuota)) {
+      setConfirmBelow('upgrade'); return
     }
     setError('')
     setBusy(true)
@@ -679,13 +684,16 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
     }
   }
 
-  const submitPhotos = async () => {
+  const submitPhotos = async (confirmedBelow = false) => {
     if (!wa.trim()) { setError('Isi nomor WhatsApp yang dipakai saat mendaftar.'); return }
     if (!childBirthDate) { setError('Isi tanggal lahir anak untuk verifikasi identitas.'); return }
     if (photoFiles.length === 0) { setError('Pilih foto yang mau ditambahkan dulu.'); return }
     if (photoFiles.length > remainingPhotos) {
-      setError(`Kuota paketmu ${info.photoQuota} foto dan sudah terisi ${info.photoCount} foto — hanya bisa menambah ${remainingPhotos} foto lagi.`)
+      setError(`Kuota paketmu maksimal ${info.photoQuota} foto dan sudah terisi ${info.photoCount} foto — hanya bisa menambah ${remainingPhotos} foto lagi.`)
       return
+    }
+    if (!confirmedBelow && belowPhotoQuotaMessage(info.photoCount + photoFiles.length, info.photoQuota)) {
+      setConfirmBelow('add'); return
     }
     setError('')
     setBusy(true)
@@ -873,7 +881,7 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
         <div className="mt-3 border-t border-brand-100 pt-2.5">
           <p className="flex items-center gap-1.5 text-[13px] font-bold text-brand-800"><ImagePlus size={15} /> Tambah Foto</p>
           <p className="mt-1 text-[12px] leading-relaxed text-slate-600 sm:text-[13px]">
-            Kuota paketmu {info.photoQuota} foto, sudah terisi {info.photoCount} — kamu masih bisa menambah {remainingPhotos} foto lagi.
+            Kuota paketmu maksimal {info.photoQuota} foto, sudah terisi {info.photoCount} — kamu masih bisa menambah {remainingPhotos} foto lagi.
           </p>
           <div className="mt-2 space-y-2">
             <p className="flex items-start gap-1.5 text-[12px] leading-relaxed text-slate-600">
@@ -911,6 +919,16 @@ export function UpgradeSection({ res, onRefresh }: { res: StatusLookupResult; on
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={confirmBelow !== null}
+        title="Foto belum penuh"
+        message={(confirmBelow === 'upgrade' && selected
+          ? belowPhotoQuotaMessage(info.photoCount + upgradePhotoFiles.length, selected.photoQuota)
+          : belowPhotoQuotaMessage(info.photoCount + photoFiles.length, info.photoQuota)) ?? ''}
+        confirmLabel="Ya, lanjutkan"
+        onConfirm={() => { if (confirmBelow === 'upgrade') void submitUpgrade(true); else void submitPhotos(true) }}
+        onClose={() => setConfirmBelow(null)}
+      />
     </div>
   )
 }

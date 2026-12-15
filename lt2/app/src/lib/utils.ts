@@ -562,13 +562,24 @@ export const isDuplicateRegistration = (
   )
 }
 
-/** Kuota foto paket ditegakkan secara EKS AK: jumlah foto harus sama dengan kuota paket. */
+/** Kuota foto paket adalah MAKSIMAL (2026-12-15): di bawah kuota boleh,
+ *  minimal 1 foto, yang ditolak hanya melebihi kuota. */
 export const checkPhotoQuota = (photoCount: number, quota: number): { ok: boolean; message?: string } => {
-  if (photoCount !== quota) {
-    return { ok: false, message: `Paket ini mengharuskan tepat ${quota} foto (saat ini ${photoCount} foto).` }
+  if (photoCount < 1) {
+    return { ok: false, message: `Unggah minimal 1 foto (paket ini maksimal ${quota} foto).` }
+  }
+  if (photoCount > quota) {
+    return { ok: false, message: `Paket ini maksimal ${quota} foto (saat ini ${photoCount} foto). Kurangi fotonya.` }
   }
   return { ok: true }
 }
+
+/** Pesan konfirmasi saat submit dengan foto di bawah maksimal kuota —
+ *  null bila sudah penuh (atau belum ada foto). */
+export const belowPhotoQuotaMessage = (photoCount: number, quota: number): string | null =>
+  photoCount > 0 && photoCount < quota
+    ? `Kamu upload ${photoCount} dari maksimal ${quota} foto. Foto yang dinilai hanya yang kamu upload ini — kamu masih bisa menambahnya sekarang, atau lanjut kirim dengan ${photoCount} foto.`
+    : null
 
 /**
  * Validasi usia 0–13 tahun dihitung dari tanggal BUKA event (bukan hari ini).

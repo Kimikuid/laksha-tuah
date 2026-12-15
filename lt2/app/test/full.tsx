@@ -4803,8 +4803,9 @@ test('batas usia 13 tahun dihitung dari tanggal buka event', () => {
 
 test('kuota foto paket ditegakkan eksak', () => {
   assert.equal(checkPhotoQuota(3, 3).ok, true)
-  assert.equal(checkPhotoQuota(2, 3).ok, false)
+  assert.equal(checkPhotoQuota(2, 3).ok, true, 'di bawah kuota maksimal boleh')
   assert.equal(checkPhotoQuota(4, 3).ok, false)
+  assert.equal(checkPhotoQuota(0, 3).ok, false, 'minimal 1 foto')
 })
 
 test('cooldown: Best of the Best event 2 diblokir di event 3, boleh di event 5', () => {
@@ -8432,7 +8433,7 @@ test('validasi Manual: duplikat, kuota foto, WA, usia dari tanggal buka event', 
   assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@cintaaulia'), true)
   assert.equal(isDuplicateRegistration(s.registrations, 3, 'Cinta Aulia', '@lain'), false)
   assert.equal(isDuplicateRegistration(s.registrations, 3, 'Nama Baru', '@cintaaulia'), false)
-  assert.equal(checkPhotoQuota(2, 3).ok, false)
+  assert.equal(checkPhotoQuota(2, 3).ok, true, 'di bawah kuota maksimal boleh')
   assert.equal(checkPhotoQuota(3, 3).ok, true)
   assert.equal(checkPhotoQuota(4, 3).ok, false)
   assert.equal(validateWaNumber('081234567890').ok, true)

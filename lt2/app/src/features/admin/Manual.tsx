@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { UserPlus } from 'lucide-react'
 import { UploadPhotoGrid } from '../../components/UploadPhotoGrid'
 import { useStore } from '../../store/store'
-import { Button, Card, Input, SectionTitle, Select } from '../../components/ui'
+import { Button, Card, ConfirmDialog, Input, SectionTitle, Select } from '../../components/ui'
 import { BirthDateInput } from '../../features/public/Daftar'
 import { useToast } from '../../components/ui'
-import { birthDateBoundsForEvent, categoryLabel, checkCooldown, classifyAge, enabledCategoriesOf, normalizeHandle, readFileAsDataURL, registrationAgeError, rupiah, uid, validateBirthDate, validateWaNumber } from '../../lib/utils'
+import { belowPhotoQuotaMessage, birthDateBoundsForEvent, categoryLabel, checkCooldown, checkPhotoQuota, classifyAge, enabledCategoriesOf, normalizeHandle, readFileAsDataURL, registrationAgeError, rupiah, uid, validateBirthDate, validateWaNumber } from '../../lib/utils'
 import type { Registration, RegistrationPhoto } from '../../types'
 
 const PAYMENT_METHODS: Registration['paymentMethod'][] = ['QRIS', 'TRANSFER', 'EWALLET']
@@ -71,8 +71,9 @@ export function Manual() {
   const displayName = isTwin && twinName.trim() ? `${name.trim()} & ${twinName.trim()} (Kembar)` : name.trim()
 
   const [submitting, setSubmitting] = useState(false)
+  const [confirmBelowQuota, setConfirmBelowQuota] = useState(false)
 
-  const submit = async () => {
+  const submit = async (confirmedBelowQuota = false) => {
     if (submitting) return
     // MA-13: validasi sama seperti server (WA, tanggal lahir, usia).
     if (!name.trim() || !birth || !domicile.trim() || !normalizeHandle(handle) || !whatsapp.trim()) { toast('Lengkapi biodata wajib.', 'error'); return }
@@ -85,8 +86,10 @@ export function Manual() {
     if (ageError) { toast(ageError, 'error'); return }
     const cooldown = checkCooldown(name, handle, event.eventNumber, state.winners, state.events, state.registrations)
     if (cooldown.blocked) { toast(cooldown.message ?? 'Pendaftar sedang menjalani masa jeda.', 'error'); return }
-    // Server mewajibkan jumlah foto TEPAT sama dengan kuota paket.
-    if (photos.length !== pkg.photoQuota) { toast(`Unggah tepat ${pkg.photoQuota} foto sesuai kuota paket.`, 'error'); return }
+    // Kuota foto = maksimal: di bawah kuota boleh, minta konfirmasi dulu.
+    const qc = checkPhotoQuota(photos.length, pkg.photoQuota)
+    if (!qc.ok) { toast(qc.message ?? `Unggah maksimal ${pkg.photoQuota} foto.`, 'error'); return }
+    if (!confirmedBelowQuota && belowPhotoQuotaMessage(photos.length, pkg.photoQuota)) { setConfirmBelowQuota(true); return }
     const regPhotos: RegistrationPhoto[] = photos.map((url, i) => ({ id: uid('photo'), photoIndex: i + 1, rawPhotoUrl: url, isShortlisted: false }))
     setSubmitting(true)
     // MA-13/14: intake manual async via submitManualRegistrationAsync —
@@ -165,6 +168,14 @@ export function Manual() {
       </Card>
 
       <div className="flex justify-end"><Button onClick={() => void submit()} disabled={submitting} className="px-8"><UserPlus size={16} /> {submitting ? 'Menyimpan…' : 'Tambah Pendaftar'}</Button></div>
+      <ConfirmDialog
+        open={confirmBelowQuota}
+        title="Foto belum penuh"
+        message={belowPhotoQuotaMessage(photos.length, pkg.photoQuota) ?? ''}
+        confirmLabel={`Ya, simpan ${photos.length} foto`}
+        onConfirm={() => void submit(true)}
+        onClose={() => setConfirmBelowQuota(false)}
+      />
     </div>
   )
 }

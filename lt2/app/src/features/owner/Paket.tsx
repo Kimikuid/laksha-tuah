@@ -487,7 +487,7 @@ export function Paket() {
           <Input label="Nama paket *" value={form.packageName} onChange={(e) => setForm({ ...form, packageName: e.target.value })} placeholder="Contoh: Reguler 4 Foto" hint="Nama tampil utuh di Beranda dan wizard Daftar — tulis selengkap yang dibutuhkan." />
           <div className="grid gap-3 sm:grid-cols-2">
             <Input label="Harga (Rp) *" type="number" min={0} step={1000} value={form.price} onChange={(e) => setForm({ ...form, price: Number(e.target.value) })} hint={`≈ ${rupiah(form.photoQuota > 0 ? Math.round(form.price / form.photoQuota) : form.price)} per foto`} />
-            <Input label="Kuota foto *" type="number" min={1} max={20} value={form.photoQuota} onChange={(e) => setForm({ ...form, photoQuota: Number(e.target.value) })} hint="Jumlah foto yang wajib diunggah pendaftar paket ini." />
+            <Input label="Kuota foto maksimal *" type="number" min={1} max={20} value={form.photoQuota} onChange={(e) => setForm({ ...form, photoQuota: Number(e.target.value) })} hint="Jumlah foto maksimal yang boleh diunggah pendaftar paket ini (di bawahnya boleh)." />
           </div>
           <div>
             <Input label="Kelompok / jenis paket *" value={form.groupLabel} onChange={(e) => setForm({ ...form, groupLabel: e.target.value })} placeholder="Paket Reguler" hint="Paket dikelompokkan dengan label ini di Beranda dan wizard Daftar. Pilih preset atau ketik label kustom." />

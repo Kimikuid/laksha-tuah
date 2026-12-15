@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, ArrowRight, Camera, Check, CheckCircle2, ChevronRight, Crown, Gift, ImagePlus, Landmark, Loader2, QrCode, ShieldCheck, Sparkles, Ticket, Trophy, UploadCloud, Wallet, X } from 'lucide-react'
 import { useStore } from '../../store/store'
-import { Badge, Button, Card, Input, Modal, SectionTitle, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Input, Modal, SectionTitle, useToast } from '../../components/ui'
 import { UploadPhotoGrid } from '../../components/UploadPhotoGrid'
 import { PaymentMethodPicker } from '../../components/PaymentMethodPicker'
 import { saveLastRegistration } from '../../lib/lastRegistration'
@@ -12,7 +12,7 @@ import { qrisImageSrc } from '../../lib/assetStore'
 import { handleImgError } from './imgFallback'
 import { catalogPackageCode } from '../../lib/gasMap'
 import { packageIconFor } from '../../lib/packageIcons'
-import { birthDateBoundsForEvent, categoryLabel, checkCooldown, classifyAge, couponDiscount, enabledCategoriesOf, eventCouponClaimError, eventCouponDiscount, eventStatusLabel, mainPrizes, normalizeHandle, readFileAsDataURL, registrationAgeError, rupiah, uid, validateWaNumber } from '../../lib/utils'
+import { belowPhotoQuotaMessage, birthDateBoundsForEvent, categoryLabel, checkCooldown, checkPhotoQuota, classifyAge, couponDiscount, enabledCategoriesOf, eventCouponClaimError, eventCouponDiscount, eventStatusLabel, mainPrizes, normalizeHandle, readFileAsDataURL, registrationAgeError, rupiah, uid, validateWaNumber } from '../../lib/utils'
 import type { CatalogPackage, ContestEvent, Coupon, EventCoupon, EventPackage, RegistrationPhoto } from '../../types'
 import { activeSpecialOfferFor, resolvePromoCoupon, specialOfferDiscount } from '../../lib/specialOffer'
 
@@ -306,6 +306,7 @@ export function Daftar() {
   const [submitting, setSubmitting] = useState(false)
   const [claiming, setClaiming] = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  const [confirmBelowQuota, setConfirmBelowQuota] = useState(false)
   // M7: guard double-submit yang berlaku seketika (ref, bukan hanya state
   // `submitting` yang baru mematikan tombol setelah re-render).
   const submittingRef = useRef(false)
@@ -574,7 +575,7 @@ export function Daftar() {
       else if (isTwin && twinName.trim().toLowerCase() === childName.trim().toLowerCase()) errs.twinName = 'Nama anak kembar kedua harus berbeda dari nama pertama.'
       if (effectiveCooldown.blocked) errs.cooldown = effectiveCooldown.message ?? 'Pendaftaran diblokir.'
     }
-    if (target === 2 && photos.length !== pkg.photoQuota) errs.photos = `Unggah tepat ${pkg.photoQuota} foto.`
+    if (target === 2) { const qc = checkPhotoQuota(photos.length, pkg.photoQuota); if (!qc.ok) errs.photos = qc.message ?? `Unggah maksimal ${pkg.photoQuota} foto.` }
     if (target === 3) {
       if (ownerMethods.length > 0 && !selectedMethod) errs.paymentMethod = 'Pilih metode pembayaran terlebih dahulu.'
       if (needProof && !proofUrl) errs.proof = 'Bukti pembayaran wajib diunggah.'
@@ -680,7 +681,16 @@ export function Daftar() {
     setDraftPhotoNames([])
   }
 
-  const submit = async () => {
+  /** Kuota foto = maksimal: submit di bawah kuota minta konfirmasi dulu
+   *  supaya peserta sadar fotonya belum penuh. */
+  const submit = () => {
+    if (submitted || submittingRef.current) return
+    for (let s = 0; s < STEPS.length; s++) if (!validate(s)) { setStep(s); return }
+    if (belowPhotoQuotaMessage(photos.length, pkg.photoQuota)) { setConfirmBelowQuota(true); return }
+    void doSubmit()
+  }
+
+  const doSubmit = async () => {
     // M7: cegah double-submit — guard `submitted` + ref `submittingRef`
     // yang berlaku seketika. `setSubmitting(true)` saja tidak cukup:
     // React membatch sehingga `disabled={submitting}` baru berlaku setelah
@@ -1042,10 +1052,10 @@ export function Daftar() {
 
           {step === 2 && (
             <Card className="p-3.5 [&_.mb-5]:mb-2.5">
-              <SectionTitle title="Unggah Foto" subtitle={`${pkg.photoQuota} foto · JPG/PNG/WEBP · maks 10 MB`} />
+              <SectionTitle title="Unggah Foto" subtitle={`Maksimal ${pkg.photoQuota} foto · JPG/PNG/WEBP · maks 10 MB`} />
               {isTwin && (
                 <p className="mb-2.5 break-words rounded-lg bg-gold-50 px-2.5 py-2 text-[11px] leading-relaxed text-gold-900 ring-1 ring-gold-200">
-                  Untuk pasangan kembar, kuota foto tetap {pkg.photoQuota} foto untuk berdua (bukan dobel per anak) — keduanya boleh tampil berdua dalam satu frame di setiap foto.
+                  Untuk pasangan kembar, kuota foto tetap maksimal {pkg.photoQuota} foto untuk berdua (bukan dobel per anak) — keduanya boleh tampil berdua dalam satu frame di setiap foto.
                 </p>
               )}
               <div className="mb-2.5 flex items-center gap-2">
@@ -1236,6 +1246,15 @@ export function Daftar() {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmBelowQuota}
+        title="Foto belum penuh"
+        message={belowPhotoQuotaMessage(photos.length, pkg.photoQuota) ?? ''}
+        confirmLabel={`Ya, kirim ${photos.length} foto`}
+        onConfirm={() => void doSubmit()}
+        onClose={() => setConfirmBelowQuota(false)}
+      />
 
       <Modal open={!!promoGone} onClose={() => setPromoGone('')} title="Promo sudah tidak tersedia">
         <p className="break-words text-sm leading-relaxed text-slate-600">{promoGone}</p>
