@@ -24,7 +24,7 @@ import type {
 import { makeHomeSlides, makeTemplates } from '../data/seed'
 import { defaultHomeConfig, enabledCategoriesOf, formatWaDisplay, isTestEventTitle, normalizeWa, parseEnabledCategories } from './utils'
 import { parseHomeConfig } from './homeConfig'
-import { loadGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
+import { deleteArtwork, loadGeneratedDesignMeta, removeGeneratedDesignMeta, type GeneratedDesignMeta } from './assetStore'
 import { costItemTotal } from './finance'
 import { isCostQtyBasis } from './costBasis'
 import { gas, getGasSession, isGasEnabled, resizeImageToJpeg, uploadPhotoToGas } from './gas'
@@ -1661,10 +1661,20 @@ export async function loadGasState(role?: 'OWNER' | 'ADMIN' | null): Promise<Gas
 const restoreGeneratedDesignsFromMeta = (
   metas: GeneratedDesignMeta[],
   events: ContestEvent[],
+  validRegistrationIds?: Set<string>,
 ): GeneratedDesign[] => {
   const byKey = new Map<string, GeneratedDesign>()
   for (const m of metas) {
     if (!events.some((e) => e.id === m.eventId)) continue
+    // Sisa hasil generate peserta yang sudah dihapus (2026-12-15):
+    // hidrasi staf membawa daftar peserta lengkap — meta yang
+    // registrationId-nya tidak ada lagi adalah yatim, buang meta +
+    // blob-nya. Hidrasi publik tidak memangkas (daftarnya subset).
+    if (validRegistrationIds && m.registrationId && !validRegistrationIds.has(m.registrationId)) {
+      removeGeneratedDesignMeta(m.key)
+      void deleteArtwork(m.key)
+      continue
+    }
     const dedupeKey = `${m.templateType}|${m.registrationId ?? ''}|${m.variant ?? ''}`
     const existing = byKey.get(dedupeKey)
     if (existing) {
@@ -1733,7 +1743,12 @@ export const applyGasHydration = (current: AppState, hydrated: GasHydration): Ap
     faqs: hydrated.patch.faqs ?? hydrated.patch.faqItems ?? current.faqs ?? current.faqItems ?? [],
     notifications: [],
     testReports: [],
-    generatedDesigns: restoreGeneratedDesignsFromMeta(loadGeneratedDesignMeta(), events),
+    generatedDesigns: restoreGeneratedDesignsFromMeta(
+      loadGeneratedDesignMeta(), events,
+      hydrated.role === 'OWNER' || hydrated.role === 'ADMIN'
+        ? new Set((hydrated.patch.registrations ?? []).map((r) => r.id))
+        : undefined,
+    ),
     sessions: current.sessions ?? [],
     appMeta: current.appMeta ?? { lastExportAt: null },
   }

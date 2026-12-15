@@ -845,6 +845,19 @@ test('hidrasi GAS tidak menimpa pilihan event user (bug 2026-12-12: balik sendir
     'tanpa pilihan user, event OPEN dari hidrasi yang dipakai')
 })
 
+test('hidrasi staf membuang sisa hasil generate peserta terhapus (2026-12-15)', () => {
+  const current = demoState()
+  const evId = current.events[0].id
+  saveGeneratedDesignMeta({ key: 'meta-yatim-1', kind: 'png', eventId: evId, registrationId: 'reg-sudah-dihapus', templateType: 'PARTICIPANT_FRAME', title: 'Frame Yatim', createdAt: '2026-12-15T00:00:00.000Z' })
+  saveGeneratedDesignMeta({ key: 'meta-aktif-1', kind: 'png', eventId: evId, registrationId: 'reg-aktif', templateType: 'PARTICIPANT_FRAME', title: 'Frame Aktif', createdAt: '2026-12-15T00:00:00.000Z' })
+  const patch = { events: current.events, registrations: [{ id: 'reg-aktif' }], activeEventId: evId }
+  const staff = applyGasHydration(current, { patch, packageIdMap: new Map(), role: 'OWNER' } as any)
+  assert.ok(!(staff.generatedDesigns ?? []).some((d) => d.registrationId === 'reg-sudah-dihapus'), 'hasil generate yatim tidak tampil lagi')
+  assert.ok((staff.generatedDesigns ?? []).some((d) => d.registrationId === 'reg-aktif'), 'hasil generate peserta aktif utuh')
+  assert.ok(!loadGeneratedDesignMeta().some((m) => m.key === 'meta-yatim-1'), 'meta yatim ikut dibuang')
+  removeGeneratedDesignMeta('meta-aktif-1')
+})
+
 test('approveRegistration memberi nomor peserta berikutnya dan menebus kupon', () => {
   resetDemo()
   const coupon = store.state.coupons[0]

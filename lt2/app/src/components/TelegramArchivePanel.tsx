@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Archive, RefreshCw, Send } from 'lucide-react'
+import { Archive, RefreshCw, Send, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, SectionTitle, useToast } from './ui'
 import { isGasEnabled } from '../lib/gas'
 import { formatDate } from '../lib/utils'
 import {
   ARCHIVE_KIND_LABELS,
   archiveSettingKey,
+  cleanupOrphanArtifacts,
   getTelegramArchive,
   processTelegramArchiveQueue,
   setTelegramArchiveSettings,
@@ -96,6 +97,19 @@ export function TelegramArchivePanel() {
     }
   }
 
+  const cleanupOrphans = async () => {
+    setBusy('cleanup')
+    try {
+      const res = await cleanupOrphanArtifacts()
+      toast(res.message)
+      await load()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Gagal membersihkan sisa peserta terhapus.', 'error')
+    } finally {
+      setBusy('')
+    }
+  }
+
   const processQueue = async () => {
     setBusy('queue')
     try {
@@ -116,6 +130,9 @@ export function TelegramArchivePanel() {
         subtitle="Hasil generate, laporan, master, bukti pengiriman, dan log audit terarsip rapi per topik berkode event. Topik dibuat otomatis saat kiriman pertama."
         action={
           <div className="flex gap-1.5">
+            <Button size="sm" variant="ghost" disabled={busy === 'cleanup'} onClick={() => void cleanupOrphans()}>
+              <Trash2 size={13} /> Bersihkan sisa peserta terhapus
+            </Button>
             <Button size="sm" variant="ghost" disabled={busy === 'queue'} onClick={() => void processQueue()}>
               <Send size={13} /> Proses antrean
             </Button>

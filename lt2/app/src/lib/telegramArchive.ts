@@ -131,6 +131,10 @@ export const setTelegramArchiveSettings = (
 export const processTelegramArchiveQueue = (): Promise<{ message: string }> =>
   gas('processTelegramArchiveQueue', {}, { withSession: true })
 
+/** Bersihkan sisa peserta terhapus (arsip/foto/topik yatim) — Owner. */
+export const cleanupOrphanArtifacts = (): Promise<{ message: string }> =>
+  gas('cleanupOrphanArtifacts', {}, { withSession: true, timeoutMs: GAS_UPLOAD_TIMEOUT_MS })
+
 // --- Status arsip per hasil generate (lokal, untuk badge + kirim ulang) ---
 const LOCAL_KEY = 'laksha-archive-generated-status'
 
@@ -147,6 +151,15 @@ export const readLocalArchiveMarks = (): Record<string, LocalArchiveMark> => {
   } catch {
     return {}
   }
+}
+
+export const removeLocalArchiveMarks = (designIds: string[]): void => {
+  if (designIds.length === 0) return
+  try {
+    const all = readLocalArchiveMarks()
+    designIds.forEach((id) => { delete all[id] })
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(all))
+  } catch { /* badge saja */ }
 }
 
 export const writeLocalArchiveMark = (designId: string, mark: LocalArchiveMark): void => {

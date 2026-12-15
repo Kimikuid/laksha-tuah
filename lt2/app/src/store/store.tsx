@@ -20,6 +20,7 @@ import {
 } from '../lib/gasMap'
 import { deleteArtwork, removeGeneratedDesignMeta, saveArtwork } from '../lib/assetStore'
 import { clearPhotoCache } from '../lib/gasPhoto'
+import { removeLocalArchiveMarks } from '../lib/telegramArchive'
 import { readAssetAuditLog } from '../lib/assetAudit'
 import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KEY, type SetupProgress, type SetupServerFacts } from '../lib/setupWizard'
 import type { BatchVerifyResult } from '../lib/batchVerify'
@@ -1170,13 +1171,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     })
   }
 
-  /** Terapkan hapus pendaftaran ke state lokal (kupon ikut dilepas). */
+  /** Terapkan hapus pendaftaran ke state lokal (kupon ikut dilepas).
+   *  Hasil generate peserta ikut dibersihkan (state + meta + blob +
+   *  tanda arsip) — tanpa ini sisa generate tertinggal di Aset
+   *  (temuan user 2026-12-15). */
   const applyDeleteRegistrationLocal = (id: string, target: Registration) => {
+    const orphanDesigns = (state.generatedDesigns ?? []).filter((d) => d.registrationId === id)
+    orphanDesigns.forEach((d) => {
+      void deleteArtwork(d.pngKey)
+      if (d.psdKey) void deleteArtwork(d.psdKey)
+      removeGeneratedDesignMeta(d.pngKey)
+      if (d.psdKey) removeGeneratedDesignMeta(d.psdKey)
+    })
+    removeLocalArchiveMarks(orphanDesigns.map((d) => d.id))
     setState((s) => {
       const released = releaseCouponsForRegistration(s, id)
       return {
         ...s,
         registrations: s.registrations.filter((r) => r.id !== id),
+        generatedDesigns: (s.generatedDesigns ?? []).filter((d) => d.registrationId !== id),
         coupons: released.coupons,
         eventCoupons: released.eventCoupons,
         notifications: (s.notifications ?? []).filter((n) => n.registrationId !== id),
