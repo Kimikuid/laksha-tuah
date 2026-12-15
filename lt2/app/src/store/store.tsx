@@ -25,6 +25,7 @@ import { defaultSetupProgress, normalizeSetupProgress, SETUP_PROGRESS_STORAGE_KE
 import type { BatchVerifyResult } from '../lib/batchVerify'
 import { localUpgradeInfo, normalizeUpgradeInfo, upgradeAmountDue, upgradeMaxAdditionalPhotos, verifyUpgradeIdentity, type UpgradeInfo } from '../lib/packageUpgrade'
 import { eventDeleteConfirmMatches, localEventDeletePreview, type EventDeletePreview, type EventDeleteStep } from '../lib/eventDelete'
+import { canonicalEventTitle, eventNumberConflict, isValidEventNumber } from '../lib/eventTitle'
 import { adjustLinkedCostQuantities } from '../lib/finance'
 import {
   SOP_STATUS_LABELS, canReopenEvent, classifyAge, defaultHomeConfig, enabledCategoriesOf, eventCouponClaimError,
@@ -1385,7 +1386,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const newEvent: ContestEvent = {
       id,
       eventNumber,
-      title: `Laksha Tuah Photo Contest Event Ke-${eventNumber}`,
+      title: canonicalEventTitle(eventNumber),
       theme,
       description: source?.description ?? DEFAULT_DESCRIPTION,
       openDate: now,
@@ -1452,7 +1453,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const newEvent: ContestEvent = {
       id: newId,
       eventNumber: newEventNumber,
-      title: `Laksha Tuah Photo Contest Event Ke-${newEventNumber}`,
+      title: canonicalEventTitle(newEventNumber),
       theme: src.theme,
       description: src.description,
       openDate,
@@ -1984,7 +1985,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (event.enabledCategories !== undefined && event.enabledCategories.length === 0) {
         return { ok: false, message: 'Minimal satu kategori harus aktif.' }
       }
-      const normalized = { ...event, enabledCategories: enabled, waNumber: event.waNumber?.trim() ? formatWaDisplay(event.waNumber) : event.waNumber }
+      if (!isValidEventNumber(event.eventNumber)) {
+        return { ok: false, message: 'Nomor event harus bilangan bulat mulai dari 1.' }
+      }
+      if (eventNumberConflict(state.events, event.eventNumber, event.id)) {
+        return { ok: false, message: `Nomor Event Ke-${event.eventNumber} sudah dipakai event lain — pilih nomor lain.` }
+      }
+      const normalized = { ...event, title: canonicalEventTitle(event.eventNumber, event.title), enabledCategories: enabled, waNumber: event.waNumber?.trim() ? formatWaDisplay(event.waNumber) : event.waNumber }
       const previous = state.events.find((e) => e.id === event.id)
       const oldSlots = previous ? enabledCategoriesOf(previous).length : enabled.length
       const adjustedCosts = adjustLinkedCostQuantities(
@@ -2022,6 +2029,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
 
     createEvent: (eventNumber, theme, duplicateFrom) => {
+      if (!isValidEventNumber(eventNumber)) {
+        return { ok: false, message: 'Nomor event harus bilangan bulat mulai dari 1 — contoh: 4 untuk Event Ke-4.' }
+      }
+      if (eventNumberConflict(state.events, eventNumber)) {
+        return { ok: false, message: `Nomor Event Ke-${eventNumber} sudah dipakai event lain — pilih nomor lain.` }
+      }
       // OC-4/M16: mode GAS — event dibuat server dulu TANPA id (server
       // memberi id numerik max+1); baris lokal memakai id balikan itu.
       // Paket + template dibuat menyusul via upsertRow.

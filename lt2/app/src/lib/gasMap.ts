@@ -30,6 +30,7 @@ import { isCostQtyBasis } from './costBasis'
 import { gas, getGasSession, isGasEnabled, resizeImageToJpeg, uploadPhotoToGas } from './gas'
 import { parseSpecialOfferDisplayTypes, parseSpecialOfferFrequency } from './specialOffer'
 import { normalizePaymentMethodType } from './paymentMethod'
+import { canonicalEventTitle } from './eventTitle'
 
 /** Satu baris Sheet apa adanya (nilai sel sudah di-JSON-kan Apps Script). */
 export type GasRow = Record<string, unknown>
@@ -301,7 +302,9 @@ export const mapGasPackageToLegacy = (row: GasRow, numericId: number): EventPack
 export const mapGasEventToLocal = (row: GasRow): ContestEvent => ({
   id: toNum(row.id),
   eventNumber: toNum(row.eventNumber),
-  title: toStr(row.title),
+  // Judul disusun dari nomor event (identitas asli), bukan teks bebas di
+  // Sheet — judul lama yang beda nomor terkoreksi sendiri saat tampil.
+  title: canonicalEventTitle(toNum(row.eventNumber), toStr(row.title)),
   theme: toStr(row.theme),
   description: toStr(row.description),
   openDate: toStr(row.openDate),
@@ -817,7 +820,7 @@ export const mapGasWinnerListItemToLocal = (
 export const eventToGasRow = (e: ContestEvent): GasRow => ({
   id: e.id,
   eventNumber: e.eventNumber,
-  title: e.title,
+  title: canonicalEventTitle(e.eventNumber, e.title),
   theme: e.theme,
   description: e.description,
   openDate: e.openDate,
@@ -1435,20 +1438,43 @@ async function loadGasStateLegacy(
   hasSession: boolean,
 ): Promise<GasHydration> {
   // Staf: semua event lewat listTable; publik: hanya event OPEN (getEvent).
+  // Belum ada event sama sekali (instalasi resmi baru) adalah state
+  // kosong yang valid, bukan error: staf melihat tabel Events kosong,
+  // publik menerima "Event tidak ditemukan" dari getEvent tanpa id.
+  // Keduanya menghasilkan detailRows=[] (events=[], activeEventId=0)
+  // dan baseline publik kosong — jangan panggil aksi per-event dengan
+  // eventId 0. Tabel staf/Owner di bawah tetap dimuat supaya Owner bisa
+  // masuk dan membuat event pertama; pemenang terumumkan (publik) juga
+  // tetap dicoba karena event lama bisa sudah diumumkan walau tidak ada
+  // event OPEN.
   const eventRows: GasRow[] = hasSession
     ? (await gas<{ items: GasRow[] }>('listTable', { table: 'Events' }, { withSession: true })).items ?? []
     : []
-  const detailRows: GasEventDetail[] = eventRows.length > 0
-    ? await Promise.all(eventRows.map((evRow) => gas<GasEventDetail>('getEvent', { eventId: toNum(evRow.id) })))
-    : [await gas<GasEventDetail>('getEvent', {})]
+  let detailRows: GasEventDetail[]
+  if (eventRows.length > 0) {
+    detailRows = await Promise.all(eventRows.map((evRow) => gas<GasEventDetail>('getEvent', { eventId: toNum(evRow.id) })))
+  } else {
+    // Tabel Events kosong (staf) / publik: pastikan lewat getEvent tanpa
+    // id — hanya "Event tidak ditemukan" yang berarti memang belum ada
+    // event; error lain tetap dilempar sebagai kegagalan hidrasi.
+    try {
+      detailRows = [await gas<GasEventDetail>('getEvent', {})]
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      if (!/event tidak ditemukan/i.test(message)) throw e
+      detailRows = []
+    }
+  }
   const openDetail = detailRows.find((d) => d.event?.status === 'OPEN') ?? detailRows[0]
   const eventId = toNum(openDetail?.event?.id)
-  const [gallery, testimonials, winners, announcements] = await Promise.all([
-    gas<{ items: GasRow[] }>('listGallery', { eventId }),
-    gas<{ items: GasRow[] }>('listTestimonials', { eventId }),
-    gas<{ winners: GasRow[]; announced: boolean }>('listWinners', { eventId }),
-    gas<{ items: GasRow[] }>('listAnnouncements', { eventId }),
-  ])
+  const [gallery, testimonials, winners, announcements] = detailRows.length === 0
+    ? [{ items: [] }, { items: [] }, { winners: [], announced: false }, { items: [] }]
+    : await Promise.all([
+        gas<{ items: GasRow[] }>('listGallery', { eventId }),
+        gas<{ items: GasRow[] }>('listTestimonials', { eventId }),
+        gas<{ winners: GasRow[]; announced: boolean }>('listWinners', { eventId }),
+        gas<{ items: GasRow[] }>('listAnnouncements', { eventId }),
+      ])
   let announcedWinners: HydrationSource['announcedWinners'] = null
   if (!hasSession) {
     try {
@@ -1552,7 +1578,13 @@ async function loadGasStateBootstrap(
                   : reply.role !== 'PUBLIC')) {
     throw new Error('Bootstrap GAS tidak dikenal / peran tidak cocok.')
   }
-  if (!Array.isArray(reply.eventDetails) || reply.eventDetails.length === 0 ||
+  // eventDetails KOSONG adalah state valid: backend resmi yang belum
+  // punya event sama sekali (instalasi baru) membalas []. Itu bukan
+  // kegagalan bootstrap — menolaknya membuat fallback legacy memanggil
+  // getEvent yang error "Event tidak ditemukan", lalu seed/cache lokal
+  // tampil sebagai event palsu + banner basi. buildHydration menangani
+  // daftar kosong (events=[], activeEventId=0).
+  if (!Array.isArray(reply.eventDetails) ||
       reply.eventDetails.some((d) => !d || !d.event || d.event.id === undefined)) {
     throw new Error('Bootstrap GAS tanpa detail event.')
   }

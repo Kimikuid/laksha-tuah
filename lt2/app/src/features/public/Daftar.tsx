@@ -522,8 +522,8 @@ export function Daftar() {
   if (!event || event.packages.length === 0) return (
     <div className="mx-auto max-w-xl p-4 pt-6">
       <Card className="text-center">
-        <p className="font-display text-lg font-bold text-slate-900">Pendaftaran sedang ditutup</p>
-        <p className="mt-2 text-sm text-slate-500">Belum ada seri event yang dibuka. Cek kembali setelah panitia membuka pendaftaran.</p>
+        <p className="font-display text-lg font-bold text-slate-900">{!event ? 'Belum ada event yang dibuka' : 'Pendaftaran sedang ditutup'}</p>
+        <p className="mt-2 text-sm text-slate-500">{!event ? 'Belum ada event yang dibuka, jadi pendaftaran belum bisa dilakukan. Cek kembali setelah panitia membuka event pertama.' : 'Paket pendaftaran event ini belum siap. Cek kembali setelah panitia membuka pendaftaran.'}</p>
         <Link to="/public/beranda" className="btn-primary mt-4 inline-block">Lihat Beranda</Link>
       </Card>
     </div>

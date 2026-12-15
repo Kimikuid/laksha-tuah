@@ -238,7 +238,7 @@ export function Beranda() {
   if (!event) return (
     <div className="mx-auto max-w-xl space-y-3 px-4 py-10 text-center">
       <h1 className="font-display text-2xl font-extrabold text-slate-900">Lomba Foto Laksha Tuah</h1>
-      <p className="text-sm leading-relaxed text-slate-600">Belum ada event yang dibuat. Semua sudah disiapkan — paket, hadiah, pembayaran, FAQ, dan template tinggal menunggu event pertama dibuka panitia.</p>
+      <p className="text-sm leading-relaxed text-slate-600">Belum ada event yang dibuka. Pendaftaran akan tampil di sini begitu panitia membuka event pertama.</p>
       <p className="text-sm text-slate-500">Pantau Instagram @lakshaphotocontest untuk pengumuman pembukaannya.</p>
     </div>
   )

@@ -141,7 +141,7 @@ export function Dashboard() {
             <div className="flex justify-between"><span className="text-slate-500">Pengumuman</span><span className="font-semibold">{formatDate(event?.announcementDate ?? '')}</span></div>
             <div className="flex justify-between"><span className="text-slate-500">Omzet disetujui</span><span className="font-semibold text-brand-600">{sliceReady ? rupiah(omzet) : skeletonSub}</span></div>
             <div className="flex justify-between"><span className="text-slate-500">Promo Anti Zonk</span><Badge tone={event?.isAntiZonkActive ? 'green' : 'slate'}>{event?.isAntiZonkActive ? 'Aktif' : 'Nonaktif'}</Badge></div>
-            <div className="flex justify-between"><span className="text-slate-500">Giveaway</span><span className="font-semibold">{event?.giveawayTitle || '-'}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">{/^giveaway\b/i.test(event?.giveawayTitle || '') ? 'Undian' : 'Giveaway'}</span><span className="font-semibold">{event?.giveawayTitle || '-'}</span></div>
           </div>
         </Card>
       </div>

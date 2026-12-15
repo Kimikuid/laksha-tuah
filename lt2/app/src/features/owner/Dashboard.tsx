@@ -217,6 +217,12 @@ export function Dashboard() {
       <div className="grid gap-3 md:grid-cols-2">
         <Card>
           <SectionTitle dense title="Event Berjalan" subtitle={openEvent ? `${openEvent.title} · ${openEvent.theme}` : 'Tidak ada event yang sedang dibuka'} />
+          {!hydrationPending && state.events.length === 0 && (
+            <div className="space-y-2 text-[13px] sm:text-sm">
+              <p className="text-slate-600">Belum ada event yang dibuka. Buat event pertama supaya halaman publik dan pendaftaran bisa dibuka.</p>
+              <Link to="/owner/event" className="inline-flex items-center gap-1 rounded-xl bg-brand-700 px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-brand-800">Buat event pertama <ArrowRight size={13} /></Link>
+            </div>
+          )}
           {openEvent && (
             <div className="space-y-2 text-[13px] sm:space-y-3 sm:text-sm">
               <div className="flex justify-between"><span className="text-slate-500">Tutup</span><span className="font-semibold">{formatDate(openEvent.closeDate)}</span></div>

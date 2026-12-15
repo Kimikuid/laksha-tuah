@@ -82,7 +82,7 @@ export function Histori() {
                   </div>
                   {/* OC-6: baris P&L (definisi tunggal cara kotor) per event. */}
                   <div className="rounded-xl border border-brand-200 bg-brand-50/50 p-4">
-                    <p className="label">Laba / Rugi Event (cara kotor)</p>
+                    <p className="label">Laba / Rugi Event</p>
                     <div className="mt-1 grid gap-x-4 gap-y-1 text-sm text-slate-700 sm:grid-cols-2">
                       <p>Omzet kotor: <strong>{rupiah(s.omzet)}</strong></p>
                       <p>Biaya kupon (ditebus): <strong className="text-rose-600">−{rupiah(s.couponCost)}</strong></p>
@@ -92,7 +92,7 @@ export function Histori() {
                       <p>Laba prakiraan: <strong className={s.profitForecast >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{s.profitForecast < 0 ? `−${rupiah(-s.profitForecast)}` : rupiah(s.profitForecast)}</strong></p>
                       <p>Laba aktual: <strong className={s.profitActual >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{s.profitActual < 0 ? `−${rupiah(-s.profitActual)}` : rupiah(s.profitActual)}</strong></p>
                     </div>
-                    <p className="mt-2 text-[11px] leading-relaxed text-slate-500">Laba prakiraan = omzet kotor − biaya kupon − potongan promo − komitmen hadiah tunai semua slot − biaya modal prakiraan. Laba aktual memakai hadiah tunai pemenang yang sudah ditetapkan dan biaya yang sudah dibeli/dibayar. Angka yang sama dengan halaman Keuangan (satu rumus buildFinance).{s.swapScenarioNote ? ` ${s.swapScenarioNote}` : ''}</p>
+                    <p className="mt-2 text-[11px] leading-relaxed text-slate-500">Laba prakiraan = omzet kotor − biaya kupon − potongan promo − komitmen hadiah tunai semua slot − biaya modal prakiraan. Laba aktual memakai hadiah tunai pemenang yang sudah ditetapkan dan biaya yang sudah dibeli/dibayar. Angka yang sama dengan halaman Keuangan.{s.swapScenarioNote ? ` ${s.swapScenarioNote}` : ''}</p>
                   </div>
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="rounded-xl border border-slate-200 p-4">
@@ -107,7 +107,7 @@ export function Histori() {
                       <p className="text-sm text-slate-600">Tema: <strong>{event.theme}</strong></p>
                       <p className="mt-1 text-sm text-slate-600">Tutup: <strong>{formatDate(event.closeDate)}</strong></p>
                       <p className="mt-1 text-sm text-slate-600">Pengumuman: <strong>{formatDate(event.announcementDate)}</strong></p>
-                      <p className="mt-1 text-sm text-slate-600">Giveaway: <strong>{event.giveawayTitle || '-'}</strong></p>
+                      <p className="mt-1 text-sm text-slate-600">{/^giveaway\b/i.test(event.giveawayTitle || '') ? <strong>{event.giveawayTitle}</strong> : <>Giveaway: <strong>{event.giveawayTitle || '-'}</strong></>}</p>
                     </div>
                   </div>
                 </div>

@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { parseDeepLink } from '../../lib/deepLink'
 import { AlertTriangle, CalendarDays, Copy, Gift, Package, Pencil, Plus, Sparkles, Trash2, Users } from 'lucide-react'
 import { eventFormDirty, registrationDays, validateEventForm } from '../../lib/eventForm'
+import { canonicalEventTitle, eventNumberConflict, isValidEventNumber, nextEventNumber } from '../../lib/eventTitle'
 import { useStore } from '../../store/store'
 import { paymentMethodTypeLabel } from '../../lib/paymentMethod'
 import { Badge, Button, Card, Input, Modal, SectionTitle, Select, Textarea, Toggle, useFokusSorot } from '../../components/ui'
@@ -30,7 +31,7 @@ export function Event() {
   const dirty = eventFormDirty(formOriginal, form)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [createOpen, setCreateOpen] = useState(false)
-  const [newNumber, setNewNumber] = useState(state.events.length + 1)
+  const [newNumber, setNewNumber] = useState(() => nextEventNumber(state.events))
   const [newTheme, setNewTheme] = useState('Bebas')
   const [duplicateFrom, setDuplicateFrom] = useState<number | undefined>(undefined)
   // Hapus Event + Telegram (2026-12-13): dialog ringkasan + konfirmasi
@@ -91,7 +92,7 @@ export function Event() {
   const deep = parseDeepLink(location.search)
   useFokusSorot(deep.fokus)
   const deepDone = useRef(false)
-  const openEdit = (e: ContestEvent) => { setEditId(e.id); const copy = JSON.parse(JSON.stringify(e)) as ContestEvent; copy.enabledCategories = enabledCategoriesOf(copy); setForm(copy); setFormOriginal(JSON.parse(JSON.stringify(copy)) as ContestEvent); setErrors({}); setConfirmDiscard(false) }
+  const openEdit = (e: ContestEvent) => { setEditId(e.id); const copy = JSON.parse(JSON.stringify(e)) as ContestEvent; copy.enabledCategories = enabledCategoriesOf(copy); copy.title = canonicalEventTitle(copy.eventNumber, copy.title); setForm(copy); setFormOriginal(JSON.parse(JSON.stringify(copy)) as ContestEvent); setErrors({}); setConfirmDiscard(false) }
   const closeEdit = () => { if (dirty) { setConfirmDiscard(true); return } setEditId(null); setForm(null); setFormOriginal(null) }
   const discardEdit = () => { setConfirmDiscard(false); setEditId(null); setForm(null); setFormOriginal(null) }
   // Deep-link Wizard Setup: langsung buka modal edit event yang disiapkan.
@@ -103,10 +104,16 @@ export function Event() {
     if (target) { deepDone.current = true; openEdit(target) }
   })
 
-  const validateForm = validateEventForm
+  const validateForm = (f: ContestEvent): Record<string, string> => {
+    const errs = validateEventForm(f)
+    if (!errs.eventNumber && eventNumberConflict(state.events, f.eventNumber, f.id)) {
+      errs.eventNumber = `Nomor Event Ke-${f.eventNumber} sudah dipakai event lain — pilih nomor lain.`
+    }
+    return errs
+  }
   // Setiap perubahan langsung divalidasi supaya pesan muncul di dekat
   // field-nya saat itu juga, bukan menunggu tombol Simpan ditekan.
-  const updateForm = (next: ContestEvent) => { setForm(next); setErrors(validateEventForm(next)) }
+  const updateForm = (next: ContestEvent) => { const withTitle = { ...next, title: canonicalEventTitle(next.eventNumber, next.title) }; setForm(withTitle); setErrors(validateForm(withTitle)) }
   const save = async () => {
     if (!form) return
     const errs = validateForm(form)
@@ -120,13 +127,13 @@ export function Event() {
   return (
     <div className="space-y-3">
       <Card>
-        <SectionTitle title="Manajemen Seri Event" subtitle="Buat, duplikat, edit konfigurasi, dan kendalikan status event" action={<Button onClick={() => setCreateOpen(true)}><Plus size={16} /> Event Baru</Button>} />
+        <SectionTitle title="Manajemen Seri Event" subtitle="Buat, duplikat, edit konfigurasi, dan kendalikan status event" action={<Button onClick={() => { setNewNumber(nextEventNumber(state.events)); setCreateOpen(true) }}><Plus size={16} /> Event Baru</Button>} />
         <div className="space-y-3">
           {state.events.length === 0 && (
             <div className="rounded-2xl bg-[var(--canvas)] p-4 text-sm leading-relaxed text-slate-600">
               <p className="font-display text-base font-bold text-slate-900">Belum ada event — semua default sudah siap</p>
               <p className="mt-1">Buat event pertama dan preset bawaan langsung terpasang: 5 paket, 6 hadiah, pembayaran QRIS/DANA/BNI, FAQ, 15 template, buku modal, dan kategori Baby + Kids + Open. Owner tinggal mengecek lalu menambah atau mengurangi seperlunya.</p>
-              <span data-fokus="buat-event-pertama" className="inline-block"><Button className="mt-3" onClick={() => setCreateOpen(true)}><Plus size={16} /> Buat Event Pertama</Button></span>
+              <span data-fokus="buat-event-pertama" className="inline-block"><Button className="mt-3" onClick={() => { setNewNumber(nextEventNumber(state.events)); setCreateOpen(true) }}><Plus size={16} /> Buat Event Pertama</Button></span>
             </div>
           )}
           {[...state.events].reverse().map((e) => {
@@ -188,7 +195,7 @@ export function Event() {
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Buat Event Baru">
         <div className="space-y-3">
-          <Input label="Nomor Event" type="number" min={1} value={newNumber} onChange={(e) => setNewNumber(Number(e.target.value))} />
+          <Input label="Nomor Event" type="number" min={1} value={newNumber} onChange={(e) => setNewNumber(Number(e.target.value))} error={!isValidEventNumber(newNumber) ? 'Nomor event harus bilangan bulat mulai dari 1.' : eventNumberConflict(state.events, newNumber) ? `Nomor Event Ke-${newNumber} sudah dipakai event lain — pilih nomor lain.` : undefined} hint={isValidEventNumber(newNumber) ? `Judul otomatis: ${canonicalEventTitle(newNumber)} — judul mengikuti nomor, tidak diketik bebas.` : undefined} />
           <Input label="Tema" value={newTheme} onChange={(e) => setNewTheme(e.target.value)} />
           <Select label="Duplikat konfigurasi dari" value={duplicateFrom ?? ''} onChange={(e) => setDuplicateFrom(e.target.value ? Number(e.target.value) : undefined)}>
             <option value="">Tidak ada (preset default lengkap)</option>
@@ -313,9 +320,9 @@ export function Event() {
 
             <section>
               <p className="text-sm font-bold text-slate-900">Dasar</p>
-              <p className="mb-2 text-[11px] text-slate-400">Nama dan tema yang tampil ke peserta.</p>
+              <p className="mb-2 text-[11px] text-slate-400">Nomor event adalah identitas aslinya — judul disusun otomatis dari nomor, jadi tidak pernah beda. Tema bebas diganti.</p>
               <div className="grid gap-3 sm:grid-cols-2">
-                <div data-fokus="edit-event"><Input label="Judul event *" value={form.title} error={errors.title} onChange={(e) => updateForm({ ...form, title: e.target.value })} /></div>
+                <div data-fokus="edit-event"><Input label="Nomor event *" type="number" min={1} value={form.eventNumber} error={errors.eventNumber} onChange={(e) => updateForm({ ...form, eventNumber: Number(e.target.value) })} hint={isValidEventNumber(form.eventNumber) ? `Judul otomatis: ${canonicalEventTitle(form.eventNumber, form.title)}` : undefined} /></div>
                 <Input label="Tema lomba *" value={form.theme} error={errors.theme} onChange={(e) => updateForm({ ...form, theme: e.target.value })} placeholder="Contoh: Sadar Kamera" />
                 <Select label="Status event" value={form.status} onChange={(e) => updateForm({ ...form, status: e.target.value as EventStatus })}>
                   {statuses.map((s) => <option key={s} value={s}>{eventStatusLabel(s)}</option>)}

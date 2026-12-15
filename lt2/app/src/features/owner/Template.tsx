@@ -1083,7 +1083,7 @@ export function Template() {
       if (blocker) { toast(blocker, 'error'); return }
       const registration = approved.find((r) => r.photos.length)!
       await save()
-      setBusy(true); setStatus('Menguji generate 1 peserta (mesin prototipe)...')
+      setBusy(true); setStatus('Menguji generate 1 peserta...')
       try {
         const [resolvedReg] = await resolveRegistrationPhotos([registration])
         const reg = resolvedReg ?? registration
@@ -1137,7 +1137,7 @@ export function Template() {
       if (blocker) { toast(blocker, 'error'); return }
       const registration = approved.find((r) => r.photos.length)!
       await save()
-      setBusy(true); setStatus('Menguji generate poster 1 peserta (mesin prototipe)...')
+      setBusy(true); setStatus('Menguji generate poster 1 peserta...')
       try {
         const [resolvedReg] = await resolveRegistrationPhotos([registration])
         const reg = resolvedReg ?? registration
@@ -1185,7 +1185,7 @@ export function Template() {
       const blocker = testOneBlocker(true, approved.length, withPhoto)
       if (blocker) { toast(blocker, 'error'); return }
       await save()
-      setBusy(true); setStatus('Menguji generate grid (mesin prototipe)...')
+      setBusy(true); setStatus('Menguji generate grid...')
       try {
         const resolved = await resolveRegistrationPhotos(approved.filter((r) => r.photos.length).slice(0, 20))
         const photoDataUrls = resolved.map((r) => r.photos[0]?.rawPhotoUrl ?? '').filter(Boolean)
@@ -1228,7 +1228,7 @@ export function Template() {
       if (blocker) { toast(blocker, 'error'); return }
       const registration = (AWARD_DEFS[awardType].photoRequired ? approved.find((r) => r.photos.length) : approved[0])!
       await save()
-      setBusy(true); setStatus('Menguji generate 1 peserta (mesin prototipe)...')
+      setBusy(true); setStatus('Menguji generate 1 peserta...')
       try {
         const [resolvedReg] = await resolveRegistrationPhotos([registration])
         const reg = resolvedReg ?? registration
@@ -1273,7 +1273,7 @@ export function Template() {
     if (isBannerType(type) && frameDesign && designEngine(frameDesign) === 'proto') {
       const bannerType = type
       await save()
-      setBusy(true); setStatus('Menguji generate banner/slide (mesin prototipe)...')
+      setBusy(true); setStatus('Menguji generate banner/slide...')
       try {
         const testEvent = state.events.find((e) => e.id === eventId) ?? null
         const testPrizes = state.prizes.filter((p) => p.eventId === eventId)
@@ -1368,7 +1368,7 @@ export function Template() {
   if (typeof window === 'undefined') {
     return (
       <Card>
-        <SectionTitle title="Pembuat Template Visual" subtitle="15 jenis template · desain aktif menentukan jalurnya: desain bawaan mesin prototipe tanpa master PSD, desain unggahan memakai master PSD + pemetaan layer" />
+        <SectionTitle title="Pembuat Template Visual" subtitle="15 jenis template · desain aktif menentukan jalurnya: desain bawaan tanpa master PSD, desain unggahan memakai master PSD + pemetaan layer" />
         <p className="text-sm text-slate-500">Token teks dinamis: {TOKENS.filter((t) => t.key !== 'foto').map((t) => `{{${t.key}}}`).join(', ')}. Pratinjau langsung tersedia di browser.</p>
       </Card>
     )
@@ -1377,7 +1377,7 @@ export function Template() {
   return (
     <div className="space-y-2" data-fokus="template-designer">
       <Card dense>
-        <SectionTitle dense title="Pembuat Template Visual" subtitle="15 jenis template · desain bawaan mesin prototipe; desain unggahan master PSD + pemetaan layer" action={
+        <SectionTitle dense title="Pembuat Template Visual" subtitle="15 jenis template · desain bawaan tanpa master PSD; desain unggahan master PSD + pemetaan layer" action={
           <div className="flex w-full gap-2">
             <Select value={eventId} onChange={(e) => setEventId(Number(e.target.value))} className="min-w-0 flex-1">
               {state.events.map((e) => <option key={e.id} value={e.id}>Event Ke-{e.eventNumber}</option>)}
@@ -1501,7 +1501,7 @@ export function Template() {
 
           <Card dense>
             <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-700"><Eye size={15} /> Pratinjau Langsung</p>
-            <p className="mb-2 text-[10px] text-slate-500">{hideMasterTools ? 'Dari mesin prototipe (tanpa master PSD)' : draft.photopea?.assetKey ? 'Dari master PSD asli (desain unggahan)' : 'Frame generik (unggah PSD untuk pratinjau asli)'}</p>
+            <p className="mb-2 text-[10px] text-slate-500">{hideMasterTools ? 'Dari desain bawaan (tanpa master PSD)' : draft.photopea?.assetKey ? 'Dari master PSD asli (desain unggahan)' : 'Frame generik (unggah PSD untuk pratinjau asli)'}</p>
             <label className="mb-2 block">
               <span className="text-[11px] font-semibold text-slate-600">Data pratinjau</span>
               <Select className="mt-1 w-full" value={previewRegId} onChange={(e) => setPreviewRegId(e.target.value)}>

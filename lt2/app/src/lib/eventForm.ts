@@ -1,10 +1,13 @@
 import type { ContestEvent } from '../types'
+import { isValidEventNumber } from './eventTitle'
 
 // Validasi + ringkasan form Edit Event (2026-12-15): satu sumber untuk
 // UI dan test. Pesan bahasa sederhana, ditempel di dekat field-nya.
+// Judul tidak divalidasi/diketik: judul disusun sistem dari nomor event
+// (lihat lib/eventTitle) — yang Owner atur adalah nomor + tema.
 export function validateEventForm(f: ContestEvent): Record<string, string> {
   const errs: Record<string, string> = {}
-  if (!f.title.trim()) errs.title = 'Judul event wajib diisi.'
+  if (!isValidEventNumber(f.eventNumber)) errs.eventNumber = 'Nomor event harus bilangan bulat mulai dari 1 — contoh: 4 untuk Event Ke-4.'
   if (!f.theme.trim()) errs.theme = 'Tema lomba wajib diisi — contoh: Bebas atau Sadar Kamera.'
   if (!f.openDate) errs.openDate = 'Tanggal buka wajib diisi.'
   if (!f.closeDate) errs.closeDate = 'Tanggal tutup wajib diisi.'
